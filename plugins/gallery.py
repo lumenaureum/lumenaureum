@@ -453,7 +453,7 @@ def zip_names(names):
     return out
 
 def build(gid, src, key, progress=lambda done, total: None, picks=None, credit="", brand=None, mark=None, download=False,
-          cws="", card=False, keep_full=False):
+          cws="", card=False, keep_full=False, originals=False):
 
     import zipfile
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -520,12 +520,21 @@ def build(gid, src, key, progress=lambda done, total: None, picks=None, credit="
                             for n_ in names])
         stamp = date.today().timetuple()[:3] + (12, 0, 0)
         for i, p in enumerate(files):
+            orig = None
             try:
-                out = clean_jpeg(p() if callable(p) else p, mark, full=download or keep_full, meta=meta)
+                if originals and download:
+                    with (p() if callable(p) else open(p, "rb")) as fh_:
+                        orig = fh_.read()
+                    orig = orig if orig[:3] == b"\xff\xd8\xff" else None
+                    out = clean_jpeg(io.BytesIO(orig) if orig else (p() if callable(p) else p), mark, full=True, meta=meta)
+                else:
+                    out = clean_jpeg(p() if callable(p) else p, mark, full=download or keep_full, meta=meta)
             except Exception:
                 skipped.append(names[i])
                 progress(i + 1, len(files))
                 continue
+            if orig:
+                out = out[:4] + (orig,) + out[5:]
             web, (w, h), thumb, (tw, th) = out[:4]
             f, t = fresh(), fresh()
             (box / f).write_bytes(seal(aes, web, f))
@@ -2831,6 +2840,11 @@ def register(ctx):
             return None
         return {"from": "uploads"} if uploaded(s["id"]) else None
 
+    def deliver_originals():
+
+        r_ = q("SELECT value FROM settings WHERE key='deliver_originals'", one=True)
+        return bool(r_ and r_["value"] == "1")
+
     def setting_(k):
         r_ = q("SELECT value FROM settings WHERE key=?", (k,), one=True)
         return (r_["value"] if r_ and r_["value"] else "").strip()
@@ -3003,6 +3017,7 @@ def register(ctx):
             picks_cfg = dict(post=picks_cfg["post"])
         off = q("SELECT value FROM settings WHERE key='credit_off'", one=True)
         credit = "" if off and off["value"] == "1" else ctx.C.CREDIT
+        originals = deliver_originals() and download and not is_adopted(g)
         brand = gallery_brand(s)
         brand_fp = brand_fingerprint()
         if adopt is not None and adopt.get("title") and not ((s["title"] if "title" in s.keys() else "") or "").strip():
@@ -3031,7 +3046,7 @@ def register(ctx):
                 with app.app_context():
                     relinked = relink_(sid) if callable(relink_) else None
                 out, n, skipped = build(gid, src, key, progress, picks=picks_cfg, credit=credit, brand=brand, mark=mark,
-                                        download=download, cws=cw_id(g, gid), keep_full=keep_full)
+                                        download=download, cws=cw_id(g, gid), keep_full=keep_full, originals=originals)
                 if adopt is not None and skipped:
                     raise RuntimeError("Not every photo could be read (" + ", ".join(skipped[:5]) + "), so the gallery "
                                        "online was left as it is.")
@@ -5430,11 +5445,13 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         if not q("SELECT 1 FROM tasks WHERE session_id=? AND title=? AND done IS NULL", (sid, REPLACED_TASK), one=True):
             x("INSERT INTO tasks (id, session_id, title, due, sort, stage, own) VALUES (?,?,?,?,999,?,1)",
               (ctx.next_id("tasks"), sid, REPLACED_TASK, date.today().isoformat(), s["stage"]))
+
+        letter_ = ctx.C.delivery_method(s["type"], s["delivery_method"]) == "link" or bool(s["letter_mailed"])
         ctx.audit("Replaced the gallery's link: the old link no longer opens anything (what the client sent there was "
                   "collected first, and their picks and draft go to the new link). The gallery is being built again at its new link; put it online, then send the "
-                  "client the new link with a new QR letter.", sid=sid)
+                  "client the new link" + (" with a new QR letter." if letter_ else "."), sid=sid)
         _fs["notice"] = ("The old link no longer opens anything. The gallery is being built at its new link: put it online "
-                         "when it's ready, then send the client the new link (a new QR letter).")
+                         "when it's ready, then send the client the new link" + (" (a new QR letter)." if letter_ else " (Email link)."))
         start_build(sid, None if (src_dir and FOLDERS) else "uploads", src_dir, "1")
         return redirect(back)
 
@@ -5689,7 +5706,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
 
         act = []
         if host_up or us == "removed":
-            act.append(("Opened " + ctx.nice(w["opened"][:10])) if w["opened"] else "Not opened yet")
+            act.append(("Opened " + ctx.nice(w["opened"][:10])) if w["opened"] else
+                       "Not opened yet" if last_checked(s["id"]) is not None else "Not checked yet")
             if not dl:
                 act.append("picks in" if picks_in(s) else f"picking, {g['draft_n']} marked" if g["draft_n"] else "no picks yet")
 
@@ -5895,6 +5913,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
     def last_checked(sid):
 
         at = max(LAST_CHECK.get("at") or 0, (LAST_CHECK.get("sid") or {}).get(sid) or 0)
+        if at and UP_AT.get(sid, 0) > at:
+            at = 0
         return int((time.time() - at) // 60) if at else None
 
     def block(s):
@@ -6266,6 +6286,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         code, cid = r_["code"], r_["card_id"]
         off = q("SELECT value FROM settings WHERE key='credit_off'", one=True)
         credit = "" if off and off["value"] == "1" else ctx.C.CREDIT
+        originals = deliver_originals()
         brand = gallery_brand(s)
         dress(brand)
         record = app.config.get("record_delivery")
@@ -6280,7 +6301,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             built = None
             try:
                 built, n, skipped = build(cid, src, card_key(code), progress, picks={}, credit=credit, brand=brand,
-                                          card=True)
+                                          card=True, originals=originals)
                 if to == "folder":
                     write_card(built, dest)
                     where = str(dest)

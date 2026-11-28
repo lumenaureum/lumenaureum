@@ -490,6 +490,7 @@ def test_mark_sent_in_the_quote_window_refreshes_the_client_page_in_place(browse
         p.evaluate("window.__stay = 1")
         assert "Inquiry" in p.locator(".ui-head .hn-stage").inner_text()
         doc = ctx.new_page()
+        doc.on("dialog", lambda d: d.accept())
         doc.goto(BASE + f"/quote/{vid}")
         doc.locator("form.marksent").get_by_role("button", name="Mark sent").click()
         doc.wait_for_load_state()
@@ -509,6 +510,7 @@ def test_mark_sent_on_the_agreement_refreshes_the_to_do_in_place(browser, env):
         p.evaluate("window.__stay = 1")
         assert p.locator(".ui-todo", has_text="Send the agreement").count() == 1
         doc = ctx.new_page()
+        doc.on("dialog", lambda d: d.accept())
         doc.goto(BASE + "/session/1/agreement")
         doc.locator("form.marksent").get_by_role("button", name="Mark sent").click()
         doc.wait_for_load_state()

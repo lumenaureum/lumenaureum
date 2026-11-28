@@ -2170,6 +2170,10 @@ VERSIONS = {
                   dirs=("galleries", "galleries-kept", "host", "web", "photos", "faces"),
                   env=dict(CRM_PHOTO_FOLDERS="1", CRM_GALLERY_ROOT="galleries")),
 
+    "1.6.4": dict(commit="4c45eeb", scenario=scenario_154, files=("ntfy.json",),
+                  dirs=("galleries", "galleries-kept", "host", "web", "photos", "faces"),
+                  env=dict(CRM_PHOTO_FOLDERS="1", CRM_GALLERY_ROOT="galleries")),
+
     "next": dict(commit="HEAD", scenario=scenario_154, files=("ntfy.json",),
                  dirs=("galleries", "galleries-kept", "host", "web", "photos", "faces"),
                  env=dict(CRM_PHOTO_FOLDERS="1", CRM_GALLERY_ROOT="galleries")),

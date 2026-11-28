@@ -239,7 +239,7 @@ def page_hid(c, hid, sid):
 def test_308q_r_viewer_and_gallery_lines_agree():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     v = open(os.path.join(root, "plugins", "gallery_assets", "viewer.html")).read()
-    assert 'if (!state && was) { if (note) announce(note); else $("live").textContent = ""; }' in v
+    assert 'if (!state && was) $("live").textContent = "";' in v
     assert 'if (!seen && !PREVIEW && sig() === "[]") openW();' in v
     g = open(os.path.join(root, "templates", "_gallery_block.html")).read()
     assert "'view and download' if (dl_online if stale else dl) else 'view'" in g

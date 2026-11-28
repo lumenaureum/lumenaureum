@@ -60,7 +60,8 @@
 {% set kick_ %}{{ ui.type_mark(s.type, 'ui-type-kick') }}{{ type_label[s.type] }}{% if (s.title or '')|trim and s.title|trim != type_label[s.type] %}<span class="ui-kick-title">&nbsp;&middot; {{ s.title|trim }}</span>{% endif %}<a class="ui-kick-edit ui-go" href="{{ url_for('session_edit', sid=s.id) }}" id="edit-details">Edit details &rsaquo;</a>{% endset %}
 {{ ui.page_head(h.name ~ (' (sample)' if h.demo else ''), status=status_, kicker=kick_, face=avatar(h.id, 64), sub=sub_) }}
 
-{% set message_ %}{% if x_.message %}{% set m_ = x_.message %}{{ ui.message(m_.who or (contact.name if contact else '') or h.name, m_.how, m_.when,
+
+{% set message_ %}{% if x_.message %}{% set m_ = x_.message %}{% set fs_ = first_sender(people) %}{{ ui.message(m_.who or (fs_.name if fs_ else '') or (contact.name if contact else '') or h.name, m_.how, m_.when,
     [('Preferred date', m_.preferred)] if m_.preferred else [], m_.body,
     'The message was longer; only its first part was kept.' if m_.cut else '') }}{% else %}<p class="ui-mute">No message on file.</p>{% endif %}{% endset %}
 
@@ -86,7 +87,7 @@
 {% set from_line_ %}{% if from_client %}{% set ck_ = from_client.checked %}{% if from_client.checking %}{% set fl_ %}From the client: checking now{{ ui.job_watch(from_client.key) }}{% endset %}{% call ph.fact_row(fl_, id='from-client') %}{% endcall %}
 {% else %}{% set ago_ = ('just now' if ck_ < 1 else '1 min ago' if ck_ == 1 else ck_ ~ ' min ago' if ck_ < 120 else (ck_ // 60) ~ ' hours ago') if ck_ is not none else '' %}
 
-{% call ph.fact_row(('From the client, ' ~ from_client.said) if from_client.said else ('From the client: not opened yet' ~ (' (checked ' ~ ago_ ~ ')' if ago_ else '')) if not s.first_visit else 'From the client' ~ ((': last checked ' ~ ago_) if ago_ else ''), id='from-client') %}{{ ui.action(url_for('client_check_now', hid=h.id), 'Check now', {}, back, 'quiet') }}{% endcall %}{% endif %}{% endif %}{% endset %}
+{% call ph.fact_row(('From the client, ' ~ from_client.said) if from_client.said else (('From the client: not opened yet (checked ' ~ ago_ ~ ')') if ago_ else 'From the client: not checked yet') if not s.first_visit else 'From the client' ~ ((': last checked ' ~ ago_) if ago_ else ''), id='from-client') %}{{ ui.action(url_for('client_check_now', hid=h.id), 'Check now', {}, back, 'quiet') }}{% endcall %}{% endif %}{% endif %}{% endset %}
 {% set follow_ = acts|selectattr('followup')|first if s.stage == 'quoted' else none %}
 
 {% set pencil_ %}{% if s.stage in ('inquiry', 'quoted') and s.shoot_date and (not s.event_id or penciled(s)) %}
@@ -420,6 +421,8 @@
     <button class="ui-btn ui-btn-primary">Save how the files go</button></form>{% if dl_too_ %}<p class="ui-mute">The download gallery stays either way.</p>{% endif %}{% endcall %}
   
   {% set qd_ = sent_quote_delivery_differs(s.id) %}{% if qd_ %}<p class="ui-mute" id="quote-delivery-old">The quote you sent says: {{ qd_ }} {{ ui.go('#billing', 'Send it again') }}</p>{% endif %}
+  
+  {% set ad_ = agreement_changed(s.id) if s.stage not in ('closed', 'lost') else none %}{% if ad_ %}<p class="ui-mute" id="agreement-changed">The agreement you sent {{ ad_.sent }} has changed since: {{ ad_.what }}. {{ ui.go(url_for('agreement', sid=s.id), 'Send it again', blank=true) }}</p>{% endif %}
   {{ ui.fact('Booked', ((pkg_[:2]|join(', ')) ~ (' and ' ~ (pkg_|length - 2) ~ ' more' if pkg_|length > 2 else '') if pkg_ else ('No charge' if free_ else 'On the quote of ' ~ plan_head_label(s.id) if s.plan_of else 'No quote yet')) ~ ' ' ~ fact_edit_('#billing', 'See the quote')) }}
   {% endif %}
   
@@ -544,11 +547,14 @@
     dict(label='See all the prices', href=url_for('fees_view', sched_id=sch_id_)) if sch_id_ else none,
     dict(label='The whole quote and every payment', href=view_('billing', 'billing')) if not (full_bill_ or replacing) else none,
   ] + qv_.items, back) %}
+
+{% set oc_ = ((-t.due) - ([retouch_lines_off(s.id) or 0, -t.due]|min)) if t and lines and t.due < -0.005 and s.stage not in ('lost',) else 0 %}
+{% set over_ %}{% if oc_ > 0.005 %}{% call ph.fact_row(money(oc_) ~ ' more than the price was paid. Refund it, or keep it as a credit toward something else.', id='overpaid-credit', tone='attention') %}{{ ui.action(url_for('money_add', sid=s.id), 'Record refund', dict(what='payment', kind='refund', amount='%.2f'|format(oc_), method=(C.PAYMENT_METHODS[0][0] if C.PAYMENT_METHODS and C.PAYMENT_METHODS[0] is not string else (C.PAYMENT_METHODS[0] if C.PAYMENT_METHODS else 'other')), received=iso_today(), once=form_once()), back, 'quiet', inplace=false, confirm='Record a ' ~ money(oc_) ~ ' refund to the client, paid back today?') }}{% endcall %}{% endif %}{% endset %}
 {% set pay_title_ = 'Quote' if s.stage in ('inquiry', 'quoted') else 'Payments' %}
 {% if replacing %}
-{% elif full_bill_ %}{% call ui.section(pay_title_, id='billing', part=true, more=payments_more_) %}{% if s.stage not in ('inquiry', 'quoted') %}<p class="ui-glance">{{ bill_sum }}</p>{% endif %}{{ bill_ }}{% endcall %}
+{% elif full_bill_ %}{% call ui.section(pay_title_, id='billing', part=true, more=payments_more_) %}{% if s.stage not in ('inquiry', 'quoted') %}<p class="ui-glance">{{ bill_sum }}</p>{% endif %}{{ over_ }}{{ bill_ }}{% endcall %}
 {% else %}{% call ui.section(pay_title_, id='billing', part=true, more=payments_more_) %}
-  <p class="ui-glance">{{ bill_sum }}</p>
+  <p class="ui-glance">{{ bill_sum }}</p>{{ over_ }}
   {% if due_ and not pay_open_ %}{% set pay_ = dict(form='deposit_paid' if s.stage in ('quoted', 'booked') and t.deposit_short > 0.005 else 'pay_balance', verb='Record payment', sid=s.id, dep_amt=t.deposit_short, pay_amt=t.due) %}
     <div class="ui-btnrow">{{ ui.opener(ui.step_form_id(pay_), 'Record payment') }}</div>{{ ui.step_form(pay_, back, s) }}{% endif %}
   {% if inst %}{% set nx_ = inst|selectattr('status', 'ne', 'paid')|first %}{% if nx_ %}<p>Next installment ({{ nx_.n }} of {{ nx_.of }}): <b>{{ money(nx_.left) }}</b>{% if nx_.due %} {{ ui.due_words(nice(nx_.due), nx_.status == 'late') }}{% endif %}</p>{% endif %}{% endif %}

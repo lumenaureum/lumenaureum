@@ -7,7 +7,7 @@ import config as C
 FORMAT = 1
 SETTING_KEYS = ("business_name", "photographer_name", "studio_name", "business_email", "business_phone", "business_address", "timezone",
                 "home_zip", "home_lat", "home_lon", "mileage_rate", "quote_term_days", "tax_mode", "sales_tax_pct",
-                "local_tax_pct", "gallery_base_url", "backup_time", "governing_law", "credit_off", "agreement_text", "release_text", "transfer_text", "license_text",
+                "local_tax_pct", "gallery_base_url", "backup_time", "governing_law", "credit_off", "deliver_originals", "agreement_text", "release_text", "transfer_text", "license_text",
                 "home_base", "business_tax_id", "bank_details", "pay_details", "age_majority", "logo_png",
                 "logo_dark_png", "gallery_font", "gallery_bg", "proof_mark", "proof_mark_text", "proof_mark_strength",
                 "business_website", "brand_font_400", "brand_font_300", "brand_font_name", "taxes", "deposit_word")

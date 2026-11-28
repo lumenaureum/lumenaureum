@@ -55,7 +55,7 @@
   {%- if send and send.to %}<a class="ui-btn ui-btn-primary" href="{{ send.mailto }}" data-did-output data-sends title="Opens a draft to {{ send.to }} in your mail app with the document's key facts.">Email it</a>
   {%- elif send %}<form method="post" action="{{ url_for('contact_email', sid=send.sid) }}" class="ui-action noemail"><input type="hidden" name="back" value="{{ send.back }}"><span>No email on file:</span> <input type="email" name="email" placeholder="add one" required maxlength="200" aria-label="Their email"><button class="ui-btn ui-btn-primary">Save email</button></form>
   {%- else %}{{ dl_ }}{% endif -%}
-  {%- if send and (send.task or send.mark_url) %}<form method="post" action="{{ send.mark_url or url_for('task_toggle', tid=send.task) }}" class="ui-action marksent"><input type="hidden" name="back" value="{{ send.back }}"><input type="hidden" name="set" value="1">{% if send.mark_url %}<span class="ui-note">Not marked sent yet.</span> {% endif %}<span class="ask">Did you send it?</span> <button class="ui-btn ui-btn-quiet">Mark sent</button></form>
+  {%- if send and (send.task or send.mark_url) %}<form method="post" action="{{ send.mark_url or url_for('task_toggle', tid=send.task) }}" class="ui-action marksent"><input type="hidden" name="back" value="{{ send.back }}"><input type="hidden" name="set" value="1">{% if send.changed %}<span class="ui-note" id="doc-changed">{{ send.changed }}</span> {% elif send.mark_url %}<span class="ui-note">Not marked sent yet.</span> {% endif %}<span class="ask">Did you send it?</span> <button class="ui-btn ui-btn-quiet">Mark sent</button></form>
   {%- elif send and send.sent %}<span class="ui-chip sent">Sent {{ send.sent }}</span>{% endif -%}
   {{ after }}
 {%- endset -%}

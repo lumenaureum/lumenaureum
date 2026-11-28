@@ -354,7 +354,7 @@ def test_a_gallery_shared_after_a_usb_handover_waits_for_its_first_open(env):
     join("gallery", sid)
     join("gal-up", sid)
     p = page(c, sid)
-    assert "Not opened yet" in p and "Opened " not in p and "last checked" not in p.split('id="gallery"', 1)[1]
+    assert "Not checked yet" in p and "Opened " not in p
     assert "days left" not in p and "its 30 days start when the client first opens it" in p
 
 def test_saving_after_a_change_link_returns_to_the_details_card(env):

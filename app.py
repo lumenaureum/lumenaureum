@@ -2949,9 +2949,21 @@ def release_blocked(sid):
     return _blocked_for(totals(sid), after_refund(sid))
 
 def after_refund_words(sid):
-    r_ = q("SELECT refund_release FROM sessions WHERE id=?", (sid,), one=True)
+
+    r_ = q("SELECT type, delivery_method, refund_release FROM sessions WHERE id=?", (sid,), one=True)
     v_ = r_["refund_release"] if r_ else None
-    return f"After this refund, the gallery {AFTER_REFUND[v_]}" if v_ in AFTER_REFUND else ""
+    if v_ not in AFTER_REFUND:
+        return ""
+    t_ = totals(sid)
+    if _blocked_for(t_, "hold") <= 0.005 and _blocked_for(t_, "release") <= 0.005:
+        return ""
+    gal_ = C.delivery_method(r_["type"], r_["delivery_method"]) == "link" or bool(
+        q("SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True)
+        and q("SELECT 1 FROM galleries WHERE session_id=? AND (built_at IS NOT NULL OR uploaded_at IS NOT NULL)", (sid,), one=True))
+    if gal_:
+        return f"After this refund, the gallery {AFTER_REFUND[v_]}"
+    return "After this refund, the photos " + {"release": "are released once nothing is owed",
+                                               "hold": "stay held until paid again"}[v_]
 
 def refund_hold_state(sid):
 
@@ -2960,7 +2972,8 @@ def refund_hold_state(sid):
     if not choice:
         return None
     t_ = totals(sid)
-    return dict(choice=choice, owed=_blocked_for(t_, choice), if_released=_blocked_for(t_, "release"))
+    return dict(choice=choice, owed=_blocked_for(t_, choice), if_released=_blocked_for(t_, "release"),
+                if_held=_blocked_for(t_, "hold"))
 
 def balance_rule(stype, sid=None, doc="agreement"):
 
@@ -3848,9 +3861,20 @@ def can_enter(stage, shoot_date, sid=None):
             return bool(exp and exp < today())
     return True
 
+def retouch_owed_step(sid):
+
+    if C.OFFER_RETOUCH:
+        return
+    s_ = q("SELECT retouch_picks, stage FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_ or s_["stage"] in ("closed", "lost") or not (s_["retouch_picks"] or "").strip() or retouch_dropped(sid):
+        return
+    if not q("SELECT 1 FROM tasks WHERE session_id=? AND own=0 AND title=?", (sid, RETOUCH_TASK), one=True):
+        sync_workflow_tasks(sid)
+
 def advance(sid, log=True):
 
     moves = []
+    retouch_owed_step(sid)
     settle_steps(sid)
     s0 = q("SELECT stage, shoot_date FROM sessions WHERE id=?", (sid,), one=True)
     if s0 and s0["stage"] == "shot" and s0["shoot_date"] and s0["shoot_date"] > today().isoformat() and not marked_shot(sid):
@@ -4328,9 +4352,57 @@ def docs_mark_sent(sid):
     ref_ = plan_head(sid) if kind_ == "agreement" else sid
     day = today().isoformat()
     did_ = request.values.get("did", "")
+    if kind_ == "agreement" and request.values.get("again") and agreement_changed(sid):
+
+        x("UPDATE documents SET sent=? WHERE session_id=? AND kind='agreement' AND status='sent'", (day, ref_))
     x("UPDATE documents SET sent=?, status=CASE WHEN status='needed' THEN 'sent' ELSE status END WHERE session_id=? AND kind=?"
       " AND sent IS NULL" + (" AND id=?" if did_.isdigit() else ""), (day, ref_, kind_) + ((int(did_),) if did_.isdigit() else ()))
+    if kind_ == "agreement":
+        keep_agreement_sent(ref_)
     return redirect(safe_back(request.form.get("back")) or stage_url(sid))
+
+AGREEMENT_FACTS = (("date", "the date"), ("time", "the start time"), ("place", "the place"), ("price", "the price"),
+                   ("delivery", "how the files go"))
+
+def agreement_facts(sid):
+
+    a = agreement_view(plan_head(sid))
+    return dict(date=a.get("shoot_date_long") or "", time=a.get("start_time") or "", place=a.get("stops") or "",
+                price=round(float(a.get("total") or 0), 2), delivery=a.get("delivery") or "",
+                terms=hashlib.sha256(str(a.get("custom") or "").encode()).hexdigest()[:16])
+
+def keep_agreement_sent(ref):
+
+    try:
+        data = json.dumps(agreement_facts(ref))
+    except Exception:
+        app.logger.exception("agreement as sent %s", ref)
+        return
+    x("INSERT OR REPLACE INTO doc_snapshots (kind, ref, at, data) VALUES ('agreement_sent',?,?,?)",
+      (ref, today().isoformat(), data))
+
+def agreement_changed(sid):
+
+    ref_ = plan_head(sid)
+    rows_ = q("SELECT status, sent FROM documents WHERE session_id=? AND kind='agreement'", (ref_,))
+    if not rows_ or any(r_["status"] == "signed" for r_ in rows_) or not any(r_["sent"] for r_ in rows_):
+        return None
+    r_ = q("SELECT data FROM doc_snapshots WHERE kind='agreement_sent' AND ref=?", (ref_,), one=True)
+    try:
+        was = json.loads(r_["data"]) if r_ else None
+    except ValueError:
+        was = None
+    if not isinstance(was, dict):
+        return None
+    now_ = agreement_facts(ref_)
+    what = [w_ for k_, w_ in AGREEMENT_FACTS if str(was.get(k_, "")) != str(now_[k_])]
+    if not what and was.get("terms") != now_["terms"]:
+        what = ["the terms"]
+    if not what:
+        return None
+    return dict(sent=nice(max(r_["sent"] for r_ in rows_ if r_["sent"])), what=oxford(what))
+
+app.jinja_env.globals["agreement_changed"] = agreement_changed
 
 @app.post("/session/<int:sid>/invoice/deposit-sent")
 def deposit_invoice_sent(sid):
@@ -4802,6 +4874,12 @@ def payment_reminder(s, tt=None, due=None, kind=None):
         when_ += C.dw(f" The {money(dep_late)} deposit in it was due {nice(ov_['since'])}.")
     lines = [f"A quick reminder: the {money(amount)} {what_} for your {for_ if title_ else for_.lower()} is still open.{when_}",
              how_to_pay_line()]
+    if kind == "balance":
+        since_, num_ = payments_since_invoice(sid)
+        if since_:
+            lines.insert(1, f"Since invoice {num_} was issued, I have received "
+                            + oxford(f"{money(p_['amount'])} ({', '.join(filter(None, [p_['method'], p_['date']]))})"
+                                     for p_ in since_) + ". Thank you.")
     mail_ = _send_ctx(sid, "reminder", f"Reminder: {what_.split(' (')[0]} of {money(amount)}", lines)
     words = (f"{what_.capitalize()} {money(amount)}" + (((", was due " if late else ", due ") + nice(due)) if due else "")
              + (C.dw(f"; the {money(dep_late)} deposit was due {nice(ov_['since'])}") if dep_late else ""))
@@ -4813,6 +4891,30 @@ def payment_reminder(s, tt=None, due=None, kind=None):
                       for h_, u_ in ways_])
 
 REMIND_VERB = {"email": "Remind them by email", "text": "Remind them by text"}
+
+def payments_since_invoice(sid):
+
+    num_ = q("SELECT number FROM doc_numbers WHERE session_id=? AND kind='INV'", (sid,), one=True)
+    if not num_:
+        return [], None
+    r_ = q("SELECT data FROM bill_snapshots WHERE number=?", (num_["number"],), one=True)
+    try:
+        data_ = (json.loads(r_["data"]) or {}) if r_ else {}
+        frozen_ = data_.get("payments") or [] if isinstance(data_, dict) else []
+    except ValueError:
+        frozen_ = []
+    left_ = [(str(p_.get("date") or ""), p_.get("kind"), p_.get("method") or "", round(float(p_.get("amount") or 0), 2))
+             for p_ in frozen_ if isinstance(p_, dict)]
+    out = []
+    for p_ in q("""SELECT * FROM payments WHERE session_id=? AND voided IS NULL AND kind != 'tip'
+                   ORDER BY received, id""", (sid,)):
+        k_ = (long_date(p_["received"]), p_["kind"], p_["method"] or "", round(p_["amount"], 2))
+        loose_ = next((l_ for l_ in left_ if l_[1:] == k_[1:]), None)
+        if k_ in left_ or loose_:
+            left_.remove(k_ if k_ in left_ else loose_)
+        elif p_["kind"] != "refund" and p_["amount"] > 0.005:
+            out.append(dict(amount=p_["amount"], method=p_["method"] or "", date=long_date(p_["received"])))
+    return out, num_["number"]
 
 def remind_items(s, tt=None, due=None, kind=None):
 
@@ -4968,9 +5070,12 @@ def build_actions(only_sid=None):
         inv_ = invoice_went(s["id"])
 
         own_open_ = any(not st_["done"] and not st_.get("ahead") for st_ in (cur["steps"] if cur else []))
+
+        letter_open_ = any(st_.get("key") == "letter_mailed" and not st_["done"]
+                           for st_ in (cur["steps"] if cur else []) + w["carried"])
         open_ = [st_ for st_ in (cur["steps"] if cur else []) + w["carried"] if not st_["done"]
                  and not _past_its_moment(s, st_) and not (s["event_id"] and st_.get("shared"))
-                 and not (st_.get("ahead") and st_.get("key") == "sd_shipped" and (own_open_ or owed_rel > 0.005))]
+                 and not (st_.get("ahead") and st_.get("key") == "sd_shipped" and letter_open_)]
 
         send_inv_ = any(st_["label"] == SEND_TASKS["invoice"] for st_ in open_)
         missing_ = shoot_missing(s) if s["stage"] == "booked" and not s["event_id"] else []
@@ -5092,6 +5197,15 @@ def build_actions(only_sid=None):
                     a.update(verb="Mark done", post=url_for("close_step"), fields=dict(sid=s["id"], step=key, outcome="done"))
                 else:
                     a.update(verb="Open session page", href=who["link"] + "#" + (st.get("tab") or ""))
+            if st.get("ahead") and st.get("key") == "sd_shipped" and not collect_ and (own_open_ or owed_rel > 0.005):
+                first_ = next((todo_word(o_["label"]) for o_ in (cur["steps"] if cur else [])
+                               if not o_["done"] and not o_.get("ahead") and o_.get("key") != "balance_paid"), "")
+                if owed_rel > 0.005:
+                    a.update(wait="After payment", when=None,
+                             detail=f"The photos are released on payment: {money(owed_rel)} first, then record the handover.")
+                else:
+                    a.update(wait="After the steps above", when=None, detail=(f"{first_} comes first: do it or skip it, "
+                                                                            "then record the handover.") if first_ else "")
             if theirs and not custom and not (collect_ and st.get("key") == "sd_shipped") and not gate_ \
                     and not (st.get("key") == "balance_paid"):
                 _theirs_after_send(a, s, st.get("key"), tt)
@@ -8606,6 +8720,23 @@ def _weak_codeword_ask(word, action, cancel=None):
     return render_template("confirm_codeword.html", word=word, action=action, cancel=cancel,
                            fields=[(k_, v_) for k_, v_ in request.form.items(multi=True) if k_ not in ("cw_ok", "cw_make")])
 
+def gallery_cw_fixed(sid):
+
+    if not q("SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True):
+        return None
+    r_ = q("SELECT cw_fixed FROM galleries WHERE session_id=?", (sid,), one=True)
+    return (r_["cw_fixed"] or None) if r_ else None
+
+app.jinja_env.globals["gallery_cw_fixed"] = gallery_cw_fixed
+
+def cw_fixed_words(fixed):
+
+    if fixed == "none":
+        return ("Not saved: the gallery is already online without a passphrase, so the link you sent keeps working as it "
+                "is. To ask for a passphrase, replace the link first (the client page, Gallery, More...), then add the "
+                "passphrase there.")
+    return "Not saved: the gallery is already online, so its passphrase stays as it is: the link you sent keeps working."
+
 @app.post("/session/<int:sid>/codeword")
 def session_codeword(sid):
 
@@ -8617,7 +8748,7 @@ def session_codeword(sid):
     made_ = bool(request.form.get("cw_make"))
     new_cw = _G.suggest_codeword() if made_ else " ".join((request.form.get("gallery_codeword") or "").split())[:60]
     if g_ and g_["cw_fixed"]:
-        return _refuse("The gallery is already online, so its passphrase stays as it is: the link you sent keeps working.", back_)
+        return _refuse(cw_fixed_words(g_["cw_fixed"]), back_)
     if not new_cw:
         return _refuse("Type a passphrase, or press Make one for me. Nothing was saved.", back_)
     ask_ = _weak_codeword_ask(new_cw, url_for("session_codeword", sid=sid), back_)
@@ -8689,7 +8820,7 @@ def session_delivery(sid):
         from plugins import gallery as _G
         new_cw = " ".join((f.get("gallery_codeword") or "").split())[:60]
         if g_ and g_["cw_fixed"]:
-            session["notice"] = "The gallery is already online, so its passphrase stays as it is: the link you sent keeps working."
+            session["notice"] = cw_fixed_words(g_["cw_fixed"])
             session["notice_refused"] = True
         else:
             x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (new_cw, sid))
@@ -8808,7 +8939,7 @@ def _pass_plan_on(sid):
     x("UPDATE sessions SET plan_of=? WHERE plan_of=?", (new, sid))
     x("UPDATE documents SET session_id=? WHERE session_id=? AND kind='agreement'", (new, sid))
     for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
-        x("UPDATE OR IGNORE " + tbl_ + " SET ref=? WHERE kind='agreement' AND ref=?", (new, sid))
+        x("UPDATE OR IGNORE " + tbl_ + " SET ref=? WHERE kind IN ('agreement', 'agreement_sent') AND ref=?", (new, sid))
     x("UPDATE tasks SET session_id=? WHERE session_id=? AND title=?", (new, sid, PLAN_RESIGN))
     audit("The plan's first session was deleted: this session now holds the plan's agreement" +
           (f" for {len(rest) - 1} other session{'' if len(rest) == 2 else 's'}" if len(rest) > 1 else ""), sid=new)
@@ -8818,7 +8949,7 @@ def _delete_session_rows(sid):
     _pass_plan_on(sid)
     _keep_books([sid], why="session deleted")
     for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
-        x("DELETE FROM " + tbl_ + " WHERE (kind='agreement' AND ref=?) OR (kind='release' AND ref IN "
+        x("DELETE FROM " + tbl_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref=?) OR (kind='release' AND ref IN "
           "(SELECT id FROM documents WHERE session_id=?))", (sid, sid))
     x("DELETE FROM sessions WHERE id=?", (sid,))
 
@@ -8998,7 +9129,7 @@ def reapply_deletions():
                 con.execute("DELETE FROM audit WHERE household_id=? OR session_id IN (" + marks + ")", (d_["id"], *sids))
                 if sids:
                     for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
-                        con.execute("DELETE FROM " + tbl_ + " WHERE (kind='agreement' AND ref IN (" + marks + ")) OR (kind='release' AND ref IN "
+                        con.execute("DELETE FROM " + tbl_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref IN (" + marks + ")) OR (kind='release' AND ref IN "
                                     "(SELECT id FROM documents WHERE session_id IN (" + marks + ")))", (*sids, *sids))
                     con.execute("DELETE FROM vault_keys WHERE session_id IN (" + marks + ")", tuple(sids))
                     import photostore as _ps
@@ -9213,7 +9344,7 @@ def _delete_client_rows(hid, created, sids):
         x("DELETE FROM vault_objects WHERE session_id IN (" + marks + ") AND deleted IS NOT NULL", tuple(sids))
     if sids:
         for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
-            x("DELETE FROM " + tbl_ + " WHERE (kind='agreement' AND ref IN (" + marks + ")) OR (kind='release' AND ref IN "
+            x("DELETE FROM " + tbl_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref IN (" + marks + ")) OR (kind='release' AND ref IN "
               "(SELECT id FROM documents WHERE session_id IN (" + marks + ")))", (*sids, *sids))
     x("DELETE FROM audit WHERE household_id=? OR session_id IN (" + marks + ")", (hid, *sids))
     x("UPDATE households SET referred_by=NULL WHERE referred_by=?", (hid,))
@@ -9363,11 +9494,16 @@ def session_step_list(sid):
     w = workflow(sid)
     s_ = session_full(sid)
     ci = C.STAGES.index(s_["stage"]) if s_["stage"] in C.STAGES else len(C.STAGES)
-    out = []
+    out, listed = [], set()
     for g_ in w["stages"]:
         st_i = C.STAGES.index(g_["stage"])
         rows = []
         for st in g_["steps"]:
+            k_ = f"t{st['task_id']}" if st.get("task_id") else (f"a{st['key']}" if st.get("key") else None)
+            if k_ and k_ in listed:
+                continue
+            if k_:
+                listed.add(k_)
             if st_i < ci and st["done"] and not st.get("undo") and not (st.get("task_id") and not st.get("shared")
                                                                         and not st["outcome"] and not st.get("na_why")):
                 continue
@@ -9743,7 +9879,7 @@ def money_add(sid):
         if other_:
             x("UPDATE payments SET note=? WHERE id=?", (other_, pid_))
         a_ = g.get("audit")
-        if kind == "refund" and a_ and a_[0]:
+        if kind == "refund" and a_ and a_[0] and after_refund_words(sid):
             g.audit = (f"{a_[0]}. {after_refund_words(sid)}",) + tuple(a_[1:])
         if kind not in ("refund", "tip"):
             t2_ = totals(sid)
@@ -12686,7 +12822,9 @@ def _bill_page(sid, receipt):
         free_ = nothing_to_pay(sid, t_)
         lines_ = [f"Invoice {v['number']} for {what_}: " + ("no charge." if free_ else f"{money(v.get('total') or 0)}.")
                   + (f" Paid so far: {money(t_['paid'])}. Balance: {money(due_)}." if t_["paid"] > 0.005 else "")]
-        lines_ += ([v.get("due_sentence") or "", how_to_pay_line()] if due_ > 0.005 else
+
+        due_line_ = bill_ctx(sid, live=True).get("due_sentence") if v["number"] else v.get("due_sentence")
+        lines_ += ([due_line_ or "", how_to_pay_line()] if due_ > 0.005 else
                    ["There is nothing to pay for this session."] if free_ else ["It is paid in full. Thank you."])
         lines_ = [l_ for l_ in lines_ if l_]
     then = session.pop("doc_then", None) if v["number"] else None
@@ -12731,6 +12869,13 @@ def receipt_pdf(sid):
         return redirect(url_for("invoice_pdf", sid=sid))
     v = bill_ctx(sid, receipt=True)
     return html_pdf(render_template("invoice.html", v=v, pdf=True), file_slug(v["number"] or "receipt-draft", v["client"]) + ".pdf")
+
+def first_sender(people):
+
+    ppl = sorted((p for p in people if p["role"] != "pet"), key=lambda p: p["id"])
+    return next((p for p in ppl if (p["phone"] or "").strip() or (p["email"] or "").strip()), ppl[0] if ppl else None)
+
+app.jinja_env.globals["first_sender"] = first_sender
 
 def household_contact(people):
 
@@ -12998,7 +13143,11 @@ def _doc_sent_state(send, sid, kind, did=None):
     ref_ = plan_head(sid) if kind == "agreement" else sid
     rows_ = q("SELECT status, sent FROM documents WHERE session_id=? AND kind=?" + (" AND id=?" if did else ""),
               (ref_, kind) + ((did,) if did else ()))
-    if any(r_["status"] == "needed" and not r_["sent"] for r_ in rows_):
+    ch_ = agreement_changed(sid) if kind == "agreement" else None
+    if ch_:
+        send.update(mark_url=url_for("docs_mark_sent", sid=sid, kind=kind, again=1), sent="",
+                    changed=f"Changed since you sent it {ch_['sent']}: {ch_['what']}. Send it again.")
+    elif any(r_["status"] == "needed" and not r_["sent"] for r_ in rows_):
         send.update(mark_url=url_for("docs_mark_sent", sid=sid, kind=kind, did=did), sent="")
     elif rows_ and not send.get("sent"):
         on_ = min((r_["sent"] for r_ in rows_ if r_["sent"]), default="")
@@ -14072,6 +14221,9 @@ def settings_view():
         if main_ or request.form.get("credit_posted"):
             x("INSERT INTO settings (key, value) VALUES ('credit_off',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               ("" if request.form.get("credit") else "1",))
+        if request.form.get("originals_posted"):
+            x("INSERT INTO settings (key, value) VALUES ('deliver_originals',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+              ("1" if request.form.get("originals") else "",))
         nums_ = ((("check_in_snooze_months", 1, 36),) if main_ or request.form.get("clients_posted") else ()) + \
                 ((("idle_signout_hours", 1, 72),) if main_ or request.form.get("idle_posted") else ())
         for k_, lo_, hi_ in nums_:

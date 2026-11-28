@@ -1224,8 +1224,9 @@ async function main() {
     fingerprint(lines).then(fp => { $("send").href = mail(fp); }).catch(() => {});
     const note = sendNote || (isSent() ? "Sent. Thank you! You can change them and send again." : "");
     if ($("sent").textContent !== note) $("sent").textContent = note;
-    // sent: the spoken line follows, never "Saved. Not sent yet" left under "Sent. Thank you!" (308q)
-    if (!state && was) { if (note) announce(note); else $("live").textContent = ""; }
+    // sent: never "Saved. Not sent yet" left under "Sent. Thank you!" (308q). The Sent line is a live region of its own,
+    // so it is said there, once: copied into the hidden one too, it was said and copied twice (312f)
+    if (!state && was) $("live").textContent = "";
     document.body.classList.toggle("sentline", !!note);
   }
   let painted = null;

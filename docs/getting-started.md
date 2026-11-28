@@ -349,7 +349,9 @@ and delivery by Download link makes the third:
   large gallery). No picking and no proof mark. Released on payment, like a delivery gallery. The client's first open
   ticks **Files delivered**, and the gallery's days count from then. Each full-size file names your studio as its
   creator, and carries your copyright notice when you keep the copyright. Nothing else from your files goes along:
-  no location, no camera details.
+  no location, no camera details. To deliver your own JPEG files exactly as you exported them instead (your color
+  profile, and everything else in them, location and camera details too), turn on Delivered photos in Settings,
+  Branding.
 
 The Gallery block lists what is true about the gallery, each line with its actions: the photos ("The Sample Family can
 download 24 photos · made Mon Nov 16", **Preview the gallery**, and **Add them** when you uploaded more since); the

@@ -120,8 +120,9 @@ def test_the_refund_history_line_says_the_choice(env):
     refund(c, 40)
     refund(c, 10, after="hold")
     h = history(A)
-    assert f"Recorded a $40.00 cash refund. After this refund, the gallery {RELEASE}" in h
-    assert f"Recorded a $10.00 cash refund. After this refund, the gallery {HOLD}" in h
+
+    assert "Recorded a $40.00 cash refund. After this refund, the photos are released once nothing is owed" in h
+    assert "Recorded a $10.00 cash refund. After this refund, the photos stay held until paid again" in h
     pay(c, 1, "balance", 10, "2026-07-12")
     assert not any("After this refund" in a for a in history(A) if a.startswith("Recorded a $10.00 cash payment"))
 

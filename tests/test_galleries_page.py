@@ -49,7 +49,7 @@ def test_a_card_says_where_the_gallery_stands_and_opens_the_client_page_at_its_s
     assert 'href="/c/1?s=1#gallery"' in card
     assert "The Sample Family" in card and ">Online<" in card
     assert "Download · 12 photos" in card and "online since" in card
-    assert "Not opened yet" in card and "No passphrase" in card
+    assert "Not checked yet" in card and "No passphrase" in card
     assert "KB here" in card and "KB on the web host" in card
     assert 'ui-cover-menu' in card and ">Show it on the client page</a>" in card and ">Close now</button>" in card
     assert f'data-gallery="{PE.GID}"' in card

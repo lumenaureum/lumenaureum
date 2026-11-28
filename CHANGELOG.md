@@ -2,6 +2,29 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.6.5 (2026-11-28)
+
+### New
+- Delivered photos, in Settings, Branding: deliver your original JPEGs exactly as shot. Off unless you turn it on; originals keep GPS location, camera, lens and serial number.
+- Payments shows any amount paid over the price as a credit, with Record refund beside it.
+- The agreement page says when the date, time, place or delivery changed since you sent it, and asks you to send it again.
+
+### Changed
+- A balance reminder names the payments received since the invoice was issued.
+- An invoice's email says what is due today. The invoice itself stays as issued.
+- Mark sent asks first when the agreement or quote still prints SAMPLE.
+- A gallery's client line says Not checked yet until the studio has looked.
+- The handover step stays in view and says what comes first: the payment, or an open step.
+- Adding a person to a client under 18 asks for their parent or guardian.
+
+### Fixed
+- Add a passphrase to a gallery that is already online, from the gallery's More menu.
+- A client's retouch picks after retouching was turned off get their retouch step.
+- A quantity typed just before Add the line is kept.
+- A minor's own messages show as from them after a parent is added.
+- Replace link mentions the QR letter only when one was mailed.
+- Steps, the retouching message, refund history and the gallery menu: several wording fixes.
+
 ## 1.6.4 (2026-11-27)
 
 ### New

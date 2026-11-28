@@ -94,7 +94,9 @@ Gallery files on the web host are a different, simpler format, because each one 
 A download gallery also carries each photo's full-size file, re-encoded from its pixels (JPEG quality 95), sealed
 the same way. The file keeps no metadata from the original. It gets two fields, in EXIF and XMP: Creator, the studio's
 name, always; and the copyright notice, only when the photographer keeps the copyright for that type. The client's
-name is never written into a file. For **Download all**, the app writes stored (uncompressed) zips of the full-size files
+name is never written into a file. One exception, off unless the photographer turns it on (Settings, Branding,
+Delivered photos): with it on, each JPEG's full-size file is the photographer's own file byte for byte, its color
+profile and all its metadata (location and camera details included) with it; a PNG is still re-encoded. For **Download all**, the app writes stored (uncompressed) zips of the full-size files
 at home, with the original file names in UTF-8, split between photos into zips of about 500 MB at most. Each zip is cut
 into 8 MiB pieces, and each piece is sealed as its own file under a random name. The encrypted manifest lists each
 zip's pieces in order, its size, and its file name. The browser fetches the pieces, decrypts each one, and saves the

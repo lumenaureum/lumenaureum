@@ -111,6 +111,13 @@
   {% endcall %}
   <noscript>{{ sui.save_bar('credit', 'Save the credit line', sticky=false) }}</noscript>
 </form>
+
+<form method="post" class="sui-form f" id="originals" data-ui-autosave><input type="hidden" name="originals_posted" value="1"><input type="hidden" name="form_id" value="originals">
+  {% call sui.section('Delivered photos') %}
+  {{ sui.switch('originals', 'Deliver my own JPEG files, exactly as I exported them', setting('deliver_originals') == '1', 'Off (the usual): the app saves each delivered photo again, in standard sRGB color, with nothing in it but your studio name and copyright notice. On: the client gets your files byte for byte, with your color profile (Adobe RGB stays Adobe RGB) and everything else your camera and editing app wrote into them: where each photo was taken (GPS location), your camera and lens, and its serial number. Remove those from your files before you upload them if the client should not have them. PNG files are always delivered as JPEG. Applies to download galleries and sealed cards you build from now on.', autosave=true) }}
+  {% endcall %}
+  <noscript>{{ sui.save_bar('originals', 'Save delivered photos', sticky=false) }}</noscript>
+</form>
 <script src="{{ url_for('static', filename='gallery_look.js', v=static_v('gallery_look.js')) }}"></script>
 
 {% elif tab == 'clients' %}
@@ -148,7 +155,10 @@
   <h2 class="ui-sec-title">Retouching</h2>
   <label class="ui-check"><input type="checkbox" id="f-offer_retouch" name="offer_retouch" value="1"{{ ' checked' if C.OFFER_RETOUCH }}>Offer retouching{{ help("On: clients pick up to " ~ C.RETOUCH_PICKS ~ " favorites in their gallery for light retouching, and your agreement and price list say so. Off: no picking and no retouching step. Galleries go straight to the photos to keep, and the agreement and price list say nothing about retouching. A client who already sent retouch picks keeps them.") }}</label>
   
-  {% if not C.OFFER_RETOUCH %}{% set ow_ = retouch_owed() %}{% if ow_ %}<p class="ui-mute" id="retouch-owed">Retouching is off for new work. {{ ow_|length }} session{{ 's' if ow_|length != 1 }} already asked for it and keep{{ 's' if ow_|length == 1 }} it: {% for o_ in ow_ %}<a href="{{ o_.link }}">{{ o_.name }}</a>{{ ', ' if not loop.last }}{% endfor %}. To drop it for one, open it and choose Tasks, More&hellip;, No retouching for this session.</p>{% endif %}{% endif %}
+  {% if not C.OFFER_RETOUCH %}{% set ow_ = retouch_owed() %}{% if ow_ %}<div class="ui-mute" id="retouch-owed"><p>Retouching is off for new work. {{ ow_|length }} session{{ 's' if ow_|length != 1 }} already asked for it and keep{{ 's' if ow_|length == 1 }} it:</p>
+    
+    <ul>{% for o_ in ow_ %}<li><a href="{{ o_.link }}">{{ o_.name }}</a></li>{% endfor %}</ul>
+    <p>To drop it for one, open it and choose Tasks, More&hellip;, No retouching for this session.</p></div>{% endif %}{% endif %}
   <noscript><button class="ui-btn ui-btn-quiet">Save the retouching choice</button></noscript></form>
 <form method="post" class="ui-sec f" style="max-width:760px" id="fees-form"><input type="hidden" name="fees_posted" value="1"><input type="hidden" name="form_id" value="fees-form">
   <h2 class="ui-sec-title" id="fees">Price list<span class="sui-nocaps">{{ help("Saving a change makes a new version of your price list. Quotes already made keep the prices they were built from. Travel at $0.00 uses the mileage rate.") }}</span></h2>

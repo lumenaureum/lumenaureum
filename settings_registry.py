@@ -55,6 +55,10 @@ GROUPS = [
                  dict(key="proof_mark_strength", label="Proof mark strength", anchor="gl-str", search=False),
                  dict(key="credit_off", label="Credit line", anchor="f-credit", input="credit",
                       words="credit lumen aureum footer made with"),
+                 dict(key="deliver_originals", label="Deliver my own JPEG files, exactly as I exported them",
+                      anchor="f-originals", input="originals",
+                      words="original originals files as shot byte for byte color profile adobe rgb srgb metadata exif "
+                            "gps location camera serial download full size quality recompressed delivered photos"),
              ]),
         dict(id="clients", label="Clients", sub="check-ins, labels, age of majority",
              what="How clients are kept and grouped: check-in timing, labels, and who counts as a minor.",

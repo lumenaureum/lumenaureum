@@ -237,6 +237,12 @@ document.addEventListener('submit', e => {
   const f = e.target; if (f.dataset && f.dataset.confirm && !('noConfirm' in f.dataset) && !confirm(f.dataset.confirm)) { e.preventDefault(); return; }
   if (f.dataset && f.dataset.confirm && f.dataset.confirmSets && !f.querySelector(`input[name="${f.dataset.confirmSets}"]`)) {
     const i = document.createElement('input'); i.type = 'hidden'; i.name = f.dataset.confirmSets; i.value = '1'; f.appendChild(i); } }, true);
+document.addEventListener('submit', e => {
+  const f = e.target; if (!f.matches || !f.matches('.bar form.marksent') || e.defaultPrevented) return;
+  if (!document.querySelector('.draft') || document.body.dataset.sampleOk) return;
+  if (!confirm('This still prints SAMPLE: the wording has not been reviewed yet. Mark it sent anyway?')) {
+    e.preventDefault(); e.stopImmediatePropagation(); return; }
+  document.body.dataset.sampleOk = '1'; }, true);
 document.addEventListener('click', e => {
   const b = e.target.closest('button[data-confirm], input[data-confirm], a[data-confirm]');
   if (b && !confirm(b.dataset.confirm)) { e.preventDefault(); e.stopPropagation(); return; }
@@ -436,6 +442,12 @@ document.addEventListener('submit', async e => {
   const what = whatEl && whatEl.firstChild ? whatEl.firstChild.textContent.trim() : '';
   try { sessionStorage.removeItem('scrollAt'); sessionStorage.removeItem('la-form'); } catch (_) {}
   f.dataset.uiBusy = '1'; f.classList.add('ui-saving'); if (btn) btn.disabled = true;
+  for (const [o] of [..._pending]) {
+    if (o === f || !o.isConnected) continue;
+    clearTimeout(_waits.get(o)); _pending.delete(o);
+    try { const ro = await fetch(o.action, { method: 'POST', body: new FormData(o), credentials: 'same-origin' });
+      if (ro.ok) o.dispatchEvent(new CustomEvent('la-saved', { bubbles: true })); } catch (_) {}
+  }
   let r, text;
   try { r = await fetch(f.action, { method: 'POST', body, credentials: 'same-origin' }); text = await r.text(); }
   catch (_) {
@@ -547,6 +559,8 @@ document.addEventListener('submit', e => {
   const save = f => { if (!f || !f.matches || !posts().includes(f)) return; const s = read(), v = snap(f);
     if (v.length) s[fid(f)] = v; else delete s[fid(f)]; write(s); };
   document.addEventListener('input', e => { if (e.isTrusted && e.target.form) touch(e.target); save(e.target.form); }, true);
+  document.addEventListener('la-saved', e => { const f = e.target, s = read(); if (!posts().includes(f)) return;
+    delete s[fid(f)]; write(s); [...f.elements].forEach(el => { if (keepable(el)) base.set(el, now_(el)); }); });
   document.addEventListener('change', e => { if (e.isTrusted && e.target.form) touch(e.target); save(e.target.form); }, true);
   let leaving = false;
   document.addEventListener('submit', e => { const f = e.target, s = read(); if (!posts().includes(f)) return;

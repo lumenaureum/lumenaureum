@@ -52,13 +52,20 @@
 
 {% if share and s.stage != 'closed' and not merge_ %}<div class="ui-btnrow" id="gal-share">{{ ui.action(share.post, share.label, {'go': '1'} if share.merge else {}, None, 'quiet', inplace=false, confirm=share.confirm) }}</div>{% endif %}
 
+
+{% set rl_letter_ = C.delivery_method(s.type, s.delivery_method) == 'link' or s.letter_mailed %}
+{% set rl_confirm_ = "Replace this gallery's link? The old link stops working for good (what the client sent is collected first). The gallery is built again at a new link; you put it online and send the client " ~ ('a new QR letter.' if rl_letter_ else 'the new link.') %}
 {% set cw_ask_ = cw_on and not dl_too and s.stage != 'closed' and not merge_ %}
-{% if cw_ask_ and not s.gallery_codeword and not (g and g.cw_fixed == 'none') %}{% call ph.fact_row('The gallery asks for a passphrase. Choose it with the client, or have the app make one.') %}{{ ui.opener('f-codeword-' ~ s.id, 'Add the passphrase') }}{% endcall %}
+
+{% set cw_can_ = cw_on and not merge_ and not (g and g.cw_fixed) %}
+{% set cw_add_ = not s.gallery_codeword and ((cw_ask_ and not (g and g.cw_fixed == 'none')) or cw_can_) %}
+{% if cw_ask_ and not s.gallery_codeword and not (g and g.cw_fixed == 'none') %}{% call ph.fact_row('The gallery asks for a passphrase. Choose it with the client, or have the app make one.') %}{{ ui.opener('f-codeword-' ~ s.id, 'Add the passphrase') }}{% endcall %}{% endif %}
+{% if cw_add_ %}
   
   {% call ui.inline_form('f-codeword-' ~ s.id, 'Add the passphrase') %}<form method="post" action="{{ url_for('session_codeword', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ url_for('client_stage', hid=s.household_id, s=s.id) }}">
     <input name="gallery_codeword" maxlength="60" required autocomplete="off" class="ui-grow" placeholder="three words, e.g. heron maple tide" aria-label="Gallery passphrase"><button class="ui-btn ui-btn-primary">Save the passphrase</button><button class="ui-btn ui-btn-quiet" name="cw_make" value="1" formnovalidate>Make one for me</button>{{ help("Three words the client chose with you, in person or on the phone. The gallery asks for them. They are never printed on the letter or written into any email the app drafts.") }}</form>{% endcall %}{% endif %}
 
-{% if cw_ask_ and s.gallery_codeword and not (g and g.cw_fixed) %}{% call ph.fact_row('Passphrase: ' ~ s.gallery_codeword) %}{{ ui.action(url_for('session_codeword', sid=s.id), 'Make another', {'cw_make': '1'}, url_for('client_stage', hid=s.household_id, s=s.id), 'quiet') }}{% endcall %}{% endif %}
+{% if (cw_ask_ or cw_can_) and s.gallery_codeword and not (g and g.cw_fixed) %}{% call ph.fact_row('Passphrase: ' ~ s.gallery_codeword) %}{{ ui.action(url_for('session_codeword', sid=s.id), 'Make another', {'cw_make': '1'}, url_for('client_stage', hid=s.household_id, s=s.id), 'quiet') }}{% endcall %}{% endif %}
 {% if stale_cw %}{% call ph.fact_row('The passphrase changed after this build: rebuild so the gallery asks for the new one.', tone='attention') %}
   {{ ui.action(url_for('build_gallery', sid=s.id), 'Rebuild with the new passphrase', {'from': 'finals' if use_fin else 'uploads'}, None, 'primary', inplace=false) }}{% endcall %}{% endif %}
 
@@ -69,7 +76,8 @@
 {% if stale_mark %}{% call ph.fact_row('Built before the proof mark was turned on: these proofs carry no mark.', tone='attention') %}
   {{ ui.action(url_for('build_gallery', sid=s.id), 'Rebuild with the proof mark', {'source_dir': src} if (g.source_dir and src) else {'from': 'uploads'}, None, 'quiet', inplace=false) }}{% endcall %}{% endif %}
 {% if word_no %}<p>{{ ui.chip(word_no, 'attention') }}</p>{% endif %}
-{% if rh and (rh.choice == 'release' or rh.owed) %}
+
+{% if rh and (rh.owed or (rh.choice == 'release' and (rh.if_released or rh.if_held))) %}
   {% call ph.fact_row(('Held after refund until paid again: ' ~ money(rh.owed) ~ ' to pay.') if rh.choice == 'hold' else 'After the refund, the gallery releases once nothing is owed.') %}
     {{ ui.action(url_for('session_after_refund', sid=s.id), 'Hold again' if rh.choice != 'hold' else 'Release now' if not rh.if_released else 'Release once nothing is owed',
                  dict(choice='release' if rh.choice == 'hold' else 'hold'), back, 'quiet', inplace=false) }}
@@ -102,7 +110,7 @@
       {% if link %}<span hidden id="gal-link-{{ s.id }}">{{ link }}</span><button type="button" class="ui-btn ui-btn-quiet" data-copy="#gal-link-{{ s.id }}">Copy link</button>
       {% if mailto %}{{ ui.button_link(mailto, 'Email link') }}{% endif %}{% endif %}
       {% if not adopted_old %}{{ ui.action(url_for('gallery_replace_link', sid=s.id), 'Replace this link', {}, None, 'quiet', inplace=false,
-           confirm="Replace this gallery's link? The old link stops working for good (what the client sent is collected first). The gallery is built again at a new link; you put it online and send the client a new QR letter.") }}{% endif %}
+           confirm=rl_confirm_) }}{% endif %}
     {% endcall %}
     
     {% if g.cw_fixed == 'none' or not (g.cw_fixed or s.gallery_codeword) %}<p class="ui-mute" id="gal-open">Anyone with this link can {{ 'view and download' if (dl_online if stale else dl) else 'view' }}{% if expires %} until {{ nice(expires.isoformat()) }}{% else %} for {{ days }} days from the client's first open{% endif %}.{% if not adopted_old %} To ask for a passphrase instead, replace the link.{% endif %}</p>{% endif %}
@@ -123,7 +131,7 @@
   
   {% if us == 'up' %}
     
-    {% set act_ %}{% if opened %}Opened {{ nice(opened) }}{% else %}Not opened yet{% endif %}{% if opened and checked is not none %} &middot; last checked {% if checked < 1 %}just now{% elif checked == 1 %}1 min ago{% elif checked < 120 %}{{ checked }} min ago{% else %}{{ checked // 60 }} hours ago{% endif %}{% endif %}{% endset %}
+    {% set act_ %}{% if opened %}Opened {{ nice(opened) }}{% elif checked is none %}Not checked yet{% else %}Not opened yet{% endif %}{% if opened and checked is not none %} &middot; last checked {% if checked < 1 %}just now{% elif checked == 1 %}1 min ago{% elif checked < 120 %}{{ checked }} min ago{% else %}{{ checked // 60 }} hours ago{% endif %}{% endif %}{% endset %}
     
     {% call ph.fact_row(act_, id='gal-activity') %}{% endcall %}
   {% endif %}
@@ -203,16 +211,16 @@
 {% set bfrom_ = {'from': 'finals'} if use_fin and n_fin else {'from': 'uploads'} %}
 <div class="ui-sec-head ui-sec-head-bare ui-gal-more">{{ ui.topic_more('gallery', 'Gallery', [
     dict(label=share.label, post=share.post, fields={'go': '1'} if share.merge else {}, inplace=false, confirm=share.confirm) if share else
-      dict(label='Share a gallery', why='Building now' if running_ else 'This session has its gallery already' if built_ else 'Not yet: the gallery comes after the shoot'),
+      dict(label='Share a gallery', why='Building now' if running_ else 'This session has its gallery already' if built_ else 'Not yet: the gallery comes after the shoot' if s.stage not in ('shot', 'delivered', 'closed') else 'Already chosen: upload the photos, then build the gallery'),
     dict(label='Build the gallery' if not built_ else 'Build it again', post=url_for('build_gallery', sid=s.id), fields=bfrom_, inplace=false) if build_ok and not running_ and not adopted_old and (n_up or n_fin) and not (offer_only is defined and offer_only) else
       dict(label='Build the gallery', why='Building now' if running_ else 'Upload the edited photos first' if build_ok else 'Share a gallery first'),
     dict(label='Put it online', post=url_for('upload_gallery_req', sid=s.id), inplace=false) if built_ and has_host and not up_ and not running_ else
       dict(label='Put it online', why='Online already' if up_ else 'Set up a web host in Settings, Online galleries' if built_ and not has_host else 'Build it first'),
     dict(label='Preview the gallery', href=preview, blank=true) if built_ and preview else dict(label='Preview the gallery', why='Build it first'),
     dict(label='Email the link', href=mailto) if up_ and mailto else dict(label='Email the link', why='Put it online first' if not up_ else 'No email address on file'),
-    dict(label='Replace this link', post=url_for('gallery_replace_link', sid=s.id), inplace=false, confirm="Replace this gallery's link? The old link stops working for good (what the client sent is collected first). The gallery is built again at a new link; you put it online and send the client a new QR letter.") if up_ and not adopted_old else
+    dict(label='Replace this link', post=url_for('gallery_replace_link', sid=s.id), inplace=false, confirm=rl_confirm_) if up_ and not adopted_old else
       dict(label='Replace this link', why='Bring this gallery up to date first' if adopted_old else 'Put it online first'),
-    dict(label='Add the passphrase', open='f-codeword-' ~ s.id) if cw_ask_ and not s.gallery_codeword and not (g and g.cw_fixed == 'none') else
+    dict(label='Add the passphrase', open='f-codeword-' ~ s.id) if cw_add_ else
       dict(label='Passphrase', why=('Passphrase: ' ~ s.gallery_codeword) if s.gallery_codeword else 'This gallery opens from its link, no passphrase'),
     dict(label='Change the closing day', open='gal-close-' ~ s.id) if up_ and not once_on else dict(label='Change the closing day', why='One download, then it closes by itself' if up_ else 'Put it online first'),
     dict(label='Close it now', post=url_for('gallery_close_now', sid=s.id), inplace=false, confirm="Close this gallery now? The client's link stops working and says the gallery has closed. What the client sent is collected first. You can bring it back later.") if up_ and not once_on else
