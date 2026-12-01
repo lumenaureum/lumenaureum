@@ -2900,7 +2900,7 @@ def register(ctx):
                 return p_["id"]
         return None
 
-    def add_inquiry(f, type_=None, to=None, add_contact=True):
+    def add_inquiry(f, type_=None, to=None, add_contact=True, at=None):
 
         types = dict(form_types())
         type_ = f.get("type") if f.get("type") in types else (type_ if type_ in types else next(iter(types)))
@@ -2926,7 +2926,7 @@ def register(ctx):
             + (f", preferred date {f['date']}" if f.get("date") else "") + (":\n" + f["message"] if f.get("message") else "") \
             + (f"\n(The message was longer; only its first {INQ_CUT} characters were kept.)" if f.get("cut") else "")
         lid = x("INSERT INTO log (household_id, session_id, channel, summary, at) VALUES (?,?,?,?,?)",
-                (hid, sid, "email" if f.get("email") else "call", summary, ctx.now_local()))
+                (hid, sid, "email" if f.get("email") else "call", summary, at or ctx.now_local()))
         if to:
             cname_ = (q("SELECT name FROM households WHERE id=?", (hid,), one=True) or {"name": ""})["name"]
             ctx.audit(f"Inquiry from {f['name']}, filed under {cname_}", sid=sid, who="Website")
@@ -3257,7 +3257,7 @@ def register(ctx):
 
     def review_one(rid, do, type_=None, to=None, add_contact=True):
 
-        r_ = q("SELECT id, sha256, fields FROM studio_inquiry_review WHERE id=?", (rid,), one=True)
+        r_ = q("SELECT id, sha256, fields, received FROM studio_inquiry_review WHERE id=?", (rid,), one=True)
         if not r_:
             return False
         sid = hid = None
@@ -3276,7 +3276,9 @@ def register(ctx):
                 if not p_:
                     return False
                 dest = (to, p_["id"])
-            sid, hid, cid, lid = add_inquiry(f_, type_, dest, add_contact)
+            got_ = (r_["received"] or "").replace("T", " ")[:19]
+            sid, hid, cid, lid = add_inquiry(f_, type_, dest, add_contact,
+                                             at=got_ if re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$", got_) else None)
             sender_ = json.dumps({k_: (f_.get(k_) or "").strip() for k_ in ("name", "email", "phone")})
             x("UPDATE studio_inquiries SET sender=?, contact_id=?, log_id=?, filed=? WHERE sha256=?",
               (sender_, cid, lid, "existing" if dest else "new", r_["sha256"]))

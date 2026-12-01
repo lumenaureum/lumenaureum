@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import zipfile
+from datetime import date
 
 import pytest
 
@@ -180,8 +181,9 @@ def test_e2_tip_kind_kept_overpayment(env):
 def statement_text(c, month):
     return c.get(f"/client/1/statement?m={month}", environ_base=E).get_data(as_text=True)
 
-def test_e8_canceled_invoiced_job_shows_deposit_kept_not_a_credit(env):
+def test_e8_canceled_invoiced_job_shows_deposit_kept_not_a_credit(env, monkeypatch):
     A, c = env
+    monkeypatch.setattr(A, "today", lambda: date(2026, 11, 20))
     run(A, """
         UPDATE households SET company='Lane Realty' WHERE id=1;
         INSERT INTO sessions (id, household_id, type, stage, shoot_date) VALUES (1, 1, 'portrait', 'booked', '2026-12-01');

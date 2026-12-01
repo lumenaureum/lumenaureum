@@ -288,13 +288,18 @@ def test_timeline_stage_names_never_print_over_each_other(browser, env, width):
     ctx, p = _tab(browser, c, width)
     try:
         p.goto(BASE + "/c/1?s=1")
-        boxes = p.eval_on_selector_all(".journey .band span", "els => els.filter(e => e.offsetParent).map(e => { "
-                                       "const r = e.getBoundingClientRect(); return [r.left, r.right, e.textContent]; })")
+        boxes = p.eval_on_selector_all(".journey .band-lbl", "els => els.filter(e => e.offsetParent).map(e => { "
+                                       "const r = e.getBoundingClientRect(); return [r.left, Math.min(r.right, r.left + e.scrollWidth), e.textContent]; })")
         for i, a in enumerate(boxes):
             for b in boxes[i + 1:]:
                 assert a[1] <= b[0] or b[1] <= a[0], (a, b)
         lefts = p.eval_on_selector_all(".journey .band", "els => els.map(e => e.getBoundingClientRect().left)")
         assert lefts == sorted(lefts), lefts
+
+        z = p.evaluate("""() => { const z = s => +getComputedStyle(document.querySelector(s)).zIndex || 0;
+            const l = document.querySelector('.journey .band-lbl');
+            return [l.parentElement.classList.contains('j-axis'), z('.journey .band-lbl'), z('.journey .j-shoot'), z('.journey .j-today')]; }""")
+        assert z[0] and z[1] > z[2] and z[1] > z[3], z
     finally:
         ctx.close()
 

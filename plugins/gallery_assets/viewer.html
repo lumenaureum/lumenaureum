@@ -115,6 +115,8 @@ header.two #how { margin: 8px 0 0; }
 footer { background: #141210; color: #b9ad9a; padding: 26px 20px 30px; text-align: center; font-size: 13px; margin-top: auto; }
 #contact { margin-bottom: 14px; color: #e9e1d2; } #contact a { color: #e9e1d2; text-decoration: none; border-bottom: 1px solid #4a4237; }
 #contact span + span::before { content: "\00b7"; margin: 0 10px; color: #6e6455; }
+#contact span { display: inline-block; max-width: 100%; }   /* each item wraps whole; anywhere-breaks only an item wider than the screen */
+@media (max-width: 560px) { #contact span { display: block; margin: 2px 0; } #contact span + span::before { content: none; } }   /* phone: one per line, as the studio page */
 #rights { margin: -6px 0 14px; font-size: 12px; color: #8f8474; }
 #la { display: inline-flex; align-items: center; gap: 10px; color: #b9ad9a; text-decoration: none; letter-spacing: .03em; }
 #la svg { width: 32px; height: 32px; } #la b { color: #f0dfb4; font-weight: 600; } #la:hover b { color: #f6dfa6; }
@@ -991,7 +993,10 @@ async function main() {
   if (SITE) { const sp = document.createElement("span"), a = document.createElement("a");
     a.href = SITE; a.rel = "noopener"; a.target = "_blank"; a.textContent = SITE.replace(/^https:\/\/(www\.)?/, "").replace(/\/$/, "");
     sp.append(a); ct.append(sp); }
-  if (B.studio || B.photographer) { const sp = document.createElement("span"); sp.textContent = B.photographer && B.photographer !== B.studio ? B.photographer + ", " + (B.studio || "") : (B.studio || B.photographer); ct.prepend(sp); }
+  // the photographer's name only when the studio's name doesn't already carry it ("Sam Sample Photography" alone,
+  // never "Sam Sample, Sam Sample Photography")
+  const NAMED = !B.photographer || (B.studio || "").toLowerCase().includes(B.photographer.trim().toLowerCase());
+  if (B.studio || B.photographer) { const sp = document.createElement("span"); sp.textContent = B.studio && !NAMED ? B.photographer + ", " + B.studio : (B.studio || B.photographer); ct.prepend(sp); }
   // Copyright: the shoot's year (else this year) and the studio, in the footer and on every big photo. Only when the
   // photographer keeps the copyright (brand.owns); otherwise it may be the client's, and the line names the photographer.
   const owner = B.studio || B.photographer || "", yr = (String(B.date || "").match(/\b(\d{4})$/) || [])[1] || new Date().getFullYear();

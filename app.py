@@ -4660,8 +4660,14 @@ def reply_ways(sid):
     mail_ = _send_ctx(sid, "reply", "Re: your inquiry", [], to=sender_)
     phone_raw = ((sender_ or {}).get("phone") if sender_ else "") or mail_["phone"] or ""
     phone_ = re.sub(r"[^0-9+]", "", phone_raw)
+    has_phone = len(phone_) >= 7
+
+    first_ = q("SELECT channel FROM log WHERE session_id=? ORDER BY at, id LIMIT 1", (sid,), one=True)
+    pref = ("email" if (mail_["to"] or "").strip() else
+            "call" if has_phone and first_ and first_["channel"] == "call" else "text" if has_phone else "email")
     return dict(email=dict(href=mail_["mailto"], to=mail_["to"] or ""),
-                text=dict(href=f"sms:{phone_}" if len(phone_) >= 7 else "sms:", to=phone_raw if len(phone_) >= 7 else ""))
+                text=dict(href=f"sms:{phone_}" if has_phone else "sms:", to=phone_raw if has_phone else ""),
+                call=dict(href=f"tel:{phone_}", to=phone_raw) if has_phone else None, pref=pref)
 
 app.jinja_env.globals["reply_ways"] = reply_ways
 REPLY_HOW = {"email": "Email", "text": "Text", "call": "Call", "in person": "In person"}
@@ -5890,7 +5896,8 @@ def today_action(s, rows, contact=None):
     if not lead:
         return None
     late = lead.get("group") == "overdue"
-    return dict(what=lead.get("what") or "", late=late, when=lead.get("when"), detail=lead.get("detail") or "", a=lead)
+    return dict(what=lead.get("what") or "", late=late, when=lead.get("when"), detail=lead.get("detail") or "", a=lead,
+                help=lead.get("help") or "")
 
 def session_nexts(sessions_):
 

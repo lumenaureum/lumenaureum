@@ -691,9 +691,6 @@ def register(ctx):
         entered = {r_[0]: r_[1] for r_ in q(new_delivered())}
         moved_ = {r_[0]: r_[1] for r_ in q(upgrade_moved())}
         fresh_ = {r_[0]: r_[1] for r_ in q(fresh_entered())}
-        import photostore
-        with_uploads = {r_[0] for r_ in q("SELECT DISTINCT session_id FROM photo_files WHERE state='done'")} \
-            if q("SELECT 1 FROM sqlite_master WHERE name='photo_files'", one=True) else set()
         master = None
         for s in q("""SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id
                       WHERE s.stage IN ('delivered','closed')"""):
@@ -707,15 +704,21 @@ def register(ctx):
                 due = date.fromisoformat(dv) + timedelta(days=keep_days(s, r)) if dv else None
 
             sd_ = seal_date(s)
-            if sd_ and not (r and r["sealed_at"]) and (sd_ - date.today()).days <= 3 and (s["id"] in with_uploads or plain_folders(s, r)):
+
+            if sd_ and not (r and r["sealed_at"]) and (sd_ - date.today()).days <= 3 and plain_folders(s, r):
                 if master is None:
                     master = has_master()
                 if master:
-                    out.append(dict(text="RAWs and exports seal", when=sd_.isoformat(), link=back_of(s),
+                    out.append(dict(text="Finish editing: the readable copies get encrypted", when=sd_.isoformat(), link=back_of(s),
+                                    help="On this day the RAWs and edited photos in your photo folders are encrypted and "
+                                         "removed from the folders. Your master key still opens them for a reprint. If you "
+                                         "are done editing, there is nothing to do.",
                                     who=dict(name=s["household"], sub=ctx.C.SESSION_TYPES.get(s["type"], s["type"]),
                                              link=back_of(s), type=s["type"], hid=s["household_id"])))
             if due and (due - date.today()).days <= WARN_DAYS and not held(s["id"]):
-                out.append(dict(text="RAWs and outtakes delete", when=due.isoformat(), link=back_of(s),
+                out.append(dict(text="RAWs and outtakes are deleted for good", when=due.isoformat(), link=back_of(s),
+                                help="On this day the RAWs and the photos the client did not get are deleted and cannot "
+                                     "be brought back. To keep them, open the client page and choose Keep another year.",
                                 who=dict(name=s["household"], sub=ctx.C.SESSION_TYPES.get(s["type"], s["type"]),
                                          link=back_of(s), type=s["type"], hid=s["household_id"])))
         return out

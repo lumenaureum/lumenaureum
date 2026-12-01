@@ -563,7 +563,9 @@ img.av { -webkit-user-drag: none; user-select: none; }
 .jm.fut.late::before { border-color: var(--red); } .jm.fut.late span { color: var(--red); opacity: 1; }
 .j-axis { position: relative; height: 34px; }
 .band { position: absolute; top: 11px; height: 12px; border-radius: 6px; opacity: .85; overflow: hidden; }
-.band span { position: absolute; left: 6px; top: -1px; font-size: 10px; font-weight: 700; color: #120f0c; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+.band-lbl { position: absolute; top: 10px; padding-left: 6px; box-sizing: border-box; overflow: hidden; z-index: 4; pointer-events: none;
+  font-size: 10px; font-weight: 700; color: var(--ink); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap;
+  text-shadow: 0 0 2px var(--bg), 0 0 2px var(--bg); }   
 .band.st-inquiry { background: var(--blue); } .band.st-quoted { background: #cdb6d8; } .band.st-booked { background: var(--gold); }
 .band.st-shot { background: var(--amber); } .band.st-delivered { background: var(--green); } .band.st-closed { background: var(--mute); }
 .j-axis::before { content: ""; position: absolute; left: 0; right: 0; top: 16px; height: 2px; background: var(--line); }
@@ -880,10 +882,9 @@ a.kpi:hover { background: var(--surface-2); }
   body.home nav.top a.cta::before { content: "+"; font-size: 28px; line-height: 1; }
   table.data, .qtable { display: block; overflow-x: auto; max-width: 100%; position: relative; }   
   main { overflow-x: hidden; overflow-x: clip; }   
-  .band span { display: none; }
+  .band-lbl { display: none; }
   .jm.lab b, .jm .lbl { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 }
-.band span { color: var(--ink); }
 .morefees summary { cursor: pointer; font-size: 12.5px; color: var(--mute); padding: 2px 4px; }
 .morefees[open] { flex-basis: 100%; }
 

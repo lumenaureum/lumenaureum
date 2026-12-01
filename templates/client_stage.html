@@ -137,14 +137,17 @@
   <div class="ui-btnrow">
     
     {% set reply_ = reply_ways(s.id) %}{% set replied_ = replied_on(s.id) %}
-    {{ ui.button_link(reply_.email.href, 'Reply by email', 'quiet' if replied_ else 'primary') }}{{ ui.button_link(reply_.text.href, 'Reply by text') }}
+    {%- set lead_ = none if replied_ else reply_.pref %}
+    {%- if reply_.call and lead_ == 'call' %}{{ ui.button_link(reply_.call.href, 'Call ' ~ reply_.call.to, 'primary') }}{% endif %}
+    {{ ui.button_link(reply_.email.href, 'Reply by email', 'primary' if lead_ == 'email' else 'quiet') }}{{ ui.button_link(reply_.text.href, 'Reply by text', 'primary' if lead_ == 'text' else 'quiet') }}
+    {%- if reply_.call and lead_ != 'call' %}{{ ui.button_link(reply_.call.href, 'Call ' ~ reply_.call.to, 'quiet') }}{% endif %}
     {{ ui.button_link('#billing', 'Build a quote', 'quiet' if not replied_ else 'primary') }}
     {{ dont_book() }}
   </div>
   
   {% if replied_ %}<p class="ui-mute">You replied {{ nice(replied_) }}.</p>
   {% else %}<form method="post" action="{{ url_for('session_reply', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
-    {{ seg('how', REPLY_HOW.items()|list, 'email', label='How you replied') }}<button class="ui-btn ui-btn-quiet">Mark replied</button></form>{% endif %}{{ pencil_ }}{{ dont_book_form() }}{% endcall %}
+    {{ seg('how', REPLY_HOW.items()|list, reply_.pref, label='How you replied') }}<button class="ui-btn ui-btn-quiet">Mark replied</button></form>{% endif %}{{ pencil_ }}{{ dont_book_form() }}{% endcall %}
 {% elif s.stage == 'quoted' %}{% call ui.needs('The quote', id='quote-now', lead=from_line_) %}
   <p class="ui-needs-line">{% if lines or free_ %}{{ 'No charge' if free_ else money(t.quoted) }}{% if qchg_ %}, changed since you sent {{ money(qchg_.total) }}{% if qchg_.sent %} on {{ nice(qchg_.sent[:10]) }}{% endif %}{% elif versions %}, sent {{ nice(versions[0].at[:10]) }}{% else %}, not sent yet{% endif %}{% if t.deposit_short > 0.005 %} &middot; {{ 'deposit'|dep }} {{ money(t.deposit_short) }} due{% endif %}{% else %}No quote lines yet{% endif %}</p>
   <div class="ui-btnrow">

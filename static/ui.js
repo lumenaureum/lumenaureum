@@ -524,6 +524,11 @@ document.addEventListener('keydown', e => {
   const open = document.activeElement && document.activeElement.closest && document.activeElement.closest('details.closemenu[open], details.ui-rowmore[open], details.ui-more[open]');   // a menu, never a fold
   if (open && open.querySelector('summary')) { open.open = false; open.querySelector('summary').focus(); }
 });
+document.addEventListener('click', e => {
+  document.querySelectorAll('details.closemenu[open], details.ui-rowmore[open], details.ui-more[open]').forEach(d => {
+    if (!d.contains(e.target)) d.open = false;
+  });
+});
 
 document.addEventListener('submit', e => {
   const f = e.target; if (!f.matches || !f.matches('form[data-ui-mail]') || e.defaultPrevented) return;

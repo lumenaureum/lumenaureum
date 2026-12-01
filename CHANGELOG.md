@@ -2,6 +2,20 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.6.6 (2026-11-30)
+
+### Changed
+- Reply on a new inquiry leads with a way that reaches them: email when there is an address, Call for an inquiry that came by phone, otherwise a text. Mark replied starts on the same way.
+- Today's photo storage reminders say what happens and what to do, with an explanation beside each: "Finish editing: the readable copies get encrypted" and "RAWs and outtakes are deleted for good".
+- A gallery's footer names the photographer only when the studio's name doesn't already include it.
+
+### Fixed
+- More... menus close when you click or tap anywhere else, and only one is open at a time.
+- Photos uploaded on the session page no longer show a seal reminder on Today: they are encrypted as they arrive, so there is nothing to do.
+- An inquiry added from the Inbox keeps the time it arrived, not the time it was added.
+- The timeline's stage names show in full over the Shoot and Today marks.
+- A gallery's footer keeps each email, phone number and website whole, one per line on a phone.
+
 ## 1.6.5 (2026-11-28)
 
 ### New
