@@ -115,21 +115,27 @@ def _files(web):
                   if p.is_file() and not str(p.relative_to(web)).startswith("g/"))
 
 def test_the_upgraded_studio_page_has_every_file_a_fresh_1_4_one_has(tmp_path, monkeypatch):
+
+    import base64
+    import hashlib
+    import urllib.request
     php = need_tool("php")
     import test_upgrade_from_131 as T
     from test_upgrade_140_fixtures import _rewrite, _serve
     T._place(tmp_path)
     web = tmp_path / "web"
     assert not (web / "inquiries" / "index.html").exists()
+    as_uploaded = (web / "contact" / "index.html").read_text()
+    assert '<script src="../assets/inquiry.js" defer>' in as_uploaded
     srv, port = _serve(php, web)
     try:
         _rewrite(monkeypatch, [("https://photos.example.com/", f"http://127.0.0.1:{port}/")])
         A, c, _taken = T._open(tmp_path, monkeypatch)[:3]
         ns = A.app.view_functions["studio_page"].__globals__
-        monkeypatch.setitem(ns, "clear_build", lambda n: None)
-        _q(A, "SELECT 1")
         con = A.connect()
         con.execute("DELETE FROM settings WHERE key='upgrade_140'")
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('business_email', 'edited-not-uploaded@example.com')")
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('site_tagline', 'Edited but never uploaded')")
         con.commit()
         con.close()
         with A.app.app_context():
@@ -138,22 +144,46 @@ def test_the_upgraded_studio_page_has_every_file_a_fresh_1_4_one_has(tmp_path, m
         st = json.loads(_q(A, "SELECT value FROM settings WHERE key='upgrade_140'")[0][0])
         assert st.get("site") == "done", st
         assert (web / "inquiries" / "index.html").read_bytes() == b""
-        fresh_ = ns["SITE_ROOT"] / "upgrade"
+        assert not (ns["SITE_ROOT"] / "upgrade").exists()
 
-        new_15 = {"favicon.ico", "apple-touch-icon.png", "llms.txt"}
+        js = (ns["ASSETS"] / "inquiry.js").read_bytes()
+        assert (web / "assets" / "inquiry.js").read_bytes() == js
+        v_ = hashlib.sha256(js).hexdigest()[:8]
+        page = (web / "contact" / "index.html").read_text()
+        assert page == as_uploaded.replace('"../assets/inquiry.js"', f'"../assets/inquiry.js?v={v_}"')
 
-        new_15 |= {"contact/.htaccess"}
-        assert _files(web) == [n for n in _files(fresh_) if n not in new_15]
-        icon = (b'<link rel="icon" href="{r}favicon.ico" sizes="any">\n'
-                b'<link rel="apple-touch-icon" href="{r}apple-touch-icon.png">\n')
-
-        for n in [n_ for n_ in _files(web) if n_.startswith(("inquir", "contact/")) or n_ in ("sealed.php", "assets/inquiry.js")]:
-            want = (fresh_ / n).read_bytes()
-            for r_ in (b"", b"../", b"/"):
-                want = want.replace(icon.replace(b"{r}", r_), b"")
-            assert (web / n).read_bytes() in ((fresh_ / n).read_bytes(), want), n
+        for p_ in web.rglob("*"):
+            if p_.is_file() and not str(p_.relative_to(web)).startswith("g/"):
+                t_ = p_.read_bytes()
+                assert b"edited-not-uploaded" not in t_ and b"Edited but never uploaded" not in t_, p_
         owned = {r[0] for r in _q(A, "SELECT name FROM studio_files")}
-        assert "inquiries/index.html" in owned
+        assert {"inquiries/index.html", "assets/inquiry.js", "contact/index.html", "inquiry.php", "sealed.php"} <= owned
+
+        form = re.search(r'<form id="inq"[^>]*>', page, re.S).group(0)
+        key_ = re.search(r'data-key="([^"]+)"', form).group(1)
+        bits = int(re.search(r'data-work="(\d+)"', form).group(1))
+        assert re.search(r'data-post="([^"]+)"', form).group(1) == "../inquiry.php"
+        from plugins import studio_page as S
+        from test_studio_inquiries import GOOD
+        blob = S.seal_inquiry(key_, dict(GOOD, name="Form Visitor", message="Sent through the 1.3 form"))
+        body = b"w=" + S.solve_work(blob, bits).encode() + b"&d=" + base64.urlsafe_b64encode(blob).rstrip(b"=")
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/inquiry.php", data=body, method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded",
+                                              "Origin": f"http://127.0.0.1:{port}"})
+        assert urllib.request.urlopen(req, timeout=10).status == 204
+        assert A.app.config["studio_page_collect"]()["added"] == 1
+        assert [json.loads(r[0])["name"] for r in _q(A, "SELECT fields FROM studio_inquiry_review")].count("Form Visitor") == 1
+
+        theirs = page + "<!-- changed on the host -->"
+        (web / "contact" / "index.html").write_text(theirs)
+        con = A.connect()
+        con.execute("DELETE FROM settings WHERE key='upgrade_140'")
+        con.commit()
+        con.close()
+        with A.app.app_context():
+            A.app.config["gallery_upgrade_run"]()
+            A.app.config["gallery_upgrade_run"]()
+        assert (web / "contact" / "index.html").read_text() == theirs
     finally:
         srv.terminate()
         srv.wait(timeout=10)

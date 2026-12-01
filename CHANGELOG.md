@@ -2,6 +2,22 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.6.7 (2026-12-01)
+
+### Changed
+- When family members pick from different devices and disagree on a photo, the client page flags it and shows what each device said.
+- A print order whose email belongs to another client waits on the review list until you confirm it is theirs.
+- Restore asks for your two-factor code as well as your password, and sends a notice when it runs.
+
+### Fixed
+- Deleting a client or session also clears their website inquiries and personal notes. Amounts and totals stay.
+
+### Security
+- A gallery with a passphrase goes only to a web host that has passed the host check in Setup.
+
+### Before you update
+- If a passphrase gallery upload says to run the host check, open Setup and run it once.
+
 ## 1.6.6 (2026-11-30)
 
 ### Changed

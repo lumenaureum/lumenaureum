@@ -1318,7 +1318,9 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
   <form method="post" action="{{ url_for('prints_act', oid_=o.id, do='discard') }}" class="inline" data-confirm="Remove this unreadable order? Its id stays known, so it is never taken in again."><button class="quiet">Remove</button></form>
   {% else %}<h3 style="margin:0">{{ o.name }} <span class="mute" style="font-weight:400;font-size:13px">{{ o.email }}</span></h3>
   <div class="sub">From the gallery of {{ o.client }}, {{ o.n }} print{{ '' if o.n == 1 else 's' }}, {{ dollars(o.sub) }} before shipping and tax. Collected {{ o.collected_at[:16].replace('T', ' ') }}.</div>
+  {% if o.other %}<div class="sub" style="margin-top:6px">This email is on file for {{ o.other.name }}, of {{ o.other.client }} (another client). Anyone with the gallery link can type any email, so check with them before billing them.</div>{% endif %}
   <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+    {% if o.other %}<form method="post" action="{{ url_for('prints_act', oid_=o.id, do='match_other') }}" class="inline" data-confirm="Bill this order to {{ o.other.name }} of {{ o.other.client }}? It was placed from the gallery of {{ o.client }}."><button class="quiet">Bill {{ o.other.name }} ({{ o.other.client }})</button></form>{% endif %}
     <form method="post" action="{{ url_for('prints_act', oid_=o.id, do='guest') }}" class="inline"><button class="quiet">Bill {{ o.name }} as a guest</button></form>
     <form method="post" action="{{ url_for('prints_act', oid_=o.id, do='add_contact') }}" class="inline"><button class="quiet">Add {{ o.name }} to {{ o.client }}</button></form>
     <form method="post" action="{{ url_for('prints_act', oid_=o.id, do='new_client') }}" class="inline" data-confirm="Make {{ o.name }} ({{ o.email }}) a client of their own? The order and its payments go on their own statement, and a note on their record links them to {{ o.client }}'s gallery."><button class="quiet">Make a new client</button></form>
@@ -1340,7 +1342,8 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
             fl = json.loads(o["flags"] or "{}")
             rows.append(dict(o, name=o["bill_name"], email=o["bill_email"], client=client_of(o["session_id"])["name"],
                              n=sum(l_["qty"] for l_ in ls), sub=sum(l_["qty"] * l_["each_cents"] for l_ in ls),
-                             why=fl.get("why", ""), raw=o["payload"][:20000]))
+                             why=fl.get("why", ""), raw=o["payload"][:20000],
+                             other=K.other_contact(o["session_id"], o["bill_email"]) if o["state"] == "unmatched" else None))
         return render_template_string(REVIEW, rows=rows, dollars=P.dollars)
 
     ORDER = """{% extends "base.html" %}{% from "_macros.html" import help with context %}{% block title %}Print order - Lumen Aureum{% endblock %}{% block body %}
@@ -1627,10 +1630,17 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
         st = o["state"]
         name = who_of(o)[0]
         try:
-            if do in ("guest", "add_contact", "new_client"):
+            if do in ("guest", "add_contact", "new_client", "match_other"):
                 if st != "unmatched":
                     return refuse("This order is already matched.", back)
-                if do == "add_contact":
+                if do == "match_other":
+                    other = K.other_contact(o["session_id"], o["bill_email"])
+                    if not other:
+                        return refuse("That email is no longer on file for another client.", url_for("prints_review"))
+                    x("UPDATE print_orders SET contact_id=? WHERE id=?", (other["id"], oid_))
+                    ctx.audit(f"Print order from {o['bill_name']} billed to {other['name']} of {other['client']}, whose "
+                              "email it carried", sid=o["session_id"])
+                elif do == "add_contact":
                     hid = client_of(o["session_id"])["id"]
                     pid = x("INSERT INTO people (household_id, name, role, email, phone) VALUES (?,?,?,?,?)",
                             (hid, o["bill_name"], "adult", o["bill_email"], (payload_of(o).get("who") or {}).get("phone", "")))
@@ -2088,7 +2098,8 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
 {% if problems %}<div class="card f" style="max-width:760px;border-left:3px solid var(--crit)"><p style="margin:0">Before the files can be made:</p><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
 {% else %}<div class="card f" style="max-width:760px">
 <p style="margin:0">One zip, {{ zip_name }}: a print-ready file for each line, cut to the exact shape, and an order sheet (order-sheet.pdf to read or print, order.txt to copy from). It comes straight to this browser as a download: nothing readable is saved on this computer's data folders or put on your web host. What you save on your own computer is yours to look after.</p>
-<p><a class="go" href="{{ url_for('prints_prepare_zip', oid_=o.id) }}{{ '?confirm=1' if confirm else '' }}" download>Download {{ zip_name }} &rsaquo;</a></p>
+{% if confirm %}<form method="post" action="{{ url_for('prints_prepare_takeback', oid_=o.id) }}" class="inline" data-confirm="Ask the lab to cancel this order, and prepare it by hand?"><button class="quiet">Cancel it at the lab and prepare it here</button></form>
+{% else %}<p><a class="go" href="{{ url_for('prints_prepare_zip', oid_=o.id) }}" download>Download {{ zip_name }} &rsaquo;</a></p>{% endif %}
 <p class="sub">Then place the order at your lab and record it on the order with Ordered at the lab.</p></div>{% endif %}
 {% endblock %}"""
 
@@ -2104,8 +2115,7 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
         problems = ready_checks(o)
         if not o["invoice_number"]:
             problems.insert(0, "The order has no invoice.")
-        if photo_files(o) is None and o["state"] not in ("needs_files",) and o["state"] in ("paid", "invoiced"):
-            move(o, "needs_files", "the gallery's files are not here")
+
         lab_note = ""
         if o["state"] == "with_lab":
             lab_note = (f"This order is with {o['lab_name'] or o['lab_id']}. Downloading the files asks the lab plugin to cancel "
@@ -2122,14 +2132,7 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
         if ready_checks(o):
             return redirect(url_for("prints_prepare", oid_=oid_))
         if o["state"] == "with_lab":
-            if request.args.get("confirm") != "1":
-                return redirect(url_for("prints_prepare", oid_=oid_))
-            out = lab_cancel(o, confirm=True)
-            ctx.audit(f"Print order from {who_of(o)[0]}: taken back from the lab to prepare by hand "
-                      f"({out.get('words') or out.get('outcome') or 'no answer'})", sid=o["session_id"])
-            x("UPDATE print_orders SET lab_id=NULL, lab_words='' WHERE id=?", (oid_,))
-            move(order(oid_), "paid", "taken back to prepare by hand")
-            o = order(oid_)
+            return redirect(url_for("prints_prepare", oid_=oid_))
         lines = lines_of(oid_)
         p_ = payload_of(o)
         who = who_of(o)
@@ -2179,6 +2182,24 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
         return r
 
     app.config.setdefault("writing_gets", set()).add("prints_prepare_zip")
+
+    @app.post("/prints/order/<int:oid_>/prepare/take-back", endpoint="prints_prepare_takeback")
+    def prints_prepare_takeback(oid_):
+
+        o = order_or_404(oid_)
+        back = url_for("prints_prepare", oid_=oid_)
+        if o["state"] != "with_lab":
+            return redirect(back)
+        if not may_prepare(o) or not o["invoice_number"]:
+            return refuse("Prepare for the lab opens once the invoice is paid in full.", url_for("prints_order", oid_=oid_))
+        out = lab_cancel(o, confirm=True)
+        ctx.audit(f"Print order from {who_of(o)[0]}: taken back from the lab to prepare by hand "
+                  f"({out.get('words') or out.get('outcome') or 'no answer'})", sid=o["session_id"])
+        x("UPDATE print_orders SET lab_id=NULL, lab_words='' WHERE id=?", (oid_,))
+        move(order(oid_), "paid", "taken back to prepare by hand")
+        return redirect(back)
+
+    app.config.setdefault("quiet_endpoints", set()).add("prints_prepare_takeback")
 
     def sheet_pdf(text):
 

@@ -72,6 +72,7 @@ def build(key=KEY, name=NAME, version="1.0.0", min_app="1.0", files=None, sign=T
 def keyed(monkeypatch):
     import plugin_install as P
     monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    monkeypatch.setattr(P, "LINK_PEER_OK", lambda a: True)
     return P
 
 def studio(tmp_path, monkeypatch):
@@ -548,12 +549,13 @@ print('folder', sorted(os.listdir(A.DB_PATH.parent / 'plugins' / 'sample_tool'))
     out = _run("""
 from helpers import signed_in_client
 import app as A
-print('loaded', 'sample_tool' in A.LOADED, A.PLUGIN_ERRORS)
+print('before', 'sample_tool' in A.LOADED)
 c = signed_in_client(A)
+print('loaded', 'sample_tool' in A.LOADED, A.PLUGIN_ERRORS)
 with A.app.test_request_context():
     print('on', A.plugin_on('sample_tool'))
 """, new)
-    assert "loaded True []" in out and "on True" in out, out
+    assert "before False" in out and "loaded True []" in out and "on True" in out, out
 
 def test_a_restore_sets_the_plugins_folder_aside_and_follows_the_restored_database(keyed, tmp_path, monkeypatch):
 
@@ -578,7 +580,8 @@ def test_a_planted_marker_only_turns_on_a_signed_plugin_and_sign_in_takes_it_bac
     folder = tmp_path / "plugins" / NAME
     (folder / ".on").touch()
     A, c = studio(tmp_path, monkeypatch)
-    assert NAME in A.LOADED and not on(A) and c.get("/sample-tool", environ_base=E).status_code == 404
+    assert NAME not in A.LOADED and NAME in A.ADDED_OFF and not on(A)
+    assert c.get("/sample-tool", environ_base=E).status_code == 404
     assert not (folder / ".on").exists() and A.PLUGIN_CHANGES
     (folder / ".on").touch()
     (folder / f"{NAME}.py").write_bytes(CODE + b"\nprint('not signed')\n")

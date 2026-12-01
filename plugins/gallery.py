@@ -20,7 +20,7 @@ import errtext
 ASSETS = Path(__file__).with_name("gallery_assets")
 SEALED_ASSETS = Path(__file__).with_name("sealed_assets")
 
-HOST_SCRIPTS_SET = "1.6.0"
+HOST_SCRIPTS_SET = "1.6.7"
 
 def by_photo(what, done, total, photos):
 
@@ -79,6 +79,24 @@ def is_link(gid):
 
     import sealed
     return isinstance(gid, str) and sealed.LINK_ID.fullmatch(gid) is not None and gid[0] == "g"
+
+def _n(k, one, many=None):
+    return f"{k} {one if k == 1 else (many or one + 's')}"
+
+def held_summary(what, n_files, n_galleries=0, n_hosts=0, n_folders=0):
+
+    n_files = int(n_files or 0)
+    if what == "upload":
+        return f"Upload one gallery ({_n(n_files, 'encrypted photo')}) to the web host"
+    if what == "update":
+        return f"Update one gallery already online ({_n(n_files, 'encrypted photo')}) on the web host"
+    if what == "move":
+        return f"Move {_n(n_galleries, 'gallery', 'galleries')} ({_n(n_files, 'encrypted photo')}) to the new web host"
+    if what == "clear-old":
+        return f"Remove the old gallery copies from {_n(n_hosts, 'earlier web host')}"
+    if what == "strays":
+        return f"Remove {_n(n_folders, 'gallery folder')} this studio doesn't know from the web host"
+    raise ValueError(what)
 
 def new_gid():
     import sealed
@@ -781,6 +799,10 @@ WORD_REFUSED = ("Your web host hands out gallery files without asking for the ke
                 "try passphrases as fast as their computer allows. A gallery with a passphrase can't go there: remove the "
                 "passphrase, or use a web host that passes the check in Setup, Online galleries.")
 
+WORD_UNCHECKED = ("Your web host hasn't been checked yet, so the app can't tell whether it asks for the key before handing "
+                  "out gallery files. A gallery with a passphrase waits until it has: check the web host in Setup, "
+                  "Online galleries, then upload again.")
+
 WORD_REFUSED_STATIC = ("Your web host is a static website (S3-compatible storage), which runs no scripts to ask for the key, "
                        "so someone with only the link could try passphrases as fast as their computer allows. A gallery "
                        "with a passphrase can't go there: remove the passphrase, or use a web host that runs PHP.")
@@ -859,12 +881,15 @@ def codewords_off_confirm(n):
                f"{'its gallery is' if n == 1 else 'their galleries are'} not online yet. " if n else "No session changes. ")
             + "Galleries already online keep theirs.")
 
-def word_refused():
+def word_refused(unchecked=False):
 
     import hostcheck
     if static_host():
         return WORD_REFUSED_STATIC
-    return WORD_REFUSED if hostcheck.gate_fails(host_check_now()) else ""
+    caps = host_check_now()
+    if unchecked and not caps:
+        return WORD_UNCHECKED
+    return WORD_REFUSED if hostcheck.gate_fails(caps) else ""
 
 def host_shared():
 
@@ -965,12 +990,10 @@ def open_any(key, blob, name):
         pass
     return aes.decrypt(blob[:12], blob[12:], None), "pre-1.4"
 
-def _raw_get(b, name):
-    if b.stat(name) is None:
-        return None
-    buf = io.BytesIO()
-    b.get_stream(name, buf)
-    return buf.getvalue()
+def _raw_get(b, name, cap=None):
+
+    import hostfiles
+    return hostfiles.read_capped(b, name, cap or hostfiles.SMALL_MAX)
 
 def adopt_manifest(backend, gid, key):
 
@@ -1044,7 +1067,7 @@ def pulled_back(backend, gid, key, manifest):
         src = it.get("o") or it["f"]
 
         def opener(src=src):
-            blob = _raw_get(b, f"{gid}/{src}")
+            blob = _raw_get(b, f"{gid}/{src}", hostfiles.PHOTO_MAX)
             if blob is None:
                 raise IOError(f"a photo of the gallery is missing on the web host ({src})")
             return io.BytesIO(open_any(key, blob, src)[0])
@@ -1087,14 +1110,68 @@ def gate_built(gid):
 
 def done_at(gid):
 
-    import io
-    host = gallery_host()
-    if host.stat(f"{gid}/done.txt") is None:
+    import hostfiles
+    raw = hostfiles.read_capped(gallery_host(), f"{gid}/done.txt", hostfiles.STATE_MAX)
+    if raw is None:
         return None
-    buf = io.BytesIO()
-    host.get_stream(f"{gid}/done.txt", buf)
-    t = buf.getvalue().decode().strip()
+    t = raw.decode(errors="replace").strip()
     return int(t) if t.isdigit() else None
+
+SEEN_SKEW_DAYS = 2
+
+def checked_seen_day(stamp, floor=None, today=None):
+
+    from datetime import datetime as _dt
+    today = today or date.today()
+    try:
+        host_day = _dt.fromisoformat(str(stamp).strip().replace("Z", "+00:00")).astimezone().date()
+    except (ValueError, TypeError, OverflowError):
+        host_day = None
+    low = None
+    if floor:
+        try:
+            low = date.fromisoformat(str(floor)[:10])
+        except ValueError:
+            low = None
+    low = min(low, today) if low else None
+    if host_day is None:
+        return today.isoformat(), today.isoformat(), False
+    visit = min(max(host_day, low) if low else host_day, today)
+    recent = max(today - timedelta(days=SEEN_SKEW_DAYS), low) if low else today - timedelta(days=SEEN_SKEW_DAYS)
+    believed = host_day == visit and host_day >= recent
+    return visit.isoformat(), (host_day if believed else today).isoformat(), believed
+
+def checked_done_at(t, floor=None, now=None):
+
+    if not t:
+        return None
+    now = time.time() if now is None else now
+    if t > now + 300:
+        return None
+    if floor:
+        try:
+            if t < day_close(date.fromisoformat(str(floor)[:10]) - timedelta(days=1)):
+                return None
+        except ValueError:
+            pass
+    return t
+
+def sweep_plain_leftovers():
+
+    import logging
+    if any((j or {}).get("state") == "running" for j in list(JOBS.values())):
+        return 0
+    gone = 0
+    for p_ in list(OUT_ROOT.glob(".*.zip")) + list(OUT_ROOT.glob(".*.building")):
+        try:
+            if p_.is_dir() and not p_.is_symlink():
+                shutil.rmtree(p_)
+            else:
+                p_.unlink()
+            gone += 1
+        except OSError as e:
+            logging.getLogger(__name__).warning("gallery: couldn't remove a leftover build file: %s", e)
+    return gone
 
 def day_close(day):
 
@@ -1163,9 +1240,11 @@ def upload_gallery(gid, days=None, unopened_until=None, progress=lambda done, to
 
     if not GID_OK.match(gid):
         raise ValueError("bad gallery id")
-    if static_host() and has_codeword(gid):
+    if has_codeword(gid):
 
-        raise RuntimeError(WORD_REFUSED_STATIC)
+        why = word_refused(unchecked=True)
+        if why:
+            raise RuntimeError(why)
     host = gallery_host()
     refresh_page(gid)
     built = [p for p in (OUT_ROOT / gid).iterdir() if p.is_file() and p.name not in (ONLINE_MARK, DL_MARK, WAS_MARK)
@@ -1318,24 +1397,17 @@ def prune_host(gid):
 
 def seen_at(gid):
 
-    import io
-    host = gallery_host()
-    if host.stat(f"{gid}/seen.txt") is None:
-        return None
-    buf = io.BytesIO()
-    host.get_stream(f"{gid}/seen.txt", buf)
-    return buf.getvalue().decode().strip() or None
+    import hostfiles
+    raw = hostfiles.read_capped(gallery_host(), f"{gid}/seen.txt", hostfiles.STATE_MAX)
+    return (raw.decode(errors="replace").strip() or None) if raw is not None else None
 
 def picks_blob(gid, name=PICKS_FILE, key=None):
 
-    import io
-    host = gallery_host()
-    if host.stat(f"{gid}/{name}") is None:
+    blob = _read(gallery_host(), f"{gid}/{name}", PICKS_MAX, quiet=True)
+    if blob is None:
         return None
-    buf = io.BytesIO()
-    host.get_stream(f"{gid}/{name}", buf)
-    keep_host_copy(gid, name, buf.getvalue(), key)
-    return buf.getvalue()
+    keep_host_copy(gid, name, blob, key)
+    return blob
 
 KEPT_ROOT = OUT_ROOT.parent / (OUT_ROOT.name + "-kept")
 
@@ -1398,7 +1470,7 @@ def device_files(host, gid, key):
         logging.getLogger(__name__).warning("gallery %s: %d picks files on the web host, the first %d are read", gid, len(names),
                     DEVICE_FILES_MAX)
     for n in names[:DEVICE_FILES_MAX]:
-        blob = _read(host, n)
+        blob = _read(host, n, PICKS_MAX, quiet=True)
         if not blob or len(blob) > PICKS_MAX:
             continue
         for purpose in ("picks", "draft"):
@@ -1437,11 +1509,33 @@ def files_hash(files):
         h.update(name.encode() + b"\0" + _h.sha256(files[name]).digest())
     return h.hexdigest()
 
-def _sealed_files(files, key, gid, purpose):
+IGNORED_DEVICES = "ignored-devices.json"
+
+def ignored_devices(gid):
+
+    try:
+        v = json.loads((KEPT_ROOT / gid / IGNORED_DEVICES).read_text()) if GID_OK.match(gid or "") else []
+    except (OSError, ValueError):
+        return set()
+    return {d for d in v if isinstance(d, str) and re.fullmatch(r"[0-9a-f]{16}", d)} if isinstance(v, list) else set()
+
+def set_ignored_devices(gid, devices):
+    if not GID_OK.match(gid or ""):
+        raise ValueError("bad gallery id")
+    d = KEPT_ROOT / gid
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / (IGNORED_DEVICES + ".tmp")
+    tmp.write_text(json.dumps(sorted(devices)))
+    tmp.replace(d / IGNORED_DEVICES)
+
+def _sealed_files(files, key, gid, purpose, ignore=True):
 
     import items
     datas = {}
+    skip = ignored_devices(gid) if ignore else set()
     for name in sorted(files):
+        if device_of(name) and device_of(name) in skip:
+            continue
         try:
             datas[name] = _open_sealed(files[name], key, purpose, gid)
         except Exception:
@@ -1487,6 +1581,52 @@ def merged_picks(files, key, gid):
     if not datas:
         return None, 0
     return _shape(dict(picks=merge_lists([d["picks"] for d in datas.values()]))), len(datas)
+
+def _said(p_):
+    return ", ".join(w for f, w in (("v", "don't show"), ("r", "retouch"), ("m", "suggested")) if p_.get(f))
+
+def device_summary(files, key, gid):
+
+    skip = ignored_devices(gid)
+    out = []
+    for name, d in sorted(_sealed_files(files, key, gid, "picks", ignore=False).items()):
+        lst = [p_ for p_ in (d.get("picks") or [])[:PICKS_MAX_ENTRIES] if isinstance(p_, dict)]
+        out.append(dict(device=device_of(name), retouch=sum(1 for p_ in lst if p_.get("r")),
+                        suggest=sum(1 for p_ in lst if p_.get("m")), veto=sum(1 for p_ in lst if p_.get("v")),
+                        vetoed=[str(p_.get("name") or "")[:200] for p_ in lst if p_.get("v")],
+                        at=at_time(d.get("at")), ignored=device_of(name) in skip))
+    return sorted(out, key=lambda e: -e["at"])
+
+def disagreements(files, key, gid):
+
+    skip = ignored_devices(gid)
+    by = {}
+    for name, d in sorted(_sealed_files(files, key, gid, "picks", ignore=False).items()):
+        dev = device_of(name)
+        for p_ in (d.get("picks") or [])[:PICKS_MAX_ENTRIES]:
+            if not isinstance(p_, dict) or not (p_.get("r") or p_.get("m") or p_.get("v")):
+                continue
+            pname = str(p_.get("name") or "")[:200]
+            k = p_.get("k") if isinstance(p_.get("k"), str) and p_.get("k") else pname
+            e = by.setdefault(k[:240], dict(name=pname, said=[], no=False, yes=False))
+            e["said"].append((dev, _said(p_), dev in skip))
+            e["no"] = e["no"] or bool(p_.get("v"))
+            e["yes"] = e["yes"] or bool(p_.get("r") or p_.get("m"))
+    return [dict(name=e["name"], said=e["said"]) for e in by.values()
+            if e["no"] and e["yes"] and len({s_[0] for s_ in e["said"]}) > 1]
+
+DEVICES_BLOCK = """<p class="ui-muted">Anyone with the gallery link can send picks from their own device. The app
+never decides between them: a "don't show" from any device stands. Where devices disagree, ask the client which they
+mean.</p>
+{% if dis %}<p><strong>Devices disagree on {{ dis|length }} photo{{ '' if dis|length == 1 else 's' }}:</strong></p>
+<ul class="ui-list">{% for e in dis %}<li>{{ e.name }}: {% for dv, words, ign in e.said %}device {{ dv[:8] or 'from an
+earlier page' }} said {{ words }}{% if ign %} (ignored){% endif %}{{ '; ' if not loop.last }}{% endfor %}</li>{% endfor %}</ul>{% endif %}
+<ul class="ui-list">{% for r in rows %}<li><span{% if r.ignored %} class="ui-muted"{% endif %}>Device {{ r.device[:8] }}:
+{{ r.retouch }} to retouch, {{ r.suggest }} suggested, {{ r.veto }} not to show{% if r.day %}, last sent {{ r.day }}{% endif %}
+{% if r.ignored %}(ignored){% endif %}</span>{% if r.ignored and r.vetoed %}<br>It said not to show: {{ r.vetoed|join(', ') }}{% endif %}
+<form method="post" action="{{ post }}" class="ui-form-row" style="display:inline"><input type="hidden" name="device"
+value="{{ r.device }}"><input type="hidden" name="act" value="{{ 'count' if r.ignored else 'ignore' }}"><button
+class="ui-btn ui-btn-quiet">{{ 'Count again' if r.ignored else 'Ignore this device' }}</button></form></li>{% endfor %}</ul>"""
 
 def sent_picks(gid, key, host=None):
 
@@ -1770,13 +1910,15 @@ def retime_limits(gid, host):
         host.put_stream(f"{gid}/limits.txt", io.BytesIO("\n".join(lines).encode()), content_type="text/plain")
     return changed
 
-def _read(host, path):
-    import io as _io
-    if host.stat(path) is None:
-        return None
-    buf = _io.BytesIO()
-    host.get_stream(path, buf)
-    return buf.getvalue()
+def _read(host, path, cap=None, quiet=False):
+
+    import hostfiles
+    try:
+        return hostfiles.read_capped(host, path, cap or hostfiles.SMALL_MAX)
+    except hostfiles.TooBig:
+        if quiet:
+            return None
+        raise
 
 def sealed_at(blob, key, name, gid):
 
@@ -1850,7 +1992,7 @@ def hand_over(old, new, gid, key):
     except Exception:
         olds = {}
     for name in [PICKS_FILE, DRAFT_FILE] + sorted(olds):
-        theirs = olds.get(name) or _read(old, f"{gid}/{name}")
+        theirs = olds.get(name) or _read(old, f"{gid}/{name}", PICKS_MAX, quiet=True)
         if not theirs or len(theirs) > PICKS_MAX:
             continue
         t_old = sealed_at(theirs, key, name, gid)
@@ -2317,6 +2459,7 @@ def register(ctx):
     import items
     ctx.migrate(items.TABLE)
     ctx.on_unlock(items.migrate_hook(ctx.connect))
+    ctx.on_unlock(sweep_plain_leftovers)
     @ctx.on_unlock
     def _migrate_cols():
         _con = ctx.connect()
@@ -2465,7 +2608,7 @@ def register(ctx):
         devs = device_copies(gid, key_, "picks", host, found_)
         device_copies(gid, key_, "draft", host, found_)
         for name in (PICKS_FILE, DRAFT_FILE):
-            blob = _read(host, f"{gid}/{name}")
+            blob = _read(host, f"{gid}/{name}", PICKS_MAX, quiet=True)
             if not blob or len(blob) > PICKS_MAX:
                 continue
             keep_host_copy(gid, name, blob, key_)
@@ -3074,7 +3217,8 @@ def register(ctx):
 
                     try:
                         if not ctx.hooks.guard("gallery_upload", lambda: do_update(sid, gid), sid=sid, gallery_id=gid,
-                                               n_files=n, update=True):
+                                               n_files=n, update=True, kind="update",
+                                               summary=held_summary("update", n)):
                             job.update(done=0, total=0, label="Updating the copy online")
                             do_update(sid, gid, job)
                     except Exception as e_:
@@ -3191,7 +3335,7 @@ def register(ctx):
             adopt_write_check(host, gid)
             m, fmt = adopt_manifest(host, gid, key)
             first = m["items"][0]
-            blob = _raw_get(b, f"{gid}/{first.get('t') or first['f']}")
+            blob = _raw_get(b, f"{gid}/{first.get('t') or first['f']}", hostfiles.PHOTO_MAX)
             if blob is None:
                 raise AdoptRefused("the gallery's first photo is missing on the web host.")
             try:
@@ -3229,10 +3373,9 @@ def register(ctx):
                   f"opens it. Nothing on the web host was changed. It closes after {ctx.nice(until_.isoformat())}.", sid=sid)
         if seen:
 
-            from datetime import datetime as _dt
-            local = _dt.fromisoformat(seen.replace("Z", "+00:00")).astimezone().date().isoformat()
+            local, delivered, _ = checked_seen_day(seen)
             x("UPDATE sessions SET first_visit=COALESCE(first_visit, ?), sd_shipped=COALESCE(sd_shipped, ?) WHERE id=?",
-              (local, local, sid))
+              (local, delivered, sid))
             ctx.audit(f"The families first opened the adopted gallery {ctx.nice(local)}",
                       sid=sid, who="Lumen Aureum")
         _fs["notice"] = "Gallery adopted. Nothing on your web host changed; Bring this gallery up to date rebuilds it."
@@ -3705,7 +3848,8 @@ def register(ctx):
             if gid and not online_is_current(gid):
                 try:
                     if not ctx.hooks.guard("gallery_upload", lambda: do_update(sid, gid), sid=sid, gallery_id=gid,
-                                           n_files=g["n_files"], update=True):
+                                           n_files=g["n_files"], update=True, kind="update",
+                                           summary=held_summary("update", g["n_files"])):
                         threading.Thread(target=do_update, args=(sid, gid), name=f"gal-up-{sid}", daemon=True).start()
                 except Exception as e:
                     x("UPDATE galleries SET upload_error=? WHERE session_id=?", ("held upload failed: " + errtext.words(e, 180), sid))
@@ -3727,14 +3871,15 @@ def register(ctx):
             x("UPDATE galleries SET upload_state=?, upload_error=? WHERE session_id=?",
               ("up" if replace else "error", "the passphrase changed after the gallery was built: press Rebuild, then Upload", sid))
             return
-        if norm_codeword(word) and word_refused():
+        if norm_codeword(word) and word_refused(unchecked=True):
             x("UPDATE galleries SET upload_state=?, upload_error=? WHERE session_id=?",
-              ("up" if replace else "error", word_refused(), sid))
+              ("up" if replace else "error", word_refused(unchecked=True), sid))
             return
         try:
 
             held_ = ctx.hooks.guard("gallery_upload", lambda: do_upload(sid, gid, replace, held=True), sid=sid,
-                                    gallery_id=gid, n_files=g["n_files"], give_up=lambda words="": give_up(sid, words))
+                                    gallery_id=gid, n_files=g["n_files"], give_up=lambda words="": give_up(sid, words),
+                                    kind="upload", summary=held_summary("upload", g["n_files"]))
             if held_:
                 if not replace:
 
@@ -4066,7 +4211,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                         olds_ = {}
                     for name in [PICKS_FILE, DRAFT_FILE] + sorted(set(kept_device_names(gid)) | set(olds_)):
 
-                        here = _read(host, f"{gid}/{name}")
+                        here = _read(host, f"{gid}/{name}", PICKS_MAX, quiet=True)
                         best = newest(key_, name, gid, here, olds_.get(name) or earlier_copy(old, gid, name),
                                       kept_copy(gid, name))
                         if best and best != here:
@@ -4131,8 +4276,10 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             _g.refused = True
         elif rows:
 
+            n_ = sum(int(r["n_files"] or 0) for r in rows)
             if not ctx.hooks.guard("gallery_upload", lambda: start_move(), sid=None, gallery_id=None, move=True,
-                                   n_galleries=len(rows), n_files=sum(int(r["n_files"] or 0) for r in rows)):
+                                   n_galleries=len(rows), n_files=n_, kind="move",
+                                   summary=held_summary("move", n_, n_galleries=len(rows))):
                 start_move()
         return redirect(url_for("galleries_move"))
 
@@ -4141,11 +4288,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         if not old:
             return None
         try:
-            if old.stat(f"{gid}/{name}") is None:
-                return None
-            buf = io.BytesIO()
-            old.get_stream(f"{gid}/{name}", buf)
-            blob = buf.getvalue()
+            blob = _read(old, f"{gid}/{name}", PICKS_MAX, quiet=True)
             if not blob or len(blob) > PICKS_MAX:
                 return None
             return blob
@@ -4304,7 +4447,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             return redirect(url_for("galleries_move"))
 
         if not ctx.hooks.guard("gallery_upload", lambda: start_clear_old(fps), sid=None, gallery_id=None, remove=True,
-                               earlier_host=True):
+                               earlier_host=True, n_files=0, n_hosts=len(fps), kind="remove-from-host",
+                               summary=held_summary("clear-old", 0, n_hosts=len(fps))):
             start_clear_old(fps)
         return redirect(url_for("galleries_move"))
 
@@ -4453,7 +4597,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             _g.refused = True
             return redirect(url_for("galleries_move"))
         if not ctx.hooks.guard("gallery_upload", lambda: start_remove_strays(names), sid=None, gallery_id=None,
-                               remove=True, earlier_host=False):
+                               remove=True, earlier_host=False, n_files=0, n_folders=len(names),
+                               kind="remove-from-host", summary=held_summary("strays", 0, n_folders=len(names))):
             from flask import session as fs_
             j_ = start_remove_strays(names)
             fs_["notice"] = (j_.get("message") if j_["state"] != "running" else
@@ -4602,7 +4747,6 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
 
     def sync_once(sids=None):
 
-        from datetime import datetime, timezone
         if sids is None:
             LAST_CHECK["at"] = time.time()
             check_moved()
@@ -4657,10 +4801,16 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                 if not first:
                     st = seen_at(gid)
                     if st:
-                        local = datetime.fromisoformat(st.replace("Z", "+00:00")).astimezone().date().isoformat()
+                        local, delivered, believed = checked_seen_day(
+                            st, max(str(r["uploaded_at"] or "")[:10], str(r["restored_at"] or "")[:10]) or None)
+                        if not believed and dl:
+                            ctx.audit(f"The web host gave {errtext.words(st, 40)} as when this gallery was first opened; "
+                                      "a day before it went up or days before the app saw it is not believed as a "
+                                      f"delivery: delivered recorded as {ctx.nice(delivered)}, when the app saw it",
+                                      sid=r["sid"], who="Lumen Aureum")
                         x("UPDATE sessions SET first_visit=? WHERE id=? AND first_visit IS NULL", (local, r["sid"]))
                         if dl:
-                            x("UPDATE sessions SET sd_shipped=? WHERE id=? AND sd_shipped IS NULL", (local, r["sid"]))
+                            x("UPDATE sessions SET sd_shipped=? WHERE id=? AND sd_shipped IS NULL", (delivered, r["sid"]))
                             refused_ = app.config.get("retouch_refused")
                             if not (refused_ and refused_(r["sid"])):
                                 x("""UPDATE tasks SET done=?, outcome='done' WHERE session_id=? AND title='Send retouched photos'
@@ -4690,6 +4840,13 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                             app.logger.exception("gallery %s: the client's latest picks back up", gid)
                         blob = kept_
                     found_ = device_files(gallery_host(), gid, key_)
+                    skip_ = ignored_devices(gid)
+                    for name_ in [n_ for n_ in found_ if device_of(n_) in skip_]:
+                        try:
+                            gallery_host().delete(f"{gid}/{name_}")
+                            found_.pop(name_, None)
+                        except Exception:
+                            app.logger.exception("gallery %s: removing an ignored device's file", gid)
                     files_ = dict(device_copies(gid, key_, "picks", found=found_), **({PICKS_FILE: blob} if blob else {}))
                     if files_:
                         hh = files_hash(files_)
@@ -4718,6 +4875,16 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                                           f"{len(pk['suggest'])} suggested for the portfolio, {len(pk['veto'])} not to show"
                                           + (f" (from {n_files} devices, put together)" if n_files > 1 else ""),
                                           sid=r["sid"], who="Lumen Aureum")
+                                try:
+                                    dis_ = disagreements(files_, key_, gid)
+                                except Exception:
+                                    dis_ = []
+                                if dis_:
+                                    ctx.audit(f"Devices disagree on {len(dis_)} photo{'' if len(dis_) == 1 else 's'} "
+                                              "(one said don't show, another picked it): "
+                                              + ", ".join(e_["name"] for e_ in dis_[:20])
+                                              + ". Ask the client which they mean; see Picks by device.",
+                                              sid=r["sid"], who="Lumen Aureum")
                                 ctx.advance(r["sid"])
                     draft_status(r, files_, found_)
                 if r["was_open"] and (r["was_fp"] or fp_now) == fp_now:
@@ -4732,7 +4899,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             try:
                 once_done = None
                 if restored_once(r):
-                    t_ = done_at(gid)
+                    t_ = checked_done_at(done_at(gid), r["restored_at"])
                     if t_ and t_ <= time.time():
                         once_done = True
                 if closing_set(r):
@@ -5434,7 +5601,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
           (key, picks_hash, sid))
         for t_ in ("print_galleries", "print_orders", "print_order_oids"):
             try:
-                x(f"UPDATE {t_} SET gid=? WHERE gid=?", (new, old))
+                x("UPDATE " + __import__("db").ident(t_) + " SET gid=? WHERE gid=?", (new, old))
             except Exception as e:
                 if "no such table" not in str(e):
                     raise
@@ -6164,6 +6331,67 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
     ctx.hooks.stage_blocks.append(block)
     ctx.hooks.step_actions.append(step_action)
 
+    def _kept_picks(gid, key_):
+        files_ = device_copies(gid, key_, "picks", found={})
+        legacy_ = kept_copy(gid, PICKS_FILE)
+        return dict(files_, **({PICKS_FILE: legacy_} if legacy_ else {}))
+
+    def devices_block(s):
+        gid = s["gallery_id"] or ""
+        g = gal(s["id"])
+        if not (g and GID_OK.match(gid) and g["upload_state"] in ("up", "removed")) or online_download(gid):
+            return []
+        key_ = g["ekey"] or g["key"]
+        try:
+            rows_ = [r_ for r_ in device_summary(_kept_picks(gid, key_), key_, gid) if r_["device"]]
+        except Exception:
+            app.logger.exception("gallery %s: picks by device", gid)
+            return []
+        try:
+            dis_ = disagreements(_kept_picks(gid, key_), key_, gid)
+        except Exception:
+            dis_ = []
+        if len(rows_) < 2 and not dis_ and not any(r_["ignored"] for r_ in rows_):
+            return []
+        from flask import render_template_string
+        for r_ in rows_:
+            r_["day"] = time.strftime("%Y-%m-%d", time.localtime(r_["at"])) if r_["at"] else ""
+        return [("Picks by device", render_template_string(DEVICES_BLOCK, s=s, rows=rows_, dis=dis_,
+                                                           post=url_for("gallery_devices", sid=s["id"])))]
+
+    ctx.hooks.stage_blocks.append(devices_block)
+
+    @app.post("/session/<int:sid>/gallery/devices", endpoint="gallery_devices")
+    def gallery_devices(sid):
+
+        from flask import g as _g, session as _fs
+        s = session(sid)
+        back = url_for("client_stage", hid=s["household_id"]) + f"?s={sid}"
+        dev = (request.form.get("device") or "").strip()
+        g = gal(sid)
+        gid = s["gallery_id"] or ""
+        if not (g and GID_OK.match(gid) and re.fullmatch(r"[0-9a-f]{16}", dev)):
+            _g.refused = True
+            return redirect(back)
+        key_ = g["ekey"] or g["key"]
+        skip = ignored_devices(gid)
+        ignore = request.form.get("act") != "count"
+        (skip.add if ignore else skip.discard)(dev)
+        set_ignored_devices(gid, skip)
+        pk, n_ = merged_picks(_kept_picks(gid, key_), key_, gid)
+        pk = pk or dict(retouch=[], suggest=[], veto=[])
+        x("UPDATE sessions SET retouch_picks=?, favorites=?, veto=? WHERE id=?",
+          ("\n".join(pk["retouch"]), ", ".join(pk["suggest"]), ", ".join(pk["veto"]), sid))
+        no_ = next((r_["vetoed"] for r_ in device_summary(_kept_picks(gid, key_), key_, gid)
+                    if r_["device"] == dev), [])
+        ctx.audit((f"Picks from device {dev[:8]} ignored" if ignore else f"Picks from device {dev[:8]} count again")
+                  + f": {len(pk['retouch'])} to retouch, {len(pk['suggest'])} suggested for the portfolio, "
+                  f"{len(pk['veto'])} not to show"
+                  + (f". That device said not to show: {', '.join(no_[:20])}" if ignore and no_ else ""), sid=sid)
+        _fs["notice"] = ("That device's picks no longer count; its files leave the web host at the next check."
+                         if ignore else "That device's picks count again.")
+        return redirect(back)
+
     def still_picking(s):
 
         g = gal(s["id"])
@@ -6252,9 +6480,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
 
         from flask import g as _g, session as _fs
         s = session(sid)
-        back = request.form.get("back") or (url_for("client_stage", hid=s["household_id"]) + f"?s={sid}")
-        if not back.startswith("/") or back.startswith("//"):
-            back = url_for("client_stage", hid=s["household_id"]) + f"?s={sid}"
+        back = ctx.safe_back(request.form.get("back")) or (url_for("client_stage", hid=s["household_id"]) + f"?s={sid}")
 
         def refuse(why):
             _g.refused = True

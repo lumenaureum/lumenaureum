@@ -313,6 +313,8 @@ def test_an_orderer_who_is_a_client_elsewhere_has_the_order_on_their_statement(e
     con.commit()
     con.close()
     oid = new_order(e, ship=ROSE_HOME, **GRANDMA)
+    assert order_row(e, oid)["state"] == "unmatched"
+    e.c.post(f"/prints/order/{oid}/match_other", environ_base=E)
     assert order_row(e, oid)["state"] == "new"
     number = invoice_and_pay(e, oid)
     assert number in statement(e, 7)

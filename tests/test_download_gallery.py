@@ -304,6 +304,9 @@ def test_first_open_of_a_download_gallery_is_files_delivered(env):
     c.post("/gallery/sync", environ_base=E)
     assert row(A, "SELECT sd_shipped FROM sessions WHERE id=?", (sid,))[0] is None
     opened_on = date.today() - timedelta(days=2)
+    con = A.connect()
+    con.execute("UPDATE galleries SET uploaded_at=? WHERE session_id=?", ((opened_on - timedelta(days=1)).isoformat(), sid))
+    con.commit(); con.close()
     host_write(host / gid, "seen.txt", opened_on.isoformat() + "T12:00:00Z")
     c.post("/gallery/sync", environ_base=E)
     sd, fv = row(A, "SELECT sd_shipped, first_visit FROM sessions WHERE id=?", (sid,))

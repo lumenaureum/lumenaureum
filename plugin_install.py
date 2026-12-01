@@ -31,6 +31,7 @@ MAX_DEPTH = 8
 MAX_LINK = 2000
 DEADLINE = 90
 MAX_REDIRECTS = 3
+LINK_PEER_OK = None
 SETTING = "plugin_package_"
 USER_AGENT = "LumenAureum-plugins"
 MARK = ".on"
@@ -233,7 +234,8 @@ def _get(url, cap, deadline):
     for _ in range(MAX_REDIRECTS + 1):
         try:
             st, hd, body = calsend.fetch("GET", url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"},
-                                         max_body=cap, deadline=deadline, too_big="it was larger than a plugin can be")
+                                         max_body=cap, deadline=deadline, too_big="it was larger than a plugin can be",
+                                         peer_ok=LINK_PEER_OK or calsend.not_this_machine)
         except calsend.SendError as e:
             raise Refused(f"The plugin couldn't be downloaded: {e.words}. Nothing was added.") from None
         except ValueError:
@@ -249,10 +251,21 @@ def _get(url, cap, deadline):
                               "added.")
             continue
         if st != 200:
-            raise Refused(f"The plugin couldn't be downloaded: the server answered with an error ({st}). Nothing "
-                          "was added.")
+            raise Refused("The plugin couldn't be downloaded: the server answered with an error. Nothing was added.")
         return url, body
     raise Refused("The plugin link sent the studio on to other addresses too many times, so nothing was added.")
+
+def link_for_history(url):
+
+    try:
+        u = urllib.parse.urlsplit((url or "").strip())
+        host = u.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        port = f":{u.port}" if u.port else ""
+    except ValueError:
+        return "a link"
+    return f"{u.scheme.lower()}://{host}{port}{u.path}"[:300] if host else "a link"
 
 def from_link(url, taken=()):
 
@@ -443,8 +456,23 @@ def on_disk(taken):
             bad.append((entry, e.short))
             continue
         good.append(dict(name=entry, version=m["version"], folder=str(root / entry), code=files[f"{entry}.py"],
-                         on=is_on(entry)))
+                         on=is_on(entry), digest=files_digest(m["files"])))
     return good, bad
+
+def confirmed(con, found):
+
+    r = stored(con).get(found["name"])
+    m = (r or {}).get("manifest")
+    if not isinstance(m, dict):
+        return "the studio has no record of adding it"
+    try:
+        same = m.get("version") == found["version"] and files_digest(m.get("files") or []) == found["digest"]
+    except (KeyError, TypeError, AttributeError):
+        same = False
+    if not same:
+        return "it isn't the version this studio added"
+    on = con.execute("SELECT value FROM settings WHERE key=?", (f"plugin_on_{found['name']}",)).fetchone()
+    return "" if on and on[0] == "1" else "off"
 
 def sync(con, aside=None):
 

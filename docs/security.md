@@ -257,6 +257,10 @@ from home, over a VPN for example, or notices arrive only at home.
   instead of uploading. Those files are ordinary files, readable by anyone who can open the share; uploading is the
   safer way.
 - **A reprint copy** opened from the vault is plain for the 7 days it exists, then removed.
+- **A download gallery's Download all zip while it is built.** The full-size zip is written plain beside the gallery
+  build, sealed in pieces, and removed as soon as the build ends. A build stopped partway (a crash, a power cut) can
+  leave it behind; the app removes any such leftover, and any half-built gallery folder, at the next unlock, before a
+  build can start.
 - **The studio page's builds.** Preview, and Upload, build the site as plain files in `data/site/` (pages, and photos
   at web size with their copyright mark, as they appear online). The preview stays until the next upload, a take-down,
   or the app locking or restarting; an upload's build stays only until it has gone up (or, while it is on hold, until
@@ -333,7 +337,24 @@ What a gallery link can and can't protect:
 - **Expiry needs the host's help.** The window is kept in two small files on the host (the first-visit stamp and the
   limits file). A host that alters them can keep a gallery up longer, and one that hands out gallery files without the
   gate doesn't close a gallery by itself; the app still removes it on its next check.
-  Nothing a visitor writes to the gallery folder (picks, a draft) can stop that check.
+  Nothing a visitor writes to the gallery folder (picks, a draft) can stop that check. The first-visit stamp is never
+  trusted to start the photo deletion clock: delivery is recorded on the host's day only when that day falls after
+  the gallery went up and within two days of the check that saw it, and otherwise on the day the app saw it, with a
+  History line. A one-time download's end time from the host is believed only between the day it was put back and now.
+- **Known limits on the web host (by design).** Wrong key proofs are counted for the gallery as a whole, so anyone who
+  has a gallery's address (not its key) can send wrong proofs and make real visitors do the proof of work (16 to 20
+  bits, about a second in a browser, once an hour) for that hour. It slows them, never locks them out, and reveals
+  nothing. The proof of work is a speed bump, not a wall: it is cheap on purpose-built hardware, so a passphrase's
+  strength still rests on its own 600,000 rounds. On a web server that ignores `.htaccess`, a gallery's expiry is
+  advisory between the app's checks: someone holding the link can fetch its sealed files by name after its last day
+  until the app's next check takes the folder down. That is why galleries with a passphrase are refused on such a
+  host (and on one that has not been checked yet). Neither limit lets someone without the key read anything.
+- **A link holder speaks for the client.** Anyone the link reaches can send picks from a device of their own. The app
+  never decides between devices: a "don't show" from any device stands, and where one device said don't show and
+  another picked the same photo, the client page (Picks by device) and History flag the photo with what each device
+  said, so you can ask the client which they mean. A gallery keeps at most 64 picks and draft files. Ignore this device
+  stops a device's picks counting and removes its files from the web host at the next check, which frees their places;
+  the photos it said not to show stay listed beside it, and in History, so ignoring one never hides a no.
 - **What was downloaded stays downloaded.** A client who saved photos while the gallery was open keeps them.
 
 ### What is sealed, and how

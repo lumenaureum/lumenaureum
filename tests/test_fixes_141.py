@@ -480,6 +480,8 @@ def test_a_replaced_link_carries_the_clients_picks_and_draft_into_the_new_galler
                                    ON g.session_id=s.id WHERE s.id=1""")
     assert new_gid != old_gid and ekey and ekey != old_key
     assert not (e.host / old_gid).exists() and not (G.KEPT_ROOT / old_gid).exists()
+    from helpers import host_checked
+    host_checked(A)
     c.post("/session/1/gallery/upload", environ_base=PE.E)
     _wait_thread("gal-up-1")
     assert _row(A, "SELECT upload_state FROM galleries WHERE session_id=1")[0] == "up"

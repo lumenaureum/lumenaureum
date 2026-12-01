@@ -290,13 +290,13 @@ sql("INSERT INTO sessions (household_id, type) VALUES (1, 'senior')")
 old = BK.sealed_backup(str(A.DB_PATH), None, kind='manual')[0]
 gallery(1, 'galleryone1')                                   # online now, not in the older backup
 c.post('/vault/restore', data={'go': 'check', 'source': old, 'secret': secret}, **ip())
-c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD}, **ip())
+c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, 'code': __import__('helpers').fresh_code(A)}, **ip())
 signin()
 print('mistake', [tuple(r_) for r_ in sql("SELECT gallery_id FROM gallery_leftovers")])
 aside = R.set_aside_copies()
 c = signed_in_client(A)
 c.post('/vault/restore', data={'go': 'check', 'source': 'aside:' + aside[0]['stamp'], 'secret': secret}, **ip())
-c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD}, **ip())
+c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, 'code': __import__('helpers').fresh_code(A)}, **ip())
 signin()
 print('undone', [tuple(r_) for r_ in sql("SELECT gallery_id FROM gallery_leftovers")],
       [tuple(r_) for r_ in sql("SELECT upload_state, removed_at FROM galleries WHERE session_id=1")])

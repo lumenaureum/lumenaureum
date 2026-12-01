@@ -667,6 +667,16 @@ def _inside_private(path):
     under = lambda d: real == d or real.startswith(d.rstrip("/") + "/")
     return real == data or under(prog) or any(under(p_) for p_ in private)
 
+def holds_private(path):
+
+    import os
+    if not path or _inside_private(path):
+        return True
+    real = os.path.realpath(path).rstrip("/") + "/"
+    data = os.path.realpath(os.path.dirname(os.environ.get("CRM_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "crm.db"))))
+    prog = os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
+    return any((d_.rstrip("/") + "/").startswith(real) for d_ in (data, prog))
+
 FONT_TEXT_MAX = 3_000_000
 LOGO_TEXT_MAX = 600_000
 

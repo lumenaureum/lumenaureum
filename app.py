@@ -85,6 +85,7 @@ app.jinja_env.filters["todo"] = lambda label: todo_word(label)
 app.jinja_env.globals["plan_head_label"] = lambda sid: plan_head_label(sid)
 app.jinja_env.filters["stage_index"] = lambda st: C.STAGES.index(st)
 app.jinja_env.globals["setting"] = lambda k, d="": setting(k, d)
+app.jinja_env.globals["side_take"] = lambda k, d=None: __import__("sidestore").take(k, d)
 APP_THEMES = ("dark", "light", "auto")
 
 def app_theme():
@@ -483,7 +484,8 @@ class Hooks:
         self.client_checks = []
 
         self.client_online = []
-        self.on = {"session_created": [], "stage_changed": [], "gallery_window_changed": []}
+
+        self.on = {"session_created": [], "stage_changed": [], "gallery_window_changed": [], "records_deleted": []}
         self.guards = {}
         self.detail_locations = []
         self.search = []
@@ -504,6 +506,10 @@ class Hooks:
 
     def guard(self, action, proceed, **details):
 
+        details.setdefault("action_id", secrets.token_hex(16))
+        details.setdefault("kind", "")
+        details.setdefault("summary", "")
+        details.setdefault("n_files", 0)
         return next((r for r in (fn(proceed, **details) for fn in self.guards.get(action, [])) if r), False)
 
 hooks = Hooks()
@@ -698,7 +704,6 @@ def taken_plugin_names(loaded=None):
 
 def _load_added(loaded):
 
-    import types
     import plugin_install as P_
     good, bad = P_.on_disk(taken_plugin_names(loaded))
     for name_, why_ in bad:
@@ -710,26 +715,55 @@ def _load_added(loaded):
         if not p_["on"]:
             ADDED_OFF[name_] = dict(version=p_["version"], folder=p_["folder"])
             continue
-        path = Path(p_["folder"]) / f"{name_}.py"
-        mod = types.ModuleType(f"plugins.{name_}")
-        mod.__file__ = str(path)
-        before = set(app.view_functions)
-        st = _plugin_state()
-        try:
-            exec(compile(p_["code"], str(path), "exec", dont_inherit=True), mod.__dict__)
-            mod.register(PluginContext(name_))
-        except Exception as e:
-            app.logger.exception("added plugin %s failed to load", name_)
-            _plugin_undo(st)
-            PLUGIN_ERRORS.append(f"{name_} (added): {_load_failed(e)}")
-            continue
-        sw = SWITCHES.setdefault(name_, dict(default=False, label=name_, about="", before_off=None, when_on=None,
-                                             links=[], on_off=None))
-        sw["default"] = False
-        ADDED[name_] = dict(version=p_["version"], endpoints=set(app.view_functions) - before)
-        loaded.append(name_)
-        PLUGINS_LOADED.append(dict(name=name_, built_in=False, folder=p_["folder"], label=f"added/{name_}", added=True,
-                                   version=p_["version"]))
+        ADDED_WAITING[name_] = p_
+
+def _confirm_added():
+
+    if not ADDED_WAITING:
+        return
+    import plugin_install as P_
+    con = connect()
+    try:
+        verdicts = {n_: P_.confirmed(con, p_) for n_, p_ in ADDED_WAITING.items()}
+    finally:
+        con.close()
+    for name_, why_ in sorted(verdicts.items()):
+        p_ = ADDED_WAITING.pop(name_)
+        if why_ == "off":
+            ADDED_OFF[name_] = dict(version=p_["version"], folder=p_["folder"])
+        elif why_:
+            PLUGIN_ERRORS.append(f"{name_} (added): {why_}")
+        else:
+            _run_added(p_)
+
+def _run_added(p_):
+
+    import types
+    name_ = p_["name"]
+    path = Path(p_["folder"]) / f"{name_}.py"
+    mod = types.ModuleType(f"plugins.{name_}")
+    mod.__file__ = str(path)
+    before = set(app.view_functions)
+    st = _plugin_state()
+    served = app._got_first_request
+    try:
+        app._got_first_request = False
+        exec(compile(p_["code"], str(path), "exec", dont_inherit=True), mod.__dict__)
+        mod.register(PluginContext(name_))
+    except Exception as e:
+        app.logger.exception("added plugin %s failed to load", name_)
+        _plugin_undo(st)
+        PLUGIN_ERRORS.append(f"{name_} (added): {_load_failed(e)}")
+        return
+    finally:
+        app._got_first_request = served
+    sw = SWITCHES.setdefault(name_, dict(default=False, label=name_, about="", before_off=None, when_on=None,
+                                         links=[], on_off=None))
+    sw["default"] = False
+    ADDED[name_] = dict(version=p_["version"], endpoints=set(app.view_functions) - before)
+    LOADED.append(name_)
+    PLUGINS_LOADED.append(dict(name=name_, built_in=False, folder=p_["folder"], label=f"added/{name_}", added=True,
+                               version=p_["version"]))
 
 def _load_failed(e):
 
@@ -740,6 +774,7 @@ FAILED_ENDPOINTS = set()
 PLUGINS_LOADED = []
 ADDED = {}
 ADDED_OFF = {}
+ADDED_WAITING = {}
 PLUGIN_CHANGES = []
 
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1174,6 +1209,9 @@ def _fill_taxes_first():
 
     if request.method != "POST" or not datakey.is_unlocked() or request.endpoint in (None, "static"):
         return None
+    if not _allowed(request.remote_addr) or not _same_origin():
+        return None
+
     try:
         if q("SELECT 1 FROM payments WHERE tax IS NULL AND voided IS NULL LIMIT 1", one=True):
             _fill_all_payment_taxes()
@@ -1279,7 +1317,7 @@ def allowed_networks_only():
     if request.method == "GET" and request.endpoint in WRITING_GETS | app.config.get("writing_gets", set()) and not _same_origin():
         abort(403)
 
-WRITING_GETS = {"client_export", "photo_download", "money_accounts", "settings_export", "letter_qr"}
+WRITING_GETS = {"client_export", "photo_download", "money_accounts", "settings_export", "letter_qr", "money_summary_pdf"}
 
 def _same_origin():
 
@@ -1300,7 +1338,10 @@ def globals_():
         g.refill = _fs.pop("refill", None)
 
         g.notice_refused = _fs.pop("notice_refused", None)
-        return _fs.pop("notice", None)
+        import sidestore
+        kept_ = sidestore.take("notice")
+        said_ = _fs.pop("notice", None)
+        return kept_ or said_
 
     def take_refill():
 
@@ -3151,9 +3192,11 @@ def retouch_lines_follow(sid):
         rows = []
     if not rows:
         return 0.0
+    have_ = set(dbmod.columns(db(), "lines"))
     for r_ in rows:
-        cols = [c_ for c_ in r_ if re.fullmatch(r"[a-z_]+", c_)]
-        x(f"INSERT INTO lines ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(r_[c_] for c_ in cols))
+        cols = [c_ for c_ in r_ if c_ in have_]
+        x("INSERT INTO lines (" + ", ".join(dbmod.ident(c_) for c_ in cols) + ") VALUES ("
+          + ", ".join("?" * len(cols)) + ")", tuple(r_[c_] for c_ in cols))
     reapply_discount(sid)
     amt = round(sum(r_.get("amount") or 0 for r_ in rows), 2)
     audit(f"{RETOUCH_LINES_BACK}: {money(amt)}", sid=sid)
@@ -5843,7 +5886,8 @@ def home():
                            kinds=today_filter_kinds(board_), today_iso=t.isoformat(), unconfirmed=unconfirmed_deletions(),
                            loose=[it for fn in hooks.today for it in (fn() or []) if not it.get("who")],
                            raw_held=app.config["raw_held_list"]() if "raw_held_list" in app.config else [],
-                           board=board_, days=days_, review=rv_["rows"]() if rv_ else [],
+                           board=board_, days=days_, review=rv_["rows"](rv_.get("show")) if rv_ else [],
+                           review_total=rv_["total"]() if rv_ and rv_.get("total") else None,
                            review_types=rv_["types"]() if rv_ else [], review_cut=rv_["cut"] if rv_ else 0,
                            review_clients=rv_["clients"]() if rv_ and rv_.get("clients") else [])
 
@@ -8763,7 +8807,11 @@ def session_codeword(sid):
         return ask_
     x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (new_cw, sid))
     g.touched_sid = sid
-    session["notice"] = f"Made the passphrase \"{new_cw}\"" if made_ else "Saved the gallery passphrase"
+    if made_:
+        import sidestore
+        sidestore.put("notice", f"Made the passphrase \"{new_cw}\"")
+    else:
+        session["notice"] = "Saved the gallery passphrase"
     return redirect(back_)
 
 @app.post("/session/<int:sid>/delivery")
@@ -8955,6 +9003,7 @@ def _delete_session_rows(sid):
 
     _pass_plan_on(sid)
     _keep_books([sid], why="session deleted")
+    _forget_personal([sid])
     for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
         x("DELETE FROM " + tbl_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref=?) OR (kind='release' AND ref IN "
           "(SELECT id FROM documents WHERE session_id=?))", (sid, sid))
@@ -9129,6 +9178,7 @@ def reapply_deletions():
                     g.db, g.tx = con, True
                     try:
                         _keep_books(sids)
+                        _forget_personal(sids, d_["id"])
                     finally:
                         g.pop("tx", None)
                         g.pop("db", None)
@@ -9345,6 +9395,7 @@ def _delete_client_records(hid, created, sids):
 
 def _delete_client_rows(hid, created, sids):
     _keep_books(sids)
+    _forget_personal(sids, hid)
     marks = ",".join("?" * len(sids)) or "NULL"
     if sids:
         x("DELETE FROM vault_keys WHERE session_id IN (" + marks + ")", tuple(sids))
@@ -9357,7 +9408,7 @@ def _delete_client_rows(hid, created, sids):
     x("UPDATE households SET referred_by=NULL WHERE referred_by=?", (hid,))
     for c_ in ("payer_hid", "contact_hid"):
         if c_ in dbmod.columns(db(), "events"):
-            x(f"UPDATE events SET {c_}=NULL WHERE {c_}=?", (hid,))
+            x("UPDATE events SET " + dbmod.ident(c_) + "=NULL WHERE " + dbmod.ident(c_) + "=?", (hid,))
     x("DELETE FROM households WHERE id=?", (hid,))
     audit("Deleted a client record and everything about it")
 
@@ -9381,7 +9432,14 @@ def _keep_books(sids, why="client deleted"):
                                    VALUES (NULL,?,?,?,?,?,?,?,?)""",
                                 (e_["date"], f"Session expense ({why})", e_["amount"], e_["miles"], e_["rate"],
                                  kept_.get(e_["corrects"], e_["corrects"]) if e_["corrects"] else None, e_["late_from"],
-                                 e_["note"] or ""))
+                                 ""))
+
+def _forget_personal(sids, hid=None):
+
+    if sids:
+        x("UPDATE write_offs SET note='' WHERE session_id IN (" + ",".join("?" * len(sids)) + ") AND COALESCE(note, '') != ''",
+          tuple(sids))
+    hooks.fire("records_deleted", list(sids), hid)
 
 @app.post("/task/<int:tid>")
 def task_toggle(tid):
@@ -12608,9 +12666,13 @@ def _added_page():
             st_ = f"Version {want_ or '?'}. It loads at the next start."
         added.append(dict(name=n_, status=st_))
     return dict(added=added, can_add=bool(P_.PLUGIN_SIGNING_KEY), changed=bool(PLUGIN_CHANGES), can_restart=P_.can_restart(),
-                keep_link=session.pop("plugin_link", ""))
+                keep_link=__import__("sidestore").take("plugin_link", ""))
 
 def _owner_confirms(f, what):
+
+    return _owner_password(f, what) or _owner_code(f, what)
+
+def _owner_password(f, what):
 
     th = app.config.get("auth_throttle")
     ip_ = request.remote_addr or ""
@@ -12624,6 +12686,12 @@ def _owner_confirms(f, what):
         if th is not None:
             th.fail(ip_, f"current password on {what}")
         return "Your current password, please. Nothing was changed."
+    return ""
+
+def _owner_code(f, what):
+
+    th = app.config.get("auth_throttle")
+    ip_ = request.remote_addr or ""
     second = app.config.get("second_factor_ok")
     if not second or not second(session.get("uid"), (f.get("code") or "").strip()):
         if th is not None:
@@ -12674,7 +12742,7 @@ def plugin_add():
         session["notice"] = words
         session["notice_refused"] = True
         if f.get("how") != "file":
-            session["plugin_link"] = (f.get("link") or "").strip()[:2000]
+            __import__("sidestore").put("plugin_link", (f.get("link") or "").strip()[:2000])
         return redirect(url_for("plugins_settings") + "#add")
     th = app.config.get("auth_throttle")
     if th is not None and th.ip_blocked(request.remote_addr or ""):
@@ -12683,6 +12751,9 @@ def plugin_add():
         return refuse("Another plugin is being added. Try again in a moment.")
     try:
 
+        why = _owner_password(f, "Plugins")
+        if why:
+            return refuse(why)
         taken = taken_plugin_names()
         try:
             if f.get("how") == "file":
@@ -12695,10 +12766,10 @@ def plugin_add():
             else:
                 link = (f.get("link") or "").strip()
                 m, data, files = P_.from_link(link, taken=taken)
-                source = link
+                source = P_.link_for_history(link)
         except P_.Refused as e:
             return refuse(e.words)
-        why = _owner_confirms(f, "Plugins")
+        why = _owner_code(f, "Plugins")
         if why:
             return refuse(why)
         name, version = m["name"], m["version"]
@@ -13530,7 +13601,7 @@ def event_billing(eid):
                     (next_id("households"), company_ or name_, company_, e["name"]))
         x("INSERT INTO people (household_id, name, role, email, phone) VALUES (?,?, 'adult', ?, ?)",
           (new_hid, name_, (f.get("org_email") or "").strip()[:200], (f.get("org_phone") or "").strip()[:200]))
-        audit(f"Added {company_ or name_} as the organizer of {e['name']}")
+        audit(f"Added {company_ or name_} as the organizer of {e['name']}", hid=new_hid)
     if new_hid or (f.get("payer_hid", "").isdigit() and q("SELECT 1 FROM households WHERE id=?", (int(f["payer_hid"]),), one=True)):
         hid = new_hid or int(f["payer_hid"])
         x("UPDATE events SET payer_hid=? WHERE id=?", (hid, eid))
@@ -16136,6 +16207,7 @@ def _unlock_work():
         app.logger.info("removed sealed photos no record points to (after a restore, or an interrupted write)")
     _vc.close()
     owner_auth.init_schema(connect)
+    _confirm_added()
     for fn in UNLOCK_HOOKS:
         fn()
     n_faces = atrest.encrypt_faces(FACES, key)
@@ -16305,7 +16377,7 @@ def security_notice():
         if why:
             app.logger.warning("The test notice could not be sent: %s", why)
             if server or topic:
-                session["ntfy_typed"] = dict(server=server, topic=topic)
+                __import__("sidestore").put("ntfy_typed", dict(server=server, topic=topic))
             session["notice"] = f"The test notice couldn't be sent: {why}."
             session["notice_refused"] = True
         elif (server or topic) and ntfy_settings() != v:

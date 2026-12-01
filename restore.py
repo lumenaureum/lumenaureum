@@ -654,6 +654,32 @@ def password_ok(pw):
     except datakey.Locked:
         return False
 
+RESTORE_TEXT = ("This studio was just restored from a backup. If it wasn't you, the data that was there is set aside "
+                "in the data folder for 30 days.")
+
+def tell_owner(connect):
+
+    import inboxnotice
+    import locknotice
+    try:
+        con = connect()
+        try:
+            got = {k: (r[0] if (r := con.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()) else "")
+                   for k in ("ntfy_server", "ntfy_topic", "ntfy_token")}
+        finally:
+            con.close()
+        to = []
+        if got["ntfy_server"] and got["ntfy_topic"]:
+            to.append(dict(server=got["ntfy_server"], topic=got["ntfy_topic"], token=got["ntfy_token"]))
+        also = inboxnotice.newmaster_also(connect)
+        if also and all((also["server"], also["topic"]) != (t["server"], t["topic"]) for t in to):
+            to.append(also)
+        for cfg in to:
+            locknotice.send(cfg, RESTORE_TEXT, title=inboxnotice.NEWMASTER_TITLE)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning("the restore notice could not be sent", exc_info=True)
+
 def same_password(tok, pw):
 
     p_ = take(tok)
@@ -792,7 +818,14 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
                 if th is not None:
                     th.fail(ip_, "password (restore)")
                 return review(fresh, "That isn't your password. Nothing was changed.", 400)
+
+            second = app.config.get("second_factor_ok")
+            if not second or not second(session.get("uid"), (request.form.get("code") or "").strip()):
+                if th is not None:
+                    th.fail(ip_, "two-factor code (restore)")
+                return review(fresh, "That two-factor code didn't work. Nothing was changed.", 400)
             same = same_password(tok, pw)
+            tell_owner(connect)
         from flask import g
         if "db" in g:
             g.db.commit()

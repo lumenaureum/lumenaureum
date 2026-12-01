@@ -21,6 +21,8 @@ ORDER_NAME = re.compile(r"^(?:.*/)?([0-9a-f]{32})\.las$")
 ORDERS_KEEP = "orders/index.html"
 ORDERS_KEEP_OLD = "orders/keep.txt"
 UNOPENED_KEEP_DAYS = 30
+UNOPENED_MAX_FILES = 20
+UNOPENED_MAX_BYTES = 2 * 1024 * 1024
 
 class ModuleView:
 
@@ -253,9 +255,18 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
             r_ = q("SELECT id FROM people WHERE household_id=? AND lower(trim(email))=? ORDER BY id", (s_["household_id"], e_), one=True)
             if r_:
                 return r_["id"]
-        r_ = q("""SELECT p.id FROM people p JOIN households h ON h.id=p.household_id WHERE lower(trim(p.email))=?
-                  AND COALESCE(h.demo, 0)=0 ORDER BY p.id""", (e_,), one=True)
-        return r_["id"] if r_ else None
+        return None
+
+    def other_contact(sid, email):
+
+        e_ = (email or "").strip().lower()
+        if not e_:
+            return None
+        s_ = q("SELECT household_id FROM sessions WHERE id=?", (sid,), one=True)
+        r_ = q("""SELECT p.id, p.name, h.name AS client FROM people p JOIN households h ON h.id=p.household_id
+                  WHERE lower(trim(p.email))=? AND COALESCE(h.demo, 0)=0 AND h.id IS NOT ? ORDER BY p.id""",
+               (e_, s_["household_id"] if s_ else None), one=True)
+        return dict(r_) if r_ else None
 
     def record_order(gid, sid, env, data, mtime, refused=""):
 
@@ -374,47 +385,68 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
         else:
             def open_(env_):
                 return sealed.open_studio("print-order", kmap, env_, gid=gid, link_key=_gkey(r_))
-        new = 0
+        new, aside, dropped = 0, 0, 0
         names = [n_ for n_ in host.list(f"{folder}/orders/") if ORDER_NAME.match(n_) and n_.startswith(f"{folder}/orders/")]
-        for name in names:
-            try:
-                size = host.stat(name)
-                if size is None:
-                    continue
-                buf = io.BytesIO()
-                if size <= 65536:
-                    host.get_stream(name, buf)
-                env = buf.getvalue()
-                mt = host_mtime(host, name)
+        try:
+            for name in names:
                 try:
-                    plain = open_(env)
-                except sealed.SealedError:
-                    d_ = unopened_dir(gid)
-                    d_.mkdir(parents=True, exist_ok=True)
-                    (d_ / name.rsplit("/", 1)[-1]).write_bytes(env)
-                    host.delete(name)
-                    with appctx():
-                        ctx.audit("A file in the gallery's orders folder could not be opened; it was set aside and "
-                                  "removed from the host", sid=r_["sid"], who="Lumen Aureum")
-                    continue
-                try:
-                    data = json.loads(plain)
-                    clean_ = P.check_payload(data)
-                    rec = record_order(gid, r_["sid"], env, clean_, mt)
-                except (ValueError, P.Refused) as e:
-                    raw_ = plain.decode("utf-8", "replace")[:70000]
+                    size = host.stat(name)
+                    if size is None:
+                        continue
+                    buf = io.BytesIO()
+                    if size <= 65536:
+                        host.get_stream(name, buf)
+                    env = buf.getvalue()
+                    mt = host_mtime(host, name)
                     try:
-                        data = json.loads(raw_)
-                    except ValueError:
-                        data = raw_
-                    rec = record_order(gid, r_["sid"], env, data, mt, refused=str(e)[:200] or "unreadable")
-                new += 1 if rec else 0
-                host.delete(name)
-            except Exception:
-                app.logger.exception("prints: collecting %s", name)
-                if strict:
-                    raise
+                        plain = open_(env)
+                    except sealed.SealedError:
+                        d_ = unopened_dir(gid)
+                        d_.mkdir(parents=True, exist_ok=True)
+                        kept_ = [f_ for f_ in d_.iterdir() if f_.is_file()]
+                        if len(kept_) < UNOPENED_MAX_FILES and \
+                                sum(f_.stat().st_size for f_ in kept_) + len(env) <= UNOPENED_MAX_BYTES:
+                            (d_ / name.rsplit("/", 1)[-1]).write_bytes(env)
+                            aside += 1
+                        else:
+                            dropped += 1
+                        host.delete(name)
+                        continue
+                    try:
+                        data = json.loads(plain)
+                        clean_ = P.check_payload(data)
+                        rec = record_order(gid, r_["sid"], env, clean_, mt)
+                    except (ValueError, P.Refused) as e:
+                        raw_ = plain.decode("utf-8", "replace")[:70000]
+                        try:
+                            data = json.loads(raw_)
+                        except ValueError:
+                            data = raw_
+                        rec = record_order(gid, r_["sid"], env, data, mt, refused=str(e)[:200] or "unreadable")
+                    new += 1 if rec else 0
+                    host.delete(name)
+                except Exception:
+                    app.logger.exception("prints: collecting %s", name)
+                    if strict:
+                        raise
+        finally:
+            unopened_line(r_["sid"], aside, dropped)
         return new
+
+    def unopened_line(sid, aside, dropped):
+
+        if not (aside or dropped):
+            return
+        n_ = aside + dropped
+        words = (f"{n_} file{'' if n_ == 1 else 's'} in the gallery's orders folder could not be opened and "
+                 f"{'was' if n_ == 1 else 'were'} removed from the host")
+        if aside:
+            words += f"; {aside} set aside"
+        if dropped:
+            words += f"; {dropped} not kept (over the {UNOPENED_MAX_FILES} files or "\
+                     f"{UNOPENED_MAX_BYTES // (1024 * 1024)} MB set aside per gallery)"
+        with appctx():
+            ctx.audit(words, sid=sid, who="Lumen Aureum")
 
     G.BEFORE_DELETE.append(lambda gid, host: collect_from(gid, host, strict=True))
 
@@ -718,6 +750,7 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
     app.config["print_core"] = SimpleNamespace(
         appctx=appctx, setting=setting, put=put, studio_pem=studio_pem, key_map=key_map, studio_public=studio_public,
         gallery_row=gallery_row, unopened_dir=unopened_dir, host_mtime=host_mtime, match_contact=match_contact,
+        other_contact=other_contact,
         record_order=record_order, price_list_of=price_list_of, list_price=list_price, old_items=old_items,
         collect_from=collect_from, collect_all=collect_all, held=held, trim_ship=trim_ship, offers_down=offers_down,
         items_ro=items_ro)

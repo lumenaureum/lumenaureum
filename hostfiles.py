@@ -27,6 +27,34 @@ def gated(plain):
 
     return plain in GATED or bool(DEVICE.fullmatch(plain or ""))
 
+STATE_MAX = 65536
+SMALL_MAX = 32 * 1024 * 1024
+PHOTO_MAX = 512 * 1024 * 1024
+
+class TooBig(IOError):
+    pass
+
+class _CappedBuffer(io.BytesIO):
+    def __init__(self, cap, name):
+        super().__init__()
+        self.cap, self.name = cap, name
+
+    def write(self, b):
+        if self.tell() + len(b) > self.cap:
+            raise TooBig(f"{self.name} on the web host is larger than {self.cap} bytes; not read")
+        return super().write(b)
+
+def read_capped(b, name, cap=SMALL_MAX):
+
+    size = b.stat(name)
+    if size is None:
+        return None
+    if isinstance(size, int) and size > cap:
+        raise TooBig(f"{name} on the web host is larger than {cap} bytes; not read")
+    buf = _CappedBuffer(cap, name)
+    b.get_stream(name, buf)
+    return buf.getvalue()
+
 def state_bytes(raw):
 
     return raw[len(EXIT):] if raw.startswith(EXIT) else raw
@@ -90,9 +118,8 @@ class HostFiles:
     def get_stream(self, name, writer):
         st = self._state(name)
         if st and self._b.stat(st) is not None:
-            buf = io.BytesIO()
-            self._b.get_stream(st, buf)
-            writer.write(state_bytes(buf.getvalue()))
+            raw = read_capped(self._b, st, STATE_MAX)
+            writer.write(state_bytes(raw or b""))
             return
         g = self._gated(name)
         if g and self._b.stat(g) is not None:
@@ -157,11 +184,7 @@ def unwrap(host):
     return host.backend if isinstance(host, HostFiles) else host
 
 def _raw(b, name):
-    if b.stat(name) is None:
-        return None
-    buf = io.BytesIO()
-    b.get_stream(name, buf)
-    return buf.getvalue()
+    return read_capped(b, name, SMALL_MAX)
 
 def relayout(host, folder, remove=True):
 

@@ -4,7 +4,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import host_has, host_text
+from helpers import host_checked, host_has, host_text
 from test_gallery_lifecycle_e2e import DESK, _expect, _php, browser
 from test_upgrade_from_120 import EXPECTED, _manifest, _q, upgraded
 
@@ -33,6 +33,7 @@ def test_a_1_2_page_left_behind_by_a_move_is_told_it_moved(upgraded, browser, wh
     cfg = VW.config()
     cfg["gallery_hosts_prev"], cfg["gallery_host"] = [cfg["gallery_host"]], {"type": "local", "path": str(new_dir)}
     VW.write_config(cfg)
+    host_checked(A)
     c.post("/galleries/move", environ_base=E)
 
     new = _q(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))[0][0]

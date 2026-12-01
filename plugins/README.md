@@ -56,7 +56,7 @@ of one loaded from `CRM_PLUGIN_DIRS`.
 
 If a plugin needs a Python package the image doesn't have, build your own image on top of this one:
 ```dockerfile
-FROM ghcr.io/lumenaureum/lumenaureum:1.6.6     # the version you run
+FROM ghcr.io/lumenaureum/lumenaureum:1.6.7     # the version you run
 USER root
 RUN pip install some-package
 USER lumenaureum
@@ -169,7 +169,14 @@ Append functions to these (`ctx.hooks.<name>.append(fn)`):
   asks once: `move=True`, `n_galleries`, `n_files`, with `sid` and `gallery_id` None. The studio page's upload asks the
   same guard: `site=True`, `n_files`, `site_url`, with `sid` and `gallery_id` None (taking the site down adds
   `remove=True`). Taking the old copies down from an
-  earlier web host asks it too: `remove=True`, `earlier_host=True`, with `sid` and `gallery_id` None.
+  earlier web host asks it too: `remove=True`, `earlier_host=True`, `n_hosts`, with `sid` and `gallery_id` None;
+  removing gallery folders this studio doesn't know asks it with `remove=True`, `earlier_host=False`, `n_folders`.
+  Every ask also carries three fields that say what a yes releases, so a guard that asks someone can show exactly
+  that and bind the answer to this one request: `kind` (one of `upload`, `update`, `move`, `remove-from-host`,
+  `publish-page`, `put-back-page`, `take-down-page`, `remove-page-file`), `summary` (a short neutral sentence with
+  counts, never a client name or a gallery link ID, for example "Move 3 galleries (412 encrypted photos) to the new
+  web host"), and `action_id` (random, new for every ask, even two asks that read the same). `n_files` is always
+  present (0 for a removal counted in hosts or folders). A guard written before these fields existed keeps working.
 - `type_panels` - `fn(type_dict) -> html or None`: a section of a session type's page (Settings, Session types), below
   the type's own form. Give it its own form posting to your own route (the packing list in `equipment.py` does).
 - `settings_parts` (a dict, set a key) - `{name: dict(export=fn(con), check=fn(raw), apply=fn(cleaned))}`: your part of
@@ -188,7 +195,10 @@ Append functions to these (`ctx.hooks.<name>.append(fn)`):
   adds its own tax for clients inside it. Files in `plugins/examples/` are never loaded from there; copy one into your
   plugins folder to use it.
 - `on["session_created"]` - `fn(session_id)`; `on["stage_changed"]` - `fn(session_id, old_stage, new_stage)`;
-  `on["gallery_window_changed"]` - `fn(session_id)`.
+  `on["gallery_window_changed"]` - `fn(session_id)`; `on["records_deleted"]` - `fn(session_ids, household_id)`, run
+  inside the step that deletes those sessions (`household_id` is set when the whole client is erased, `None` for one
+  session, and the same call is made when a restore deletes them again). Clear every personal detail your own tables
+  keep about them there (names, emails, phones, free-text notes); an amount or a date may stay, without a name.
 
 Through `ctx.app.config`:
 - `ep_words` (dict) - `{endpoint: "plain sentence"}` for the history line of your POST routes.

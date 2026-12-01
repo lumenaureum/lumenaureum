@@ -5,6 +5,12 @@
 <datalist id="inbox-clients">{% for hid_, label_, reach_ in clients %}<option value="{{ label_ }}">{{ reach_ }}</option>{% endfor %}</datalist>
 {%- endmacro %}
 
+
+{% macro inq_details(i_) -%}
+{%- set d_ = [] %}{% if i_.email %}{% set _ = d_.append('email ' ~ i_.email) %}{% endif %}{% if i_.phone %}{% set _ = d_.append('phone ' ~ i_.phone) %}{% endif %}
+{%- if d_ %} ({{ d_|join(', ') }}){% endif %}
+{%- endmacro %}
+
 {% macro inbox_item(i_, types, cut, back, post) -%}
 {%- set kind_ = i_.type_label or 'Not sure yet' -%}
 <li class="ui-mail{{ ' ui-mail-new' if i_.new }}" id="inq-{{ i_.id }}">
@@ -30,7 +36,8 @@
         <button class="ui-btn ui-btn-quiet" name="do" value="add">{{ 'Add as a new client' if i_.matches else 'Add as a client' }}</button>
         {% for m_ in i_.matches %}<button class="ui-btn ui-btn-quiet" name="add_to" value="{{ m_.hid }}">Add to {{ m_.name }}</button>{% endfor %}
         {%- set new_to_ = i_.matches|rejectattr('known')|list %}{% if new_to_ and i_.name %}
-        <input type="hidden" name="contact_asked" value="1"><label class="ui-check"><input type="checkbox" name="add_contact" value="1" checked>Add {{ i_.name }} to {{ new_to_|map(attribute='name')|join(' or ') }} as a contact</label>{% endif %}</form>
+        <input type="hidden" name="contact_asked" value="1"><label class="ui-check"><input type="checkbox" name="add_contact" value="1" checked>Add {{ i_.name }} to {{ new_to_|map(attribute='name')|join(' or ') }} as a contact{{ inq_details(i_) }}</label>
+        <span class="ui-mute">Only the phone number matches: the name and email differ from everyone on {{ new_to_|map(attribute='name')|join(' and ') }}.</span>{% endif %}</form>
       {{ ui.opener('inq-find-' ~ i_.id, 'Add to an existing client...') }}
       {{ ui.action(post, 'Spam', dict(id=i_.id), back, name='do', value='spam') }}
     </div>
@@ -38,7 +45,7 @@
       <form method="post" action="{{ post }}" class="ui-action ui-form-row" data-ui-inplace><input type="hidden" name="id" value="{{ i_.id }}"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="do" value="add_existing">
         <input type="search" name="client" list="inbox-clients" class="ui-grow" placeholder="Type a client's name" aria-label="The client to add this to" autocomplete="off" required>
         {% if pick_ %}<select name="type" aria-label="Kind of session" class="ui-input-date">{% for k_, l_ in types %}<option value="{{ k_ }}">{{ l_ }}</option>{% endfor %}</select>{% endif %}
-        {% if i_.name %}<input type="hidden" name="contact_asked" value="1"><label class="ui-check"><input type="checkbox" name="add_contact" value="1" checked>Add {{ i_.name }} to this client as a contact</label>{% endif %}
+        {% if i_.name %}<input type="hidden" name="contact_asked" value="1"><label class="ui-check"><input type="checkbox" name="add_contact" value="1" checked>Add {{ i_.name }} to this client as a contact{{ inq_details(i_) }}</label>{% endif %}
         <button class="ui-btn ui-btn-quiet">Add to this client</button></form>
     {% endcall %}
   </div>

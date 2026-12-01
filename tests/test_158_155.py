@@ -72,7 +72,9 @@ print('scratch', sorted(os.listdir(R.stage_dir())))
 print('faces note', 'The face photos come back from the backup too.' in t)
 r = c.post('/vault/restore', data={'go': 'restore', 'password': 'not my password at all'}, **ip())
 print('bad pw', r.status_code, 'Nothing was changed' in r.get_data(as_text=True), sql("SELECT COUNT(*) FROM households")[0][0])
-r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD}, **ip())
+r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, 'code': '000000'}, **ip())
+print('bad code', r.status_code, 'two-factor code didn' in r.get_data(as_text=True), sql("SELECT COUNT(*) FROM households")[0][0])
+r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, 'code': __import__('helpers').fresh_code(A)}, **ip())
 d = r.get_data(as_text=True)
 print('done', r.status_code, 'Sign in to the restored studio' in d, 'Sign in with your password, as before.' in d)
 print('locked', not datakey.is_unlocked(), c.get('/').status_code, '/login' in c.get('/').headers.get('Location', ''))
@@ -93,7 +95,7 @@ page = c.get('/vault/restore').get_data(as_text=True)
 print('aside listed', 'aside:' + aside[0]['stamp'] in page)
 r = c.post('/vault/restore', data={'go': 'check', 'source': 'aside:' + aside[0]['stamp'], 'secret': secret}, **ip())
 print('aside check', r.status_code)
-r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD}, **ip())
+r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, 'code': __import__('helpers').fresh_code(A)}, **ip())
 print('aside done', r.status_code)
 signin()
 print('back', [r_[0] for r_ in sql("SELECT name FROM households ORDER BY id")])
@@ -108,6 +110,7 @@ print('faces back', sorted(os.listdir(A.FACES)))
     assert "scratch ['crm.db', 'faces', 'keyring.json', 'storage.json']" in out, out
     assert "faces note True" in out, out
     assert "bad pw 400 True 3" in out, out
+    assert "bad code 400 True 3" in out, out
     assert "done 200 True True" in out and "locked True 302 True" in out, out
     assert "aside 1 ['README.txt', 'crm.db', 'deletions.json', 'doc-numbers.json', 'faces', 'keyring.json', 'storage.json']" in out \
         or "aside 1 ['README.txt', 'crm.db', 'faces', 'keyring.json', 'storage.json']" in out, out
@@ -285,12 +288,12 @@ print('check', r.status_code)
 rv = ' '.join(re.sub(r'<[^>]+>', ' ', c.get('/vault/restore?step=review').get_data(as_text=True)).split())
 print('notes', 'That wait is not carried over' in rv, 'still asks you to rotate it' in rv)
 wait()                                                                    # asked for on another device meanwhile
-r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD}, **ip())
+r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, 'code': __import__('helpers').fresh_code(A)}, **ip())
 print('apply refused', r.status_code, 'waiting to take effect' in r.get_data(as_text=True), datakey.is_unlocked(),
       not R.aside_root().exists())
 sql("DELETE FROM settings WHERE key='master_pending'")
 r = c.post('/vault/restore', data={'go': 'check', 'source': name, 'secret': secret}, **ip())
-r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD}, **ip())
+r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, 'code': __import__('helpers').fresh_code(A)}, **ip())
 print('done', r.status_code)
 signin()
 print('after', [r_[0] for r_ in sql("SELECT key FROM settings WHERE key IN ('master_pending', 'rotate_due') ORDER BY key")])

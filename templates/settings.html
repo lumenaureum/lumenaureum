@@ -243,7 +243,7 @@
   {% if rep_ %}<div class="sui-replace-head"><b>Replace the notice service</b><a class="ui-go" href="{{ url_for('settings_view', tab='notifications') }}#notice">Cancel</a></div>
   <p class="sui-hint">The one in use now stays in use until a test notice to the new one goes through.</p>{% endif %}
   <form method="post" action="{{ url_for('security_notice') }}" class="f" autocomplete="off">{% if rep_ %}<input type="hidden" name="replace" value="1">{% endif %}
-    {% set ty_ = session.pop('ntfy_typed', {}) %}
+    {% set ty_ = side_take('ntfy_typed', {}) %}
     {{ sui.field('server', 'Notice service address', ty_.get('server', ''), type='url', placeholder='https://ntfy.example.com', id='ntfy-server', attrs='maxlength="300" required',
                  help="The address of your ntfy server, starting with https:// (http:// only for one on your own network). A private server of your own is safest; the public one is https://ntfy.sh.") }}
     {{ sui.field('topic', 'Your private channel name', ty_.get('topic', ''), id='ntfy-topic', attrs='maxlength="64" pattern="[A-Za-z0-9_\\-]{1,64}" required',

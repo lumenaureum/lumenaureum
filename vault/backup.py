@@ -61,7 +61,8 @@ def _sealed_backup(db_path, faces_dir, kind, keep):
             SY.run(con, bks[0])
             err = ""
         except Exception as e:
-            err = f"{type(e).__name__}: {e}"[:200]
+            import errtext
+            err = errtext.named(e, 200)
         con.execute("INSERT INTO settings (key, value) VALUES ('backup_second_error', ?) "
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (err,))
         con.commit()

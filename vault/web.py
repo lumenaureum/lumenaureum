@@ -134,9 +134,11 @@ def backups(connect, limit=30, reset=False):
     con = connect()
     try:
         old_faces = set(reset_faces_before_161(con).values()) if reset else set()
-        rows = [r for r in con.execute(f"""SELECT name, MIN(created) created, MAX(size) size, GROUP_CONCAT(DISTINCT backend) at,
-                                           MAX(kind) FROM vault_objects WHERE kind IN ('db', 'manual', 'upgrade'{", 'reset'" if reset else ""})
-                                           AND deleted IS NULL GROUP BY name ORDER BY MAX(id) DESC LIMIT ?""", (limit,))
+        kinds = ("db", "manual", "upgrade", "reset" if reset else "upgrade")
+        rows = [r for r in con.execute("""SELECT name, MIN(created) created, MAX(size) size, GROUP_CONCAT(DISTINCT backend) at,
+                                          MAX(kind) FROM vault_objects WHERE kind IN (?,?,?,?)
+                                          AND deleted IS NULL GROUP BY name ORDER BY MAX(id) DESC LIMIT ?""",
+                                       (*kinds, limit))
                 if r[0] not in old_faces]
         second = {r[0] for r in con.execute("SELECT name FROM vault_secondary")} if con.execute(
             "SELECT 1 FROM sqlite_master WHERE name='vault_secondary'").fetchone() else set()

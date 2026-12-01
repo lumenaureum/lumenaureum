@@ -11,6 +11,7 @@ import shutil
 import threading
 import unicodedata
 import errtext
+import hostfiles
 import items
 from datetime import date, datetime
 from pathlib import Path
@@ -862,6 +863,10 @@ INQ_RATE = ".rate.php"
 INQ_HOUSE = (".rate", INQ_RATE, "index.html")
 INQ_MIN_MS = 3000
 INQ_WORK = 17
+INQ_FORGET = "sender=NULL, contact_id=NULL, log_id=NULL"
+INQ_KEPT_DETAIL = "(sender IS NOT NULL OR contact_id IS NOT NULL OR log_id IS NOT NULL)"
+INQ_SHOW = 50
+INQ_WAITING_MAX = 500
 INQ_PER_CHECK = 200
 INQ_MANY_A_DAY = 10
 INQ_CUT = 4000
@@ -1061,11 +1066,24 @@ def site_target(gallery_cfg, gallery_base):
     if not last:
         raise SiteProblem("Your galleries are at the top of your web host, so there is no room for the studio page "
                           "above them. Galleries need their own folder, such as g/.")
+    if t == "local":
+        _refuse_private(cfg["path"])
     if last != folder:
         raise SiteProblem(f"Your galleries' folder on the host ({last}/) and the end of the gallery address ({folder}/) "
                           "differ, so where your site's top folder is can't be worked out safely.")
     site_url = f"https://{u.netloc}/" + "".join(s + "/" for s in segs[:-1])
     return cfg, site_url, folder
+
+def _refuse_private(path):
+
+    import sys as _sys
+    if str(_REPO) not in _sys.path:
+        _sys.path.insert(0, str(_REPO))
+    import settings_io
+    if settings_io.holds_private(path):
+        raise SiteProblem("Your galleries' folder is inside Lumen Aureum's own data or program folder, so the studio "
+                          "page (one folder above it) would put its pages there. Move the galleries to a folder of "
+                          "their own outside it (Settings, Online galleries).")
 
 def open_host(gallery_cfg, site_cfg):
 
@@ -1074,6 +1092,7 @@ def open_host(gallery_cfg, site_cfg):
         _sys.path.insert(0, str(_REPO))
     from vault import backends as VB
     if site_cfg.get("type") == "local":
+        _refuse_private(site_cfg.get("path") or "")
         VB.from_config(dict(gallery_cfg, public=True))
         return VB.LocalBackend(site_cfg["path"], public=True, marked=False)
     return VB.from_config(dict(site_cfg, public=True))
@@ -1414,9 +1433,23 @@ def register(ctx):
             for col_, decl_ in (("sender", "TEXT"), ("contact_id", "INTEGER"), ("log_id", "INTEGER"), ("filed", "TEXT")):
                 if col_ not in have_:
                     ctx.add_column(_con, "studio_inquiries", col_, decl_)
+
+            _con.execute(f"""UPDATE studio_inquiries SET {INQ_FORGET} WHERE {INQ_KEPT_DETAIL} AND (
+                             (household_id IS NOT NULL AND household_id NOT IN (SELECT id FROM households))
+                             OR (session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions)))""")
             _con.commit()
         finally:
             _con.close()
+
+    def _forget_inquiries(sids, hid):
+
+        marks_ = ",".join("?" * len(sids))
+        if sids:
+            x(f"UPDATE studio_inquiries SET {INQ_FORGET} WHERE {INQ_KEPT_DETAIL} AND session_id IN ({marks_})", tuple(sids))
+        if hid is not None:
+            x(f"UPDATE studio_inquiries SET {INQ_FORGET} WHERE {INQ_KEPT_DETAIL} AND household_id=?", (hid,))
+
+    ctx.hooks.on.setdefault("records_deleted", []).append(_forget_inquiries)
 
     @ctx.on_unlock
     def _restamp_hosts():
@@ -1941,7 +1974,7 @@ def register(ctx):
             _, _, skipped = build("preview", preview=True)
         except Exception as e:
             app.logger.exception("studio page preview")
-            _fs["notice"] = f"The preview couldn't be built: {e}"
+            _fs["notice"] = f"The preview couldn't be built: {errtext.words(e, 300)}"
             _fs["notice_refused"] = True
             return redirect(back("#publish"))
         if skipped:
@@ -2497,7 +2530,8 @@ def register(ctx):
                      replace=sorted(set(replace or ())))
         put_setting("site_note", left_out_note(skipped))
         if ctx.hooks.guard(GUARD, lambda: do_upload(stamp), sid=None, gallery_id=None, n_files=len(built.files), site=True,
-                           site_url=site_url):
+                           site_url=site_url, kind="publish-page",
+                           summary=f"Publish the studio page ({len(built.files)} public files) to {site_url}"[:200]):
             put_setting("site_state", "awaiting")
             return redirect(back("#publish"))
         threading.Thread(target=do_upload, args=(stamp,), name="studio-page-upload", daemon=True).start()
@@ -2557,8 +2591,10 @@ def register(ctx):
             put_setting("site_error", str(e)[:600])
             _g.refused = True
             return redirect(back("#publish"))
-        if ctx.hooks.guard(GUARD, do_take_down, sid=None, gallery_id=None, n_files=len(owned(host_fingerprint(site_cfg))),
-                           site=True, remove=True):
+        n_down = len(owned(host_fingerprint(site_cfg)))
+        if ctx.hooks.guard(GUARD, do_take_down, sid=None, gallery_id=None, n_files=n_down, site=True, remove=True,
+                           kind="take-down-page",
+                           summary=f"Take the studio page down from its web host ({n_down} files)"):
             put_setting("site_state", "awaiting")
             return redirect(back("#publish"))
         threading.Thread(target=do_take_down, name="studio-page-down", daemon=True).start()
@@ -2645,7 +2681,8 @@ def register(ctx):
             return redirect(back("#publish"))
         n = len(json.loads(rec["files"] or "[]"))
         if ctx.hooks.guard(GUARD, lambda: do_put_back(rec["id"]), sid=None, gallery_id=None, n_files=n, site=True,
-                           site_url=site_url):
+                           site_url=site_url, kind="put-back-page",
+                           summary=f"Put an earlier studio page back online ({n} public files) at {site_url}"[:200]):
             put_setting("site_state", "awaiting_back")
             return redirect(back("#publish"))
         threading.Thread(target=do_put_back, args=(rec["id"],), name="studio-page-put-back", daemon=True).start()
@@ -2744,7 +2781,8 @@ def register(ctx):
             return redirect(back("#publish"))
         ctx.audit(f"Asked to remove {name} from the studio page's host" + (f" {host_name(at)}" if at else ""))
         if ctx.hooks.guard(GUARD, lambda: do_remove_file(name, at), sid=None, gallery_id=None, n_files=1, site=True,
-                           remove=True):
+                           remove=True, earlier_host=bool(at), kind="remove-page-file",
+                           summary="Remove one photo from the studio page's web host" + (" (an earlier host)" if at else "")):
             put_setting("site_note", f"Removing {name} is on hold.")
             return redirect(back("#publish"))
         threading.Thread(target=do_remove_file, args=(name, at), name="studio-page-remove", daemon=True).start()
@@ -2769,7 +2807,7 @@ def register(ctx):
                 with app.app_context():
                     same = is_in_use(fp, ocfg, ogcfg)
             except Exception as e:
-                raise SiteProblem(f"Couldn't check that {label} is another place than the web host in use ({str(e)[:200]}), "
+                raise SiteProblem(f"Couldn't check that {label} is another place than the web host in use ({errtext.words(e, 200)}), "
                                   "so nothing was removed there.")
             if same:
                 with app.app_context():
@@ -2847,8 +2885,10 @@ def register(ctx):
             put_setting("site_note", str(e)[:600])
             _g.refused = True
             return redirect(back("#publish"))
-        if ctx.hooks.guard(GUARD, lambda: do_take_down_earlier(at), sid=None, gallery_id=None, n_files=len(owned(at)),
-                           site=True, remove=True):
+        n_down = len(owned(at))
+        if ctx.hooks.guard(GUARD, lambda: do_take_down_earlier(at), sid=None, gallery_id=None, n_files=n_down,
+                           site=True, remove=True, earlier_host=True, kind="take-down-page",
+                           summary=f"Take the studio page down from an earlier web host ({n_down} files)"):
             put_setting("site_note", f"Taking the studio page down from {host_name(at)} is on hold.")
             return redirect(back("#publish"))
         threading.Thread(target=do_take_down_earlier, args=(at,), name="studio-page-down-earlier", daemon=True).start()
@@ -2961,6 +3001,8 @@ def register(ctx):
                 return None
             pem, gcfg, types = setting("site_inquiry_key"), gallery_cfg(), form_types()
             room = INQ_PER_CHECK if limit is None else limit
+
+            room = max(0, min(room, INQ_WAITING_MAX - q("SELECT COUNT(*) n FROM studio_inquiry_review", one=True)["n"]))
         host = open_inq_host(gcfg, site_cfg)
         if host is None:
             return None
@@ -2973,9 +3015,10 @@ def register(ctx):
                 size = host.stat(n)
                 blob = b""
                 if size is not None and size <= INQ_MAX:
-                    buf = io.BytesIO()
-                    host.get_stream(n, buf)
-                    blob = buf.getvalue()
+                    try:
+                        blob = hostfiles.read_capped(host, n, INQ_MAX) or b""
+                    except hostfiles.TooBig:
+                        blob = b""
                 sha = hashlib.sha256(blob).hexdigest()
                 with app.app_context():
                     had = q("SELECT 1 FROM studio_inquiries WHERE sha256=?", (sha,), one=True)
@@ -3007,7 +3050,8 @@ def register(ctx):
         with app.app_context():
             put_setting("site_inq_at", datetime.now().strftime("%Y-%m-%d %H:%M"))
             put_setting("site_inq_note", ", ".join(t for t in (
-                "more waiting for the next check" if more else "",
+                (f"more wait on the host, collected once fewer than {INQ_WAITING_MAX} wait on Today" if not room
+                 else "more waiting for the next check") if more else "",
                 f"{res['dropped']} dropped as spam or incomplete" if res["dropped"] else "",
                 f"{res['bad']} unreadable file{'' if res['bad'] == 1 else 's'} removed" if res["bad"] else "") if t))
             if res["dropped"] or res["bad"]:
@@ -3067,6 +3111,7 @@ def register(ctx):
         return True
 
     LEGACY_INQ = re.compile(r"^(?:[0-9a-f]{16}-)?[0-9a-f]{32}\.bin$")
+    UP_JS_TAG = re.compile(r'(<script src="[^"]*?)assets/inquiry\.js(?:\?v=[0-9a-f]*)?"')
 
     def _record_put(fp, name, size, sha):
         x("""INSERT INTO studio_files (name, host_fp, size, sha256, session_id, photo_id, at) VALUES (?,?,?,?,?,?,?)
@@ -3096,10 +3141,12 @@ def register(ctx):
         size = ih.stat(n)
         if size is None:
             return None
-        buf = io.BytesIO()
-        if size <= INQ_MAX:
-            ih.get_stream(n, buf)
-        return buf.getvalue()
+        if size > INQ_MAX:
+            return b""
+        try:
+            return hostfiles.read_capped(ih, n, INQ_MAX) or b""
+        except hostfiles.TooBig:
+            return b""
 
     def _delete_if(ih, n, sha):
 
@@ -3144,18 +3191,24 @@ def register(ctx):
         have = owned(fp)
         if "contact/index.html" not in have:
             return
-        try:
-            built, _conf, _sk = build("upgrade")
-            with host.session():
-                for name in ("assets/inquiry.js", "contact/index.html"):
-                    p = SITE_ROOT / "upgrade" / name
-                    if not p.is_file():
-                        continue
-                    with open(p, "rb") as f_:
-                        size, sha = host.put_stream(name, f_, content_type=MIME.get(Path(name).suffix), cache_control="no-cache")
-                    _record_put(fp, name, size, sha)
-        finally:
-            clear_build("upgrade")
+        js = (ASSETS / "inquiry.js").read_bytes()
+        js_v = hashlib.sha256(js).hexdigest()[:8]
+        with host.session():
+            size_ = host.stat("contact/index.html")
+            page = None
+            if size_ is not None and size_ <= 4 * 1024 * 1024:
+                buf_ = io.BytesIO()
+                host.get_stream("contact/index.html", buf_)
+                page = buf_.getvalue()
+            if page is None or hashlib.sha256(page).hexdigest() != have["contact/index.html"][1]:
+                return
+            new_page, n = UP_JS_TAG.subn(lambda m_: m_.group(1) + "assets/inquiry.js?v=" + js_v + '"', page.decode("utf-8"))
+            size, sha = host.put_stream("assets/inquiry.js", io.BytesIO(js), content_type=MIME.get(".js"), cache_control="no-cache")
+            _record_put(fp, "assets/inquiry.js", size, sha)
+            if n:
+                size, sha = host.put_stream("contact/index.html", io.BytesIO(new_page.encode("utf-8")),
+                                            content_type=MIME.get(".html"), cache_control="no-cache")
+                _record_put(fp, "contact/index.html", size, sha)
 
     def up_drop_unreadable(shas):
 
@@ -3197,7 +3250,7 @@ def register(ctx):
         except Exception as e:
             app.logger.exception("studio page inquiries")
             with app.app_context():
-                put_setting("site_inq_note", f"the check stopped: {e}"[:300])
+                put_setting("site_inq_note", f"the check stopped: {errtext.words(e, 270)}")
 
     def _digits(phone):
         d = re.sub(r"\D", "", phone or "")
@@ -3209,17 +3262,25 @@ def register(ctx):
         kept_ = re.sub(r"^\d+ new to review(, )?", "", setting("site_inq_note") or "")
         return ", ".join(t for t in (f"{n_} new to review" if n_ else "", kept_) if t)
 
-    def review_rows():
+    def review_rows(limit=None):
 
         rows = []
         from urllib.parse import quote as _qu
         sign_ = ctx.setting("photographer_name") or ctx.setting("business_name")
+        every_, n_em, n_ph = [], {}, {}
         for r_ in q("SELECT id, fields, received, replied FROM studio_inquiry_review ORDER BY received, id"):
             try:
                 f_ = json.loads(r_["fields"])
             except ValueError:
                 f_ = {}
             f_ = f_ if isinstance(f_, dict) else {}
+            em_, ph_ = (f_.get("email") or "").strip().lower(), _digits(f_.get("phone"))
+            if em_:
+                n_em[em_] = n_em.get(em_, 0) + 1
+            if ph_:
+                n_ph[ph_] = n_ph.get(ph_, 0) + 1
+            every_.append((r_, f_))
+        for r_, f_ in (every_ if limit is None else every_[:limit]):
             first_ = ((f_.get("name") or "").split() or [""])[0]
             body_ = "\n\n".join([f"Hi {first_}," if first_ else "Hello,", f"Thank you,\n{sign_}" if sign_ else "Thank you"])
             em_ = (f_.get("email") or "").strip()
@@ -3251,8 +3312,7 @@ def register(ctx):
                     ms.append(m_)
 
             r_["matches"] = [dict(m_, known=bool(known_person(m_["hid"], r_))) for m_ in ms[:3]]
-            r_["twin"] = any(o_["id"] != r_["id"] and ((r_["em"] and o_["em"] == r_["em"]) or (r_["ph"] and o_["ph"] == r_["ph"]))
-                             for o_ in rows)
+            r_["twin"] = bool((r_["em"] and n_em.get(r_["em"], 0) > 1) or (r_["ph"] and n_ph.get(r_["ph"], 0) > 1))
         return rows
 
     def review_one(rid, do, type_=None, to=None, add_contact=True):
@@ -3510,9 +3570,10 @@ def register(ctx):
 
     ctx.hooks.today.append(many_inquiries)
 
-    app.config["inquiry_review"] = dict(rows=review_rows, types=form_types, cut=INQ_CUT, clients=client_choices,
+    app.config["inquiry_review"] = dict(rows=review_rows, types=form_types, cut=INQ_CUT, clients=client_choices, show=INQ_SHOW,
                                         count=lambda: q("SELECT COUNT(*) n FROM studio_inquiry_review WHERE replied IS NULL",
-                                                        one=True)["n"])
+                                                        one=True)["n"],
+                                        total=lambda: q("SELECT COUNT(*) n FROM studio_inquiry_review", one=True)["n"])
 
     def today_items():
 

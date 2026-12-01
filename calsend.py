@@ -68,6 +68,17 @@ def _is_lan(host):
     return bool(addrs) and all(a.is_private or a.is_loopback or a.is_link_local for a in addrs)
 
 BAD_ADDRESS = "the server address isn't a web address this can use (check it for typos)"
+PEER_REFUSED = "that address is on this machine itself, or a link-local or cloud metadata address, which is never used"
+METADATA = {ipaddress.ip_address("100.100.100.200"), ipaddress.ip_address("fd00:ec2::254")}
+
+def _peer_address(sock):
+    a = ipaddress.ip_address(sock.getpeername()[0].split("%")[0])
+    return a.ipv4_mapped if getattr(a, "ipv4_mapped", None) else a
+
+def not_this_machine(a):
+
+    return not (a.is_loopback or a.is_link_local or a.is_unspecified or a.is_multicast or a.is_reserved
+                or a in METADATA)
 
 def origin(url):
     u = urllib.parse.urlsplit(url)
@@ -91,7 +102,7 @@ def _conn_words(e):
     return "the connection failed (check the address, and this machine's internet connection)"
 
 def fetch(method, url, headers=None, body=None, lan_http=False, *, max_body=None, deadline=None,
-          too_big="the answer was far larger than a calendar's should be"):
+          too_big="the answer was far larger than a calendar's should be", peer_ok=None):
 
     max_body = MAX_BODY if max_body is None else max_body
     try:
@@ -124,6 +135,10 @@ def fetch(method, url, headers=None, body=None, lan_http=False, *, max_body=None
         return n
     try:
         conn.timeout = min(TIMEOUT, left())
+        if peer_ok is not None:
+            conn.connect()
+            if not peer_ok(_peer_address(conn.sock)):
+                raise SendError(PEER_REFUSED)
         conn.request(method, path, body=body, headers=hdrs)
         conn.sock.settimeout(min(TIMEOUT, left()))
         r = conn.getresponse()
@@ -352,11 +367,18 @@ def graph_device_start(client_id):
                             "public client flows are allowed in its settings)")
         raise refused(st, hd)
     uri = got.get("verification_uri") or "https://microsoft.com/devicelogin"
-    if origin(uri)[0] != "https" or not origin(uri)[1].endswith(("microsoft.com", "microsoftonline.com", "live.com")):
+    if origin(uri)[0] != "https" or not _ms_host(origin(uri)[1]):
         uri = "https://microsoft.com/devicelogin"
     return dict(user_code=str(got["user_code"])[:20], verification_uri=uri, device_code=got["device_code"],
                 interval=int(got.get("interval") or 5),
                 expires_at=time.time() + min(int(got.get("expires_in") or 900), 1800))
+
+_MS_HOSTS = ("microsoft.com", "microsoftonline.com", "live.com")
+
+def _ms_host(host):
+
+    host = (host or "").lower().rstrip(".")
+    return any(host == n or host.endswith("." + n) for n in _MS_HOSTS)
 
 def graph_device_finish(client_id, device_code):
 

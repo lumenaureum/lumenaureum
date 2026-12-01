@@ -81,6 +81,19 @@ def signed_in_client(A, setup_done=True):
     c.master_secret = secret
     return c
 
+def fresh_code(A):
+
+    import auth
+    con = A.connect()
+    try:
+        con.execute("UPDATE users SET totp_last=0")
+        con.commit()
+    except Exception:
+        pass
+    finally:
+        con.close()
+    return auth.totp("JBSWY3DPEHPK3PXP")
+
 def seal_picks(key, gid, picks, purpose="picks", at="2026-11-14T15:00:00.000Z", v=1, item=None):
 
     import base64
@@ -233,3 +246,16 @@ def gallery_key(A, sid=1):
     finally:
         con.close()
     return r[1] or r[0]
+
+def host_checked(A, gate=True):
+
+    import json
+    import time
+    from plugins.gallery import fingerprint_of
+    from vault import web as VW
+    ok = dict(kind="ok", gate=gate, htaccess=True, features=[])
+    con = A.connect()
+    con.execute("INSERT INTO settings (key, value) VALUES ('gallery_host_caps', ?) ON CONFLICT(key) DO UPDATE SET "
+                "value=excluded.value", (json.dumps(dict(fp=fingerprint_of(VW.config()["gallery_host"]), setup=ok, now=ok,
+                                                         checked=time.time())),))
+    con.commit(); con.close()

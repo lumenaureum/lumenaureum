@@ -3,7 +3,7 @@
 
 {% block body %}
 {% set B = board %}{% set back = url_for('home') %}
-{% set n_inbox = review|length %}{% set n_new = review|selectattr('new')|list|length %}
+{% set n_inbox = review_total if review_total is not none else review|length %}{% set n_new = review|selectattr('new')|list|length %}
 {% set n_work = B.money|length + B.work|length + B.other|length %}
 {% set facts_ = [] %}
 {% if B.shoots %}{% set _ = facts_.append(B.shoots|length ~ (' shoot' if B.shoots|length == 1 else ' shoots') ~ ' today') %}{% endif %}
@@ -47,7 +47,7 @@
 {% if n_inbox %}{% call sect('Inbox', 'inbox') %}
   {{ uin.client_search(review_clients) }}
   <ul class="ui-mails" id="inquiries">{% for i_ in review %}{{ uin.inbox_item(i_, review_types, review_cut, back, url_for('studio_page_review')) }}{% endfor %}</ul>
-  <p class="ui-mute">{{ review|length }} website inquir{{ 'y' if review|length == 1 else 'ies' }} to review: Add or Spam</p>
+  <p class="ui-mute">{{ n_inbox }} website inquir{{ 'y' if n_inbox == 1 else 'ies' }} to review: Add or Spam{% if n_inbox > review|length %}. The oldest {{ review|length }} show here; the others follow as these are added or marked spam{% endif %}</p>
   {% if review|length > 1 %}{% set fresh = review|rejectattr('matches')|list %}<div class="ui-btnrow">
     {% if fresh %}{% set ids_ %}{% for i_ in fresh %}<input type="hidden" name="id" value="{{ i_.id }}">{% endfor %}{% endset %}{{ ui.action(url_for('studio_page_review'), 'Add all ' ~ fresh|length, {}, back, 'quiet', name='do', value='add_all', extra=ids_,
         confirm='Add ' ~ ('this inquiry' if fresh|length == 1 else 'all ' ~ fresh|length ~ ' inquiries') ~ ' as new clients, each with an Inquiry session?' ~ (' Those that match a client you have are left for you to choose.' if fresh|length < review|length else '')) }}{% endif %}

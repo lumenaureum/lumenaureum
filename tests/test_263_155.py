@@ -10,7 +10,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import fresh_modules, signed_in_client
+from helpers import fresh_modules, host_checked, signed_in_client
 from test_photo_uploads import upload
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -100,6 +100,7 @@ def test_the_personal_project_path_is_findable_at_every_step(env):
     assert "Download gallery built, not online yet" in tasks(page) and "Put the gallery online" in tasks(page)
     assert "Download gallery built, not online yet" in text(c, "/")
     assert "Download gallery built, not online yet" in text(c, f"/session/{sid}/edit")
+    host_checked(A)
     c.post(f"/session/{sid}/gallery/upload", environ_base=E)
     join("gal-up", sid)
     con = A.connect()

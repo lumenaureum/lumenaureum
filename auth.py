@@ -888,8 +888,8 @@ def register(app, connect, allowed, audit, on_unlock):
         con = connect()
         try:
             cols = dbmod.columns(con, "users")
-            u = con.execute("SELECT id, totp_secret, recovery, " + ("totp_last" if "totp_last" in cols else "0")
-                            + " FROM users WHERE id=?", (uid,)).fetchone()
+            u = con.execute("SELECT id, totp_secret, recovery, " + (dbmod.ident("totp_last") if "totp_last" in cols
+                                                                     else "0") + " FROM users WHERE id=?", (uid,)).fetchone()
 
             def set_rec(h):
                 con.execute("UPDATE users SET recovery=? WHERE id=?", (json.dumps(h), uid))

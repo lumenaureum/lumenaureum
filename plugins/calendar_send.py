@@ -201,7 +201,7 @@ def register(ctx):
         from flask import g
         session["notice"] = text
         if typed:
-            session["calsend_typed"] = {k: str(v)[:500] for k, v in typed.items() if v}
+            __import__("sidestore").put("calsend_typed", {k: str(v)[:500] for k, v in typed.items() if v})
         g.refused = True
         return redirect(back or url_for("calendar_send_settings"))
 
@@ -382,8 +382,10 @@ def register(ctx):
     def store_rotated(new_secret):
 
         import locks
-        cur = secret_get("conn") or {}
         with locks.WRITES:
+            cur = secret_get("conn")
+            if cur is None:
+                return
             secret_put("conn", dict(cur, **new_secret))
 
     def open_calendar():
@@ -518,7 +520,7 @@ def register(ctx):
     def view():
         p = request.args.get("with")
         import jobs
-        typed = session.pop("calsend_typed", None)
+        typed = __import__("sidestore").take("calsend_typed")
         v = dict(ready=False, pending=None, pick=p if p in ("google", "outlook", "caldav") else "",
                  ms_builtin=bool(MS_CLIENT_ID), servers=[(k, w) for k, (w, _) in CALDAV_SERVERS.items()],
                  typed=typed if isinstance(typed, dict) else {}, job=JOB)

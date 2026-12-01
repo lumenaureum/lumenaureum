@@ -216,8 +216,11 @@ def test_codeword_saved_from_the_client_page(env):
     assert _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0] in ("", None)
     c.post("/session/1/codeword", data={"gallery_codeword": "heron", "cw_ok": "1", "back": "/c/1?s=1"}, environ_base=E)
     assert _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0] == "heron"
-    r = c.post("/session/1/codeword", data={"cw_make": "1", "back": "/c/1?s=1"}, environ_base=E, follow_redirects=True)
+    r = c.post("/session/1/codeword", data={"cw_make": "1", "back": "/c/1?s=1"}, environ_base=E)
     made = _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0]
+    with c.session_transaction() as s_:
+        assert made not in repr(dict(s_))
+    r = c.get(r.headers["Location"], environ_base=E)
     assert len(made.split()) == 5 and f"Made the passphrase &#34;{made}&#34;" in r.get_data(as_text=True)
     r = c.post("/session/1/codeword", data={"gallery_codeword": "heron maple tide", "back": "/c/1?s=1"}, environ_base=E)
     assert r.headers["Location"].endswith("/c/1?s=1")

@@ -20,7 +20,7 @@
 // holds an empty index.html, so a web server that lists folders shows nothing there either.
 // Each file is named <sender>-<content>.las: the sender as a keyed hash (never the address itself). Files of any other
 // name in the folder are never counted, listed, replaced or removed here.
-header('X-Host-Scripts: 1.6.0');
+header('X-Host-Scripts: 1.6.7');
 $SALT = 'unbuilt';   // random for each install, written in when the site is built (PHP source is never served)
 $WORK = 17;          // leading zero bits the proof of work needs (the form carries the same number)
 $KID = '';           // the studio key's ID (16 hex), written in when the site is built
@@ -32,6 +32,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); ex
 $ct = strtolower(trim(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
 if ($ct !== 'application/x-www-form-urlencoded') { http_response_code(415); exit; }
 if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 22000) { http_response_code(413); exit; }
+// a post a page on another website made a visitor's browser send is refused before anything is kept: a browser names
+// where a post comes from (Origin), and the form only ever posts from this host (the Contact page, or its frame).
+// No Origin at all (an older browser) is let through; the proof of work and the limits below still apply.
+$org = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
+if ($org !== '') {
+    $oh = strtolower((string)parse_url($org, PHP_URL_HOST));
+    $op = parse_url($org, PHP_URL_PORT);
+    $mine = [];
+    foreach (['HTTP_HOST', 'HTTP_X_FORWARDED_HOST'] as $k) {
+        foreach (explode(',', (string)($_SERVER[$k] ?? '')) as $h) { $h = strtolower(trim($h)); if ($h !== '') { $mine[] = $h; } }
+    }
+    if ($oh === '' || (!in_array($oh . ($op ? ':' . $op : ''), $mine, true) && !in_array($oh, $mine, true))) { http_response_code(403); exit; }
+}
 if (count($_GET) !== 0 || count($_POST) !== 2 || !isset($_POST['d'], $_POST['w']) || !is_string($_POST['d']) || !is_string($_POST['w'])) { http_response_code(400); exit; }
 $d = $_POST['d'];
 $w = $_POST['w'];

@@ -144,6 +144,10 @@ def test_prepare_on_an_order_a_plugin_holds_calls_cancel(e):
     page = e.c.get(f"/prints/order/{oid}/prepare", environ_base=E).data.decode()
     assert "confirm the lab order was canceled or never placed" in page
     r = e.c.get(f"/prints/order/{oid}/prepare.zip?confirm=1", environ_base=E)
+    assert r.status_code == 302 and "cancel" not in e.fake["calls"] and orders(e)[0]["state"] == "with_lab"
+    e.c.post(f"/prints/order/{oid}/prepare/take-back", environ_base=E)
+    assert orders(e)[0]["state"] == "paid"
+    r = e.c.get(f"/prints/order/{oid}/prepare.zip", environ_base=E)
     assert r.status_code == 200 and zipfile.ZipFile(io.BytesIO(r.get_data())).namelist()
     assert "cancel" in e.fake["calls"] and orders(e)[0]["state"] == "prepared" and orders(e)[0]["lab_id"] is None
 

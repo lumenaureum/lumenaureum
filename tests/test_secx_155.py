@@ -213,7 +213,7 @@ def test_the_app_reads_no_more_device_files_than_the_host_takes(gal, monkeypatch
         put(d, key, f"picks-{dev}.las", seal(key, [pick("a.jpg", 0, r=True)], dev=dev))
     read = []
     real = G["_read"]
-    monkeypatch.setitem(G, "_read", lambda host, n: (read.append(n), real(host, n))[1])
+    monkeypatch.setitem(G, "_read", lambda host, n, *a, **kw: (read.append(n), real(host, n, *a, **kw))[1])
     found = G["device_files"](G["gallery_host"](), GID, key)
     assert len(read) == MAX_FILES and len(found) == MAX_FILES
 
