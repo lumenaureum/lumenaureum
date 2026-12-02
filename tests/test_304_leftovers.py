@@ -125,4 +125,5 @@ def test_a_codeword_free_gallery_says_who_can_open_it():
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates",
                             "_gallery_block.html")).read()
     line = src.split('id="gal-open"', 1)[1].split("</p>", 1)[0]
-    assert "Anyone with this link can" in line and "until" in line and "To ask for a passphrase instead, replace the link." in line and "in More" not in line
+    assert "Anyone with this link can" in line and "until" in line and "in More" not in line
+    assert "replace the link" not in line

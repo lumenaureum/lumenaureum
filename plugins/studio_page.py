@@ -1533,7 +1533,7 @@ def register(ctx):
         return ((s["title"] if "title" in s.keys() else "") or s["hname"] or "Session") + f" ({C.SESSION_TYPES.get(s['type'], s['type'])}{when})"
 
     def file_row(fid):
-        return q("SELECT * FROM photo_files WHERE id=? AND state='done' AND kind IN ('export', 'final')", (fid,), one=True)
+        return q("SELECT * FROM photo_files WHERE id=? AND state='done' AND kind IN ('export', 'version')", (fid,), one=True)
 
     def session_veto(s):
 
@@ -1581,7 +1581,7 @@ def register(ctx):
     def eligible_sessions():
         return q("""SELECT s.*, h.name AS hname FROM sessions s JOIN households h ON h.id=s.household_id
                     WHERE COALESCE(s.portfolio_no, 0)=0 AND EXISTS (SELECT 1 FROM photo_files f WHERE f.session_id=s.id
-                    AND f.kind IN ('export', 'final') AND f.state='done')
+                    AND f.kind IN ('export', 'version') AND f.state='done')
                     ORDER BY COALESCE(s.shoot_date, s.created) DESC LIMIT 300""")
 
     def photo_rows():
@@ -1756,7 +1756,7 @@ def register(ctx):
                 import photostore
                 con = ctx.connect()
                 try:
-                    fl = [f for k_ in ("final", "export") for f in photostore.files(con, s["id"], k_, done_only=True)]
+                    fl = [f for k_ in ("version", "export") for f in photostore.files(con, s["id"], k_, done_only=True)]
                 finally:
                     con.close()
                 veto = session_veto(s)
@@ -1878,7 +1878,7 @@ def register(ctx):
         used = q("SELECT COUNT(*) n FROM studio_photos WHERE session_id=?", (sid,), one=True)["n"]
         refused = []
         for fid in ids:
-            f = q("SELECT * FROM photo_files WHERE id=? AND session_id=? AND state='done' AND kind IN ('export', 'final')",
+            f = q("SELECT * FROM photo_files WHERE id=? AND session_id=? AND state='done' AND kind IN ('export', 'version')",
                   (fid, sid), one=True)
             why = why_not(s, f)
             if not why and used >= cap():

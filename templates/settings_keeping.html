@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}{% import "_settings_ui.html" as sui with context %}{% from "_macros.html" import help with context %}
+
+{% block title %}Keeping photos - Lumen Aureum{% endblock %}
+{% block body %}
+{{ sui.head('Keeping photos') }}
+{% call sui.section('What each bucket is for', id='buckets') %}
+  <p><b>Originals</b>: every file from the shoot, used or not, including a second shooter's frames and images the client gave you. A complete backup of the shoot. It is only ever added to, and kept until your agreement says to delete it.</p>
+  <p><b>Selection</b>: the photos you chose and corrected, the set the client sees (each in its newest version). Kept at home for its own number of days after delivery; the client keeps their own copies.</p>
+  <p class="sui-hint">Each is deleted at the end of its own number of days after delivery, after a week's warning on Today. Print and web sizes are made from the selection when they are needed, never kept as a bucket of their own.</p>
+{% endcall %}
+{% call sui.section('How long each is kept, by session type', id='keeping', tip='Both numbers print in the agreement. A change applies to sessions delivered from now on; a session already delivered keeps the numbers it had, and its signed agreement stays as signed.') %}
+  <form method="post" action="{{ url_for('settings_keeping') }}" id="keeping-form">
+  <div class="ui-stack-wrap"><table class="r ui-stack">
+    <thead><tr><th scope="col">Session type</th><th scope="col">Originals, days after delivery</th><th scope="col">Selection, days after delivery</th></tr></thead>
+    <tbody>{% for t_ in types %}<tr>
+      <th scope="row"><a href="{{ url_for('type_edit', key=t_.key) }}#keep-originals">{{ t_.label }}</a></th>
+      <td><input type="number" name="orig_{{ t_.key }}" min="1" max="3650" value="{{ t_.orig }}" aria-label="{{ t_.label }}: days the originals are kept after delivery" style="width:90px"> <span class="ui-mute">{{ t_.orig_words }}</span></td>
+      <td><input type="number" name="sel_{{ t_.key }}" min="1" max="3650" value="{{ t_.sel }}" aria-label="{{ t_.label }}: days the selection is kept after delivery" style="width:90px"> <span class="ui-mute">{{ t_.sel_words }}</span></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {{ sui.save_bar('keeping-form') }}
+  </form>
+{% endcall %}
+{% endblock %}
+

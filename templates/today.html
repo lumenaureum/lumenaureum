@@ -78,7 +78,7 @@
 {% endcall %}{% endif %}
 
 {% if raw_held %}{% set ns.first = false %}{% call ui.dismissible(url_for('retention_held_hide'), back, title='Deletion dates', id='raw-held', part=true, label='Hide this list', inplace=false) %}
-  <p class="ui-needs-line">{{ raw_held|length }} session{{ ' the update moved on has' if raw_held|length == 1 else 's the update moved on have' }} no deletion date for the RAWs and outtakes.{{ help("The 1.5 update moved these sessions to Delivered or Closed. Their files are kept until you set a date, or until a new delivery starts the usual clock. The usual date counts from the delivery, as it would have without the update.") }}</p>
+  <p class="ui-needs-line">{{ raw_held|length }} session{{ ' the update moved on has' if raw_held|length == 1 else 's the update moved on have' }} no deletion date for their originals and selection.{{ help("The 1.5 update moved these sessions to Delivered or Closed. Their files are kept until you set a date, or until a new delivery starts the usual clock. The usual date counts from the delivery, as it would have without the update.") }}</p>
   {% for h_ in raw_held %}<div class="ui-form-row" id="raw-held-{{ h_.sid }}"><span class="ui-grow"><a href="{{ h_.link }}">{{ h_.name }}</a> <span class="ui-mute">{{ h_.kind }}{% if h_.usual and not h_.usual_ok %}. The usual date, {{ nice(h_.usual) }}, has passed{% endif %}</span></span>
     {% if h_.usual_ok %}{{ ui.action(url_for('retention_set_date', sid=h_.sid), 'Use the usual date (' ~ nice(h_.usual) ~ ')', {'until': h_.usual}, back, inplace=false) }}{% endif %}{{ ui.button_link(h_.link, 'Set a date') }}</div>{% endfor %}
 {% endcall %}{% endif %}

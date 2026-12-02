@@ -411,7 +411,8 @@ def test_the_1_2_galleries_picks_and_download_galleries_survive(upgraded):
             assert len(whole) == z["size"] and all(zf.read(n) == fulls[n] for n in zf.namelist())
     assert {str(r[0]): r[1] for r in _q(A, "SELECT id, delivery_method FROM sessions")} == EXPECTED["delivery_method"]
     finals = {}
-    for s_, name in _q(A, "SELECT session_id, name FROM photo_files WHERE kind='final' AND state='done' ORDER BY session_id, name"):
+    for s_, name in _q(A, """SELECT session_id, name FROM photo_files WHERE state='done' AND (kind='version'
+                             OR (kind='export' AND note=?)) ORDER BY session_id, name""", (A.FINALS_NOTE,)):
         finals[str(s_)] = finals[str(s_)] + "," + name if str(s_) in finals else name
     assert finals == EXPECTED["finals"]
 

@@ -66,7 +66,7 @@ def test_a_deleted_client_leaves_no_name_email_phone_or_note_anywhere(env):
     A, c, S, tmp, web = env
     sid = _grant_with_inquiry(A, c, S, web)
     sha = q(A, "SELECT sha256 FROM studio_inquiries WHERE session_id=?", (sid,))[0][0]
-    c.post("/client/51/delete", data={"confirm": "DELETE"}, environ_base=E)
+    c.post("/client/51/delete", data={"confirm": "PURGE"}, environ_base=E)
     assert not q(A, "SELECT 1 FROM households WHERE id=51")
     assert _everywhere(A, SECRETS) == []
 
@@ -74,14 +74,19 @@ def test_a_deleted_client_leaves_no_name_email_phone_or_note_anywhere(env):
     assert q(A, "SELECT amount, note FROM write_offs") == [(15, "")]
     assert q(A, "SELECT amount, note FROM expenses WHERE session_id IS NULL") == [(20, "")]
 
-def test_a_deleted_session_forgets_who_sent_its_inquiry(env):
+def test_a_deleted_session_forgets_who_sent_its_inquiry(env, monkeypatch):
     A, c, S, tmp, web = env
+    from datetime import date
     sid = _grant_with_inquiry(A, c, S, web)
+    ex(A, "DELETE FROM write_offs WHERE session_id=?", (sid,))
+    monkeypatch.setattr(A, "today", lambda: date(2026, 12, 1))
     c.post(f"/session/{sid}/delete", environ_base=E)
     assert not q(A, "SELECT 1 FROM sessions WHERE id=?", (sid,))
-    assert q(A, "SELECT sender, contact_id, log_id FROM studio_inquiries WHERE session_id=?", (sid,)) == [(None, None, None)]
-    assert q(A, "SELECT note FROM write_offs") == [("",)]
     assert q(A, "SELECT note FROM expenses WHERE session_id IS NULL") == [("",)]
+    monkeypatch.setattr(A, "today", lambda: date(2026, 12, 8))
+    with A.app.app_context():
+        assert A.destroy_recently_deleted() == 1
+    assert q(A, "SELECT sender, contact_id, log_id FROM studio_inquiries WHERE session_id=?", (sid,)) == [(None, None, None)]
 
 def test_leftover_inquiry_senders_of_deleted_clients_are_cleared_at_sign_in(env):
     A, c, S, tmp, web = env

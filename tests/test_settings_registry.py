@@ -17,6 +17,7 @@ def env(tmp_path, monkeypatch):
                  ("CRM_GALLERY_ROOT", "galleries")):
         monkeypatch.setenv(k, str(tmp_path / v))
     monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
+    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     fresh_modules()
     import app as A
     import setup

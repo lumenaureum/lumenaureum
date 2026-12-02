@@ -38,6 +38,8 @@
 <nav class="jumps" aria-label="On this page"><a href="#billing">Skip to billing</a><a href="#history">Skip to history</a></nav>
 <div class="ui-page" data-ui-layout="{{ fst }}">
 
+{% if s.archived %}<p class="ui-late" id="archived-note">Archived {{ nice(s.archived) }}: kept with its documents and History, off the client page's list and Today. {{ ui.action(url_for('session_unarchive', sid=s.id), 'Unarchive', {}, back, 'quiet', inplace=false) }}</p>{% endif %}
+
 
 
 {% set shoot_row_ = acts|selectattr('shoot_facts')|first %}
@@ -104,6 +106,8 @@
     <button class="ui-btn ui-btn-primary">Hold until this day</button></form>{% endcall %}{% endif %}
 {% endif %}{% endset %}
 
+
+{% macro refund_credit_(credit) -%}{% set in_ %}<label class="ui-mute">Refund $<input type="number" name="amount" step="0.01" min="0.01" max="{{ '%.2f'|format(credit) }}" value="{{ '%.2f'|format(credit) }}" required aria-label="Refund amount, up to {{ money(credit) }}" style="width:110px"></label>{% endset %}{{ ui.action(url_for('money_add', sid=s.id), 'Record refund', dict(what='payment', kind='refund', method=(C.PAYMENT_METHODS[0][0] if C.PAYMENT_METHODS and C.PAYMENT_METHODS[0] is not string else (C.PAYMENT_METHODS[0] if C.PAYMENT_METHODS else 'other')), received=iso_today(), once=form_once()), back, 'quiet', inplace=false, confirm='Record this refund to the client, paid back today? Anything not refunded stays a credit.', extra=in_) }}{%- endmacro %}
 {% macro why_lost(reasons, label_id, label) -%}
   <span class="ui-label" id="{{ label_id }}">{{ label }}</span>{{ seg('lost_reason', reasons, None, attrs='required', by=label_id) }}
   <input name="lost_note" maxlength="200" placeholder="Why, in a few words" aria-label="Why, in a few words" class="ui-grow" data-required-if="lost_reason=Other"><input type="hidden" name="need_reason" value="1">
@@ -337,7 +341,7 @@
   {% if rt_off_ and s.stage not in ('lost',) %}{% set rlo_ = retouch_lines_off(s.id) %}{% set cr_ = [rlo_, -t.due]|min if t and t.due < -0.005 and rlo_ else 0 %}
   <p class="ui-mute" id="no-retouch">No retouching for this session.{% if rlo_ %} Its retouching ({{ money(rlo_) }}) is off the quote.{% endif %} {{ ui.action(url_for('step_reopen'), 'Bring retouching back', dict(task=rt_.st.task_id), back, 'inline', inplace=false) }}</p>
   
-  {% if cr_ > 0.005 %}{% call ph.fact_row(money(cr_) ~ ' paid for retouching that is no longer included. Refund it, or keep it as a credit toward something else.', id='retouch-credit', tone='attention') %}{{ ui.action(url_for('money_add', sid=s.id), 'Record refund', dict(what='payment', kind='refund', amount='%.2f'|format(cr_), method=(C.PAYMENT_METHODS[0][0] if C.PAYMENT_METHODS and C.PAYMENT_METHODS[0] is not string else (C.PAYMENT_METHODS[0] if C.PAYMENT_METHODS else 'other')), received=iso_today(), once=form_once()), back, 'quiet', inplace=false, confirm='Record a ' ~ money(cr_) ~ ' refund to the client, paid back today?') }}{% endcall %}{% endif %}{% endif %}
+  {% if cr_ > 0.005 %}{% call ph.fact_row(money(cr_) ~ ' paid for retouching that is no longer included. Refund it, or keep it as a credit toward something else.', id='retouch-credit', tone='attention') %}{{ refund_credit_(cr_) }}{% endcall %}{% endif %}{% endif %}
   
   {% if s.stage == 'booked' and not s.event_id %}<p class="ui-mute ui-shortlist-more">Not every client needs every step. {{ ui.go(url_for('session_steps', sid=s.id), 'Steps for this session') }}</p>{% endif %}
   
@@ -405,6 +409,8 @@
     dict(label='Timeline', href=('#timeline' if T.timeline == 1 else view_('timeline', 'timeline'))),
     dict(label='People', href=url_for('client_view', hid=h.id) ~ '#people'),
     dict(label='All history (' ~ history|length ~ ')', href=url_for('studio_history_view', client=h.id)),
+    dict(label='Unarchive session', post=url_for('session_unarchive', sid=s.id), inplace=false) if s.archived else
+      dict(label='Archive session' if official_records(s.id) else 'Delete session', href=url_for('session_edit', sid=s.id) ~ '#remove'),
   ], back) %}
 {% set dl_too_ = gallery_download_too(s) if gallery_download_too is defined else false %}
 {% set pkg_ = lines|selectattr('kind', 'in', ['fee', 'custom'])|map(attribute='label')|list %}
@@ -463,12 +469,16 @@
 {% set row_kinds = rows_|selectattr('drop')|map(attribute='drop')|list %}
 {% set ph_ = namespace(n=0) %}{% for k, g_ in (photos or {}).items() %}{% if g_.done or g_.sealed or g_.partial or (k not in row_kinds and (s.stage in ('shot', 'delivered') or fst == 'shoot_day')) %}{% set ph_.n = ph_.n + 1 %}{% endif %}{% endfor %}
 
-{% set zones_ = (photos or {}).keys()|reject('in', row_kinds)|list if (s.stage in ('shot', 'delivered') or fst == 'shoot_day') else [] %}
+
+{% set zones_ = (photos or {}).keys()|reject('in', row_kinds)|list if (s.stage in ('shot', 'delivered') or fst == 'shoot_day') else
+               ((['raw'] if photos.raw.done else []) + (['export'] if photos.export.done else []) if s.stage == 'closed' and photos else []) %}
 {% set photos_ %}{% if photos %}{{ ph.photos_section(s.id, photos, back, zones_, request.args.get('find', '')[:100], url_for('client_stage', hid=h.id)) }}{% endif %}{% endset %}
 {% set has_storage_ = 'Photo storage' in block_by %}
 {% set photos_more_ = ui.topic_more('photos', 'Photos', [
     dict(label='Photo storage: encrypt, keep, or delete early', href=('#storage' if T.storage == 1 else view_('storage', 'storage'))) if has_storage_ else dict(label='Photo storage', why='Nothing stored for this session yet'),
-    dict(label='Upload more photos', href='#photos-sec') if zones_ else dict(label='Upload more photos', why='Uploads open once the shoot is done' if s.stage in ('inquiry', 'quoted', 'booked') else 'Each kind is uploaded on its step row'),
+    dict(label='Upload more photos', href='#photos-sec') if zones_ else dict(label='Upload more photos', why='Uploads open once the shoot is done' if s.stage in ('inquiry', 'quoted', 'booked') else 'Each bucket is uploaded on its step row'),
+    dict(label='Download all originals (one zip)', href=url_for('originals_zip', sid=s.id)) if photos and photos.raw.done else dict(label='Download all originals', why='Nothing in Originals yet'),
+    dict(label='Settings: how long each bucket is kept', href=url_for('settings_keeping') ~ '#keeping'),
   ], back) %}
 
 {% set fk = session_step_keys(s.id) %}
@@ -552,7 +562,7 @@
   ] + qv_.items, back) %}
 
 {% set oc_ = ((-t.due) - ([retouch_lines_off(s.id) or 0, -t.due]|min)) if t and lines and t.due < -0.005 and s.stage not in ('lost',) else 0 %}
-{% set over_ %}{% if oc_ > 0.005 %}{% call ph.fact_row(money(oc_) ~ ' more than the price was paid. Refund it, or keep it as a credit toward something else.', id='overpaid-credit', tone='attention') %}{{ ui.action(url_for('money_add', sid=s.id), 'Record refund', dict(what='payment', kind='refund', amount='%.2f'|format(oc_), method=(C.PAYMENT_METHODS[0][0] if C.PAYMENT_METHODS and C.PAYMENT_METHODS[0] is not string else (C.PAYMENT_METHODS[0] if C.PAYMENT_METHODS else 'other')), received=iso_today(), once=form_once()), back, 'quiet', inplace=false, confirm='Record a ' ~ money(oc_) ~ ' refund to the client, paid back today?') }}{% endcall %}{% endif %}{% endset %}
+{% set over_ %}{% if oc_ > 0.005 %}{% call ph.fact_row(money(oc_) ~ ' more than the price was paid. Refund it, or keep it as a credit toward something else.', id='overpaid-credit', tone='attention') %}{{ refund_credit_(oc_) }}{% endcall %}{% endif %}{% endset %}
 {% set pay_title_ = 'Quote' if s.stage in ('inquiry', 'quoted') else 'Payments' %}
 {% if replacing %}
 {% elif full_bill_ %}{% call ui.section(pay_title_, id='billing', part=true, more=payments_more_) %}{% if s.stage not in ('inquiry', 'quoted') %}<p class="ui-glance">{{ bill_sum }}</p>{% endif %}{{ over_ }}{{ bill_ }}{% endcall %}

@@ -100,9 +100,12 @@ def test_worked_vectors_byte_for_byte(monkeypatch):
         assert by[name]["envelope_hex"] == REF[purpose] and by[name]["key_hex"] == REF_KEYS[purpose]
 
 def test_purpose_table_python():
-    assert {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()} == V["purposes"]
+
+    added = json.loads((ROOT / "tests" / "vectors" / "sealed-v1-plugin.json").read_text())["purposes"]
+    assert {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()} == \
+        {**V["purposes"], **added}
     assert S.KINDS == V["kinds"] and S.LINK_LEN == V["link_len"]
-    assert list(S.PURPOSES) == list(V["purposes"])
+    assert list(S.PURPOSES) == list(V["purposes"]) + list(added)
 
 @pytest.mark.parametrize("v", V["valid"], ids=lambda v: v["name"])
 def test_valid_python(v, monkeypatch):

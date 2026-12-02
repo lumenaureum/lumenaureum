@@ -117,9 +117,7 @@ DEFAULT_POLICY = dict(free_reschedule=True, notice_hours=48, late_minutes=30, ou
                       delivery="as full-resolution digital files, with an online gallery",
                       weather="we reschedule at no charge",
                       keep_raw_days=90,
-                      license_use="personal use: printing, sharing and posting them, and having them printed anywhere",
-
-                      gallery_codeword=True)
+                      license_use="personal use: printing, sharing and posting them, and having them printed anywhere")
 
 FILL_INS = [("delivery", "You receive the edited photos ___.", "HOW YOU DELIVER"),
             ("weather", "If the weather turns, ___.", "WEATHER PLAN"),
@@ -130,8 +128,41 @@ def fill(stype, key):
 
     d = (POLICY[stype].get(key) or "").strip().rstrip(".")
     if key == "keep_raw":
-        return days_words(raw_keep_days(stype))
+        return days_words(originals_keep_days(stype))
+    if key == "keep_selection":
+        return days_words(selection_keep_days(stype))
     return d or BLANK.format(next(b for k, _, b in FILL_INS if k == key))
+
+KEEP_MAX = 3650
+
+def _own_days(stype, key):
+    own = next(((t.get("policy") or {}) for t in TYPES if t.get("key") == stype), {})
+    if own.get(key) not in (None, ""):
+        try:
+            return max(1, min(int(own[key]), KEEP_MAX))
+        except (TypeError, ValueError):
+            pass
+    return None
+
+def originals_keep_days(stype):
+
+    return _own_days(stype, "keep_originals_days") or _own_raw_days(stype) or ORIGINALS_DEFAULT_DAYS
+
+def selection_keep_days(stype):
+
+    return _own_days(stype, "keep_selection_days") or raw_keep_days(stype)
+
+ORIGINALS_DEFAULT_DAYS = 365
+
+def _own_raw_days(stype):
+
+    own = next(((t.get("policy") or {}) for t in TYPES if t.get("key") == stype), {})
+    if own.get("keep_raw_days") not in (None, ""):
+        try:
+            return max(1, min(int(own["keep_raw_days"]), 3650))
+        except (TypeError, ValueError):
+            pass
+    return phrase_days(own.get("keep_raw"))
 
 def raw_keep_days(stype):
 

@@ -528,7 +528,7 @@ def _policy(raw, where):
             out[k] = v
         elif k in {key for key, _, _ in C.FILL_INS} | {"wear", "keep_raw"}:
             out[k] = _text(v, f"{where}.{k}", 200)
-        elif k in ("keep_raw_days", "gallery_days", "delivery_days"):
+        elif k in ("keep_raw_days", "keep_originals_days", "keep_selection_days", "gallery_days", "delivery_days"):
             if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 3650:
                 raise ImportProblem(f"{where}.{k}: a whole number of days")
             out[k] = v

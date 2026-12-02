@@ -18,6 +18,12 @@ def _keep_default(t, k, v, default):
     if v != have:
         _set_pol(t, k, v)
 
+def _put_keep(t, key, n):
+
+    same = C.selection_keep_days(key) == C.originals_keep_days(key)
+    for k_ in ("keep_raw_days", "keep_originals_days") + (("keep_selection_days",) if same else ()):
+        _set_pol(t, k_, n)
+
 def _set_pol(t, k, v):
     t.setdefault("policy", {})
     if v is None:
@@ -98,12 +104,20 @@ def steps_for(t):
                         put=lambda f: _set_pol(t, "gallery_days", _num(f.get("gallery_days"), 1, 3650)),
                         preview=lambda: f"The gallery stays up {C.gallery_days(key)} days after you first open it."))
     out += [
-        dict(id="keep_raw", title="How long you keep the unedited files",
-             why=("The agreement states this number, and the app deletes the RAWs and outtakes on that day. Today warns you"
-                  " a week ahead. Ninety days leaves time for most reprint requests."),
-             field=("number", "keep_raw_days", "days"), get=lambda: C.raw_keep_days(key),
-             put=lambda f: _set_pol(t, "keep_raw_days", _num(f.get("keep_raw_days"), 1, 3650)),
-             preview=lambda: f"I keep the unedited files for {C.fill(key, 'keep_raw')} after delivery, then delete them."),
+        dict(id="keep_raw", title="How long you keep the originals",
+             why=("Originals is every file from the shoot, used or not: a complete backup of the shoot. The agreement"
+                  " states this number, and the app deletes the originals on that day. Today warns you a week ahead."),
+             field=("number", "keep_originals_days", "days"), get=lambda: C.originals_keep_days(key),
+             put=lambda f: _put_keep(t, key, _num(f.get("keep_originals_days"), 1, 3650)),
+             preview=lambda: f"I keep the original files from the session for {C.fill(key, 'keep_raw')} after delivery, then delete them."),
+        dict(id="keep_selection", title="How long you keep the photos the client sees",
+             why=("Your own copies of the selection, the photos the client sees. The agreement states this"
+                  " number too, and the app deletes your copies on that day. Today warns you a week ahead. The client"
+                  " keeps their own copies."),
+             field=("number", "keep_selection_days", "days"), get=lambda: C.selection_keep_days(key),
+             put=lambda f: _set_pol(t, "keep_selection_days", _num(f.get("keep_selection_days"), 1, 3650)),
+             preview=lambda: (f"I keep my copies of the photos you receive for {C.fill(key, 'keep_selection')} after"
+                              " delivery, then delete them.")),
     ]
     if kind != "property":
         out.append(dict(id="portfolio", title="Portfolio permission discount",
@@ -136,15 +150,6 @@ def steps_for(t):
                                                  _pol(t).get("wear") or C.DEFAULT_WEAR)),
                     preview=lambda: "You plan the look: " + (_pol(t).get("wear") or C.DEFAULT_WEAR) + "."
                                     + (" Outfits and props get their own lines." if _pol(t).get("outfits") else "")))
-    out.append(dict(id="codeword", title="Ask for a gallery passphrase",
-                    why=("The client picks three words at booking, in person or on the phone. The gallery opens only with"
-                         " the link and the words together."),
-                    field=("check", "gallery_codeword", "Ask for a passphrase"),
-                    get=lambda: bool(_pol(t).get("gallery_codeword", True)),
-                    put=lambda f: _keep_default(t, "gallery_codeword", bool(f.get("gallery_codeword")),
-                                                _pol(t).get("gallery_codeword", True)),
-                    preview=lambda: ("Your gallery opens with its link and the three words you chose with me."
-                                     if _pol(t).get("gallery_codeword", True) else "Your gallery opens with its link.")))
     out.append(dict(id="questions", title="Questions before the shoot",
                     why="What you ask the client before the session, one question per line. A question you keep word for word keeps its answers.",
                     field=("textarea", "questions", ""),
@@ -200,8 +205,11 @@ def _answer(k, fid):
         v = (p.get(fid) or "").strip().rstrip(".")
         return (v, {fid: v}) if v else None
     if fid == "keep_raw":
-        n = C.raw_keep_days(k)
-        return f"{n} days", {"keep_raw_days": n}
+        n = C.originals_keep_days(k)
+        return f"{n} days", {"keep_originals_days": n}
+    if fid == "keep_selection":
+        n = C.selection_keep_days(k)
+        return f"{n} days", {"keep_selection_days": n}
     if fid == "delivery_days":
         n = C.delivery_days(k)
         return f"{n} days", {"delivery_days": n}
@@ -223,7 +231,7 @@ def _answer(k, fid):
     return None
 
 REUSE_FIELDS = ("deposit", "reschedule", "weather", "delivery", "method", "delivery_days", "gallery_days", "keep_raw",
-                "portfolio", "license_use", "wear")
+                "keep_selection", "portfolio", "license_use", "wear")
 
 def reuse(key, fid):
 

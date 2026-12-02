@@ -19,7 +19,7 @@
   
   {% call sui.status_fold('Backup destinations: ' ~ n_where_, 'where') %}{{ storage_form }}{% endcall %}
   <table class="data" style="margin-top:8px"><tbody>
-    <tr><td style="width:220px">Sessions in the safe copy</td><td>{{ n_keys }}</td></tr>
+    <tr><td style="width:220px">Sessions in the key backup</td><td>{{ n_keys }}</td></tr>
     <tr><td>Last database backup</td><td>{{ nice(last_db[:10]) if last_db else '-' }}{% if blast %}<span class="mute" style="font-size:12px"> &middot; the daily backup last ran {{ nice(blast[:10]) }}, {{ clock(blast[11:16]) }}{% if btime %}; next at {{ btime }}{% endif %}</span>{% endif %}</td></tr>
     {% for o in objs %}<tr><td class="mute">{{ obj_words.get(o.kind, o.kind) }} on {{ o.backend }}</td><td>{{ o.n }} objects, {{ '%.1f'|format(o.b / 1048576) }} MB</td></tr>{% endfor %}
   </tbody></table>

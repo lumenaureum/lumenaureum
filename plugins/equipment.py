@@ -40,7 +40,7 @@ PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with context %}{% 
     <label><span>Name</span><input name="name" maxlength="{{ max_name }}" value="{{ e.name if e else '' }}" required placeholder="Camera body"></label>
     <label><span>Serial number (optional)</span><input name="serial" maxlength="{{ max_name }}" value="{{ (e.serial or '') if e else '' }}"></label>
     <label><span>Bought (optional)</span><input type="date" name="bought" value="{{ (e.bought or '') if e else '' }}" class="ui-input-date"></label>
-    <label><span>Renews on (optional){{ help("A warranty or insurance date. Today reminds you " ~ renew_days ~ " days before.") }}</span><input type="date" name="renews" value="{{ (e.renews or '') if e else '' }}" class="ui-input-date"></label>
+    <label><span>Renews on (optional){{ help("A warranty or coverage renewal date. Today reminds you " ~ renew_days ~ " days before.") }}</span><input type="date" name="renews" value="{{ (e.renews or '') if e else '' }}" class="ui-input-date"></label>
     <label><span>Price paid (optional)</span><input name="price" inputmode="decimal" value="{{ ('%.2f'|format(e.price_cents / 100)) if e and e.price_cents is not none else '' }}" placeholder="0.00"></label>
     {#- the app's drop area, never the browser's raw file control: that ran off the screen at 820px (layout review #3) -#}
     <div><span class="ui-label">{{ 'Replace the receipt' if e and e.receipt_fid else 'Receipt (optional)' }}{{ help("A photo or PDF of the receipt, up to " ~ max_mb ~ " MB. Kept sealed like your photos, and backed up with them.") }}</span>
@@ -102,7 +102,7 @@ def register(ctx):
             con.close()
 
     ctx.switchable(default=False, label="Equipment and packing lists",
-                   about="A list of your equipment (serial numbers, prices, receipts) for insurance, and a packing "
+                   about="A list of your equipment (serial numbers, prices, receipts) for a loss claim, and a packing "
                          "list on each session type, ticked off on the shoot day. Off: nothing shows; everything "
                          "already recorded is kept and comes back when it is on again.",
                    when_on=lambda: "Equipment is in the top bar. Add a packing list on a session type's page; booked "

@@ -119,31 +119,18 @@ def test_phone_rules_for_the_walk_bugs_are_in_the_stylesheet():
 
 CW = "heron maple tide river"
 
-def test_every_session_type_asks_for_a_codeword_by_default(tmp_path, monkeypatch):
+def test_every_session_gets_a_passphrase_made_here_and_nothing_asks_for_one(tmp_path, monkeypatch):
+
     A, c = _app(tmp_path, monkeypatch, presets=("families", "products", "events"))
-    import config as C
-    assert C.SESSION_TYPES and all(C.POLICY[t].get("gallery_codeword") is True for t in C.SESSION_TYPES)
+    from plugins.gallery import codeword_made
     page = c.get("/inquiry?hid=1&type=family", environ_base=E).get_data(as_text=True)
-    assert 'name="gallery_codeword"' in page
-    assert "in person or on the phone" in page and "never written into any email the app drafts" in page
-
-def test_turning_the_codeword_off_for_a_type_stays_off(tmp_path, monkeypatch):
-    A, c = _app(tmp_path, monkeypatch)
-    import config as C
-    form = {"free_reschedule": "1", "notice_hours": "24", "late_minutes": "0", "delivery": "", "weather": "",
-            "keep_raw_days": "90", "license_use": "x"}
-    c.post("/settings/type/family", data=form, environ_base=E)
-    assert C.POLICY["family"].get("gallery_codeword") is False
-    assert 'name="gallery_codeword"' not in c.get("/inquiry?hid=1&type=family", environ_base=E).get_data(as_text=True)
-    c.post("/settings/type/family", data=dict(form, gallery_codeword="1"), environ_base=E)
-    assert C.POLICY["family"].get("gallery_codeword") is True
-
-def test_an_existing_session_without_a_codeword_is_not_given_one(tmp_path, monkeypatch):
-    A, c = _app(tmp_path, monkeypatch)
+    assert 'name="gallery_codeword"' not in page
+    assert 'name="gallery_codeword"' not in c.get("/settings/type/family", environ_base=E).get_data(as_text=True)
     sid = _new(A, c, "family")
-    assert _q(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0][0] in ("", None)
+    word = _q(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0][0]
+    assert codeword_made(word)
     c.get(f"/session/{sid}/edit", environ_base=E)
-    assert _q(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0][0] in ("", None)
+    assert _q(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0][0] == word
 
 def _drafts(page):
 
@@ -159,8 +146,11 @@ def test_no_app_drafted_email_carries_the_codeword(tmp_path, monkeypatch):
     con.commit()
     con.close()
 
-    sid = _new(A, c, "family", gallery_codeword=CW, title="Heron Maple  Tide River portraits")
-    assert _q(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0][0] == CW
+    sid = _new(A, c, "family", title="Heron Maple  Tide River portraits")
+    con = A.connect()
+    con.execute("UPDATE sessions SET gallery_codeword=? WHERE id=?", (CW, sid))
+    con.commit()
+    con.close()
     c.post(f"/session/{sid}/money", data={"what": "line", "label": "Shoot " + CW, "amount": "300"}, environ_base=E)
     vid = (_q(A, "SELECT MAX(id) FROM quote_versions WHERE session_id=?", (sid,)) or [[None]])[0][0]
     c.post(f"/session/{sid}/invoice/issue", environ_base=E)

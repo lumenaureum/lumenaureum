@@ -198,7 +198,7 @@ def test_a_one_time_download_goes_dark_once_it_has_been_made(env, tmp_path):
     from PIL import Image
     src = tmp_path / "dlsrc"; src.mkdir()
     Image.new("RGB", (32, 24), "blue").save(src / "b.jpg", "JPEG")
-    key = one(A, "SELECT key FROM galleries WHERE session_id=1")[0]
+    key = one(A, "SELECT ekey FROM galleries WHERE session_id=1")[0]
     G2.build(GID, src, key, download=True, picks=dict(post=True))
     pieces = G2.zip_pieces(GID, key)
     assert pieces and G2.gate_built(GID)
@@ -261,7 +261,7 @@ def test_galleries_move_whole_to_a_new_host(env, tmp_path):
     settings(A, gallery_base_url="https://photos.example/g/", business_email="hello@studio.example")
     go_live(A, G, days_ago(3))
     stamp(A, G, "https://photos.example/g/")
-    key = one(A, "SELECT key FROM galleries WHERE session_id=1")[0]
+    key = one(A, "SELECT ekey FROM galleries WHERE session_id=1")[0]
     picks = sealed(G, key, "picks", GID)
     (host / GID / "picks.las").write_bytes(picks)
     c.post("/gallery/sync", environ_base=E)

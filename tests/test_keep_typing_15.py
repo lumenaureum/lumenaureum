@@ -47,22 +47,6 @@ def test_nothing_typed_means_no_note_and_saved_text_is_not_kept(browser, env):
     finally:
         ctx.close()
 
-def test_a_codeword_is_never_kept(browser, env):
-    A, c = env
-    _session(A, "booked", days=10)
-    ctx, p = _tab(browser, c, width=1280)
-    try:
-        p.goto(BASE + "/session/1/edit")
-        cw = p.locator("input[name=gallery_codeword]")
-        if not cw.count():
-            return
-        cw.first.fill("heron maple tide")
-        kept = p.evaluate("Object.keys(sessionStorage).filter(k => k.startsWith('la-keep:'))"
-                          ".map(k => sessionStorage.getItem(k)).join(' ')")
-        assert "heron" not in kept
-    finally:
-        ctx.close()
-
 def test_saving_one_photo_description_keeps_what_was_typed_in_the_others(browser, tmp_path, monkeypatch):
 
     import io

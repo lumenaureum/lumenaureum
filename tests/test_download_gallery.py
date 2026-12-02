@@ -281,7 +281,7 @@ def test_a_type_with_no_picking_round_builds_a_download_gallery(env):
     sid = session(A, "realestate")
     page = c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
 
-    assert "Upload the edited photos first, on the Upload edited photos step" in page
+    assert "Add photos to the selection first, on the Upload edited photos step" in page
     build(c, sid, src)
     gid = row(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))[0]
     g = row(A, "SELECT key, ekey, proof FROM galleries WHERE session_id=?", (sid,))
@@ -429,9 +429,9 @@ def test_after_proofs_the_download_gallery_is_built_from_the_retouched_finals(en
     for p_ in sorted(src.iterdir())[:2]:
         upload(c, sid, p_.name, p_.read_bytes(), "export")
     p = c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
-    assert "Retouched finals" in p and "Upload the retouched finals on the Retouch row" in p and ">Use the proofs</button>" in p
+    assert "Add the retouched versions on the Retouch row" in p and ">Use the selection as it is</button>" in p
     c.post(f"/session/{sid}/gallery/build", data={"from": "uploads"}, environ_base=E)
-    assert c.get(f"/session/{sid}/gallery/status", environ_base=E).get_json()["error"] == "Upload the retouched finals on the Retouch row first."
+    assert c.get(f"/session/{sid}/gallery/status", environ_base=E).get_json()["error"] == "Add the retouched versions first: drop them on the Retouch row (each takes the place of the photo with its name), or use Add a newer version on a photo."
     import io as _io
     from PIL import Image
     for n_ in ("final-1.jpg", "final-2.jpg", "final-3.jpg"):
@@ -439,22 +439,21 @@ def test_after_proofs_the_download_gallery_is_built_from_the_retouched_finals(en
         Image.new("RGB", (300, 200), "white").save(b_, "JPEG")
         upload(c, sid, n_, b_.getvalue(), "final")
     p = c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
-    assert "3 retouched finals uploaded" in p and ">Use the proofs</button>" not in p
+    assert "3 retouched versions in the selection" in p and ">Use the selection as it is</button>" not in p
     c.post(f"/session/{sid}/gallery/build", data={"from": "finals"}, environ_base=E)
     join("gallery", sid)
     gid, = row(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))
     k = row(A, "SELECT key, ekey FROM galleries WHERE session_id=?", (sid,))
     m = manifest(G, gid, k[1] or k[0])
 
-    assert m["dl"] == 1 and [it["n"] for it in m["items"]] == ["Café front.jpg", "Kitchen.jpg", "final-1.jpg", "final-2.jpg", "final-3.jpg"]
+    assert m["dl"] == 1 and [it["n"] for it in m["items"]] == ["Café front.jpg", "final-1.jpg", "final-2.jpg", "final-3.jpg", "Kitchen.jpg"]
 
     sid2 = session(A, "family", delivery_method="link")
     c.post(f"/session/{sid2}/gallery/no-picks", environ_base=E)
-    assert "Retouched finals" in c.get(f"/c/1?s={sid2}", environ_base=E).get_data(as_text=True)
     assert "Upload the retouched finals" not in c.get(f"/c/1?s={sid2}", environ_base=E).get_data(as_text=True)
 
     sid3 = session(A, "family", delivery_method="usb")
-    assert "Retouched finals" not in c.get(f"/c/1?s={sid3}", environ_base=E).get_data(as_text=True)
+    assert "Add the retouched versions" not in c.get(f"/c/1?s={sid3}", environ_base=E).get_data(as_text=True)
 
 def test_without_picks_the_block_counts_and_builds_the_same_set(env):
 
@@ -469,26 +468,24 @@ def test_without_picks_the_block_counts_and_builds_the_same_set(env):
     sid = session(A, "senior", delivery_method="link")
     c.post(f"/session/{sid}/gallery/no-picks", environ_base=E)
     for i in range(3):
-        upload(c, sid, f"final-{i}.jpg", jpeg("white"), "final")
-    p = c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
-    assert "3 retouched finals uploaded" in p and "Upload the edited JPEGs in Photos first" not in p
-    for i in range(2):
         upload(c, sid, f"export-{i}.jpg", jpeg("black"), "export")
     p = c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
-    assert "3 retouched finals uploaded" in p and "2 edited photos uploaded" not in p
+    assert "3 photos in the selection" in p and "retouched versions in the selection" not in p
+    upload(c, sid, "export-1-Edit.jpg", jpeg("white"), "version")
+    p = html.unescape(c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True))
+    assert "1 retouched version in the selection · 3 photos in the download gallery, each in its newest version" in p
     c.post(f"/session/{sid}/gallery/build", data={"from": "finals"}, environ_base=E)
     join("gallery", sid)
     gid, = row(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))
     k = row(A, "SELECT key, ekey FROM galleries WHERE session_id=?", (sid,))
 
-    assert [it["n"] for it in manifest(G, gid, k[1] or k[0])["items"]] == ["export-0.jpg", "export-1.jpg", "final-0.jpg", "final-1.jpg", "final-2.jpg"]
-    assert "5 photos to download · made" in html.unescape(c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True))
+    assert [it["n"] for it in manifest(G, gid, k[1] or k[0])["items"]] == ["export-0.jpg", "export-1-Edit.jpg", "export-2.jpg"]
+    assert "3 photos to download · made" in html.unescape(c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True))
 
     sid2 = session(A, "senior", delivery_method="link")
-    c.post(f"/session/{sid2}/gallery/no-picks", environ_base=E)
-    upload(c, sid2, "export-a.jpg", jpeg("gray"), "export")
-    p = c.get(f"/c/1?s={sid2}", environ_base=E).get_data(as_text=True)
-    assert "1 edited photo uploaded" in p and "retouched finals uploaded" not in p
+    st = c.get(f"/session/{sid2}/photos/status?kind=version&size=10", headers={"X-File-Name": "final-a.jpg"},
+               environ_base=E).get_json()
+    assert not st["ok"] and "matches no photo in the selection" in st["message"]
 
 def test_the_download_gallery_after_picks_holds_every_photo_with_the_retouched_ones_in_place(env):
 
@@ -507,18 +504,19 @@ def test_the_download_gallery_after_picks_holds_every_photo_with_the_retouched_o
     upload(c, sid, "img_10.jpg", jpeg("white"), "final")
     upload(c, sid, "extra.jpg", jpeg("white"), "final")
     p = html.unescape(c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True))
-    assert "3 retouched finals uploaded · 13 photos in the download gallery" in p
+    assert "3 retouched versions in the selection · 13 photos in the download gallery, each in its newest version" in p
     c.post(f"/session/{sid}/gallery/build", data={"from": "finals"}, environ_base=E)
     join("gallery", sid)
     assert c.get(f"/session/{sid}/gallery/status", environ_base=E).get_json()["state"] == "done"
     gid, = row(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))
     k = row(A, "SELECT key, ekey FROM galleries WHERE session_id=?", (sid,))
     names = [it["n"] for it in manifest(G, gid, k[1] or k[0])["items"]]
-    assert names == ["IMG_1.jpg", "IMG_2-Edit.jpg"] + [f"IMG_{i}.jpg" for i in range(3, 10)] + ["img_10.jpg", "IMG_11.jpg",
-                                                                                                "IMG_12.jpg", "extra.jpg"]
+
+    assert names == ["extra.jpg", "IMG_1.jpg", "IMG_2-Edit.jpg"] + [f"IMG_{i}.jpg" for i in range(3, 10)] + [
+        "img_10.jpg", "IMG_11.jpg", "IMG_12.jpg"]
     assert "13 photos to download · made" in html.unescape(c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True))
     with A.app.app_context():
-        assert [n_ for n_, _ in A.app.config["gallery_delivery_set"](sid)][:2] == ["IMG_1.jpg", "IMG_2-Edit.jpg"]
+        assert [n_ for n_, _ in A.app.config["gallery_delivery_set"](sid)][1:3] == ["IMG_1.jpg", "IMG_2-Edit.jpg"]
 
 def test_usb_delivery_keeps_proofing(env):
     A, c, G, tmp, src, host = env

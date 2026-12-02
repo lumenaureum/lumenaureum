@@ -13,7 +13,15 @@ MAGIC = b"LAP1"
 REC = 1 << 20
 PIECE = 8 * REC
 MAX_FILE = 4 << 30
-KINDS = {"raw": "RAWs", "export": "Edited exports", "final": "Retouched finals"}
+
+KINDS = {"raw": "Originals", "export": "Selection"}
+ORIGINALS, SELECTION = "raw", "export"
+
+VERSION = "version"
+UPLOAD_KINDS = (ORIGINALS, SELECTION, VERSION)
+BUCKET_KINDS = {"originals": (ORIGINALS,), "selection": (SELECTION, VERSION)}
+
+MARKS = ("client", "retouch", "retouched")
 
 OTHER_KINDS = {"receipt": "Receipts"}
 
@@ -178,9 +186,9 @@ def read_file_plain(path, fid, fkey, out, size=None):
     if size is not None and total != int(size):
         raise ValueError("a sealed photo is not the size it was")
 
-def start(con, sid, kind, name, size, create=True, master_pub=None, label=""):
+def start(con, sid, kind, name, size, create=True, master_pub=None, label="", version_of=None):
 
-    if kind not in KINDS:
+    if kind not in UPLOAD_KINDS:
         raise UploadError("Unknown kind of photo.")
     name = clean_name(name)
     if not isinstance(size, int) or not 0 < size <= MAX_FILE:
@@ -188,9 +196,10 @@ def start(con, sid, kind, name, size, create=True, master_pub=None, label=""):
     get = lambda: con.execute("SELECT * FROM photo_files WHERE session_id=? AND kind=? AND name=?", (sid, kind, name)).fetchone()
     r = get()
     if not r and create:
-        con.execute("""INSERT INTO photo_files (id, session_id, kind, name, size, fkey) VALUES (?,?,?,?,?,?)
+        con.execute("""INSERT INTO photo_files (id, session_id, kind, name, size, fkey, version_of) VALUES (?,?,?,?,?,?,?)
                        ON CONFLICT(session_id, kind, name) DO NOTHING""",
-                    (secrets.token_hex(16), sid, kind, name, size, secrets.token_bytes(32).hex()))
+                    (secrets.token_hex(16), sid, kind, name, size, secrets.token_bytes(32).hex(),
+                     version_of if kind == VERSION else None))
         con.commit()
         r = get()
         if r and r["received"] == 0:
@@ -200,8 +209,18 @@ def start(con, sid, kind, name, size, create=True, master_pub=None, label=""):
     if not r:
         raise Gone("That file was deleted here; drop it again to upload it again.")
     if r["size"] != size:
-        raise UploadError(f"A different {name} is already here. Delete it first to replace it.")
+        raise UploadError(different_words(kind, name))
     return r
+
+def different_words(kind, name):
+
+    if kind == ORIGINALS:
+        return (f"A different {name} is already in Originals. Originals keeps what it has and is only ever added to: rename "
+                "the new file to keep it too.")
+    if kind == VERSION:
+        return (f"A newer version named {name} is already here. Give the new file another name (like "
+                f"{os.path.splitext(name)[0]}-2{os.path.splitext(name)[1]}) to add it on top.")
+    return f"A different {name} is already here. Delete it first to replace it, or add it as a newer version."
 
 def keep(con, kind, name, data, master_pub=None, label=""):
 
@@ -361,13 +380,103 @@ def files(con, sid, kind=None, done_only=False):
 
 def delete(con, row, commit=True):
 
-    con.execute("DELETE FROM photo_files WHERE id=?", (row["id"],))
-    con.execute("INSERT OR IGNORE INTO photo_deleted (id) VALUES (?)", (row["id"],))
+    gone = [row["id"]]
+    if row["kind"] in (SELECTION, VERSION) and _has_col(con, "version_of"):
+        gone += [r[0] for r in con.execute("SELECT id FROM photo_files WHERE version_of=?", (row["id"],))]
+    for fid in gone:
+        con.execute("DELETE FROM photo_files WHERE id=?", (fid,))
+        con.execute("INSERT OR IGNORE INTO photo_deleted (id) VALUES (?)", (fid,))
     if not commit:
-        return [row["id"]]
+        return gone
     con.commit()
-    destroy_files([row["id"]])
+    destroy_files(gone)
     return []
+
+def _has_col(con, col):
+    return col in [r[1] for r in con.execute("PRAGMA table_info(photo_files)")]
+
+def _newest_first(r):
+    return (r["done_at"] or "", r["created"] or "", r["rowid"] if "rowid" in r.keys() else 0)
+
+def selection(con, sid, states=("done",)):
+
+    marks = ",".join("?" * len(states))
+    standalone = f" OR (kind='{VERSION}' AND version_of IS NULL)" if _has_col(con, "version_of") else ""
+    items = con.execute(f"SELECT rowid, * FROM photo_files WHERE session_id=? AND (kind=?{standalone}) AND state IN ({marks})",
+                        (sid, SELECTION) + tuple(states)).fetchall()
+    vers = {}
+    if _has_col(con, "version_of"):
+        for v in con.execute("SELECT rowid, * FROM photo_files WHERE session_id=? AND kind=? AND state='done'", (sid, VERSION)):
+            vers.setdefault(v["version_of"], []).append(v)
+    out = []
+    for it in items:
+        vs = sorted(vers.get(it["id"], []), key=_newest_first, reverse=True)
+        out.append(dict(item=it, versions=vs, current=vs[0] if vs else it))
+    out.sort(key=lambda e: natural_key(e["item"]["name"]))
+    return out
+
+def natural_key(name):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name or "")]
+
+def current_rows(con, sid):
+
+    return [e["current"] for e in selection(con, sid) if e["current"]["state"] == "done"]
+
+def name_stem(name):
+    return os.path.splitext(name or "")[0].lower()
+
+def match_item(con, sid, name):
+
+    st = name_stem(name)
+    best = None
+    for it in con.execute(f"""SELECT * FROM photo_files WHERE session_id=? AND state='done' AND (kind=?
+                              OR (kind='{VERSION}' AND version_of IS NULL))""", (sid, SELECTION)):
+        lo = name_stem(it["name"])
+        if not lo:
+            continue
+        ok = st == lo or (st.startswith(lo) and (not st[len(lo)].isalnum() or (len(st) == len(lo) + 1 and st[-1].isalpha())))
+        if ok and (best is None or len(lo) > len(name_stem(best["name"]))):
+            best = it
+    if best is None:
+        for v in con.execute("SELECT version_of, name FROM photo_files WHERE session_id=? AND kind=?", (sid, VERSION)):
+            if name_stem(v["name"]) == st and v["version_of"]:
+                best = con.execute("SELECT * FROM photo_files WHERE id=?", (v["version_of"],)).fetchone()
+                if best:
+                    break
+    return best
+
+def marks_of(row):
+    try:
+        return set((row["marks"] or "").split())
+    except (IndexError, KeyError):
+        return set()
+
+def set_mark(con, fid, mark, on=True):
+
+    if mark not in MARKS:
+        raise ValueError("unknown mark")
+    r = con.execute("SELECT marks FROM photo_files WHERE id=?", (fid,)).fetchone()
+    if not r:
+        return False
+    have = set((r[0] or "").split())
+    want = (have | {mark}) if on else (have - {mark})
+    if want == have:
+        return False
+    con.execute("UPDATE photo_files SET marks=? WHERE id=?", (" ".join(m for m in MARKS if m in want), fid))
+    con.commit()
+    return True
+
+def delete_bucket(con, sid, bucket):
+
+    kinds = BUCKET_KINDS[bucket]
+    rows = con.execute(f"SELECT * FROM photo_files WHERE session_id=? AND kind IN ({','.join('?' * len(kinds))})",
+                       (sid,) + kinds).fetchall()
+    gone = []
+    for r in rows:
+        gone += [f for f in delete(con, r, commit=False) if f not in gone]
+    con.commit()
+    destroy_files(gone)
+    return len(rows)
 
 ON_GONE = []
 
@@ -563,6 +672,10 @@ def open_sealed(con, sid, master_secret, backend, dest_dir, only=(), lost=None):
             raise ValueError(f"the key record for {r['name']} belongs to another file")
         out = _P(dest_dir) / r["kind"] / clean_name(r["name"])
         out.parent.mkdir(parents=True, exist_ok=True)
+        stem_, k_ = out.stem, 2
+        while out.exists():
+            out = out.with_name(f"{stem_} ({k_}){out.suffix}")
+            k_ += 1
         tmp = out.with_name(out.name + ".lap")
         with open(tmp, "wb") as f:
             backend.get_stream(name, f)

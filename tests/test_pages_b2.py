@@ -124,8 +124,8 @@ def test_settings_search_finds_the_setting_itself_by_label_help_and_common_words
             r_["link"] == "/setup/money#pay-methods" for r_ in A.settings_find("checks"))
         assert any(r_["link"].endswith("#taxes") for r_ in A.settings_find("tax"))
         assert any(r_["link"].endswith("#f-backup_time") for r_ in A.settings_find("backup"))
-        assert any(r_["link"].endswith("#f-gallery_codeword") and "/types/" in r_["link"] or "#f-gallery_codeword" in r_["link"]
-                   for r_ in A.settings_find("codeword"))
+
+        assert not any("gallery_codeword" in r_["link"] for r_ in A.settings_find("passphrase"))
 
         assert any(r_["link"].endswith("#f-timezone") for r_ in A.settings_find("deadline"))
         assert A.settings_find("zzzz") == []
@@ -139,6 +139,7 @@ def test_settings_search_finds_the_setting_itself_by_label_help_and_common_words
     assert "Nothing found." in _page(c, "/search?q=zzzz")
 
 def test_every_searched_anchor_is_on_its_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     A, c = _app(tmp_path, monkeypatch)
     con = A.connect()
     con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('site_on', '1')")

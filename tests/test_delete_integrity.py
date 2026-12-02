@@ -62,9 +62,11 @@ def _one(A, sql, args=()):
     finally:
         con.close()
 
-def test_deleting_a_session_with_a_live_gallery_and_photos_deletes_all_of_it(install, tmp_path):
+def test_deleting_a_session_with_a_live_gallery_and_photos_deletes_all_of_it(install, tmp_path, monkeypatch):
     A, c = install
     import photostore
+    from datetime import date, timedelta
+    monkeypatch.setattr(A, "today", lambda: date(2026, 12, 1))
     host = _live_gallery(A, c, tmp_path)
     fid = _one(A, "SELECT id FROM photo_files WHERE session_id=1")[0]["id"]
     assert photostore.path_of(fid).exists()
@@ -72,11 +74,18 @@ def test_deleting_a_session_with_a_live_gallery_and_photos_deletes_all_of_it(ins
     assert r.status_code == 302
     assert not _one(A, "SELECT id FROM sessions WHERE id=1")
     assert not _one(A, "SELECT id FROM photo_files WHERE session_id=1")
-    assert not photostore.path_of(fid).exists() and not (host / GID).exists()
+    assert not (host / GID).exists()
+    assert photostore.path_of(fid).exists()
+    assert not A.DELETIONS_JSON.exists() or json.loads(A.DELETIONS_JSON.read_text()) == []
+    monkeypatch.setattr(A, "today", lambda: date(2026, 12, 1) + timedelta(days=7))
+    with A.app.app_context():
+        assert A.destroy_recently_deleted() == 1
+    assert not photostore.path_of(fid).exists()
     assert _one(A, "SELECT 1 FROM photo_deleted WHERE id=?", (fid,))
     entries = json.loads(A.DELETIONS_JSON.read_text())
     assert [(d["kind"], d["id"]) for d in entries] == [("session", 1)]
-    assert any(a["action"].startswith("Deleted the") for a in _one(A, "SELECT action FROM audit WHERE session_id=1"))
+    assert not _one(A, "SELECT 1 FROM audit WHERE session_id=1")
+    assert _one(A, "SELECT 1 FROM audit WHERE household_id=1 AND session_id IS NULL AND action='A session was deleted'")
 
 def test_deleting_a_session_while_the_gallery_host_is_down_keeps_everything(install, tmp_path):
     A, c = install
@@ -94,15 +103,22 @@ def test_deleting_a_session_while_the_gallery_host_is_down_keeps_everything(inst
 
 def test_a_failed_record_delete_signs_no_deletion_and_a_retry_signs_one(install, tmp_path, monkeypatch):
     A, c = install
+    from datetime import date, timedelta
+    monkeypatch.setattr(A, "today", lambda: date(2026, 12, 1))
     _live_gallery(A, c, tmp_path)
-    real = A._delete_session_rows
-    monkeypatch.setattr(A, "_delete_session_rows", lambda sid: (_ for _ in ()).throw(RuntimeError("disk")))
+    real = A._recently_delete
+    monkeypatch.setattr(A, "_recently_delete", lambda sid: (_ for _ in ()).throw(RuntimeError("disk")))
     c.post("/session/1/delete", environ_base=E)
     assert _one(A, "SELECT id FROM sessions WHERE id=1")
+    assert not _one(A, "SELECT 1 FROM deleted_sessions")
     assert not A.DELETIONS_JSON.exists() or json.loads(A.DELETIONS_JSON.read_text()) == []
-    monkeypatch.setattr(A, "_delete_session_rows", real)
+    monkeypatch.setattr(A, "_recently_delete", real)
     c.post("/session/1/delete", environ_base=E)
     assert not _one(A, "SELECT id FROM sessions WHERE id=1")
+    monkeypatch.setattr(A, "today", lambda: date(2026, 12, 8))
+    with A.app.app_context():
+        A.destroy_recently_deleted()
+        A.destroy_recently_deleted()
     assert len(json.loads(A.DELETIONS_JSON.read_text())) == 1
     with A.app.test_request_context():
         A._record_deletion(1, "x", kind="session")

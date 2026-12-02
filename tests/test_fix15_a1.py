@@ -207,25 +207,18 @@ def test_new_session_links_are_labeled(env):
     assert ">New session for Keystone Realty Group</span>" in more
     assert 'type="url"' not in more
 
-def test_codeword_saved_from_the_client_page(env):
+def test_new_passphrase_from_the_client_page(env):
     A, c = env
     _session(A, "family", "shot", days=-3, start="10:00", place="Park")
-    r = c.post("/session/1/codeword", data={"gallery_codeword": "heron", "back": "/c/1?s=1"}, environ_base=E,
-               follow_redirects=True)
-    assert 'Use "heron" as the passphrase?' in r.get_data(as_text=True)
-    assert _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0] in ("", None)
-    c.post("/session/1/codeword", data={"gallery_codeword": "heron", "cw_ok": "1", "back": "/c/1?s=1"}, environ_base=E)
-    assert _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0] == "heron"
-    r = c.post("/session/1/codeword", data={"cw_make": "1", "back": "/c/1?s=1"}, environ_base=E)
+    from plugins import gallery as G
+    r = c.post("/session/1/codeword", data={"gallery_codeword": "heron", "cw_ok": "1", "back": "/c/1?s=1"}, environ_base=E)
     made = _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0]
+    assert G.codeword_made(made) and made != "heron"
     with c.session_transaction() as s_:
         assert made not in repr(dict(s_))
     r = c.get(r.headers["Location"], environ_base=E)
-    assert len(made.split()) == 5 and f"Made the passphrase &#34;{made}&#34;" in r.get_data(as_text=True)
-    r = c.post("/session/1/codeword", data={"gallery_codeword": "heron maple tide", "back": "/c/1?s=1"}, environ_base=E)
-    assert r.headers["Location"].endswith("/c/1?s=1")
-    assert _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0] == "heron maple tide"
-    assert not [h for h in _history(A) if "heron" in h]
+    assert f"New passphrase: &#34;{made}&#34;" in r.get_data(as_text=True)
+    assert not [h for h in _history(A) if made in h]
 
 @pytest.fixture(scope="module")
 def browser():
@@ -259,25 +252,6 @@ def _tab(browser, c, width=390):
     ctx = browser.new_context(viewport={"width": width, "height": 800}, has_touch=width < 500)
     ctx.route(BASE + "/**", handle)
     return ctx, ctx.new_page()
-
-def test_codeword_enter_saves_in_place(browser, env):
-    A, c = env
-    _session(A, "family", "shot", days=-3, start="10:00", place="Park")
-    ctx, p = _tab(browser, c)
-    try:
-        p.goto(BASE + "/c/1?s=1")
-        if not p.get_by_role("link", name="Add the passphrase").count():
-            pytest.skip("this session type asks for no passphrase")
-        p.evaluate("window.__stay = 1")
-        p.get_by_role("link", name="Add the passphrase").click()
-        box = p.get_by_label("Gallery passphrase")
-        box.fill("heron maple tide")
-        box.press("Enter")
-        p.locator(".ui-note", has_text="Saved the gallery passphrase").wait_for()
-        assert p.evaluate("window.__stay") == 1
-    finally:
-        ctx.close()
-    assert _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0] == "heron maple tide"
 
 @pytest.mark.parametrize("width", [768, 1280])
 def test_timeline_stage_names_never_print_over_each_other(browser, env, width):
@@ -325,7 +299,7 @@ def test_picks_alone_never_move_to_delivered(env):
     _in(A, lambda: A.advance(1))
     assert not [h for h in _history(A) if h.startswith("Moved to Delivered")]
 
-def test_make_one_for_me_is_never_a_short_list_and_make_another_replaces_it(env):
+def test_the_maker_is_never_a_short_list_and_new_passphrase_replaces_it(env):
 
     import math
     from plugins import gallery as G
@@ -333,12 +307,12 @@ def test_make_one_for_me_is_never_a_short_list_and_make_another_replaces_it(env)
     assert not {"grope", "panty", "arson", "trump", "polio", "xerox"} & set(G.CODEWORD_WORDS)
     A, c = env
     _session(A, "family", "shot", days=-3, start="10:00", place="Park")
-    c.post("/session/1/codeword", data={"cw_make": "1", "back": "/c/1?s=1"}, environ_base=E)
+    c.post("/session/1/codeword", data={"back": "/c/1?s=1"}, environ_base=E)
     first = _sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0]
     page = c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
-    assert f"Passphrase: {first}" in page and "Make another" in page
+    assert f"Passphrase: {first}" in page and ">New passphrase<" in page
     seen = {first}
     for _ in range(3):
-        c.post("/session/1/codeword", data={"cw_make": "1", "back": "/c/1?s=1"}, environ_base=E)
+        c.post("/session/1/codeword", data={"back": "/c/1?s=1"}, environ_base=E)
         seen.add(_sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0])
     assert len(seen) == 4

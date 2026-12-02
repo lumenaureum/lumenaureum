@@ -47,7 +47,7 @@ def test_today_warns_when_a_retouched_final_online_is_vetoed(env):
     A, c, S, tmp, web = env
     switch_on(c)
     session_photo(A, "IMG_0042.jpg")
-    fin = session_photo(A, "IMG_0042-Edit.jpg", kind="final")
+    fin = session_photo(A, "IMG_0042-Edit.jpg", kind="version")
     c.post("/settings/studio-page/photos/from/1", data={"file": [fin]}, environ_base=E)
     upload(c, S)
     assert setting(A, "site_state") == "up", setting(A, "site_error")

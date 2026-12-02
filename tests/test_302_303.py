@@ -56,7 +56,7 @@ def test_a_closed_usb_session_with_no_photos_shares_a_gallery_in_three_taps(env)
     c.post(f"/session/{sid}/gallery/no-picks", data={"go": "1"}, environ_base=E)
     assert tuple(row(A, "SELECT stage, delivery_method FROM sessions WHERE id=?", (sid,))) == ("closed", "usb")
     p = page(c, sid)
-    assert "Add the edited photos to share" in p and f'id="gal-drop-{sid}"' in p and 'data-kind="export"' in p
+    assert "Add photos to the selection to share" in p and f'id="gal-drop-{sid}"' in p and 'data-kind="export"' in p
     for i_ in range(3):
         upload(c, sid, f"family-{i_}.jpg", jpeg(), "export")
     p = page(c, sid)
@@ -108,14 +108,14 @@ def test_with_picks_in_a_usb_session_can_share_a_download_gallery_too(env):
     sid = session(A, "family", delivery_method="usb", stage="delivered", retouch_picks="Kitchen.jpg: brighten")
     p = page(c, sid)
     assert ">Share a gallery</button>" in p and ">Deliver without picks</button>" not in p
-    assert "Retouched finals" not in p
+    assert "Add the retouched versions on the Retouch row" not in p
     c.post(f"/session/{sid}/gallery/no-picks", environ_base=E)
     assert G.SHARE_ACTION in audit(A, sid) and G.NO_PICKS_ACTION not in audit(A, sid)
     assert row(A, "SELECT delivery_method FROM sessions WHERE id=?", (sid,))[0] == "usb"
     p = page(c, sid)
 
-    assert ">Share a gallery</button>" not in p and "Retouched finals" in p and ">Use the proofs</button>" not in p
-    assert "Upload the retouched finals on the Retouch row" in p
+    assert ">Share a gallery</button>" not in p and ">Use the selection as it is</button>" not in p
+    assert "Add the retouched versions on the Retouch row" in p
     assert "USB drive, and a download gallery" in p
 
 def test_a_type_with_no_gallery_step_shares_one_from_a_drive_delivery(env):
@@ -192,7 +192,7 @@ def test_turning_retouching_off_drops_the_open_retouch_steps_but_keeps_retouchin
     assert not row(A, "SELECT 1 FROM tasks WHERE session_id=? AND title='Send retouched photos'", (nothing,))
     assert row(A, "SELECT 1 FROM tasks WHERE session_id=? AND title='Send retouched photos' AND done IS NULL", (owed,))
     p = page(c, owed)
-    assert "Retouch 1 photo" in p and "Upload the retouched finals on the Retouch row" in p
+    assert "Retouch 1 photo" in p and "Add the retouched versions on the Retouch row" in p
     assert "Retouch" not in page(c, nothing).split('id="needs"', 1)[1].split("</section>", 1)[0]
 
 def test_offer_retouching_travels_in_the_settings_file(env):

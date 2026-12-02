@@ -131,30 +131,29 @@ def test_marking_an_invoice_sent_issues_it_and_receipts_wait_too(tmp_path, monke
     c.post(f"/session/{sid}/receipt/issue", environ_base=E)
     assert _q(A, "SELECT number FROM doc_numbers WHERE kind='R'")[0][0].startswith("R-")
 
-def test_a_session_holding_payments_is_not_deleted(tmp_path, monkeypatch):
+def test_a_session_holding_payments_is_archived_not_deleted(tmp_path, monkeypatch):
+
     A, c = _app(tmp_path, monkeypatch)
     sid = _new(A, c, "family", subject_name="Ava")
     _line(c, sid, "788.64")
     c.post(f"/session/{sid}/money", data={"what": "payment", "kind": "deposit", "amount": "788.64", "method": "card"},
            environ_base=E)
-    r = c.post(f"/session/{sid}/delete", environ_base=E)
-    assert r.status_code == 302 and r.location.endswith(f"/session/{sid}/edit#money")
-    assert _q(A, "SELECT 1 FROM sessions WHERE id=?", (sid,))
-    page = c.get(f"/session/{sid}/edit", environ_base=E).get_data(as_text=True)
-    assert "still holds $788.64 in recorded payments" in page
-    assert not _q(A, "SELECT 1 FROM audit WHERE action LIKE 'Deleted the%session%'")
     pid = _q(A, "SELECT id FROM payments WHERE session_id=?", (sid,))[0][0]
     c.post(f"/money/payment/{pid}/delete", data={"set": "void"}, environ_base=E)
-    assert c.post(f"/session/{sid}/delete", environ_base=E).status_code == 302
-    assert not _q(A, "SELECT 1 FROM sessions WHERE id=?", (sid,))
+    r = c.post(f"/session/{sid}/delete", environ_base=E)
+    assert r.status_code == 302 and r.location.endswith("#archived")
+    assert _q(A, "SELECT archived FROM sessions WHERE id=?", (sid,))[0][0]
+    assert _q(A, "SELECT 1 FROM payments WHERE session_id=?", (sid,))
     assert not _q(A, "SELECT 1 FROM books")
 
-def test_a_session_refunded_in_full_can_be_deleted_and_the_books_net_to_zero(tmp_path, monkeypatch):
+def test_a_session_refunded_in_full_is_archived_with_its_payments(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
     sid = _new(A, c, "family", subject_name="Ava")
     _line(c, sid, "300")
     c.post(f"/session/{sid}/money", data={"what": "payment", "kind": "deposit", "amount": "100"}, environ_base=E)
     c.post(f"/session/{sid}/money", data={"what": "payment", "kind": "refund", "amount": "100"}, environ_base=E)
     assert c.post(f"/session/{sid}/delete", environ_base=E).status_code == 302
-    assert not _q(A, "SELECT 1 FROM sessions WHERE id=?", (sid,))
-    assert abs(_q(A, "SELECT COALESCE(SUM(amount), 0) FROM books")[0][0]) < 0.005
+    assert _q(A, "SELECT archived FROM sessions WHERE id=?", (sid,))[0][0]
+    assert len(_q(A, "SELECT 1 FROM payments WHERE session_id=?", (sid,))) == 2
+
+

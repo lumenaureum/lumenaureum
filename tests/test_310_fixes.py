@@ -27,7 +27,7 @@ def closed_usb_gallery_online(A, c):
     w.tap("Build and put online")
     join("gallery", sid)
     join("gal-up", sid)
-    assert one(A, "SELECT cw_fixed FROM galleries WHERE session_id=?", (sid,))[0] == "none"
+    assert one(A, "SELECT cw_fixed FROM galleries WHERE session_id=?", (sid,))[0] == "word"
     return sid, w
 
 def more_item(p, label):
@@ -40,49 +40,48 @@ def more_item(p, label):
                 return "is-off" not in n.cls(), n.words()
     return None
 
-def test_310a_replace_the_link_then_add_the_passphrase_on_a_closed_usb_gallery(studio):
+def test_310a_a_shared_gallery_has_its_passphrase_and_replace_the_link_keeps_one(studio):
+
     A, c = studio
+    from plugins.gallery import codeword_made
     sid, w = closed_usb_gallery_online(A, c)
     p = c.get(page_of(sid), environ_base=E).get_data(as_text=True)
-    assert "To ask for a passphrase instead, replace the link." in parse(p).words()
-    assert 'id="f-codeword-%d"' % sid not in p
+    t = parse(p).words()
+    assert "Anyone with this link can" not in t and "replace the link" not in t
+    word = one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0]
+    assert codeword_made(word)
+    item = more_item(p, "New passphrase")
+    assert item and not item[0] and "Online with its passphrase" in item[1], item
     w.open(page_of(sid))
     w.tap("Replace this link")
     join("gallery", sid)
     p = c.get(page_of(sid), environ_base=E).get_data(as_text=True)
-    assert 'id="f-codeword-%d"' % sid in p
-    item = more_item(p, "Add the passphrase")
+    item = more_item(p, "New passphrase")
     assert item and item[0], item
-    w.open(page_of(sid))
-    w.tap("Add the passphrase")
-    c.post(f"/session/{sid}/codeword", data={"gallery_codeword": "heron maple tide river",
-                                            "back": page_of(sid)}, environ_base=E)
-    assert one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0] == "heron maple tide river"
-    t = words(c, page_of(sid))
-    assert "Passphrase: heron maple tide river" in t and "Rebuild with the new passphrase" in t
+    now = one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0]
+    assert codeword_made(now) and "Passphrase: " + now in parse(p).words()
 
 def test_310b_edit_details_shows_the_fixed_passphrase_instead_of_a_box_that_drops_it(studio):
     A, c = studio
     sid, _w = closed_usb_gallery_online(A, c)
+    word = one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0]
     e = c.get(f"/session/{sid}/edit", environ_base=E).get_data(as_text=True)
     assert 'name="gallery_codeword"' not in e
     t = parse(e).words()
-    assert "The gallery is online without a passphrase" in t and "replace the link" in t
+    assert f'"{word}"' in t and "its passphrase stays as it is" in t
 
-    r = c.post(f"/session/{sid}/delivery", data={"gallery_codeword": "heron maple tide river", "delivery_method": "usb"},
-               environ_base=E)
-    t = words(c, r.headers["Location"])
-    assert "Not saved: the gallery is already online without a passphrase" in t and "replace the link first" in t
-    assert not one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0]
-    r = c.post(f"/session/{sid}/codeword", data={"gallery_codeword": "heron maple tide river", "back": page_of(sid)},
-               environ_base=E)
-    assert "Not saved: the gallery is already online without a passphrase" in words(c, r.headers["Location"])
+    c.post(f"/session/{sid}/delivery", data={"gallery_codeword": "heron maple tide river", "delivery_method": "usb"},
+           environ_base=E)
+    assert one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0] == word
+    r = c.post(f"/session/{sid}/codeword", data={"back": page_of(sid)}, environ_base=E)
+    assert "Not changed: the gallery is already online" in words(c, r.headers["Location"])
+    assert one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0] == word
 
-def test_310b_a_gallery_not_online_keeps_its_passphrase_box(studio):
+def test_310b_a_gallery_not_online_shows_its_passphrase_and_no_box(studio):
     A, c = studio
     sid = new_session(A, "family", "shot", shoot_date=day(-3), delivery_method="link")
     e = c.get(f"/session/{sid}/edit", environ_base=E).get_data(as_text=True)
-    assert 'name="gallery_codeword"' in e and 'id="cw-fixed"' not in e
+    assert 'name="gallery_codeword"' not in e and "New passphrase on the client page" in parse(e).words()
 
 def test_310e_share_a_gallery_chosen_on_a_closed_session_never_says_after_the_shoot(studio):
     A, c = studio

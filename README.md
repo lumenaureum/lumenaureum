@@ -38,12 +38,14 @@ laptop or a stolen drive exposes no client records.
   your accountant a one-page year summary as a PDF, with the details as CSV files.
 - **Proofing and delivery galleries**, encrypted in the browser; the key is in the link printed on the letter you mail. Galleries
   come down after the window you set: by themselves on a web host that runs PHP and keeps gallery files behind the
-  gallery's gate (Setup checks), otherwise the next time the app is unlocked. A session type can ask for a passphrase the client chooses, so the link alone
-  doesn't open the gallery. A gallery already on your web host can be adopted into a session and brought up to date.
+  gallery's gate (Setup checks), otherwise the next time the app is unlocked. Every gallery asks for a passphrase the app makes (five words), so the link
+  alone doesn't open it. A gallery already on your web host can be adopted into a session and brought up to date.
   What a link can and can't protect is in [docs/security.md](docs/security.md).
-- **Photos**: drop RAWs and edited JPEGs onto the task row they belong to (or Browse for them). They are encrypted as they arrive and
-  shown as thumbnails in the app. Galleries are built from them, and after delivery they are sealed into the vault and deleted when
-  their time is up. **Choose how to deliver** the finished photos: the QR letter, an emailed link, or in person.
+- **Photos**: two buckets per session, each saying what it is for. **Originals** keeps every file from the shoot, used or
+  not (a second shooter's, images the client gave you): a complete backup, only ever added to.
+  The **selection** is your presented work, where each photo can carry newer versions (retouched, re-cropped,
+  replaced); galleries are built from its newest versions. Files are encrypted as they arrive and shown as thumbnails in
+  the app; after delivery each bucket is deleted when its own keeping time, printed in the agreement, is up. **Choose how to deliver** the finished photos: the QR letter, an emailed link, or in person.
 
 ## What it connects to, and what it leaves to you
 Lumen Aureum keeps your studio on your own machine, but it isn't cut off:

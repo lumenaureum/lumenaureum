@@ -9,7 +9,8 @@ formats, described in these docs so anyone can check them.
   pieces, each file under its own key. The format knows nothing of what the file is. See `docs/photo-format.md`.
 - **Small sealed messages.** What a client's or visitor's browser sends back through your web host (picks, a draft,
   an inquiry, a print order): sealed in the browser before it leaves the device, one purpose each, bound to the link
-  it was sent from, size-capped per purpose. The host keeps only files it can't open. This document.
+  it was sent from, size-capped per purpose. The host keeps only files it can't open. From 1.7 the same envelope also
+  carries a plugin package sealed to one studio (purpose 05, below). This document.
 - **Link files.** What a client's browser downloads from the web host to see a gallery (`manifest.bin`, `offer.bin`,
   the photo files and Download all pieces): no header, random names, sealed under the link key. Described below.
 
@@ -102,6 +103,15 @@ before the nonce. Every purpose's plaintext is one UTF-8 JSON object with its ow
 | 02 | draft | link | g | 262144 bytes | `id` | the gallery page | the app, the gallery page |
 | 03 | inquiry | studio | none (no ID) | 16384 bytes | `id` | the studio page's form | the app |
 | 04 | print-order | studio+link | g | 65536 bytes | `oid` | the gallery page | the app |
+| 05 | plugin | studio | none (no ID) | 25165824 bytes | `id` | a plugin publisher's tool | the app |
+
+Purpose 05 (added in 1.7) is a plugin package sealed to one studio's key, so it can be kept on any host without
+anyone else reading it. Its plaintext is `{"v":1,"id":"<32 hex>","package":"<base64 of the plugin's zip>","pad":"<zero
+or more 0>"}`; `pad` only sets the envelope's size (a publisher pads it to look like any other file on the host) and is
+not read. It is opened by the app alone, which then checks the package's signature and every file's hash as for any
+plugin (`plugin_install.py`). The browser and web host libraries don't carry it, so they refuse it (E_PURPOSE), and the
+host's scripts never store one. Its vectors are in `tests/vectors/sealed-v1-plugin.json`, beside the frozen
+`sealed-v1.json` (which keeps the table of 1.4).
 
 A purpose has exactly one mode and a fixed set of link kinds. Codes are never reused; 00 and 80 to FF are never valid.
 A new purpose, or a purpose for a reserved kind, is an addition to this table and the vectors, not a new version.

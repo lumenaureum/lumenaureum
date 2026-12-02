@@ -153,10 +153,10 @@ def test_a_session_the_pass_moved_keeps_its_files_until_a_date_is_set_or_a_new_e
     assert _due(A, REYES) is None
     page = c.get(f"/c/{_q(A, 'SELECT household_id FROM sessions WHERE id=?', (REYES,))[0][0]}?s={REYES}",
                  environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
-    assert "RAWs and outtakes: no deletion date set" in page and "Set the deletion date" in page
+    assert "Originals and selection: no deletion date set" in page and "Set the deletion date" in page
     assert "Readable copies for editing: encrypted and removed a week after delivery" in page or "encrypted and removed" not in page
     today_ = c.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
-    assert "no deletion date for the RAWs and outtakes" in today_
+    assert "no deletion date for their originals and selection" in today_
 
     with A.app.app_context():
         A.app.config["retention_pass"]()
@@ -168,7 +168,7 @@ def test_a_session_the_pass_moved_keeps_its_files_until_a_date_is_set_or_a_new_e
     r = c.post(f"/session/{REYES}/raw/date", data={"until": until, "back": f"/c/{hid}?s={REYES}"}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
     assert r.status_code in (302, 303)
     assert _due(A, REYES) == A.d(until)
-    assert "no deletion date for the RAWs and outtakes" not in c.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
+    assert "no deletion date for their originals and selection" not in c.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
 
     c.post(f"/session/{REYES}/raw/date", data={"until": A.today().isoformat()}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
     assert _due(A, REYES) == A.d(until)
@@ -178,7 +178,7 @@ def test_a_new_event_after_the_upgrade_starts_the_usual_clock(tmp_path, monkeypa
     A, c, taken = _open(tmp_path, monkeypatch)
     assert _due(A, REYES) is None
     with A.app.app_context():
-        keep = A.C.raw_keep_days("family")
+        keep = A.C.originals_keep_days("family")
         r_ = A.q("SELECT keep_days FROM retention WHERE session_id=?", (REYES,), one=True)
     keep = r_["keep_days"] if r_ and r_["keep_days"] else keep
     later = (A.today() + timedelta(days=3)).isoformat()

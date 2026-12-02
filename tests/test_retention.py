@@ -67,7 +67,9 @@ def test_daily_pass_deletes_a_year_after_delivery_unless_kept(env):
         A.app.config["retention_pass"]()
     assert not raw.exists() and raw.parent.exists() and (tmp / "photos" / "raw").exists()
     con = A.connect()
-    assert con.execute("SELECT purged_at FROM retention WHERE session_id=1").fetchone()[0] == date.today().isoformat()
+
+    assert tuple(con.execute("SELECT orig_purged_at, sel_purged_at, purged_at FROM retention WHERE session_id=1").fetchone()) == \
+        (date.today().isoformat(), None, None)
     con.close()
 
 def test_early_delete_needs_the_written_request(env):

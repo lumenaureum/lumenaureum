@@ -369,15 +369,20 @@ def install(tmp_path, monkeypatch):
               INSERT INTO sessions (id, household_id, type, stage, shoot_date) VALUES (6, 1, 'portrait', 'inquiry', '2027-02-01');""")
     return A, c
 
-def test_e54_deleted_session_stays_deleted_after_a_restore(install, tmp_path):
+def test_e54_deleted_session_stays_deleted_after_a_restore(install, tmp_path, monkeypatch):
     A, c = install
     import shutil
+    from datetime import date
     from pathlib import Path
     import db as dbmod
+    monkeypatch.setattr(A, "today", lambda: date(2026, 12, 1))
     snap = tmp_path / "before.db"
     dbmod.snapshot(snap)
     c.post("/session/5/delete", environ_base=E)
     assert not one(A, "SELECT 1 FROM sessions WHERE id=5")
+    monkeypatch.setattr(A, "today", lambda: date(2026, 12, 8))
+    with A.app.app_context():
+        assert A.destroy_recently_deleted() == 1
     items = json.loads(A.DELETIONS_JSON.read_text())
     assert [(d["kind"], d["id"]) for d in items] == [("session", 5)] and len(items[0]["mac"]) == 64
     shutil.copyfile(snap, A.DB_PATH)
@@ -432,12 +437,22 @@ def test_e38_mark_signed_on_a_plan_member_signs_the_plans_agreement(env):
 def test_e37_deleting_a_plans_first_session_passes_the_plan_on(env):
     A, c = env
     plan(A)
-    run(A, "UPDATE documents SET status='signed', signed='2026-11-01' WHERE session_id=1")
     c.post("/session/1/delete", environ_base=E)
     assert not one(A, "SELECT 1 FROM sessions WHERE id=1")
     assert one(A, "SELECT plan_of FROM sessions WHERE id=2")[0] is None
     assert one(A, "SELECT plan_of FROM sessions WHERE id=3")[0] == 2
-    assert tuple(one(A, "SELECT session_id, status FROM documents WHERE kind='agreement'")) == (2, "signed")
+    assert tuple(one(A, "SELECT session_id, status FROM documents WHERE kind='agreement'")) == (2, "needed")
+    r = c.get("/session/3/agreement", environ_base=E, follow_redirects=True)
+    assert r.status_code == 200
+
+def test_e37_a_plans_first_session_with_a_signed_agreement_is_archived_and_the_plan_keeps_it(env):
+    A, c = env
+    plan(A)
+    run(A, "UPDATE documents SET status='signed', signed='2026-11-01' WHERE session_id=1")
+    c.post("/session/1/delete", environ_base=E)
+    assert one(A, "SELECT archived FROM sessions WHERE id=1")[0]
+    assert one(A, "SELECT plan_of FROM sessions WHERE id=3")[0] == 1
+    assert tuple(one(A, "SELECT session_id, status FROM documents WHERE kind='agreement'")) == (1, "signed")
     r = c.get("/session/3/agreement", environ_base=E, follow_redirects=True)
     assert r.status_code == 200
     with A.app.test_request_context():

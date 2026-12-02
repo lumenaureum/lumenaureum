@@ -208,7 +208,9 @@ def gal(tmp_path, monkeypatch):
     G.build(GID, src, key, picks=dict(retouch=3, market=2, post=True))
     sid = _new(A, c, "family", subject_name="Ava")
     con = A.connect()
-    con.execute("UPDATE sessions SET stage='delivered', gallery_id=?, first_visit=? WHERE id=?", (GID, date.today().isoformat(), sid))
+
+    con.execute("UPDATE sessions SET stage='delivered', gallery_id=?, first_visit=?, gallery_codeword='' WHERE id=?",
+                (GID, date.today().isoformat(), sid))
     con.execute("INSERT INTO galleries (session_id, key, built_at, n_files) VALUES (?, ?, ?, 3)", (sid, key, date.today().isoformat()))
     con.commit(); con.close()
     G.upload_gallery(GID, A.C.GALLERY_DAYS, "2099-01-01")
@@ -430,7 +432,7 @@ def test_history_has_one_line_per_upload_batch(tmp_path, monkeypatch):
             A._audit_upload(sid, dict(kind="export", name=f"Sample-{i:03d}.jpg", size=1048576))
         A.g.db.commit()
     rows = [r[0] for r in _q(A, "SELECT action FROM audit WHERE session_id=? AND route LIKE 'photos-batch:%'", (sid,))]
-    assert rows == ["Uploaded 3 edited exports (3.0 MB, sealed)"]
+    assert rows == ["Uploaded 3 photos to the selection (3.0 MB, sealed)"]
 
 def _deposit_due(A, sid):
     with A.app.test_request_context():

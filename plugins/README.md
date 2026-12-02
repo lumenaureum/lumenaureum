@@ -9,9 +9,11 @@ sections to the client screen, items on Today, search results, and more, without
 The plugins in this folder (galleries, letters, retention, the studio page, equipment, crew, sending sessions to a calendar) are built the same way and are good examples.
 
 ## Where your plugins live
-Plugins that Lumen Aureum publishes need no folder or setting: the owner adds them in **Settings, Plugins**, from a
-link or a file (see "Adding a plugin" in `docs/getting-started.md`). Only plugins signed by Lumen Aureum are accepted
-there. The folder below is the developer's way in, for plugins you write yourself, and it works as it always has.
+Plugins that Lumen Aureum publishes need no folder: on an install that sets `CRM_PLUGIN_ADD=1`, the owner adds them in
+**Settings, Plugins**, from a link or a file (see "Adding a plugin" in `docs/getting-started.md`). Only plugins signed by Lumen Aureum are accepted
+there. A signed package can also travel sealed to one studio's plugin key (shown in Settings, Plugins): the zip sealed in
+the LAS1 format, purpose `plugin` (`docs/sealed-format.md`; `plugin_install.seal_package` makes one), so it can be kept
+on any host unread. The studio opens it itself, then checks it as any other package. The folder below is the developer's way in, for plugins you write yourself, and it works as it always has.
 
 Keep your own plugins **outside** this code, in a folder of your own, so updates never touch them:
 
@@ -56,7 +58,7 @@ of one loaded from `CRM_PLUGIN_DIRS`.
 
 If a plugin needs a Python package the image doesn't have, build your own image on top of this one:
 ```dockerfile
-FROM ghcr.io/lumenaureum/lumenaureum:1.6.7     # the version you run
+FROM ghcr.io/lumenaureum/lumenaureum:1.7.0     # the version you run
 USER root
 RUN pip install some-package
 USER lumenaureum

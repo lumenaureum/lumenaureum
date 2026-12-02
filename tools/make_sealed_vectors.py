@@ -14,6 +14,8 @@ import sealed as S
 GID = "g-gal123456789ABCDEFGHIJK"
 OTHER_GID = "g-gal987654321ABCDEFGHIJK"
 SESSION_ID = "s-gal123456789ABCDEFGHIJK"
+
+V1_PURPOSES = ("picks", "draft", "inquiry", "print-order")
 NONCE = bytes.fromhex("a0a1a2a3a4a5a6a7a8a9aaab")
 PICKS_PT = b'{"v":1,"at":"2026-11-16T12:00:00.000Z","picks":[]}'
 
@@ -115,10 +117,57 @@ def valid_entry(name, purpose, gid, pt, *, by_rule=False, nonce=NONCE):
     assert open_with(env, dict(purpose=purpose, gid=gid, link_key="link_key_hex", recipient="recipient"))() == pt
     return e, env
 
+def plugin_vectors(out):
+
+    pt = (b'{"v":1,"id":"0123456789abcdef0123456789abcdef","package":"UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",'
+          b'"pad":"0000000000000000"}')
+    e, env = valid_entry("plugin-typical", "plugin", "", pt)
+    p = S.PURPOSES["plugin"]
+    invalid = []
+
+    def bad(name, env_, purpose, recipient, check, open_, rule=None):
+        e_ = dict(name=name, purpose=purpose, recipient=recipient)
+        if rule:
+            e_["envelope_rule"] = rule
+            env_ = bytes.fromhex(rule["prefix_hex"]) + bytes.fromhex(rule["fill_byte"]) * (
+                rule["total_len"] - len(rule["prefix_hex"]) // 2)
+        else:
+            e_["envelope_hex"] = env_.hex()
+        got_c = answer(lambda: S.check(env_, purpose, ""))
+        got_o = answer(open_with(env_, dict(purpose=purpose, gid="", link_key=None, recipient=recipient)))
+        assert (got_c, got_o) == (check, open_), (name, got_c, got_o)
+        e_.update(check=check, open=open_)
+        invalid.append(e_)
+    bad("plugin-other-studio", env, "plugin", "other_recipient", "", "E_KID")
+    bad("plugin-last-tag-byte-changed", env[:-1] + bytes([env[-1] ^ 1]), "plugin", "recipient", "", "E_AUTH")
+    bad("plugin-first-ciphertext-byte-changed", env[:92] + bytes([env[92] ^ 1]) + env[93:], "plugin", "recipient", "",
+        "E_AUTH")
+    bad("plugin-opened-as-inquiry", env, "inquiry", "recipient", "E_PURPOSE", "E_PURPOSE")
+    inq = seal("inquiry", "", b'{"v":1,"name":"Ada"}')
+    bad("inquiry-opened-as-plugin", inq, "plugin", "recipient", "E_PURPOSE", "E_PURPOSE")
+    bad("plugin-limit-plus-one", None, "plugin", "recipient", "E_LONG", "E_LONG",
+        rule=dict(prefix_hex=env[:80].hex(), fill_byte="00", total_len=p.max_len + 1))
+    doc = {
+        "format": "LAS1",
+        "notes": ("Purpose 05 (plugin), added in 1.7 beside the frozen sealed-v1.json, whose keys it uses by name. "
+                  "Opened by the app alone; the browser and web host libraries refuse the purpose."),
+        "purposes": {"plugin": dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds)},
+        "valid": [e],
+        "invalid": invalid,
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, indent=1, ensure_ascii=True) + "\n")
+    print(out, hashlib.sha256(out.read_bytes()).hexdigest(), 1, len(invalid))
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(REPO / "tests" / "vectors" / "sealed-v1.json"))
-    out = Path(ap.parse_args().out)
+    ap.add_argument("--out")
+    ap.add_argument("--plugin", action="store_true", help="the vectors of purpose 05 (plugin) instead")
+    a = ap.parse_args()
+    if a.plugin:
+        plugin_vectors(Path(a.out or REPO / "tests" / "vectors" / "sealed-v1-plugin.json"))
+        return
+    out = Path(a.out or REPO / "tests" / "vectors" / "sealed-v1.json")
 
     assert seal("picks", GID, PICKS_PT).hex() == REF["picks"]
     assert seal("draft", GID, PICKS_PT).hex() == REF["draft"]
@@ -301,7 +350,7 @@ def main():
     t("non-canonical-final-character", "picks", "AB", "E_ENCODING")
     t("non-canonical-final-character-3", "picks", "AAB", "E_ENCODING")
     t("canonical-short", "picks", "AA")
-    for pname in S.PURPOSES:
+    for pname in V1_PURPOSES:
         lim = S.encoded_limit(S.PURPOSES[pname].max_len)
         t(f"{pname}-one-character-too-long", pname, error="E_LONG", d_rule=dict(char="A", len=lim + 1))
         t(f"{pname}-at-the-limit", pname, d_rule=dict(char="A", len=lim))
@@ -315,7 +364,8 @@ def main():
                   "with a key map holding only the named recipient's private key (and, mode 3, the named gallery key). "
                   "envelope_rule: prefix then fill bytes to total_len. plaintext_rule: byte i is i mod 251. d_rule: "
                   "the character repeated len times."),
-        "purposes": {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()},
+        "purposes": {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()
+                     if k in V1_PURPOSES},
         "kinds": S.KINDS,
         "link_len": S.LINK_LEN,
         "keys": KEYS,

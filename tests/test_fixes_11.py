@@ -77,7 +77,8 @@ def test_rebuild_of_an_online_gallery_goes_online(env):
     wait("gallery-1")
     c.post("/session/1/gallery/upload", environ_base=E)
     wait("gal-up-1")
-    gid, key = row(A, "SELECT s.gallery_id, g.key FROM sessions s JOIN galleries g ON g.session_id=s.id WHERE s.id=1")
+    gid, key, ekey = row(A, "SELECT s.gallery_id, g.key, g.ekey FROM sessions s JOIN galleries g ON g.session_id=s.id WHERE s.id=1")
+    assert ekey and ekey != key
     assert row(A, "SELECT upload_state FROM galleries WHERE session_id=1")[0] == "up"
     old = {p.name for p in (host / gid).glob("*.bin")}
     (host / gid / "picks.las").write_bytes(b"LAS1 the client's picks")
@@ -85,16 +86,16 @@ def test_rebuild_of_an_online_gallery_goes_online(env):
     block = gallery_block(c)
     assert "older than this build" not in block
     link = re.search(r'<span hidden id="gal-link-1">([^<]+)</span>', block).group(1)
-    assert link == f"https://example.com/g/{gid}/#k={key}" and 'data-copy="#gal-link-1"' in block and "Copy link" in block
+    assert link == f"https://example.com/g/{gid}/#k={key}&amp;c=1" and 'data-copy="#gal-link-1"' in block and "Copy link" in block
 
     setting(A, "gallery_bg", "#262422")
     c.post("/session/1/gallery/build", data={"source_dir": str(src)}, environ_base=E)
     wait("gallery-1")
     out = G.OUT_ROOT / gid
-    assert host_bytes(host / gid, "manifest.bin", key) == (out / "manifest.bin").read_bytes()
+    assert host_bytes(host / gid, "manifest.bin", ekey) == (out / "manifest.bin").read_bytes()
     assert (host / gid / "index.html").read_bytes() == (out / "index.html").read_bytes()
     now = {p.name for p in (host / gid).glob("*.bin")}
-    assert not (old - {hosted(host / gid, "manifest.bin", key).name}) & now
+    assert not (old - {hosted(host / gid, "manifest.bin", ekey).name}) & now
     assert not row(A, "SELECT prune_due FROM galleries WHERE session_id=1")[0]
     assert host_bytes(host / gid, "picks.las") == b"LAS1 the client's picks" and host_has(host / gid, "seen.txt")
     assert host_has(host / gid, "limits.txt") and not (host / gid / G.ONLINE_MARK).exists()
@@ -110,7 +111,7 @@ def test_a_held_update_says_the_copy_online_is_older_and_offers_upload(env):
     wait("gallery-1")
     c.post("/session/1/gallery/upload", environ_base=E)
     wait("gal-up-1")
-    gid, key = row(A, "SELECT s.gallery_id, g.key FROM sessions s JOIN galleries g ON g.session_id=s.id WHERE s.id=1")
+    gid, key = row(A, "SELECT s.gallery_id, g.ekey FROM sessions s JOIN galleries g ON g.session_id=s.id WHERE s.id=1")
     held = []
     A.hooks.guards.setdefault("gallery_upload", []).append(lambda proceed, **kw: held.append(kw) or True)
     try:

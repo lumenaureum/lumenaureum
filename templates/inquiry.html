@@ -51,12 +51,6 @@
   {% endif %}
   {% if plans and type_ in C.NEEDS_AGREEMENT %}<label class="l" for="f-plan_of">One agreement with another session of theirs?</label>
   <select id="f-plan_of" name="plan_of"><option value="">No, its own agreement</option>{% for p_ in plans %}<option value="{{ p_.id }}">Yes, with {{ p_.title or C.SESSION_TYPES.get(p_.type, p_.type) }}{% if p_.shoot_date %}, {{ nice(p_.shoot_date) }}{% endif %}</option>{% endfor %}</select>{% endif %}
-  
-  
-  {% if C.POLICY[type_].get('gallery_codeword') %}<details class="inq-cw" style="margin-top:10px"><summary class="sub" style="font-size:13px;cursor:pointer">Gallery passphrase</summary>
-  <label class="l" for="f-gallery_codeword">Three words the client will remember</label>
-  <input name="gallery_codeword" id="f-gallery_codeword" maxlength="60" autocomplete="off" placeholder="three words, e.g. heron maple tide" aria-describedby="cw-say">
-  <div class="sub" id="cw-say" style="font-size:12px">You can also add it later on the session, under Delivery. Ask the client to choose it in person or on the phone. It is never written into any email the app drafts, so a read mailbox can't open the gallery.</div></details>{% endif %}
   {% if C.INTAKE.get(type_) %}<h3 class="ui-sub-title">What they want</h3>
   <div class="f2">{% for k, label in C.INTAKE[type_] %}<div><label class="l" for="f-i_{{ k }}">{{ label }}</label><input id="f-i_{{ k }}" name="i_{{ k }}"></div>{% endfor %}</div>{% endif %}
   {% if msg %}<span class="ui-label">Their message</span><p class="ui-message" data-msg>{{ msg.summary }}</p>{% else %}

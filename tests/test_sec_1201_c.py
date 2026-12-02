@@ -15,6 +15,7 @@ E = {"REMOTE_ADDR": "127.0.0.1"}
 CROSS = {"Sec-Fetch-Site": "cross-site"}
 
 def studio(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
@@ -96,7 +97,7 @@ def test_nothing_is_downloaded_before_the_password_and_the_code_is_checked_after
     A, c = studio(tmp_path, monkeypatch)
     fetched = []
 
-    def fake_from_link(link, taken=()):
+    def fake_from_link(link, taken=(), keys=None):
         fetched.append(link)
         raise P.Refused("not a plugin, for the test")
     monkeypatch.setattr(P, "from_link", fake_from_link)
@@ -120,7 +121,7 @@ def test_the_link_in_history_is_cut_to_scheme_host_and_path(tmp_path, monkeypatc
     monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
     A, c = studio(tmp_path, monkeypatch)
     m, data = build()
-    def from_link(link, taken=()):
+    def from_link(link, taken=(), keys=None):
         got, files = P.verify_package(data, taken=taken)
         return got, data, files
     monkeypatch.setattr(P, "from_link", from_link)

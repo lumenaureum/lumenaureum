@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Tell {{ who }} the passphrase - Lumen Aureum{% endblock %}
+{% block body %}
+<section class="clash" id="tell-word" style="margin:10px 0;padding:12px 16px">
+  <h1 style="margin:0 0 6px;font-size:20px">Tell {{ who }} the gallery's passphrase</h1>
+  <p style="margin:0 0 4px">The passphrase:</p>
+  <p id="tell-word-words" style="margin:0 0 10px;font-size:22px;font-weight:600">{{ word }}</p>
+  <p class="ui-mute" style="margin:0 0 12px">They open the gallery from the link they already have, then enter it. Choose any way that suits them.{% if not pending %} They have been told already; telling them again is fine.{% endif %}</p>
+  <div class="ui-btnrow" style="flex-wrap:wrap;gap:8px">
+    {% if mail %}<form method="post" action="{{ url_for('gallery_word_sent', sid=s.id) }}"><input type="hidden" name="how" value="email"><input type="hidden" name="mail" value="1"><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">Email it</button></form>
+    {% else %}<button type="button" class="ui-btn ui-btn-quiet" disabled aria-describedby="tell-no-mail">Email it</button>{% endif %}
+    {% if sms %}<form method="post" action="{{ url_for('gallery_word_sent', sid=s.id) }}"><input type="hidden" name="how" value="text"><input type="hidden" name="sms" value="1"><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">Text it</button></form>
+    {% else %}<button type="button" class="ui-btn ui-btn-quiet" disabled aria-describedby="tell-no-phone">Text it</button>{% endif %}
+    <span hidden id="tell-sms-{{ s.id }}">{{ sms_body }}</span><button type="button" class="ui-btn ui-btn-quiet" data-copy="#tell-sms-{{ s.id }}">Copy the message</button>
+    <form method="post" action="{{ url_for('gallery_word_sent', sid=s.id) }}"><input type="hidden" name="how" value="print"><input type="hidden" name="card" value="1"><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">Print a passphrase card</button></form>
+  </div>
+  {% if not mail %}<p class="ui-mute" id="tell-no-mail">Email it: no email address on file for them.</p>{% endif %}
+  {% if not sms %}<p class="ui-mute" id="tell-no-phone">Text it: no phone number on file for them. Copy the message to send it from any app.</p>{% endif %}
+  {% if mail and emailed %}<p class="ui-mute" id="tell-both">Their gallery link went to them by email, so an email with the passphrase puts both in one mailbox. Another way keeps them apart.</p>{% endif %}
+  <div class="ui-btnrow" style="flex-wrap:wrap;gap:8px;margin-top:10px">
+    <form method="post" action="{{ url_for('gallery_word_sent', sid=s.id) }}"><input type="hidden" name="how" value="phone"><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">I told them by phone or in person</button></form>
+    <form method="post" action="{{ url_for('gallery_word_sent', sid=s.id) }}"><input type="hidden" name="how" value="other"><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">I told them another way</button></form>
+    <a class="ui-btn ui-btn-quiet" href="{{ back }}">Back to the client</a>
+  </div>
+</section>
+{% endblock %}
+

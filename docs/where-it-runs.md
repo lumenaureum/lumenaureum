@@ -121,23 +121,20 @@ no version for other script platforms. What each kind of host gives you:
 | Clients' picks come back by themselves (sealed) | yes | no: the client sends them by email, with a fingerprint the app checks; you paste it on the client page (Paste their picks email) |
 | The studio page's inquiry form | yes | no: the Contact page shows your email |
 | Print ordering from galleries ([Print orders](print-orders.md)) | yes | no: galleries say "For prints, email" with your address |
-| Galleries with a passphrase | yes, when the host check finds the gate holds | no: refused, with the reason on the client page |
+| Galleries with a passphrase (every gallery has one) | yes, and wrong guesses are slowed down | yes, but nothing limits guesses: the passphrase's own strength protects the gallery |
 
 Setup's Online galleries step checks the host you connect (that PHP runs there, its version, that it keeps a real
 gallery's files behind the gallery's gate, and whether a proxy or CDN sits in front of it) and shows which of these
-work. A host that hands out gallery files without asking for the key, or runs no PHP, can't take galleries with a
-passphrase (someone with only the link could try passphrases there as fast as their computer allows): Setup says so, and
-such a gallery is refused there with the reason. A proxy or CDN in front of the host is fine: the inquiry form and
+work. On a host that hands out gallery files without asking for the key, or runs no PHP, nothing limits guesses at a
+gallery's passphrase: Setup says so. Galleries still go there, because every passphrase is five words the app makes,
+which someone with only the link can't guess in any useful time. A proxy or CDN in front of the host is fine: the inquiry form and
 print orders then use limits for everyone instead of limits per visitor, so nobody is turned away because of someone
 else. The check runs again once a day; if something changes for the worse
 (PHP turned off, say), Today says so. On a host below PHP 7.4, galleries keep the scripts they have and Today names the
 host and its version.
 
-An S3-compatible bucket is always a static host, and a static host can't check passphrases: galleries there stay sealed,
-and anyone with the link can open them. While passphrases are on, choosing S3 in Setup (or Online galleries) offers two
-ways on: **Turn passphrases off for galleries here**, or **Choose a host that can check passphrases**. Nothing changes until
-you choose. A gallery with a passphrase is never put on an S3 host by any path (Upload, an update, Move galleries): it is
-refused with the reason, and Move galleries leaves it on the earlier host, where its passphrase is still checked.
+An S3-compatible bucket is always a static host: galleries there stay sealed and ask for their passphrase like
+anywhere else, with no limit on guesses (see [Security](security.md), "What a gallery link can and can't protect").
 
 ### Signing in to an SFTP web host
 Setup signs in with the app's own key by default: you paste its public line into the host's SSH keys once. If your
@@ -195,7 +192,7 @@ Any web server that runs PHP works: Apache, nginx, LiteSpeed. Nothing a client n
 `.htaccess` files or on rules you add: each gallery's sealed files sit under names only its key gives, and the files
 that keep its state print nothing when fetched. A web server that ignores `.htaccess` hands a gallery's files to
 anyone who has its link and asks for them by name, so the gallery doesn't close on its last day by itself (the app
-takes it down at its next check) and can't have a passphrase; Setup's check says when that is so. See
+takes it down at its next check) and doesn't limit guesses at its passphrase; Setup's check says when that is so. See
 [Security](security.md), "The PHP files on a web host".
 
 When you rebuild a gallery that is already online, the new files go up first, and the old photo files are removed as
@@ -273,7 +270,8 @@ Set these under `environment:` in `compose.yaml`; leave out any you don't need.
 | `TZ` | The time zone to start with, for example `America/Chicago`, until you choose one in setup |
 | `CRM_THREADS` | Request threads (default 8) |
 | `CRM_GALLERY_SYNC` | `0` turns off the gallery check that runs every 30 minutes (first visits, picks, expiry) |
-| `CRM_PLUGIN_DIRS`, `CRM_PLUGINS_OFF` | Folders of plugins you write yourself, and plugins to turn off (see `plugins/README.md`). Plugins from Lumen Aureum need neither: add them in Settings, Plugins |
+| `CRM_PLUGIN_DIRS`, `CRM_PLUGINS_OFF` | Folders of plugins you write yourself, and plugins to turn off (see `plugins/README.md`) |
+| `CRM_PLUGIN_ADD` | `1` for an install that adds signed plugins: Settings, Plugins then shows Add a plugin and the studio's plugin key. Off by default; once a plugin has been added, its controls stay shown either way |
 
 ## On a TrueNAS (Install via YAML)
 To run the compose file yourself on a TrueNAS instead of installing from the catalog, use these steps.

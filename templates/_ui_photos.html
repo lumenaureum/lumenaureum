@@ -2,13 +2,14 @@
 {% import "_ui.html" as ui with context %}
 {% import "_ui_mail.html" as uim with context %}
 
-{% set DROP_WORDS = {'raw': ('Drop your RAW files here, or', 'RAW files'), 'export': ('Drop the edited photos here, or', 'edited photos'),
-                     'final': ('Drop the retouched photos here, or', 'retouched photos')} %}
+{% set DROP_WORDS = {'raw': ('Drop everything from the shoot here to keep it in Originals, or', 'files for Originals'),
+                     'export': ('Drop your finished photos here for the client\'s gallery, or', 'photos for the selection'),
+                     'version': ('Drop the retouched versions here, or', 'retouched versions')} %}
 
-{% macro drop_zone(sid, kind, id) -%}
+{% macro drop_zone(sid, kind, id, words='', of='') -%}
 {%- set w_ = DROP_WORDS.get(kind, ('Drop the files here, or', 'files')) -%}
-<div class="dropzone ui-drop" id="{{ id }}" data-upload="{{ url_for('photos_upload', sid=sid) }}" data-status="{{ url_for('photos_status', sid=sid) }}" data-kind="{{ kind }}">
-  <label class="ui-drop-pick">{{ w_[0] }} <u>Browse</u><input type="file" multiple id="{{ id }}-in"{% if kind in ('export', 'final') %} accept="image/jpeg,image/png,.jpg,.jpeg,.png"{% endif %} class="vh" aria-label="Browse {{ w_[1] }} to upload"></label>
+<div class="dropzone ui-drop" id="{{ id }}" data-upload="{{ url_for('photos_upload', sid=sid) }}" data-status="{{ url_for('photos_status', sid=sid) }}" data-kind="{{ kind }}"{% if of %} data-of="{{ of }}"{% endif %}>
+  <label class="ui-drop-pick">{{ words or w_[0] }} <u>Browse</u><input type="file"{% if not of %} multiple{% endif %} id="{{ id }}-in"{% if kind in ('export', 'version') %} accept="image/jpeg,image/png,.jpg,.jpeg,.png"{% endif %} class="vh" aria-label="Browse {{ w_[1] }} to upload"></label>
   <div class="dz-list"></div>
 </div>
 {%- endmacro %}
@@ -36,7 +37,7 @@
 
 
 {% macro kind_line(g_) -%}
-{{ g_.done|length }} file{{ '' if g_.done|length == 1 else 's' }}, {{ g_.bytes|size }}, sealed
+{{ g_.done|length }} {{ g_.one if g_.done|length == 1 else g_.many }}, {{ g_.bytes|size }}, sealed
 {%- endmacro %}
 
 
@@ -46,12 +47,14 @@
 <div class="vh" id="photos-status" role="status"></div><div class="vh" id="photos-alert" role="alert"></div>
 <div class="ui-photos" id="photos" data-refresh>
   {%- set kinds_ = [] %}{% for k, g_ in photos.items() if g_.done %}{% set _ = kinds_.append((k, g_)) %}{% endfor %}
-  {% if kinds_ %}<p class="ui-photos-sum">{% for k, g_ in kinds_ %}{% if not loop.first %} &middot; {% endif %}<b>{{ g_.label }}</b> <span class="ui-mute ui-photokind-n" data-photo-n="{{ k }}" data-n="{{ g_.done|length }}" data-bytes="{{ g_.bytes }}">{{ kind_line(g_) }}</span>{% endfor %}</p>{% endif %}
+  {% if kinds_ %}<p class="ui-photos-sum">{% for k, g_ in kinds_ %}{% if not loop.first %} &middot; {% endif %}<b>{{ g_.label }}</b> <span class="ui-mute ui-photokind-n" data-photo-n="{{ k }}" data-n="{{ g_.done|length }}" data-bytes="{{ g_.bytes }}" data-one="{{ g_.one }}" data-many="{{ g_.many }}">{{ kind_line(g_) }}</span>{% endfor %}</p>{% endif %}
   {% for k, g_ in photos.items() %}<div class="ui-photokind" id="photos-{{ k }}">
+    <p class="ui-photokind-head"><b>{{ g_.label }}</b>{% if not g_.done %} <span class="ui-mute">none yet</span>{% endif %}</p>
+    <p class="ui-mute ui-photokind-about" data-bucket-about="{{ k }}">{{ g_.about }}</p>
     {%- if g_.sealed %}<p class="ui-mute">{{ g_.label }}: {{ g_.sealed|length }} file{{ '' if g_.sealed|length == 1 else 's' }} sealed in the vault (open them for a reprint from Photo storage).</p>{% endif %}
     {%- for r_ in g_.partial %}{% call fact_row('Unfinished: ' ~ r_.name ~ ' (' ~ (r_.received|size) ~ ' of ' ~ (r_.size|size) ~ '). Drop the same file again to finish it.', tone='attention') %}
       {{- ui.action(url_for('photo_delete', fid=r_.id), 'Remove the unfinished upload', back=back ~ '#photos', confirm='Remove the unfinished upload of ' ~ r_.name ~ '? What arrived of it is deleted. Sealing waits until it is finished or removed.') }}{% endcall %}{% endfor %}
-    {%- if k in zones %}<p class="ui-photokind-head"><b>{{ g_.label }}</b>{% if not g_.done %} <span class="ui-mute">none yet</span>{% endif %}</p>{{ drop_zone(sid, k, 'dz-' ~ k ~ '-' ~ sid) }}{% endif -%}
+    {%- if k in zones %}{{ drop_zone(sid, k, 'dz-' ~ k ~ '-' ~ sid, g_.drop) }}{% endif -%}
   </div>{% endfor %}
   {% if kinds_ %}<form method="get" action="{{ find_url }}#photos-sec" class="ui-form-row ui-photos-find" role="search" data-photo-find>
     <input type="hidden" name="s" value="{{ sid }}"><input type="search" name="find" value="{{ find }}" class="ui-grow" placeholder="Find a file by name" aria-label="Find a file by name" autocomplete="off">
@@ -89,10 +92,11 @@
 
 
 {% macro thumb(r_, back, pick='') -%}
-  <li class="ui-thumb" data-size="{{ r_.size }}" data-kind="{{ r_.kind }}">{% if pick %}<label class="ui-check ui-thumb-pick"><input type="checkbox" name="pick" value="{{ r_.id }}" form="{{ pick }}" aria-label="Select {{ r_.name }}"></label>{% endif %}{% if previewable(r_.name) %}<a class="ui-thumb-pic" href="{{ url_for('photo_thumb_view', fid=r_.id, size='l') }}" data-name="{{ r_.name }}" data-download="{{ url_for('photo_download', fid=r_.id) }}"><img src="{{ url_for('photo_thumb_view', fid=r_.id) }}" alt="{{ r_.name }}" loading="lazy" width="120" height="120"></a>
+  <li class="ui-thumb" data-size="{{ r_.size }}" data-kind="{{ 'raw' if r_.kind == 'raw' else 'export' }}"{% if r_.kind == 'version' and r_.version_of %} data-version="1"{% endif %}>{% if pick %}<label class="ui-check ui-thumb-pick"><input type="checkbox" name="pick" value="{{ r_.id }}" form="{{ pick }}" aria-label="Select {{ r_.name }}"></label>{% endif %}{% if previewable(r_.name) %}<a class="ui-thumb-pic" href="{{ url_for('photo_thumb_view', fid=r_.id, size='l') }}" data-name="{{ r_.name }}" data-download="{{ url_for('photo_download', fid=r_.id) }}"><img src="{{ url_for('photo_thumb_view', fid=r_.id) }}" alt="{{ r_.name }}" loading="lazy" width="120" height="120"></a>
     {%- else %}{{ file_tile(r_.name, url_for('photo_download', fid=r_.id)) }}{% endif %}
-    <span class="ui-thumb-name" title="{{ r_.name }}">{{ r_.name }}</span>
-    <form method="post" action="{{ url_for('photo_delete', fid=r_.id) }}" class="ui-action ui-thumb-del" data-photo-del data-confirm="Delete {{ r_.name }}? It is removed from the app and its backup copy. This cannot be undone."><input type="hidden" name="back" value="{{ back }}#photos"><button class="ui-x" title="Delete this file" aria-label="Delete {{ r_.name }}">&times;</button></form></li>
+    <a class="ui-thumb-name" title="{{ r_.name }}" href="{{ url_for('photo_page', sid=r_.session_id, fid=r_.item_id or r_.id) }}">{{ r_.name }}</a>
+    {%- set m_ = photo_mark_words(r_) %}{% if m_ %}<span class="ui-thumb-marks">{{ m_|join(' · ') }}</span>{% endif %}
+    <form method="post" action="{{ url_for('photo_delete', fid=r_.id) }}" class="ui-action ui-thumb-del" data-photo-del data-confirm="{{ delete_ask(r_) }}"><input type="hidden" name="back" value="{{ back }}#photos"><button class="ui-x" title="{{ 'Delete this newer version' if r_.kind == 'version' and r_.version_of else 'Delete this file' }}" aria-label="Delete {{ r_.name }}">&times;</button></form></li>
 {%- endmacro %}
 
 
@@ -158,7 +162,7 @@
 {%- if a.form or a.preview %}{{ ui.step_form(a, back, s) }}{% endif -%}
 {%- if a.deliver %}{{ deliver_ways(a, back) }}{% endif -%}
 {%- if a.drop and s %}<li class="ui-todo-carry">
-  {%- if a.retouch %}<ul class="ui-picks" aria-label="The client's retouch picks">{% for p_ in a.retouch %}<li>{% if p_.done %}{{ ui.chip('In', 'done') }} {% endif %}{% if p_.name %}<b>{{ p_.name }}</b>{% endif %}{% if p_.name and p_.note %}: {% endif %}{{ p_.note }}</li>{% endfor %}</ul>{% endif -%}
+  {%- if a.retouch %}<ul class="ui-picks" aria-label="The client's retouch picks">{% for p_ in a.retouch %}<li>{% if p_.done %}{{ ui.chip('Retouched', 'done') }} {% endif %}{% if p_.name %}<b>{{ p_.name }}</b>{% endif %}{% if p_.name and p_.note %}: {% endif %}{{ p_.note }}</li>{% endfor %}</ul>{% endif -%}
   {{ drop_zone(s.id, a.drop, zid_) }}</li>{% endif -%}
 {%- endmacro %}
 

@@ -504,7 +504,9 @@ let ckey = null;
 // the key travels in the link's #fragment (never sent to any server)
 const HP = new URLSearchParams(location.hash.slice(1));
 const k = HP.get("k") || "";
-const NEEDS_WORD = HP.get("c") === "1";   // the gallery is protected by a passphrase the client chose
+// the link says the gallery asks for a passphrase. From 1.7 every gallery does; a link sent before its gallery had one
+// lacks the flag, so the page asks once the link's key alone doesn't open it (main)
+let NEEDS_WORD = HP.get("c") === "1";
 // A sealed card (SD card or USB drive, backlog 129): the page opens from the card itself, with no web host. Browsers
 // refuse fetch() of local files, so the client chooses the card's sealed folder once and the page reads the files from
 // it. The key is never on the card: it comes from the code in the card letter (cardOpen).
@@ -865,7 +867,7 @@ const UNREACHABLE = ["Could not reach the gallery", "Check your connection and t
 const OPENING = "Opening your photos...";
 function askWord(why, last) {                  // why: "" (first ask), "wrong" (the word didn't open it), "reach" (no connection)
   return new Promise(resolve => {
-    const ask = "Enter the passphrase you chose with your photographer.";
+    const ask = "Enter the passphrase your photographer gave you.";
     if (why === "wrong") fail("That passphrase doesn't open this gallery", ask);
     else if (why === "reach") fail(...UNREACHABLE);          // the word wasn't the problem: don't ask for it as if it were
     else say("This gallery is protected by a passphrase", ask);
@@ -902,6 +904,15 @@ async function main() {
   } else if (!raw) { fail("This gallery is locked", "Open it from the code in your letter."); return; }
   // manifest.bin is fetched once: its bytes are kept and decrypted again with each word tried
   const manifest = async () => { if (!mbuf) mbuf = await fetchBin("manifest.bin"); return open(mbuf, "manifest.bin"); };
+  let first = null;                             // what the first try met, said below as any try's would be
+  if (!NEEDS_WORD && !CARD && subtle) {       // a link without the flag: its own key first, then the passphrase
+    say("", OPENING);
+    try { plain = await manifest(); }
+    catch (e) {                                 // a wrong key (not the connection, not a closed gallery) asks for it
+      if (!e.network && !e.insecure && (!e.status || (GATE && e.status === 403) || (e.direct && e.status === 404))) NEEDS_WORD = true;
+      else first = e;
+    }
+  }
   if (NEEDS_WORD) {
     if (!subtle) { fail("This gallery must be opened over https", "Check the address starts with https://."); return; }
     const linkKey = raw;
@@ -918,7 +929,10 @@ async function main() {
   let m, mText = "";
   for (;;) {
     if (!plain) say("", OPENING);
-    try { mText = new TextDecoder().decode(plain || await manifest()); m = JSON.parse(mText); break; }
+    try {
+      if (first) { const e = first; first = null; throw e; }
+      mText = new TextDecoder().decode(plain || await manifest()); m = JSON.parse(mText); break;
+    }
     catch (e) {
       if (e.insecure) fail("This gallery must be opened over https", "Check the address starts with https://.");
       else if (isClosed(e)) goneDark();

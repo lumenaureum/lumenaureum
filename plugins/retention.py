@@ -11,6 +11,7 @@ _DATA = Path(os.environ.get("CRM_DB", Path(__file__).resolve().parent.parent / "
 PHOTOS = Path(os.environ.get("CRM_PHOTOS_ROOT", _DATA / "photos"))
 GALLERIES = Path(os.environ.get("CRM_GALLERY_ROOT", _DATA / "galleries"))
 KEEP_DAYS = 365
+_BUCKET_COLS = (("sel_keep_days", "INTEGER"), ("sel_keep_until", "TEXT"), ("sel_purged_at", "TEXT"), ("orig_purged_at", "TEXT"))
 FOLDERS = os.environ.get("CRM_PHOTO_FOLDERS", "") == "1"
 WARN_DAYS = 7
 
@@ -28,14 +29,16 @@ BLOCK = """
     <button class="quiet">Open the sealed files</button></form></details>{% endif %}</div>
 {% elif plain and master and not (r and r.purged_at) %}<div class="ui-factrow" id="readable-copies"><p class="ui-factrow-text">Readable copies for editing: encrypted and removed {{ nice(sdate.isoformat()) if sdate else 'a week after delivery' }}</p>
   <div class="ui-btnrow"><form method="post" action="{{ url_for('retention_seal', sid=s.id) }}" class="ui-action" data-confirm="Encrypt the readable copies now? Only your master key opens them afterwards (for a reprint)."><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">Encrypt them now</button></form></div></div>{% endif %}
-{% if r and r.purged_at %}<div class="sub" style="font-size:13px">RAWs and outtakes deleted {{ nice(r.purged_at) }}{% if r.early_note %} ({{ r.early_note }}){% endif %}</div>
-{% elif due %}<div class="row" style="font-size:13px"><span class="grow" {% if soon %}style="color:var(--warn)"{% endif %}>RAWs and outtakes delete {{ nice(due.isoformat()) }}</span>
-  <form method="post" action="{{ url_for('retention_keep', sid=s.id) }}" class="inline"><input type="hidden" name="back" value="{{ back }}"><button class="quiet">Keep another year</button></form></div>
-{% elif held %}<div class="ui-factrow" id="raw-date"><p class="ui-factrow-text">RAWs and outtakes: no deletion date set</p>
+{% if r and r.purged_at %}<div class="sub" style="font-size:13px">Originals and selection deleted {{ nice(r.purged_at) }}{% if r.early_note %} ({{ r.early_note }}){% endif %}</div>
+{% elif due or sel_due %}{% for b_, label_, d_, gone_, soon_ in [('originals', 'Originals (every file from the shoot)', due, r and r.orig_purged_at, soon), ('selection', 'Selection (what the client sees)', sel_due, r and r.sel_purged_at, sel_soon)] %}
+  {% if gone_ %}<div class="sub" style="font-size:13px" id="keep-{{ b_ }}">{{ label_ }} deleted {{ nice(gone_) }}</div>
+  {% elif d_ %}<div class="row" style="font-size:13px" id="keep-{{ b_ }}"><span class="grow" {% if soon_ %}style="color:var(--warn)"{% endif %}>{{ label_ }} deletes {{ nice(d_.isoformat()) }}</span>
+  <form method="post" action="{{ url_for('retention_keep', sid=s.id) }}" class="inline"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="bucket" value="{{ b_ }}"><button class="quiet">Keep another year</button></form></div>{% endif %}{% endfor %}
+{% elif held %}<div class="ui-factrow" id="raw-date"><p class="ui-factrow-text">Originals and selection: no deletion date set</p>
   <div class="ui-btnrow"><form method="post" action="{{ url_for('retention_set_date', sid=s.id) }}" class="ui-action"><input type="hidden" name="back" value="{{ back }}"><input type="date" name="until" required min="{{ tomorrow }}" aria-label="Delete on" class="ui-input-date"><button class="ui-btn ui-btn-quiet">Set the deletion date</button></form></div></div>{% endif %}
 {% if not (r and r.purged_at) %}<details class="early"><summary>Delete early</summary>
   <form method="post" action="{{ url_for('retention_early', sid=s.id) }}" class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px"
-        data-confirm="Delete this client's RAWs, exports, and gallery now, at home and on the web? This cannot be undone.">
+        data-confirm="Delete this client's originals, selection, and gallery now, at home and on the web? This cannot be undone.">
     <input type="hidden" name="back" value="{{ back }}">
     <input type="date" name="asked_on" required style="width:auto" title="Date of the written request">
     <span class="seg" role="radiogroup" aria-label="Request made by">{% for w in ['email', 'letter', 'text'] %}<label><input type="radio" name="asked_by" value="{{ w }}" required{{ ' checked' if loop.first }}><span>{{ w }}</span></label>{% endfor %}</span>
@@ -63,7 +66,7 @@ def register(ctx):
         _cols = [r_[1] for r_ in _con.execute("PRAGMA table_info(retention)")]
         _upgrading = "keep_days" not in _cols and bool(_con.execute("SELECT 1 FROM sessions LIMIT 1").fetchone())
         for _c, _d in (("early_note", "TEXT DEFAULT ''"), ("sealed_at", "TEXT"), ("unsealed_dir", "TEXT DEFAULT ''"), ("unsealed_at", "TEXT"),
-                       ("notice", "TEXT DEFAULT '{}'"), ("keep_days", "INTEGER")):
+                       ("notice", "TEXT DEFAULT '{}'"), ("keep_days", "INTEGER")) + _BUCKET_COLS:
             if _c not in _cols:
                 ctx.add_column(_con, "retention", _c, _d)
         if _upgrading:
@@ -79,9 +82,10 @@ def register(ctx):
                                       OR id IN (SELECT session_id FROM documents WHERE kind='agreement' AND status='signed')""").fetchall():
                 _own = next(((t.get("policy") or {}) for t in _types if t.get("key") == _s[1]), {})
                 _days = _C.phrase_days(_own.get("keep_raw")) or 365
-                _con.execute("""INSERT INTO retention (session_id, keep_days) VALUES (?,?)
-                                ON CONFLICT(session_id) DO UPDATE SET keep_days=COALESCE(retention.keep_days, excluded.keep_days)""",
-                             (_s[0], _days))
+                _con.execute("""INSERT INTO retention (session_id, keep_days, sel_keep_days) VALUES (?,?,?)
+                                ON CONFLICT(session_id) DO UPDATE SET keep_days=COALESCE(retention.keep_days, excluded.keep_days),
+                                sel_keep_days=COALESCE(retention.sel_keep_days, excluded.sel_keep_days)""",
+                             (_s[0], _days, _days))
         _con.commit()
         _con.close()
 
@@ -170,13 +174,34 @@ def register(ctx):
 
         if r and "keep_days" in r.keys() and r["keep_days"]:
             return int(r["keep_days"])
-        return ctx.C.raw_keep_days(s["type"])
+        return ctx.C.originals_keep_days(s["type"])
+
+    def sel_keep_days(s, r):
+
+        if r and "sel_keep_days" in r.keys() and r["sel_keep_days"]:
+            return int(r["sel_keep_days"])
+        return ctx.C.selection_keep_days(s["type"])
 
     def due_date(s, r):
+
         if r and r["keep_until"]:
             return date.fromisoformat(r["keep_until"])
         dv = delivered_on(s) if s["stage"] in ("delivered", "closed") else None
         return date.fromisoformat(dv) + timedelta(days=keep_days(s, r)) if dv else None
+
+    def sel_due_date(s, r):
+
+        if r and "sel_keep_until" in r.keys() and r["sel_keep_until"]:
+            return date.fromisoformat(r["sel_keep_until"])
+        dv = delivered_on(s) if s["stage"] in ("delivered", "closed") else None
+        return date.fromisoformat(dv) + timedelta(days=sel_keep_days(s, r)) if dv else None
+
+    def gone(r, bucket):
+
+        if not r:
+            return False
+        col = "orig_purged_at" if bucket == "originals" else "sel_purged_at"
+        return bool(r["purged_at"] or (col in r.keys() and r[col]))
 
     def uploads(sid):
         import photostore
@@ -325,11 +350,18 @@ def register(ctx):
 
     @app.post("/session/<int:sid>/raw/keep", endpoint="retention_keep")
     def retention_keep(sid):
+
         s = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)
-        base = due_date(s, row(sid)) or date.today()
-        until = (max(base, date.today()) + timedelta(days=KEEP_DAYS)).isoformat()
-        x("""INSERT INTO retention (session_id, keep_until) VALUES (?,?)
-             ON CONFLICT(session_id) DO UPDATE SET keep_until=excluded.keep_until""", (sid, until))
+        if not s:
+            return redirect(url_for("home"))
+        want = request.form.get("bucket", "")
+        for b_ in (("originals", "selection") if want not in ("originals", "selection") else (want,)):
+            r_ = row(sid)
+            base = (due_date if b_ == "originals" else sel_due_date)(s, r_) or date.today()
+            until = (max(base, date.today()) + timedelta(days=KEEP_DAYS)).isoformat()
+            col = "keep_until" if b_ == "originals" else "sel_keep_until"
+            x(f"""INSERT INTO retention (session_id, {col}) VALUES (?,?)
+                  ON CONFLICT(session_id) DO UPDATE SET {col}=excluded.{col}""", (sid, until))
         return redirect(ctx.safe_back(request.form.get("back")) or url_for("home"))
 
     @app.post("/session/<int:sid>/raw/date", endpoint="retention_set_date")
@@ -341,9 +373,10 @@ def register(ctx):
         except ValueError:
             until = None
         if s and until and until > date.today():
-            x("""INSERT INTO retention (session_id, keep_until) VALUES (?,?)
-                 ON CONFLICT(session_id) DO UPDATE SET keep_until=excluded.keep_until""", (sid, until.isoformat()))
-            ctx.audit(f"Set the RAWs and outtakes to delete {ctx.nice(until.isoformat())}", sid=sid, who="Owner")
+            x("""INSERT INTO retention (session_id, keep_until, sel_keep_until) VALUES (?,?,?)
+                 ON CONFLICT(session_id) DO UPDATE SET keep_until=excluded.keep_until, sel_keep_until=excluded.sel_keep_until""",
+              (sid, until.isoformat(), until.isoformat()))
+            ctx.audit(f"Set the originals and selection to delete {ctx.nice(until.isoformat())}", sid=sid, who="Owner")
         return redirect(ctx.safe_back(request.form.get("back")) or url_for("home"))
 
     UNSEALED = PHOTOS / "unsealed"
@@ -443,10 +476,10 @@ def register(ctx):
         left = [f_ for f_ in folders if os.path.exists(f_)]
         if left:
             app.logger.warning("sealed %s but could not remove %s; it stays until removed by hand", s["id"], left)
-        ctx.audit("Sealed the RAWs and exports (encrypted; plaintext removed)", sid=s["id"], who="Lumen Aureum")
+        ctx.audit("Sealed the originals and the selection (encrypted; plaintext removed)", sid=s["id"], who="Lumen Aureum")
         return True
 
-    def purge(s, r, why=None):
+    def purge(s, r, why=None, buckets=("originals", "selection"), aside=None):
 
         import locks
         lk = locks.session(s["id"])
@@ -454,12 +487,79 @@ def register(ctx):
             raise RuntimeError("the session's photos are busy (a seal or gallery build); purge tried again later")
         locks.SEALING.add(s["id"])
         try:
-            return _purge(s, row(s["id"]), why)
+            if aside is not None:
+                return _purge(s, r, why, aside=aside)
+            r = row(s["id"])
+            left = [b_ for b_ in ("originals", "selection") if b_ not in buckets and not gone(r, b_)]
+            if left:
+                return _purge_bucket(s, r, [b_ for b_ in buckets if not gone(r, b_)])
+            return _purge(s, r, why, [b_ for b_ in buckets if not gone(r, b_)])
         finally:
             locks.SEALING.discard(s["id"])
             lk.release()
 
-    def _purge(s, r, why=None):
+    def _sealed_go(con, rows):
+
+        import photostore
+        names = []
+        for r_ in rows:
+            if r_["state"] == "sealed":
+                n_ = photostore.vault_name(r_)
+                names += [n_, n_[:-4] + ".key"]
+        if not names:
+            return
+        VS, VW, _ = vault()
+        by = {b.kind: b for b in VW.store_backends()}
+        from datetime import datetime as _dt
+        now = _dt.now().isoformat(timespec="seconds")
+        for oid, name, kind in con.execute(f"""SELECT id, name, backend FROM vault_objects WHERE deleted IS NULL AND
+                                                name IN ({','.join('?' * len(names))})""", names).fetchall():
+            if kind not in by:
+                raise IOError(f"copies on {kind} are not configured here; nothing more was deleted")
+            con.execute("UPDATE vault_objects SET deleted=? WHERE id=?", (now, oid))
+            con.commit()
+            try:
+                by[kind].delete_verified(name)
+            except BaseException:
+                con.execute("UPDATE vault_objects SET deleted=NULL WHERE id=?", (oid,))
+                con.commit()
+                raise
+
+    def _purge_bucket(s, r, buckets):
+
+        import photostore
+        said = []
+        for b_ in buckets:
+            kinds = photostore.BUCKET_KINDS[b_]
+            con = ctx.connect()
+            try:
+                rows = con.execute(f"SELECT * FROM photo_files WHERE session_id=? AND kind IN ({','.join('?' * len(kinds))})",
+                                   (s["id"],) + kinds).fetchall()
+                _sealed_go(con, rows)
+                n_ = photostore.delete_bucket(con, s["id"], b_)
+            finally:
+                con.close()
+            what = [f"{n_} file{'s' if n_ != 1 else ''}"] if n_ else []
+            if b_ == "originals" and r and r["raw_dir"] and _safe(r["raw_dir"], PHOTOS / "raw", 2):
+                if not shared_with_others(s, [r["raw_dir"]]):
+                    shutil.rmtree(r["raw_dir"]); what.append("RAW folder")
+            if b_ == "selection":
+                g = q("SELECT source_dir FROM galleries WHERE session_id=?", (s["id"],), one=True) \
+                    if q("SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None
+                if g and g["source_dir"] and _safe(g["source_dir"], PHOTOS / "export", 1) and not shared_with_others(s, [g["source_dir"]]):
+                    shutil.rmtree(g["source_dir"]); what.append("exports")
+                if s["gallery_id"] and _safe(GALLERIES / s["gallery_id"], GALLERIES, 1):
+                    shutil.rmtree(GALLERIES / s["gallery_id"]); what.append("local gallery")
+            col = "orig_purged_at" if b_ == "originals" else "sel_purged_at"
+            x(f"""INSERT INTO retention (session_id, {col}) VALUES (?,?)
+                  ON CONFLICT(session_id) DO UPDATE SET {col}=excluded.{col}""", (s["id"], date.today().isoformat()))
+            days_ = keep_days(s, r) if b_ == "originals" else sel_keep_days(s, r)
+            said.append(f"{'Originals' if b_ == 'originals' else 'Selection'} deleted {ctx.C.days_words(days_)} after delivery: "
+                        + (", ".join(what) or "nothing on disk"))
+        for t_ in said:
+            ctx.audit(t_, sid=s["id"], who="Lumen Aureum")
+
+    def _purge(s, r, why=None, buckets=("originals", "selection"), aside=None):
         gone = []
         con = ctx.connect()
         try:
@@ -475,8 +575,11 @@ def register(ctx):
         import photostore
         con = ctx.connect()
         try:
-            n_up = len(photostore.files(con, s["id"]))
-            photostore.delete_session(con, s["id"])
+            if aside is not None:
+                n_up = 0
+            else:
+                n_up = len(photostore.files(con, s["id"]))
+                photostore.delete_session(con, s["id"])
         finally:
             con.close()
         if n_up:
@@ -487,8 +590,11 @@ def register(ctx):
                 kept.append("RAWs")
             else:
                 shutil.rmtree(r["raw_dir"]); gone.append("RAWs")
-        g = q("SELECT source_dir FROM galleries WHERE session_id=?", (s["id"],), one=True) \
-            if q("SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None
+        if aside is not None:
+            g = {"source_dir": aside.get("source_dir") or ""}
+        else:
+            g = q("SELECT source_dir FROM galleries WHERE session_id=?", (s["id"],), one=True) \
+                if q("SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None
         if g and g["source_dir"] and _safe(g["source_dir"], PHOTOS / "export", 1):
             if shared_with_others(s, [g["source_dir"]]):
                 kept.append("exports")
@@ -496,14 +602,25 @@ def register(ctx):
                 shutil.rmtree(g["source_dir"]); gone.append("exports")
         if s["gallery_id"] and _safe(GALLERIES / s["gallery_id"], GALLERIES, 1):
             shutil.rmtree(GALLERIES / s["gallery_id"]); gone.append("local gallery")
-        x("""INSERT INTO retention (session_id, purged_at) VALUES (?,?)
-             ON CONFLICT(session_id) DO UPDATE SET purged_at=excluded.purged_at""", (s["id"], date.today().isoformat()))
+        if aside is not None:
+            return gone
+        today_ = date.today().isoformat()
+        x("""INSERT INTO retention (session_id, purged_at, orig_purged_at, sel_purged_at) VALUES (?,?,?,?)
+             ON CONFLICT(session_id) DO UPDATE SET purged_at=excluded.purged_at,
+             orig_purged_at=COALESCE(retention.orig_purged_at, excluded.orig_purged_at),
+             sel_purged_at=COALESCE(retention.sel_purged_at, excluded.sel_purged_at)""", (s["id"], today_, today_, today_))
         also = f"; kept the {' and '.join(kept)}: another session uses the same folder" if kept else ""
         if why:
             ctx.audit(f"Photos deleted {why}: " + (", ".join(gone) if gone else "none were stored") + also, sid=s["id"], who="Lumen Aureum")
         else:
-            ctx.audit(f"Deleted {ctx.C.days_words(keep_days(s, r))} after delivery: " + (", ".join(gone) or "nothing on disk") + also,
-                      sid=s["id"], who="Lumen Aureum")
+            days_ = {keep_days(s, r) if b_ == "originals" else sel_keep_days(s, r) for b_ in buckets} or {keep_days(s, r)}
+            lead_ = (f"Deleted {ctx.C.days_words(days_.pop())} after delivery: " if len(days_) == 1 else
+                     "Deleted at the end of their keeping time: ")
+            if list(buckets) == ["selection"]:
+                lead_ = "Selection " + lead_[0].lower() + lead_[1:]
+            elif list(buckets) == ["originals"]:
+                lead_ = "Originals " + lead_[0].lower() + lead_[1:]
+            ctx.audit(lead_ + (", ".join(gone) or "nothing on disk") + also, sid=s["id"], who="Lumen Aureum")
 
     SEAL_NOTICE_DAYS = 3
     PURGE_NOTICE_DAYS = 7
@@ -524,7 +641,7 @@ def register(ctx):
             return days <= 0
         return (date.today() - date.fromisoformat(cur[0])).days >= days
 
-    def print_hold(sid, due):
+    def print_hold(sid, due, key_="purge"):
 
         import json
         hold = app.config.get("print_hold")
@@ -536,7 +653,7 @@ def register(ctx):
         if hold and hold(sid):
             n["print_hold"] = date.today().isoformat()
             if date.today() > due - timedelta(days=PURGE_NOTICE_DAYS):
-                n["purge"] = [date.today().isoformat(), due.isoformat()]
+                n[key_] = [date.today().isoformat(), due.isoformat()]
             x("""INSERT INTO retention (session_id, notice) VALUES (?,?)
                  ON CONFLICT(session_id) DO UPDATE SET notice=excluded.notice""", (sid, json.dumps(n)))
             return True
@@ -573,19 +690,25 @@ def register(ctx):
                     except Exception:
                         app.logger.exception("retention seal %s", s["id"])
                 r = row(s["id"])
-            if not (r and r["keep_days"]) and delivered_on(s):
-                x("""INSERT INTO retention (session_id, keep_days) VALUES (?,?)
-                     ON CONFLICT(session_id) DO UPDATE SET keep_days=excluded.keep_days""", (s["id"], ctx.C.raw_keep_days(s["type"])))
+            if not (r and r["keep_days"] and r["sel_keep_days"]) and delivered_on(s):
+                x("""INSERT INTO retention (session_id, keep_days, sel_keep_days) VALUES (?,?,?)
+                     ON CONFLICT(session_id) DO UPDATE SET keep_days=COALESCE(retention.keep_days, excluded.keep_days),
+                     sel_keep_days=COALESCE(retention.sel_keep_days, excluded.sel_keep_days)""",
+                  (s["id"], ctx.C.originals_keep_days(s["type"]), ctx.C.selection_keep_days(s["type"])))
                 r = row(s["id"])
-            due = due_date(s, r)
-            if due and date.today() >= due - timedelta(days=PURGE_NOTICE_DAYS) and print_hold(s["id"], due):
-                continue
-            if due and date.today() >= due - timedelta(days=PURGE_NOTICE_DAYS):
-                if noticed(s["id"], "purge", due, PURGE_NOTICE_DAYS) and date.today() > due:
-                    try:
-                        purge(s, r)
-                    except Exception:
-                        app.logger.exception("retention purge %s", s["id"])
+            going = []
+            for b_, due, key_ in (("originals", due_date(s, r), "purge"), ("selection", sel_due_date(s, r), "purge_sel")):
+                if gone(r, b_) or not due or date.today() < due - timedelta(days=PURGE_NOTICE_DAYS):
+                    continue
+                if print_hold(s["id"], due, key_):
+                    continue
+                if noticed(s["id"], key_, due, PURGE_NOTICE_DAYS) and date.today() > due:
+                    going.append(b_)
+            if going:
+                try:
+                    purge(s, r, buckets=tuple(going))
+                except Exception:
+                    app.logger.exception("retention purge %s", s["id"])
 
     def loop():
         time.sleep(60)
@@ -646,6 +769,9 @@ def register(ctx):
     app.config.setdefault("quiet_endpoints", set()).add("retention_set_date")
     app.config["retention_pass"] = pass_once
     app.config["retention_due"] = lambda sid: due_date(q("SELECT * FROM sessions WHERE id=?", (sid,), one=True), row(sid))
+
+    app.config["retention_purge_gone"] = lambda s_, r_, source_dir: purge(s_, r_, aside=dict(source_dir=source_dir))
+    app.config["retention_due_selection"] = lambda sid: sel_due_date(q("SELECT * FROM sessions WHERE id=?", (sid,), one=True), row(sid))
     app.config["retention_purge_now"] = lambda sid: purge(q("SELECT * FROM sessions WHERE id=?", (sid,), one=True), row(sid), why="with the session")
 
     def _slow_text():
@@ -669,9 +795,10 @@ def register(ctx):
         if s["stage"] not in ("shot", "delivered", "closed"):
             return []
         r = row(s["id"])
-        due = due_date(s, r)
+        due, sel_due = due_date(s, r), sel_due_date(s, r)
         soon = bool(due and (due - date.today()).days <= WARN_DAYS)
-        html = render_template_string(BLOCK, s=s, r=r, held=not due and upgrade_held(s),
+        sel_soon = bool(sel_due and (sel_due - date.today()).days <= WARN_DAYS)
+        html = render_template_string(BLOCK, s=s, r=r, held=not due and not sel_due and upgrade_held(s), sel_due=sel_due, sel_soon=sel_soon,
                                       tomorrow=(date.today() + timedelta(days=1)).isoformat(), dirs=raw_dirs(s) if not (r and r["sealed_at"]) else [], due=due, soon=soon,
                                       nice=ctx.nice, back=back_of(s), plain=bool(plain_folders(s, r) or uploads(s["id"])), master=has_master(),
                                       reprint_days=REPRINT_DAYS, sdate=seal_date(s), folders=FOLDERS,
@@ -697,12 +824,13 @@ def register(ctx):
             r = rets.get(s["id"])
             if r and r["purged_at"]:
                 continue
-            if r and r["keep_until"]:
-                due = date.fromisoformat(r["keep_until"])
-            else:
-                dv = delivered_from(s, delivered.get(s["id"]), entered.get(s["id"]), moved_.get(s["id"]), fresh_.get(s["id"]))
-                due = date.fromisoformat(dv) + timedelta(days=keep_days(s, r)) if dv else None
+            dv = None if (r and r["keep_until"] and r["sel_keep_until"]) else delivered_from(
+                s, delivered.get(s["id"]), entered.get(s["id"]), moved_.get(s["id"]), fresh_.get(s["id"]))
 
+            due = date.fromisoformat(r["keep_until"]) if r and r["keep_until"] else (
+                date.fromisoformat(dv) + timedelta(days=keep_days(s, r)) if dv else None)
+            sdue = date.fromisoformat(r["sel_keep_until"]) if r and r["sel_keep_until"] else (
+                date.fromisoformat(dv) + timedelta(days=sel_keep_days(s, r)) if dv else None)
             sd_ = seal_date(s)
 
             if sd_ and not (r and r["sealed_at"]) and (sd_ - date.today()).days <= 3 and plain_folders(s, r):
@@ -710,17 +838,23 @@ def register(ctx):
                     master = has_master()
                 if master:
                     out.append(dict(text="Finish editing: the readable copies get encrypted", when=sd_.isoformat(), link=back_of(s),
-                                    help="On this day the RAWs and edited photos in your photo folders are encrypted and "
+                                    help="On this day the RAW and edited photo folders of this shoot are encrypted and "
                                          "removed from the folders. Your master key still opens them for a reprint. If you "
                                          "are done editing, there is nothing to do.",
                                     who=dict(name=s["household"], sub=ctx.C.SESSION_TYPES.get(s["type"], s["type"]),
                                              link=back_of(s), type=s["type"], hid=s["household_id"])))
-            if due and (due - date.today()).days <= WARN_DAYS and not held(s["id"]):
-                out.append(dict(text="RAWs and outtakes are deleted for good", when=due.isoformat(), link=back_of(s),
-                                help="On this day the RAWs and the photos the client did not get are deleted and cannot "
-                                     "be brought back. To keep them, open the client page and choose Keep another year.",
-                                who=dict(name=s["household"], sub=ctx.C.SESSION_TYPES.get(s["type"], s["type"]),
-                                         link=back_of(s), type=s["type"], hid=s["household_id"])))
+            who_ = dict(name=s["household"], sub=ctx.C.SESSION_TYPES.get(s["type"], s["type"]),
+                        link=back_of(s), type=s["type"], hid=s["household_id"])
+            if due and (due - date.today()).days <= WARN_DAYS and not gone(r, "originals"):
+                out.append(dict(text="The originals are deleted for good", when=due.isoformat(), link=back_of(s) + "#keep-originals",
+                                help="On this day the originals (every file from the shoot, used or not) are deleted "
+                                     "and cannot be brought back, as your agreement says. To keep them, open the client "
+                                     "page and choose Keep another year beside Originals.", who=who_))
+            if sdue and (sdue - date.today()).days <= WARN_DAYS and not held(s["id"]) and not gone(r, "selection"):
+                out.append(dict(text="The selection is deleted at home", when=sdue.isoformat(), link=back_of(s) + "#keep-selection",
+                                help="On this day your copies of the photos the client received are deleted here and "
+                                     "cannot be brought back (the client keeps their own). To keep them, open the client "
+                                     "page and choose Keep another year beside Selection.", who=who_))
         return out
 
     ctx.hooks.today.append(today)

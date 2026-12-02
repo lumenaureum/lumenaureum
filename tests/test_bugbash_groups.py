@@ -281,11 +281,10 @@ def test_deleting_a_family_says_a_booked_organizer_quote_stays_as_agreed(env):
     _org(c)
     c.post("/session/4/quote/send", environ_base=E)
     sql(A, "UPDATE sessions SET stage='booked' WHERE id=4")
-    hid, created = sql(A, "SELECT household_id, created FROM sessions WHERE id=2")[0]
-    with A.app.test_request_context("/"):
-        said = A._delete_session(2, hid, created, "Deleted the session", 1)
+    import jobs
+    c.post("/session/2/delete", environ_base=E)
     assert not sql(A, "SELECT 1 FROM sessions WHERE id=2")
-    assert said == A.ORG_LINE_KEPT
+    assert jobs.JOBS["session-delete:2"]["message"].endswith(A.ORG_LINE_KEPT)
     assert sql(A, "SELECT amount FROM lines WHERE fee_key='event_org'") == [(60.0,)]
 
 def test_organizer_pays_again_reopens_a_booked_bill_as_booked(env):

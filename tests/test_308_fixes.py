@@ -126,9 +126,8 @@ def test_308g_paperwork_refreshes_in_place(studio):
 def test_308h_inquiry_codeword_waits_for_an_online_gallery_and_no_stale_check_time(studio):
     A, c = studio
     form = c.get("/inquiry?hid=1&type=family", environ_base=E).get_data(as_text=True)
-    assert 'class="inq-cw"' in form
+    assert 'class="inq-cw"' not in form and 'name="gallery_codeword"' not in form
     css = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "style.css")).read()
-    assert 'form:has(input[name="deliver_gallery"]:not(:checked)) .inq-cw { display: none; }' in css
     assert "#gallery-sec > .ui-sec-title { min-height: 46px" in css
     from plugins import gallery as G
     import time

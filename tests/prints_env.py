@@ -110,15 +110,25 @@ def collect(e):
     with e.A.app.app_context():
         return e.A.app.config["prints_collect"]()
 
+def gallery_key(e):
+
+    con = e.A.connect()
+    try:
+        r = con.execute("SELECT key, ekey FROM galleries WHERE session_id=1").fetchone()
+    finally:
+        con.close()
+    return (r[1] or r[0]) if r else e.key
+
 def offer(e):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    blob = hosted(e.host / GID, "offer.bin", e.key).read_bytes()
-    return json.loads(AESGCM(e.G.key_bytes(e.key)).decrypt(blob[:12], blob[12:], b"lumen-aureum-gallery:offer.bin"))
+    k = gallery_key(e)
+    blob = hosted(e.host / GID, "offer.bin", k).read_bytes()
+    return json.loads(AESGCM(e.G.key_bytes(k)).decrypt(blob[:12], blob[12:], b"lumen-aureum-gallery:offer.bin"))
 
 def manifest(e):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     blob = (e.G.OUT_ROOT / GID / "manifest.bin").read_bytes()
-    return json.loads(AESGCM(e.G.key_bytes(e.key)).decrypt(blob[:12], blob[12:], b"lumen-aureum-gallery:manifest.bin"))
+    return json.loads(AESGCM(e.G.key_bytes(gallery_key(e))).decrypt(blob[:12], blob[12:], b"lumen-aureum-gallery:manifest.bin"))
 
 def payload(e, oid, email="avery@example.com", name="Avery Sample", ship=None, lines=None, rel=None):
     import printorders as P

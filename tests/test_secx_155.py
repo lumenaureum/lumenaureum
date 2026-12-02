@@ -64,21 +64,12 @@ def _gallery(A, gid, state, word="maple lantern heron", uploaded=None, fixed=Non
     con.commit()
     con.close()
 
-@pytest.mark.parametrize("state", ["uploading", "awaiting"])
-def test_a_gallery_going_up_keeps_its_codeword_when_codewords_are_turned_off(tmp_path, monkeypatch, state):
-    A, c = _app(tmp_path, monkeypatch)
-    G = A.app.view_functions["build_gallery"].__globals__
-    _gallery(A, "g-galGoingUpSecxAAAAAAAA", state)
-    con = A.connect()
-    try:
-        assert G["codewords_waiting"](con) == []
-        assert G["codewords_kept"](con) == 1
-    finally:
-        con.close()
+@pytest.mark.parametrize("on_s3", [True, False])
+def test_a_gallery_whose_session_lost_its_passphrase_goes_nowhere(tmp_path, monkeypatch, on_s3):
 
-def test_a_gallery_built_with_a_codeword_is_refused_on_s3_whatever_the_session_says(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
-    _on_s3(A)
+    if on_s3:
+        _on_s3(A)
     G = A.app.view_functions["build_gallery"].__globals__
     gid = "g-galWordSecxAAAAAAAAAAA"
     _gallery(A, gid, "up", word="", uploaded="2026-11-17", fixed="word", host_fp="an-earlier-php-host")
@@ -86,14 +77,18 @@ def test_a_gallery_built_with_a_codeword_is_refused_on_s3_whatever_the_session_s
     monkeypatch.setitem(G, "gallery_host", lambda *a: opened.append(1))
     with pytest.raises(RuntimeError) as e:
         G["upload_gallery"](gid)
-    assert str(e.value) == G["WORD_REFUSED_STATIC"] and not opened
+    assert str(e.value) == G["NO_WORD"] and not opened
 
-def test_move_galleries_leaves_a_gallery_online_with_a_codeword_the_session_lost(tmp_path, monkeypatch):
+def test_move_galleries_leaves_a_gallery_flagged_for_a_new_passphrase(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
     _on_s3(A)
     G = A.app.view_functions["build_gallery"].__globals__
     gid = "g-galMovedSecxAAAAAAAAAA"
     _gallery(A, gid, "up", word="", uploaded="2026-11-17", fixed="word", host_fp="an-earlier-php-host")
+    con = A.connect()
+    G["flag_new_words"](con)
+    con.commit()
+    con.close()
     out = G["OUT_ROOT"] / gid
     out.mkdir(parents=True, exist_ok=True)
     (out / "manifest.bin").write_bytes(b"x")
@@ -109,25 +104,11 @@ def test_move_galleries_leaves_a_gallery_online_with_a_codeword_the_session_lost
     monkeypatch.setattr(jobs, "start", _start)
     c.post("/galleries/move", environ_base=E)
     assert ran and not uploaded
-    assert "Left on the earlier host, as this web host can't check passphrases: Lane." in ran[0]
+    assert "Left on the earlier host until each has a new passphrase: Lane." in ran[0]
     con = A.connect()
     fp = con.execute("SELECT host_fp FROM galleries WHERE session_id=1").fetchone()[0]
     con.close()
     assert fp == "an-earlier-php-host"
-
-def test_a_gallery_without_a_codeword_still_goes_to_s3(tmp_path, monkeypatch):
-    A, c = _app(tmp_path, monkeypatch)
-    _on_s3(A)
-    G = A.app.view_functions["build_gallery"].__globals__
-    gid = "g-galPlainSecxAAAAAAAAAA"
-    con = A.connect()
-    con.execute("INSERT INTO households (id, name) VALUES (1, 'Lane')")
-    con.execute("INSERT INTO sessions (id, household_id, type, gallery_id, gallery_codeword) VALUES (1, 1, 'family', ?, '')", (gid,))
-    con.execute("INSERT INTO galleries (session_id, key, ekey, built_at, upload_state, n_files, cw_fixed) "
-                "VALUES (1, 'k', 'k', '2026-11-17', 'built', 3, 'none')")
-    con.commit()
-    con.close()
-    assert not G["has_codeword"](gid)
 
 KEY_A = "web.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 KEY_B = "web.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"

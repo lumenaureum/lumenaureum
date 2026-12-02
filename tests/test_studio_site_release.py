@@ -84,7 +84,7 @@ def test_a_retouched_final_of_a_vetoed_photo_is_not_offered(env):
     A, c, S, tmp, web = env
     switch_on(c)
     session_photo(A, "IMG_0042.jpg")
-    fin = session_photo(A, "IMG_0042-Edit.jpg", kind="final")
+    fin = session_photo(A, "IMG_0042-Edit.jpg", kind="version")
     set_veto(A, "IMG_0042.jpg")
     page = c.get("/settings/studio-page?from=1", environ_base=E).get_data(as_text=True)
     c.post("/settings/studio-page/photos/from/1", data={"file": [fin]}, environ_base=E)

@@ -12,14 +12,54 @@
    sub=ui.go(url_for('client_stage', hid=h.id), 'Back to ' ~ h.name) if sessions else '') }}
 
 
-{% call ui.section('Sessions', id='sessions') %}
+
+{% set lost_go_, lost_kept_ = lost %}
+{% set sessions_more_ = ui.topic_more('sessions', 'Sessions', [
+    dict(label='New inquiry for ' ~ h.name, href=url_for('inquiry', hid=h.id)),
+    dict(label='Delete all Lost sessions (' ~ lost_go_|length ~ ')', open='delete-lost') if lost_go_ else
+      dict(label='Delete all Lost sessions', why=('The Lost sessions have something official on them: archive them one by one' if lost_kept_ else 'No Lost sessions')),
+    dict(label='Reset client', open='reset-client') if sessions or archived or orphans else
+      dict(label='Reset client', why='No sessions and no History of deleted sessions'),
+    dict(label='Archived sessions (' ~ archived|length ~ ')', href='#archived') if archived else none,
+    dict(label='Recently deleted (' ~ recent|length ~ ')', href='#recently-deleted') if recent else none,
+  ]) %}
+{% call ui.section('Sessions', id='sessions', more=sessions_more_) %}
   {% for s in sessions %}{% set bh_ = booked_hint(s.id) %}
     {{ ui.list_row(url_for('client_stage', hid=h.id, s=s.id), s.title or type_label[s.type],
                    [type_label[s.type] if s.title else '', nice(s.shoot_date) or 'No date']|select|join(', ') ~ (' · ' ~ bh_ if bh_ else ''),
                    ui.chip(stage_label[s.stage], 'done' if s.stage in ('closed', 'lost') else 'neutral'), lead=ui.type_mark(s.type, 'ui-type-row')) }}
   {% else %}<p class="ui-mute">No sessions yet.</p>{% endfor %}
   <div class="ui-btnrow">{{ ui.button_link(url_for('inquiry', hid=h.id), '+ New inquiry for ' ~ h.name, 'quiet' if sessions else 'primary') }}</div>
+  {% if lost_go_ %}{% call ui.inline_form('delete-lost', 'Delete all Lost sessions') %}
+    <form method="post" action="{{ url_for('client_delete_lost', hid=h.id) }}" data-confirm="Delete {{ lost_go_|length }} Lost session{{ 's' if lost_go_|length != 1 }}? They can be brought back for {{ recent_days }} days.">
+      <p>These go, with their quotes, steps, notes, History lines, galleries and photos. For {{ recent_days }} days they can be brought back from Recently deleted below; then their photos are destroyed.</p>
+      <ul id="lost-go">{% for s in lost_go_ %}<li>{{ s.title or type_label[s.type] }}{{ ', ' ~ nice(s.shoot_date) if s.shoot_date }}</li>{% endfor %}</ul>
+      {% if lost_kept_ %}<p class="ui-mute" id="lost-kept">Kept (something official on {{ 'them' if lost_kept_|length > 1 else 'it' }}; archive from the session instead): {% for s in lost_kept_ %}{{ s.title or type_label[s.type] }}{{ ', ' ~ nice(s.shoot_date) if s.shoot_date }} ({{ official(s.id)|join(', ') }}){{ '; ' if not loop.last }}{% endfor %}.</p>{% endif %}
+      <div class="ui-btnrow"><button class="ui-btn ui-btn-danger">Delete {{ lost_go_|length }} Lost session{{ 's' if lost_go_|length != 1 }}</button></div></form>{% endcall %}{% endif %}
+  {% if sessions or archived or orphans %}{% call ui.inline_form('reset-client', 'Reset client') %}
+    {% set all_ = sessions|list + archived|list %}
+    <form method="post" action="{{ url_for('client_reset', hid=h.id) }}">
+      <p>Reset {{ h.name }}: their sessions go, and {{ h.name }} and their contact details stay, for a client starting over.</p>
+      <ul id="reset-list">
+        {% for s in all_ %}{% set off_ = official(s.id) %}<li>{{ s.title or type_label[s.type] }}{{ ', ' ~ nice(s.shoot_date) if s.shoot_date }}:
+          {% if off_ %}archived, not deleted ({{ off_|join(', ') }}): kept whole, and Unarchive brings it back{% else %}deleted, with its History, galleries and photos; it can be brought back for {{ recent_days }} days{% endif %}</li>{% endfor %}
+        {% if orphans %}<li>{{ orphans }} History line{{ 's' if orphans != 1 }} left by sessions deleted before: removed, and one line without a name stays</li>{% endif %}
+      </ul>
+      <label class="ui-check" for="confirm-reset">To reset, type RESET</label> <input id="confirm-reset" name="confirm" placeholder="RESET" autocomplete="off" class="ui-input-short" required>
+      <div class="ui-btnrow"><button class="ui-btn ui-btn-danger">Reset {{ h.name }}</button></div></form>{% endcall %}{% endif %}
 {% endcall %}
+
+
+{% if archived %}{% call ui.section('Archived sessions (' ~ archived|length ~ ')', id='archived') %}
+  {% for s in archived %}<div class="ui-form-row archived-row">{{ ui.go(url_for('client_stage', hid=h.id, s=s.id), (s.title or type_label[s.type]) ~ (', ' ~ nice(s.shoot_date) if s.shoot_date else '') ~ ', archived ' ~ nice(s.archived)) }}
+    {{ ui.action(url_for('session_unarchive', sid=s.id), 'Unarchive', {}, url_for('client_view', hid=h.id) ~ '#archived', 'quiet', inplace=false) }}</div>{% endfor %}
+{% endcall %}{% endif %}
+
+
+{% if recent %}{% call ui.section('Recently deleted (' ~ recent|length ~ ')', id='recently-deleted') %}
+  {% for r in recent %}<div class="ui-form-row recent-row"><span>{{ r.what }}: deleted {{ nice(r.at[:10]) }}; its photos are destroyed {{ nice(r.on) }}.</span>
+    {{ ui.action(url_for('session_bring_back', hid=h.id, rid=r.sid), 'Bring back', {}, none, 'quiet', inplace=false) }}</div>{% endfor %}
+{% endcall %}{% endif %}
 
 
 {{ cl.labels_box(h.id, url_for('client_view', hid=h.id) ~ '#labels') }}
@@ -103,16 +143,41 @@
 {% endcall %}
 
 
-{% call ui.fold('Statement, export, and delete', id='their-data', cls='ui-fold-more', always=true, open=request.args.get('delete') == 'nope') %}
+{% set history_more_ = ui.topic_more('history', 'History', [
+    dict(label='All history (' ~ history|length ~ ')', href=url_for('studio_history_view', client=h.id)),
+    dict(label='Remove History of deleted sessions (' ~ orphans ~ ' line' ~ ('s' if orphans != 1 else '') ~ ')', post=url_for('client_orphan_lines_remove', hid=h.id),
+         back=url_for('client_view', hid=h.id) ~ '#history', inplace=false,
+         confirm='Remove ' ~ orphans ~ ' History line' ~ ('s' if orphans != 1 else '') ~ ' left by sessions deleted before? Current sessions and ' ~ h.name ~ "'s own lines stay. One line without a name stays, with any issued document numbers.") if orphans else
+      dict(label='Remove History of deleted sessions', why='No History lines of deleted sessions'),
+    dict(label='Studio history, all clients', href=url_for('studio_history_view')),
+  ]) %}
+{% call ui.section('History', id='history', more=history_more_) %}
+  {% if history %}<div class="hlist" id="client-history">{% for r in history[:5] %}<div class="hrow k-{{ r.kind|replace(' ', '-') }}"><span class="htime">{{ nice(r.day) }}{{ ', ' ~ r.time if r.time }}</span>
+    <div class="htext"><span>{{ r.text }}</span>{% if r.note %} <em>{{ r.note }}</em>{% endif %}{% if r.gone %} <small class="ui-mute">From a deleted session</small>{% endif %}</div></div>{% endfor %}</div>
+  {% else %}<p class="ui-mute">Nothing yet.</p>{% endif %}
+  <p class="ui-shortlist-more">{{ ui.go(url_for('studio_history_view', client=h.id), 'All history (' ~ history|length ~ ')') }}</p>
+{% endcall %}
+
+
+{% set records_more_ = ui.topic_more('records', 'Statement, export, and purge', [
+    dict(label='Monthly statement', href=url_for('statement', hid=h.id), blank=true),
+    dict(label='Export everything about them', href=url_for('client_export', hid=h.id)),
+    dict(label='Purge this client', open='purge-client'),
+  ]) %}
+{% call ui.section('Statement, export, and purge', id='their-data', more=records_more_) %}
   <div class="ui-btnrow">
     {{ ui.go(url_for('statement', hid=h.id), 'Monthly statement', blank=true) }}
-    {% if sessions %}{{ ui.go(url_for('client_stage', hid=h.id) ~ '#history', 'History') }}{% endif %}
     {{ ui.button_link(url_for('client_export', hid=h.id), 'Export everything about them') }}
+    {{ ui.opener('purge-client', 'Purge this client') }}
   </div>
-  <form method="post" action="{{ url_for('client_delete', hid=h.id) }}" class="ui-form-row">
-    <label class="ui-check" for="confirm-del">To delete this client, type DELETE</label> <input id="confirm-del" name="confirm" placeholder="DELETE" autocomplete="off" class="ui-input-short" required>
-    <button class="ui-btn ui-btn-quiet" data-tip="Takes their galleries off the web, destroys their photos and archives, and erases every record and history line about them. Payments stay in your yearly totals, without the name. Cannot be undone. Sealed backups keep the record for up to 30 days; if an older backup is ever restored, Lumen Aureum deletes them again.">Delete this client</button></form>
-  {% if request.args.get('delete') == 'nope' %}<p class="ui-late">Type DELETE to confirm.</p>{% endif %}
+  {% call ui.inline_form('purge-client', 'Purge this client') %}
+  <form method="post" action="{{ url_for('client_delete', hid=h.id) }}">
+    <p id="purge-what">Purge {{ h.name }}: for a client who asks that everything about them be removed. Their galleries come off the web; their photos and sealed archives are destroyed; and every session (archived and recently deleted ones too), document (issued invoices and receipts, signed agreements and releases), note, and History line about them is removed. This is the one way past Archive, and it cannot be undone.</p>
+    <p id="purge-stays">What stays, with no name on it: the money they paid, as lines in your yearly totals (date, amount, tax, session type), so your yearly totals stay the same; their session expenses, as overhead; one History line saying a client was purged; and the numbers of their issued documents, which are never used again. Sealed backups keep the record for up to 30 days; if an older backup is ever restored, Lumen Aureum purges them again.</p>
+    <label class="ui-check" for="confirm-del">To purge this client, type PURGE</label> <input id="confirm-del" name="confirm" placeholder="PURGE" autocomplete="off" class="ui-input-short" required>
+    <button class="ui-btn ui-btn-danger">Purge this client</button></form>
+  {% endcall %}
+  {% if request.args.get('delete') == 'nope' %}<p class="ui-late">Type PURGE to confirm. Nothing was purged.</p>{% endif %}
 {% endcall %}
 </div>
 <div class="vh" id="ui-live" role="status" aria-live="polite"></div>

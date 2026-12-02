@@ -62,7 +62,7 @@ def test_h1_picks_long_after_the_gallery_opened_start_the_clock_on_the_move_day(
     _in(A, lambda: A.advance(2))
     assert _stage(A, 2) == "delivered"
     with A.app.app_context():
-        keep = A.C.raw_keep_days("event")
+        keep = A.C.originals_keep_days("event")
     d_ = _due(A, 2)
     assert d_ is not None and d_ >= A.today() + timedelta(days=keep)
 
@@ -77,7 +77,7 @@ def test_h1_gallery_opened_after_the_move_dates_the_clock_from_the_visit(env):
     assert _stage(A, 3) == "delivered" and _due(A, 3) is None
     _sql(A, "UPDATE sessions SET first_visit=? WHERE id=3", (_day(A, 5),))
     with A.app.app_context():
-        keep = A.C.raw_keep_days("event")
+        keep = A.C.originals_keep_days("event")
     assert _due(A, 3) == A.d(_day(A, 5)) + timedelta(days=keep)
 
 def test_h2_a_deleted_session_never_makes_new_moves_read_as_1_4_ones(env):

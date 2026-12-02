@@ -149,7 +149,7 @@ def test_an_order_collected_as_the_session_is_deleted_stops_the_delete(e):
     assert PE.q(e, "SELECT 1 FROM sessions WHERE id=1")
     assert [o["oid"] for o in orders(e)] == [OID1]
     page = e.c.get("/session/1/edit", environ_base=E).data.decode()
-    assert "1 print order from its gallery is deleted with it." in page
+    assert "Archive session" in page and "a print order" in page
 
 def test_the_orders_folder_is_made_by_the_app_when_the_offer_goes_up(e):
 

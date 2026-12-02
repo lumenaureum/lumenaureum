@@ -58,8 +58,8 @@ def test_the_rows_count_what_was_dropped_on_them(env):
     upload(c, 1, "B_2.NEF", fake_raw())
     upload(c, 1, "img1.jpg", jpeg(), kind="export")
     needs = _needs(_page(c))
-    assert "2 RAW files in · Only one copy so far" in _row(needs, "Upload original photos")
-    assert "Browse RAW files" in needs and "Drop your RAW files here, or <u>Browse</u>" in needs
+    assert "2 files in Originals · Only one copy so far" in _row(needs, "Upload original photos")
+    assert "Browse files for Originals" in needs and "Drop everything from the shoot here to keep it in Originals, or <u>Browse</u>" in needs
     assert "choose them" not in needs and "Choose RAW files" not in needs
 
 def test_delete_answers_in_place_for_the_page_and_still_works_without_script(env):
@@ -197,7 +197,7 @@ def test_a_png_dropped_on_the_back_up_row_is_asked_about_then_the_row_says_files
         row = p.locator(".ui-todo", has_text="Upload original photos")
         row.locator(".ui-added", has_text="2 files added").wait_for(timeout=16000)
         assert asked and "don't look like RAW files" in asked[0] and "Screenshot 0.png" in asked[0]
-        assert "2 RAW files in" in row.inner_text()
+        assert "2 files in Originals" in row.inner_text()
         assert p.evaluate("window.__stay") == 1
     finally:
         ctx.close()
@@ -220,10 +220,10 @@ def test_delete_happens_in_place_with_the_section_open_and_the_page_still(browse
         y0 = p.evaluate("scrollY")
         fold.get_by_role("button", name="Delete img2.jpg").click()
         p.locator(".ui-note", has_text="Deleted img2.jpg.").wait_for(timeout=10000)
-        assert len(asked) == 1 and asked[0].startswith("Delete img2.jpg?")
+        assert len(asked) == 1 and asked[0].startswith("Delete img2.jpg from the selection?")
         assert fold.locator("li.ui-thumb").count() == 2
         assert p.evaluate("window.__stay") == 1 and abs(p.evaluate("scrollY") - y0) < 5
-        assert p.locator('[data-photo-n="export"]').inner_text().startswith("2 files, ")
+        assert p.locator('[data-photo-n="export"]').inner_text().startswith("2 photos, ")
     finally:
         ctx.close()
     assert _sql(A, "SELECT COUNT(*) FROM photo_files WHERE kind='export'")[0][0] == 2

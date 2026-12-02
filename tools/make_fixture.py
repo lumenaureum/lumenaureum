@@ -739,9 +739,13 @@ class More120(More111):
         for (sid,) in rows("SELECT session_id FROM galleries ORDER BY session_id"):
             b_ = in_request(lambda: A.app.config["gallery_brand"](A.q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)))
             brands[str(sid)] = dict(client=b_["client"], site=b_["site"])
+
+        buckets = "marks" in {r[1] for r in rows("PRAGMA table_info(photo_files)")}
         finals = {str(r[0]): r[1] for r in rows(
-            "SELECT session_id, group_concat(name, ',') FROM (SELECT session_id, name FROM photo_files WHERE kind='final'"
-            " AND state='done' ORDER BY session_id, name) GROUP BY session_id")}
+            "SELECT session_id, group_concat(name, ',') FROM (SELECT session_id, name FROM photo_files WHERE state='done'"
+            + (" AND (kind IN ('final', 'version') OR (kind='export' AND marks LIKE '%retouched%' AND note != ''))"
+               if buckets else " AND kind='final'")
+            + " ORDER BY session_id, name) GROUP BY session_id")}
         host_cfg = {k: v for k, v in (VW.config().get("gallery_host") or {}).items() if k != "path"}
         import re
         words = doc_text_any(x.get(f"/session/{self.s_reyes}/agreement").get_data(as_text=True))
@@ -827,6 +831,25 @@ class More130(More120):
     def _due(self, x, sid):
         return round(x.in_request(lambda: x.A.totals(sid))["due"], 2)
 
+    @staticmethod
+    def _checks_seen(x):
+
+        from plugins import gallery as G
+        return hasattr(G, "checked_seen_day")
+
+    def _opened_ago(self, x):
+
+        from datetime import timedelta
+        return timedelta(hours=1) if self._checks_seen(x) else timedelta(days=45)
+
+    def _days_over(self, x, sids):
+
+        if not self._checks_seen(x):
+            x.post("/gallery/sync")
+            return
+        for sid in sids:
+            x.post(f"/session/{sid}/gallery/close-now")
+
     def data(self, x):
         super().data(x)
         post, one, A = x.post, x.one, x.A
@@ -893,10 +916,10 @@ class More130(More120):
             self._build(x, sid, source_dir=str(src))
             self._upload(x, sid)
             gid = one("SELECT gallery_id FROM sessions WHERE id=?", (sid,))[0]
-            self._seen(Path(x.work, self.HOST, gid), (now - timedelta(days=45)).strftime("%Y-%m-%dT%H:%M:%SZ"), self._key(x, sid))
+            self._seen(Path(x.work, self.HOST, gid), (now - self._opened_ago(x)).strftime("%Y-%m-%dT%H:%M:%SZ"), self._key(x, sid))
             gone[name] = (sid, gid)
         post("/gallery/sync")
-        post("/gallery/sync")
+        self._days_over(x, [sid for sid, _ in gone.values()])
         for name, (sid, gid) in gone.items():
             g = one("SELECT upload_state, removed_at, dark_at FROM galleries WHERE session_id=?", (sid,))
             assert g[0] == "removed" and g[1] and g[2], (name, tuple(g))
@@ -1079,9 +1102,9 @@ class More131(More130):
         s_moss = self.s_moss
         gid = one("SELECT gallery_id FROM sessions WHERE id=?", (s_moss,))[0]
         now = datetime.now(timezone.utc).replace(microsecond=0)
-        self._seen(Path(x.work, self.HOST, gid), (now - timedelta(days=45)).strftime("%Y-%m-%dT%H:%M:%SZ"), self._key(x, s_moss))
+        self._seen(Path(x.work, self.HOST, gid), (now - self._opened_ago(x)).strftime("%Y-%m-%dT%H:%M:%SZ"), self._key(x, s_moss))
         post("/gallery/sync")
-        post("/gallery/sync")
+        self._days_over(x, [s_moss])
         g = one("SELECT upload_state, dark_at, moved_from FROM galleries WHERE session_id=?", (s_moss,))
         assert g[0] == "removed" and g[1] and g[2] is None, tuple(g)
         assert [p.name for p in Path(x.work, self.HOST, gid).iterdir()] == ["index.html"]
@@ -2179,6 +2202,10 @@ VERSIONS = {
                   env=dict(CRM_PHOTO_FOLDERS="1", CRM_GALLERY_ROOT="galleries")),
 
     "1.6.6": dict(commit="4bf292a1", scenario=scenario_154, files=("ntfy.json",),
+                  dirs=("galleries", "galleries-kept", "host", "web", "photos", "faces"),
+                  env=dict(CRM_PHOTO_FOLDERS="1", CRM_GALLERY_ROOT="galleries")),
+
+    "1.6.7": dict(commit="cebd625c", scenario=scenario_154, files=("ntfy.json",),
                   dirs=("galleries", "galleries-kept", "host", "web", "photos", "faces"),
                   env=dict(CRM_PHOTO_FOLDERS="1", CRM_GALLERY_ROOT="galleries")),
 

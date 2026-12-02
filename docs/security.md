@@ -316,16 +316,39 @@ Take the old copies down; Today mentions it until it is down. While a delete run
 back online, uploaded, or rebuilt, and the delete checks once more, just before the records go, that it is down.
 
 What a gallery link can and can't protect:
-- **The link is the key.** Anyone holding the full link (with what follows the `#`) can open the gallery, the same as
-  the client. A passphrase adds a second thing they must know. The files a passphrase could be tested against (the
-  manifest, the print offer, the client's picks, and draft) are kept on the web host under names made from the key,
-  so someone holding only the link can't even find them, on any web server; on a host that runs PHP the gate also
-  refuses them to anyone who can't prove they hold the key. Each guess at a passphrase is one request through the gate,
-  and after 10 wrong guesses in an hour at one gallery, every request must carry a small proof of work (about a second
-  in a browser, once an hour), so guessing gets slow and nobody is ever locked out, whoever else shares their address.
-  A web host that hands gallery files out without asking for the key (Setup's host check tests a real gallery for
-  this), or one that runs no PHP, would let someone with the link try passphrases as fast as their computer allows, so
-  the app refuses galleries with a passphrase there and says why. It also refuses short or common passphrases.
+- **The link is the key, and every gallery has a passphrase.** Since 1.7 every gallery asks for a passphrase, and the
+  app always makes it: five words drawn at random (Python's `secrets`) from a public list of 1,054, about 50 bits.
+  Nobody types their own, so there are no short or guessable ones; New passphrase draws another until one reads well,
+  and only before the gallery first goes online (after that, the link and letter already sent must keep opening it).
+  The gallery key is PBKDF2-SHA256 of the passphrase, salted with the link's 32-byte secret and the gallery's ID, at
+  600,000 rounds, fixed (changing the rounds would break every link). So the link alone opens nothing, and the
+  passphrase alone opens nothing. The passphrase is never printed on the QR letter and never put in the email that
+  carries the link.
+  **What protects a leaked link is the passphrase's strength, on every host.** Someone holding only the link can
+  guess passphrases offline once they have a sealed file to test against, or online by deriving each guess's file
+  names. Each guess costs the full 600,000 rounds; 2^50 guesses at that cost is far beyond what any attacker would
+  spend on a photo gallery. The files a guess could be tested against (the manifest, the print offer, the client's
+  picks, and draft) are kept on the web host under names made from the key, so someone holding only the link can't
+  even find them by name, on any web server.
+  **Where PHP runs, the gate adds a speed bump on top.** The gate refuses those files to anyone who can't prove they
+  hold the key; each guess is one request through it, and after 10 wrong guesses in an hour at one gallery, every
+  request must carry a small proof of work (about a second in a browser, once an hour), so guessing gets slower and
+  nobody is ever locked out, whoever else shares their address.
+  **Where no gate runs, there is no guess limit.** On S3-compatible storage (a static website) and on a host whose web
+  server hands gallery files out without asking for the key (Setup's host check tests a real gallery for this), nothing
+  counts or slows wrong guesses. Galleries go there anyway: the generated passphrase under PBKDF2's 600,000 rounds is
+  what protects a leaked link, and Setup says plainly that such a host doesn't limit guesses. Before 1.7 the app
+  refused passphrase galleries on these hosts and let the owner turn passphrases off there instead; with a generated
+  50-bit passphrase that trade no longer makes sense, so both are gone.
+  **Galleries from before 1.7.** A gallery online at the update with no passphrase, or one that is not five words from
+  today's list (typed by hand, or made by the old 64-word generator, about 30 bits), is flagged. It stays online and
+  keeps working as it is, with no deadline and nothing taken down; Today lists it as "Give <client>'s gallery a new
+  passphrase" until it has one, and meanwhile it can't be updated, extended (or given a later closing day), moved, or
+  put back online. Give it a new passphrase draws one (with New passphrase to draw again), builds the gallery again
+  with it at the same link, updates the copy online, and then drafts an email to the client with the new passphrase
+  and without the link (the client opens it from the link they already have; a link sent before the gallery had a
+  passphrase lacks the flag that says one is asked, so the page asks for it once the link's key alone doesn't open
+  the gallery). The app never sends that email itself.
 - **The host serves the page.** A web host that turns hostile (or is broken into) could change the gallery page so
   that it sends the key somewhere when a client opens it. No web page can fully prevent that, whoever serves it: it
   is a limit of encryption delivered by a web page, not something a setting or a choice of host protects against.
@@ -347,8 +370,7 @@ What a gallery link can and can't protect:
   nothing. The proof of work is a speed bump, not a wall: it is cheap on purpose-built hardware, so a passphrase's
   strength still rests on its own 600,000 rounds. On a web server that ignores `.htaccess`, a gallery's expiry is
   advisory between the app's checks: someone holding the link can fetch its sealed files by name after its last day
-  until the app's next check takes the folder down. That is why galleries with a passphrase are refused on such a
-  host (and on one that has not been checked yet). Neither limit lets someone without the key read anything.
+  until the app's next check takes the folder down. Neither limit lets someone without the key read anything.
 - **A link holder speaks for the client.** Anyone the link reaches can send picks from a device of their own. The app
   never decides between devices: a "don't show" from any device stands, and where one device said don't show and
   another picked the same photo, the client page (Picks by device) and History flag the photo with what each device
@@ -449,10 +471,10 @@ web server that ignores `.htaccess` (nginx with PHP-FPM, LiteSpeed without rewri
 changes is only this: someone who has a gallery's link could fetch its files by their names without going through the
 gate, so the gate can't close the gallery on its last day by itself (the app takes it down at its next check), and
 could try passphrases without the gate's proof of work. So Setup's host check fetches a real gallery's manifest by its
-name without the proof: on a host that hands it out, Setup says so in plain words, and galleries with a passphrase are
-refused there (Today says so too if it starts later). A gallery with a passphrase already there stays online, but
-someone with its link could try passphrases much faster: Today says to take it down or move to a host that passes the
-check. A gallery without a passphrase is as safe there as anywhere (its key can't be guessed). The 1.4 update and every
+name without the proof: on a host that hands it out, Setup says so in plain words (and Today, if it starts later):
+galleries there don't close by themselves, and nothing there limits guesses at a passphrase. Galleries still go there,
+as on S3: since 1.7 every passphrase is five words the app made, and its strength under 600,000 rounds of PBKDF2, not
+the gate, is what protects someone's leaked link. The 1.4 update and every
 later gallery update move each gallery's files to these names, and the refit's first check of each host tries it the
 same way.
 
@@ -730,16 +752,13 @@ photos. Each way of reaching the host is judged by what it does with that sign-i
 - **S3-compatible storage as a static website.** Requests are signed (the secret key never crosses the network) and
   the bucket holds only sealed files and a page. A static website runs no scripts, so there is no gate: galleries
   close when the app takes them down, picks come back by email, and print orders and the inquiry form need a host
-  that runs PHP. Without a gate, someone holding only a gallery's link could try passphrases as fast as their computer
-  allows, so a gallery with a passphrase is refused on this host by its kind, before any check has run, with the
-  reason on its client page. The same refusal sits where every upload passes, so no path (an update, Move galleries,
-  putting a gallery back online) can publish a passphrase gallery here without its check. That refusal reads the
-  gallery's own record (whether it was built or put online with a passphrase), not only the session's passphrase box,
-  and a gallery on its way up keeps its passphrase when passphrases are turned off: otherwise one caught mid-upload would
-  lose the passphrase in the app's records, look like a gallery without one, and later be moved here unchecked. Choosing S3 while passphrases
-  are on is never a silent switch: Setup says the host can't check passphrases and the owner either turns passphrases off
-  for galleries here or chooses another host; a studio already on S3 with passphrases on is told the same in Online
-  galleries and the alert bell.
+  that runs PHP. Without a gate nothing limits guesses at a gallery's passphrase: someone holding only a gallery's link
+  could try passphrases as fast as their computer allows. Galleries here still ask for their passphrase (since 1.7,
+  always five words the app made, about 50 bits), and each guess costs 600,000 rounds of PBKDF2, so a leaked link alone
+  still opens nothing in any useful time. Before 1.7, passphrase galleries were refused here and the owner could turn
+  passphrases off for this host instead; both are gone. What every upload checks, on every host and every path (Upload,
+  an update, Move galleries, putting a gallery back online), is that the gallery has a passphrase the app made and was
+  built with it.
 - **Left out: plain FTP.** It sends the sign-in in the clear, and whoever holds the sign-in can change the page that
   unlocks the photos. **Left out: WebDAV.**
 - **Not built yet: FTPS.** It can be made safe (TLS asked for first with AUTH TLS, the certificate checked or trusted
@@ -747,18 +766,32 @@ photos. Each way of reaching the host is judged by what it does with that sign-i
   it to that standard needs a test FTPS server the app doesn't have yet. Until then, a host that offers FTPS almost
   always offers SFTP with a password as well.
 
-## Deleting a client
-There is no undo: their galleries come down, their photos and archives are destroyed, and every record and
-history line about them is erased. Sealed daily backups still contain the record until they age out (the 30 most recent daily backups are kept, and the
+## Deleting a session, and purging a client
+Delete on a session never destroys anything official. A session with an issued invoice or receipt, a signed agreement
+or release, or any payment ever recorded (voided ones too) is archived instead: kept whole and read only, left off the
+client page's list, Today and the session lists, its documents still found by number in Search, and brought back with
+one click on Unarchive. A session with nothing official is deleted with its own History lines (one line without a name
+stays, listing any issued document numbers), but kept aside under Recently deleted on Edit client details for 7 days,
+where Bring back restores all of it. Only after those days are its photos, gallery files and sealed archive destroyed.
+
+Reset client deletes every session of a client under the same rules (official ones are archived, and the confirm lists
+them) and keeps the client and their contact details. Remove History of deleted sessions removes only the History lines
+of sessions that no longer exist, leaving one line without a name.
+
+Purge this client is the one path past the archive: for a client who asks that everything about them be removed. There is no undo: their
+galleries come down, their photos and archives are destroyed, and every session, document, record and history line
+about them is removed. What stays has no name on it: the money they paid as lines in your yearly totals (date, amount,
+tax, session type), their session expenses as overhead, the numbers of their issued documents (never used again), and
+one History line saying a client was purged. Sealed daily backups still contain the record until they age out (the 30 most recent daily backups are kept, and the
 second location's copies on the same schedule). A small list of deletions, `deletions.json`, is kept outside the
-database: if an older backup is ever restored, those clients are deleted again at the next sign-in. Deleted sessions
-are on the same list, and are deleted again the same way (their History lines stay, as after any session delete). The
+database: if an older backup is ever restored, those clients are purged again at the next sign-in. Deleted sessions
+are on the same list once their 7 days are up, and are deleted again the same way. The
 list holds only record numbers and creation times, no names.
 
 Their sealed photo archives are deleted from every backup location and the key that opens them is destroyed. That key
 is also inside each database backup made before the delete (sealed to your master key), so until those backups age out, a
 copy of an archive kept somewhere else (a versioned bucket, a snapshot of the vault disk) could still be opened with
-the master key and one of those backups. After that, no copy anywhere can be opened.
+the master key and one of those backups. After that, the app holds no key that opens them.
 
 Each entry in that list is signed with a key kept inside the encrypted database, so someone who can write to the data
 folder but has no key cannot add an entry and have a client deleted at the next sign-in. An entry whose signature does

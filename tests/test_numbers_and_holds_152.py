@@ -95,10 +95,10 @@ def test_sessions_the_update_moved_on_are_listed_once_with_the_usual_date(env):
     with A.app.app_context():
         due = A.app.config["retention_due"]
         assert due(1) is None and due(2) is None and due(3) == A.d(kept)
-        usual = A.d(shipped) + timedelta(days=A.C.raw_keep_days("family"))
+        usual = A.d(shipped) + timedelta(days=A.C.originals_keep_days("family"))
     today_ = _page(c, "/")
     sect = today_.split('id="raw-held"', 1)[1].split("</section>", 1)[0]
-    assert "2 sessions the update moved on have no deletion date for the RAWs and outtakes." in sect
+    assert "2 sessions the update moved on have no deletion date for their originals and selection." in sect
     assert 'id="raw-held-1"' in sect and 'id="raw-held-2"' in sect and 'id="raw-held-3"' not in sect
     assert f"Use the usual date ({A.nice(usual.isoformat())})" in sect and 'href="/c/1?s=1#raw-date"' in sect
     r = c.post("/session/1/raw/date", data={"until": usual.isoformat(), "back": "/"}, environ_base=E)
@@ -109,4 +109,4 @@ def test_sessions_the_update_moved_on_are_listed_once_with_the_usual_date(env):
     assert "1 session the update moved on has no deletion date" in sect and 'id="raw-held-1"' not in sect
     c.post("/today/raw-held/hide", data={"back": "/"}, environ_base=E)
     assert 'id="raw-held"' not in _page(c, "/")
-    assert "RAWs and outtakes: no deletion date set" in _page(c, "/c/1?s=2")
+    assert "Originals and selection: no deletion date set" in _page(c, "/c/1?s=2")

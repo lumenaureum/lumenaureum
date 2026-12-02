@@ -34,9 +34,9 @@ def test_309a_the_agreement_drops_retouching_and_proofs_with_the_session(studio)
 
 def test_309b_passphrase_drafts_and_letters_never_say_the_word():
     g = open(os.path.join(ROOT, "plugins", "gallery.py")).read()
-    assert "When it asks, enter the passphrase you chose with me." in g and "enter the word" not in g
+    assert "When it asks, enter the passphrase I gave you." in g and "enter the word" not in g
     lt = open(os.path.join(ROOT, "plugins", "letters.py")).read()
-    assert "{% if codeword %} When the gallery asks, enter the passphrase you chose with" in lt
+    assert "{% if codeword %} When the gallery asks, enter the passphrase {{ studio or photographer or 'your photographer' }} gave you." in lt
     assert re.search(r"codeword=bool\(link and \"&c=1\" in link\)", lt)
     assert "enter the word" not in lt
 

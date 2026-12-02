@@ -183,8 +183,8 @@ def test_delete_this_upload_removes_the_whole_upload_with_one_history_line(shot)
     assert not _sql(A, "SELECT 1 FROM photo_files WHERE session_id=1")
     assert all(not os.path.exists(os.path.join(os.environ["CRM_PHOTOS_ROOT"], f)) for f in files)
     lines = _sql(A, "SELECT action, note FROM audit WHERE session_id=1 AND action LIKE 'Deleted%'")
-    assert len(lines) == 1 and lines[0][0] == "Deleted 6 edited exports" and lines[0][1].endswith(" and 3 more")
-    assert "Deleted 6 edited exports." in _page(c)
+    assert len(lines) == 1 and lines[0][0] == "Deleted 6 photos from the selection" and lines[0][1].endswith(" and 3 more")
+    assert "Deleted 6 photos from the selection." in _page(c)
 
 def test_a_page_left_open_while_more_arrived_deletes_nothing(shot):
     A, c = shot
@@ -204,7 +204,7 @@ def test_delete_the_files_that_match_takes_every_match_and_only_those(shot):
     assert fields == dict(what="find", n="5", find="IMG", first="", back=fields["back"])
     assert c.post(url, data=fields).status_code == 302
     assert [r[0] for r in _sql(A, "SELECT name FROM photo_files WHERE session_id=1")] == ["PORTRAIT_1.jpg"]
-    assert [r[0] for r in _sql(A, "SELECT action FROM audit WHERE session_id=1 AND action LIKE 'Deleted%'")] == ["Deleted 5 edited exports"]
+    assert [r[0] for r in _sql(A, "SELECT action FROM audit WHERE session_id=1 AND action LIKE 'Deleted%'")] == ["Deleted 5 photos from the selection"]
 
 def test_a_file_still_uploading_is_left_as_it_is(shot):
     A, c = shot
@@ -241,7 +241,7 @@ def test_uploads_finishing_together_share_one_history_line(shot):
     [t.start() for t in ts]
     [t.join() for t in ts]
     lines = _sql(A, "SELECT action, data FROM audit WHERE session_id=1")
-    assert len(lines) == 1 and lines[0][0].startswith("Uploaded 6 edited exports")
+    assert len(lines) == 1 and lines[0][0].startswith("Uploaded 6 photos to the selection")
     assert sorted(json.loads(lines[0][1])["names"]) == sorted(r_["name"] for r_ in rows)
 
 def test_small_files_go_up_three_at_once_and_a_piece_is_the_line(env):
@@ -285,8 +285,8 @@ def test_delete_the_ticked_ones_only_with_one_history_line(shot):
     assert sorted(r[0] for r in _sql(A, "SELECT name FROM photo_files WHERE session_id=1")) == \
         ["IMG_0000.jpg", "IMG_0002.jpg", "IMG_0003.jpg"]
     assert [r[0] for r in _sql(A, "SELECT action FROM audit WHERE session_id=1 AND action LIKE 'Deleted%'")] == \
-        ["Deleted 3 edited exports"]
-    assert "Deleted 3 edited exports." in _page(c)
+        ["Deleted 3 photos from the selection"]
+    assert "Deleted 3 photos from the selection." in _page(c)
 
 def test_without_script_the_ticked_ones_are_counted_by_the_app(shot):
     A, c = shot

@@ -22,7 +22,7 @@ function el(tag, id) {
 }
 let focused = null;
 
-async function run({ fetchPlan, words = [], key, gid = "galX", wordMode = false, clicks = 5 }) {
+async function run({ fetchPlan, words = [], key, gid = "galX", wordMode = false, clicks = 5, hash = "" }) {
   focused = null;
   const els = {};
   const gone = new Set();
@@ -34,7 +34,7 @@ async function run({ fetchPlan, words = [], key, gid = "galX", wordMode = false,
   };
   let fetches = 0;
   const fetch = async u => { fetches++; return fetchPlan.shift()(u); };
-  const location = { hash: "#k=" + Buffer.from(key).toString("base64url") + (wordMode ? "&c=1" : ""), pathname: "/g/x/" };
+  const location = { hash: hash || ("#k=" + Buffer.from(key).toString("base64url") + (wordMode ? "&c=1" : "")), pathname: "/g/x/" };
   const g = { document, fetch, location, window: { crypto: globalThis.crypto, addEventListener() {}, innerWidth: 1024 }, crypto: globalThis.crypto,
     localStorage: { getItem() { return null; }, setItem() {} },
     IntersectionObserver: class { observe() {} unobserve() {} }, URL, Blob, TextEncoder, TextDecoder, atob, setTimeout };
@@ -87,6 +87,25 @@ const okSunset = (buf, at) => async () => ({ ok: true, status: 200, arrayBuffer:
   headers: { get: h => h === "X-Sunset" ? at : "application/octet-stream" } });
 
 (async () => {
+  if (process.argv[3]) {                       // a real gallery, as a host without PHP serves it
+    const cfg = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+    const asked = [];
+    const serve = async u => {
+      const n = String(u).split("?")[0].replace(/^.*\//, "");
+      asked.push(n);
+      const b = cfg.files[n];
+      return b ? ok(new Uint8Array(Buffer.from(b, "base64")))() : status(404)();
+    };
+    const out = {};
+    for (const sc of cfg.runs) {
+      asked.length = 0;
+      out[sc.name] = await run({ hash: sc.hash, gid: cfg.gid, words: sc.words.slice(), key: new Uint8Array(32),
+        fetchPlan: Array.from({ length: 400 }, () => serve) });
+      out[sc.name].asked = asked.slice();
+    }
+    process.stdout.write(JSON.stringify(out));
+    process.exit(0);
+  }
   const key = globalThis.crypto.getRandomValues(new Uint8Array(32));
   const man = new TextEncoder().encode(JSON.stringify({ v: 1, title: "Lane", items: [], picks: {}, brand: {} }));
   const good = await seal(key, man, "manifest.bin");

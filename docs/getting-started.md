@@ -185,8 +185,8 @@ one in Settings, so set it before galleries go online. A folder on this machine 
 After saving, the step shows **What this host can do**: whether galleries there close on their last day by
 themselves, whether clients' picks come back by themselves, whether the studio page's inquiry form can work there, and
 whether clients can order prints from download galleries (see [Print orders](print-orders.md)). They all need a host that runs PHP 7.4 or later; a plain bucket gives none of them
-(see [Choosing a web host](where-it-runs.md#choosing-a-web-host)). It also says whether galleries with a passphrase
-can go there (not on a host that hands out gallery files without asking for the key), and whether a proxy or CDN sits
+(see [Choosing a web host](where-it-runs.md#choosing-a-web-host)). It also says whether the host limits guesses at a
+gallery's passphrase (not on a host that hands out gallery files without asking for the key), and whether a proxy or CDN sits
 in front of it. **Check again** asks the host once more; the app also asks once a day, and Today says if anything
 changed for the worse.
 
@@ -295,23 +295,42 @@ Doing a later step settles the earlier ones it covers, and a step whose fact is 
 
 ## Shoot day: your photos
 "I have 100 RAWs on a memory card. What now?"
-1. On the client's page, drop the RAW files onto the **Upload original photos** row, or press **Browse RAW files**. The row
-   says how many files were added, and each file reads **Sealed** when done. Leave the page open until they finish; if the connection drops, drop the same files again
+
+A session's photos sit in two buckets, each with its own line on the client's page saying what it is for:
+- **Originals** keeps every file from the shoot, used or not: a second shooter's frames, and images the client gave
+  you (mark those **Client-supplied** on the file's page). It is a complete backup of the shoot, kept until your
+  agreement says to delete it. It is only ever added to: a different file with a name already there is refused, never
+  put in its place. **Download all originals** in the Photos section's More... downloads every file in it as one zip,
+  and **Copy into the selection** on a JPEG's page puts it in front of the client.
+- The **Selection** is your presented work, culled and corrected: the set the client sees. Their gallery is built from
+  it. Each photo can carry newer versions (retouched, re-cropped, or replaced, such as DSC_0817a for DSC_0817): the
+  newest is what the client sees, and the older ones stay beneath it. With no picking round (straight to
+  delivery), the page says so: these are what the client receives.
+
+1. On the client's page, drop the files from the card onto the **Upload original photos** row, or press **Browse files for
+   Originals**. The row says how many files were added, and each file reads **Sealed** when done. Leave the page open until they finish; if the connection drops, drop the same files again
    and they pick up where they stopped.
-2. With a second backup location set up, Upload original photos closes by itself once every RAW is on both locations. With
+2. With a second backup location set up, Upload original photos closes by itself once every file in Originals is on both locations. With
    only one, the row says **Only one copy so far**, with **Add a backup location**. **I backed it up another way**,
    under More, closes it after a warning that a copy made outside the app isn't encrypted by it.
 3. Cull and edit on your computer. The **Photos** section on the client's page is one line of what is in (such as
-   "RAWs 812 files, 18.4 GB, sealed"), then the latest upload as up to 12 thumbnails, newest first (RAWs by their own
+   "Originals 812 files, 18.4 GB, sealed"), then the latest upload as up to 12 thumbnails, newest first (RAWs by their own
    preview, JPEG, PNG, and GIF files as themselves, anything else as a file icon with its name); tap one to see it large,
    fitted to the window, with previous and next. **+ N more from this upload** opens the rest one at a time.
    **Find a file** shows only the files whose name matches what you type. The x on a thumbnail deletes that file in
    place, after asking. Tick the box on any thumbnails for **Delete the N selected**; **Delete this upload** deletes the
    whole latest upload, and **Delete the N files that match** every file Find a file matched. Each asks first, and
    History gets one line for the lot. Thumbnails stay inside the app; to browse the whole set the client's way, preview the gallery.
-4. Drop the finished JPEGs onto the **Upload edited photos** row (this also closes Cull and Upload edited photos), then **Build gallery** in the
-   Gallery block. Nothing is left readable on the NAS.
-5. After delivery, the photos are sealed into the vault and deleted when their time is up (Photo storage shows when).
+4. Drop the finished JPEGs onto the **Upload edited photos** row: they go into the selection (this also closes Cull and
+   Upload edited photos). Then **Build gallery** in the Gallery block. Nothing is left readable on the NAS.
+5. Retouching the client asks for (their retouch picks, or **Retouch requested** on a photo's page) shows as a mark on
+   each photo. Drop the retouched versions on the **Retouch** row: each takes the place of the photo with its name and
+   marks it **Retouched**. A replacement with another name goes in through **Add a newer version** on the photo's page
+   (tap its name under the thumbnail).
+6. After delivery, the photos are sealed into the vault, and each bucket is deleted when its own time is up: the
+   originals after the number your agreement gives for it, the selection after its own number (Settings, Keeping photos, or each
+   session type's page; Photo storage on the client's page shows both dates, each with **Keep another year**). Print
+   and web sizes are made from the selection when they are needed, never kept as a bucket of their own.
 
 The copy on your own computer and on your memory cards is yours to look after: delete it, or keep that computer's
 disk encrypted.
@@ -433,7 +452,9 @@ everything recorded.
   print it or share the PDF. The crew list is kept in the encrypted database and its backups, not in the settings file.
 
 ## Adding a plugin
-Lumen Aureum publishes some plugins on their own. To add one, open **Settings, Plugins** and go to **Add a plugin**:
+Lumen Aureum publishes some plugins on their own. Adding one is for installs that use them: it shows in Settings,
+Plugins once the install sets `CRM_PLUGIN_ADD=1` (see `docs/where-it-runs.md`), and stays shown once a plugin has been
+added. To add one, open **Settings, Plugins** and go to **Add a plugin**:
 paste the link Lumen Aureum gives and press **Add from the link**, or choose the plugin file you downloaded and press
 **Add from the file** (nothing is downloaded then). Both ask for your current password and a two-factor code. Only
 plugins signed by Lumen Aureum are accepted: anything else is refused, and nothing changes.
@@ -443,6 +464,12 @@ and none of it runs while it is off. Turning it on or off restarts the studio ag
 It is kept in your studio's database, so your backups carry it and a restore brings it back. It never updates itself:
 to get a newer version, add it again the same way. To remove one, open **Remove** under it in **Added plugins**; what
 it recorded stays in your records.
+
+**A plugin made just for you** can come sealed to your studio, so nobody else can read it, wherever the file is kept.
+Under **Add a plugin** you'll find **This studio's plugin key**: give it (or the file **Save as a file** makes) to
+whoever makes the plugin. It is safe to share, because it opens nothing by itself. They seal the plugin to it and send
+you a link or a file, which you add exactly as above. The studio opens it itself and checks Lumen Aureum's signature as
+for any plugin: a file sealed for another studio, or changed on the way, is refused and never runs.
 
 ## Getting paid
 Every amount says what it is for and shows cents. Nothing is owed until you send the invoice: until then the row is

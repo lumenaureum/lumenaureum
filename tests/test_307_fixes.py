@@ -266,7 +266,7 @@ def test_307c_retouching_dropped_for_one_session_leaves_no_retouch_copy(studio):
     c.post(form.get("action"), data=fields, environ_base=E)
     assert run(A, lambda: A.retouch_dropped(sid))
     p = page(c, sid)
-    for stale in ("Upload the retouched finals on the Retouch row", "to retouch", "Retouched finals", "Use the proofs"):
+    for stale in ("Add the retouched versions on the Retouch row", "to retouch", "Retouched finals", "Use the selection as it is"):
         assert stale not in p, stale
     assert "Picks (no retouching for this session)" in p
     s_ = one(A, "SELECT * FROM sessions WHERE id=?", (sid,))

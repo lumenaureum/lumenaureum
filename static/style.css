@@ -2022,7 +2022,6 @@ table.steps-compact input[type=number] { min-height: 30px; padding: 3px 6px; mar
 .reuse .ui-btn.reuse-chip { font-size: 12px; text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--mute); }
 .reuse .ui-btn.reuse-chip:hover { color: var(--accent, var(--gold)); border-color: var(--accent, var(--gold)); }
 
-.cw-off-note { color: var(--crit); font-size: 13px; margin: 4px 0 8px; font-weight: 600; }
 
 
 
@@ -2094,5 +2093,4 @@ label.ui-filepick > span.ui-filepick-name:empty { display: none; }
   nav.top .ui-nav-more > summary.ui-btn { padding: 6px 9px; }
 }
 
-form:has(input[name="deliver_gallery"]:not(:checked)) .inq-cw { display: none; }
 

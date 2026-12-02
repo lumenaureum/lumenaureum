@@ -2,6 +2,33 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.7.0 (2026-12-02)
+
+### New
+- Photos are kept in two buckets. Originals holds every file from the shoot, used or not, as a complete backup of the shoot. The Selection is what the client sees and receives.
+- A photo in the Selection can have newer versions (retouched, re-cropped or replaced). The client always sees the newest one, and earlier ones are kept.
+- You set how long Originals and the Selection are each kept after delivery, in Settings, Keeping photos. Both appear in the agreement. Originals are kept a year by default.
+- Download all originals gives you every file from the shoot as one zip file.
+- Archive: a session with anything official on it (an issued document, a signature, a payment) is archived instead of deleted, read-only until you unarchive it.
+- Recently deleted: a deleted session can be restored for 7 days before its photos are permanently deleted.
+- Reset client removes all of a client's sessions but keeps the client and their contact details. Purge this client removes everything about them.
+- History shows on every client page, even when the client has no sessions.
+
+### Changed
+- Every gallery is created with a generated passphrase, and you can generate a new one until you like it. You choose how to tell the client, and you can remove it with a note saying why.
+- Retouching is marked on the photos themselves: Retouch requested and Retouched.
+- Record refund lets you refund part of a credit.
+- Photos are not deleted while a print order is open.
+
+### Fixed
+- Deleting a session also removes its History, leaving one line that lists any issued document numbers.
+- The QR letter step waits until the gallery is built.
+- "Send retouched photos" no longer appears after a handover when nothing was picked to retouch.
+- The gallery status no longer flashes "Not opened yet" while a check runs.
+
+### Before you update
+- Galleries online without a generated passphrase are listed on Today. Give each one a new passphrase there; they stay online until you do.
+
 ## 1.6.7 (2026-12-01)
 
 ### Changed

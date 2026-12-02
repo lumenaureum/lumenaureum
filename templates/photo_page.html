@@ -1,0 +1,62 @@
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}{% import "_ui_photos.html" as ph with context %}
+{% block title %}{{ item.name }} - Lumen Aureum{% endblock %}
+
+{% block body %}
+{%- set sel_ = item.kind != 'raw' -%}
+<div class="ui-page">
+{{ ui.page_head(item.name, kicker=('Selection' if sel_ else 'Originals') ~ ' · ' ~ s.household, sub=ui.go(back, 'Back to ' ~ s.household)) }}
+<p class="ui-mute" id="bucket-about">{{ about }}</p>
+{% if item.note %}<p class="ui-note">{{ item.note }}</p>{% endif %}
+
+{% call ui.section('What the client sees' if sel_ else 'This file', id='photo-now') %}
+  {% if cur.state == 'done' and previewable(cur.name) %}<p><a href="{{ url_for('photo_thumb_view', fid=cur.id, size='l') }}"><img src="{{ url_for('photo_thumb_view', fid=cur.id) }}" alt="{{ cur.name }}" width="240" height="240" style="object-fit:contain;max-width:100%;height:auto"></a></p>{% endif %}
+  <p><b>{{ cur.name }}</b> <span class="ui-mute">{{ cur.size|size }}{% if sel_ and vers %} · the newest of {{ vers|length + 1 }} versions{% endif %}</span></p>
+  {%- if cur.state == 'sealed' %}<p class="ui-mute">Sealed in the vault: your master key opens it, from Photo storage.</p>{% endif %}
+  <div class="ui-btnrow">{% if cur.state == 'done' %}{{ ui.button_link(url_for('photo_download', fid=cur.id), 'Download') }}{% endif %}</div>
+{% endcall %}
+
+{% if sel_ %}
+{% call ui.section('Retouching', id='photo-marks') %}
+  <ul class="ui-checks">
+    <li class="{{ 'ui-ok' if asked or 'retouch' in marks }}">{% if asked == 'client' %}Retouch requested by the client, in their picks{% elif 'retouch' in marks %}Retouch requested{% else %}No retouching asked for{% endif %}</li>
+    <li class="{{ 'ui-ok' if 'retouched' in marks }}">{{ 'Retouched' if 'retouched' in marks else 'Not marked retouched' }}</li>
+  </ul>
+  <div class="ui-btnrow">
+    {% if asked == 'client' %}<button type="button" class="ui-btn ui-btn-quiet" disabled aria-describedby="why-asked">Take the retouch request off</button><span class="ui-mute" id="why-asked">The client asked for it in their picks; their picks are on the session's Delivery.</span>
+    {% elif 'retouch' in marks %}{{ ui.action(url_for('photo_mark', sid=s.id, fid=item.id), 'Take the retouch request off', dict(mark='retouch', set='0'), inplace=false) }}
+    {% else %}{{ ui.action(url_for('photo_mark', sid=s.id, fid=item.id), 'Retouch requested', dict(mark='retouch', set='1'), inplace=false) }}{% endif %}
+    {{ ui.action(url_for('photo_mark', sid=s.id, fid=item.id), 'Not retouched yet' if 'retouched' in marks else 'Mark retouched', dict(mark='retouched', set='0' if 'retouched' in marks else '1'), inplace=false) }}
+  </div>
+  <p class="ui-mute">A newer version added while retouching is asked for marks the photo retouched by itself.</p>
+{% endcall %}
+
+{% call ui.section('Versions', id='photo-versions') %}
+  <p class="ui-mute">The newest version is what the client sees and receives. Older versions stay beneath it; delete the newest to bring back the one under it.</p>
+  <ul class="ui-checks">
+    {% for v_ in vers %}<li id="v-{{ v_.id }}"><b>{{ v_.name }}</b> <span class="ui-mute">{{ v_.size|size }}{% if v_.done_at %} · added {{ nice(v_.done_at[:10]) }}{% endif %}{% if loop.first and v_.state == 'done' %} · what the client sees{% endif %}{% if v_.state == 'partial' %} · unfinished{% endif %}</span>
+      <span class="ui-btnrow">{% if v_.state == 'done' %}{{ ui.button_link(url_for('photo_download', fid=v_.id), 'Download') }}{% endif %}{{ ui.action(url_for('photo_delete', fid=v_.id), 'Delete this version', {}, url_for('photo_page', sid=s.id, fid=item.id), inplace=false, confirm=delete_ask(v_)) }}</span></li>{% endfor %}
+    <li id="v-{{ item.id }}"><b>{{ item.name }}</b> <span class="ui-mute">{{ item.size|size }} · the photo as first added{% if not vers %} · what the client sees{% endif %}</span>
+      <span class="ui-btnrow">{% if item.state == 'done' %}{{ ui.button_link(url_for('photo_download', fid=item.id), 'Download') }}{% endif %}</span></li>
+  </ul>
+  {% if blocked %}<p class="ui-mute">{{ blocked }}</p>
+  {% else %}<h3 class="ui-sub-title">Add a newer version</h3>
+  <p class="ui-mute">Retouched, re-cropped, or a replacement with another name (like {{ item.name.rsplit('.', 1)[0] }}a): it takes this photo's place for the client.</p>
+  <div class="vh" id="photos-status" role="status"></div><div class="vh" id="photos-alert" role="alert"></div>
+  {{ ph.drop_zone(s.id, 'version', 'dz-version-' ~ item.id, 'Drop the newer version here, or', item.id) }}{% endif %}
+{% endcall %}
+{% else %}
+{% call ui.section('Marks and downloads', id='photo-marks') %}
+  <ul class="ui-checks"><li class="{{ 'ui-ok' if 'client' in marks }}">{{ 'Client-supplied: the client gave you this image' if 'client' in marks else 'From the shoot' }}</li></ul>
+  <div class="ui-btnrow">
+    {{ ui.action(url_for('photo_mark', sid=s.id, fid=item.id), 'Not client-supplied' if 'client' in marks else 'Mark client-supplied', dict(mark='client', set='0' if 'client' in marks else '1'), inplace=false) }}
+    {% if image_ok and item.state == 'done' %}{{ ui.action(url_for('originals_to_selection', sid=s.id, fid=item.id), 'Copy into the selection', {}, inplace=false, confirm='Copy ' ~ item.name ~ ' into the selection? The client sees it with the rest. The original stays in Originals.') }}
+    {% else %}<button type="button" class="ui-btn ui-btn-quiet" disabled aria-describedby="why-copy">Copy into the selection</button><span class="ui-mute" id="why-copy">{{ 'Sealed in the vault' if item.state == 'sealed' else 'Only a JPEG or PNG goes into the selection: edit it, then drop the export on the selection' }}</span>{% endif %}
+    {{ ui.button_link(url_for('originals_zip', sid=s.id), 'Download all originals (one zip)') }}
+  </div>
+{% endcall %}
+{% endif %}
+<section class="ui-sec" id="photo-delete"><div class="ui-btnrow">{{ ui.action(url_for('photo_delete', fid=item.id), 'Delete from Originals' if not sel_ else ('Delete this photo and its versions' if vers else 'Delete this photo'), {}, back, 'quiet', inplace=false, confirm=delete_ask(dict(item, n_versions=vers|length))) }}</div></section>
+</div>
+<script src="{{ url_for('static', filename='photos.js', v=static_v('photos.js')) }}"></script>
+{% endblock %}
+

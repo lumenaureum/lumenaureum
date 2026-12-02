@@ -26,6 +26,8 @@ PURPOSES = {
     "draft": Purpose(2, LINK, 262144, "g"),
     "inquiry": Purpose(3, STUDIO, 16384, ""),
     "print-order": Purpose(4, STUDIO_LINK, 65536, "g"),
+
+    "plugin": Purpose(5, STUDIO, 25165824, ""),
 }
 
 KINDS = {"g": "gallery", "s": "session", "e": "event", "c": "client", "t": "team"}

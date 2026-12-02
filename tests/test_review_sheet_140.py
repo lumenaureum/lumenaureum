@@ -110,7 +110,7 @@ def test_a_session_kept_for_print_orders_shows_no_delete_date(e):
     con.execute("INSERT INTO retention (session_id, keep_days) VALUES (1, 90)")
     con.commit(); con.close()
     page = e.c.get("/", environ_base=E).data.decode()
-    assert "RAWs and outtakes are deleted for good" not in page
+    assert "The selection is deleted at home" not in page
     e.c.post("/session/1/prints/switch", data={}, environ_base=E)
     PE.refresh(e)
-    assert "RAWs and outtakes are deleted for good" in e.c.get("/", environ_base=E).data.decode()
+    assert "The selection is deleted at home" in e.c.get("/", environ_base=E).data.decode()

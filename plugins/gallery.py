@@ -63,6 +63,9 @@ DEFAULT_BASE_URL = ""
 STEP_LABEL = "Gallery built"
 NO_PICKS_ACTION = "Deliver without picks: the next build is the download gallery"
 
+NO_VERSIONS_YET = ("Add the retouched versions first: drop them on the Retouch row (each takes the place of the photo "
+                   "with its name), or use Add a newer version on a photo.")
+
 SHARE_ACTION = "Share a download gallery too: the next build is the download gallery"
 WEB_EDGE, THUMB_EDGE = 2048, 480
 JPEG_EXT = {".jpg", ".jpeg"}
@@ -141,17 +144,16 @@ CODEWORD_WORDS = tuple(w_.strip() for w_ in (Path(__file__).resolve().parent.par
                        if w_.strip() and not w_.startswith("#"))
 CODEWORD_PICKS = 5
 
-def codeword_strong(word):
-
-    w = norm_codeword(word)
-    parts = w.split()
-    letters = w.replace(" ", "")
-    if len(set(letters)) < 5:
-        return False
-    return (len(parts) >= 3 and all(len(p_) >= 3 for p_ in parts) and len(set(parts)) >= 3) or len(letters) >= 14
+CODEWORD_SET = frozenset(CODEWORD_WORDS)
 
 def suggest_codeword():
+
     return " ".join(secrets.choice(CODEWORD_WORDS) for _ in range(CODEWORD_PICKS))
+
+def codeword_made(word):
+
+    parts = norm_codeword(word).split(" ")
+    return len(parts) == CODEWORD_PICKS and all(p_ in CODEWORD_SET for p_ in parts)
 
 def norm_codeword(w):
 
@@ -795,17 +797,13 @@ def host_check_now():
     except Exception:
         return {}
 
-WORD_REFUSED = ("Your web host hands out gallery files without asking for the key, so someone with only the link could "
-                "try passphrases as fast as their computer allows. A gallery with a passphrase can't go there: remove the "
-                "passphrase, or use a web host that passes the check in Setup, Online galleries.")
-
-WORD_UNCHECKED = ("Your web host hasn't been checked yet, so the app can't tell whether it asks for the key before handing "
-                  "out gallery files. A gallery with a passphrase waits until it has: check the web host in Setup, "
-                  "Online galleries, then upload again.")
-
-WORD_REFUSED_STATIC = ("Your web host is a static website (S3-compatible storage), which runs no scripts to ask for the key, "
-                       "so someone with only the link could try passphrases as fast as their computer allows. A gallery "
-                       "with a passphrase can't go there: remove the passphrase, or use a web host that runs PHP.")
+NO_WORD = ("A gallery goes online only with a passphrase the app made. Press New passphrase on the Gallery block, then "
+           "build the gallery again.")
+REDO_WORDS = ("This gallery needs a new passphrase before it can change. Galleries now always use one the app makes, and "
+              "this one went online without it. It stays online and keeps working as it is meanwhile. Press Give it a "
+              "new passphrase on its Gallery block: one click rebuilds and updates it, and drafts the message to the "
+              "client.")
+WORD_STALE = "the passphrase changed after the gallery was built: press Rebuild, then Upload"
 
 def static_host():
 
@@ -815,81 +813,65 @@ def static_host():
     except Exception:
         return False
 
-NO_CODEWORD_CHECK = "This web host can't check passphrases. Galleries stay sealed, and anyone with the link can open them."
+def flag_new_words(con):
 
-def codewords_on():
+    cols = [r_[1] for r_ in con.execute("PRAGMA table_info(galleries)")]
+    scols = [r_[1] for r_ in con.execute("PRAGMA table_info(sessions)")]
+    if "cw_redo" not in cols or "upload_state" not in cols or "gallery_codeword" not in scols:
+        return 0
+    off_ = " AND COALESCE(g.cw_off, 0) = 0" if "cw_off" in cols else ""
+    gone_ = " AND g.removed_at IS NULL" if "removed_at" in cols else ""
+    n = 0
+    for sid_, word_ in con.execute("""SELECT g.session_id, s.gallery_codeword FROM galleries g JOIN sessions s ON s.id=g.session_id
+                                      WHERE COALESCE(g.cw_redo, 0) = 0 AND g.upload_state IN ('up', 'uploading', 'awaiting')"""
+                                   + gone_ + off_).fetchall():
+        if not codeword_made(word_):
+            con.execute("UPDATE galleries SET cw_redo=1 WHERE session_id=?", (sid_,))
+            n += 1
+    return n
+
+def off_flag(g):
 
     try:
-        import config as C
-        return any(C.POLICY[t].get("gallery_codeword") for t in C.SESSION_TYPES)
-    except Exception:
+        return bool(g and g["cw_off"])
+    except (KeyError, IndexError):
         return False
 
-def codeword_of(gid):
+def redo_flag(g):
 
-    if _CONNECT is None or not gid:
+    try:
+        return bool(g and g["cw_redo"])
+    except (KeyError, IndexError):
+        return False
+
+def word_problem(gid):
+
+    if _CONNECT is None or not GID_OK.match(gid or ""):
         return ""
     con = _CONNECT()
     try:
-        r = con.execute("SELECT gallery_codeword FROM sessions WHERE gallery_id=?", (gid,)).fetchone()
+        cols = [r_[1] for r_ in con.execute("PRAGMA table_info(galleries)")]
+        r = con.execute("SELECT g.key, g.ekey, " + ("g.link_was" if "link_was" in cols else "''") + ", "
+                        + ("g.cw_redo" if "cw_redo" in cols else "0") + ", "
+                        + ("g.cw_fixed" if "cw_fixed" in cols else "''") + ", "
+                        + ("g.cw_off" if "cw_off" in cols else "0") + """, s.gallery_codeword
+                           FROM galleries g JOIN sessions s ON s.id=g.session_id WHERE s.gallery_id=?""", (gid,)).fetchone()
+    except Exception:
+        return ""
     finally:
         con.close()
-    return norm_codeword(r[0] or "") if r else ""
-
-def has_codeword(gid):
-
-    if codeword_of(gid):
-        return True
-    if _CONNECT is None or not gid:
-        return False
-    con = _CONNECT()
-    try:
-        r = con.execute("""SELECT g.key, g.ekey, g.cw_fixed FROM galleries g JOIN sessions s ON s.id=g.session_id
-                           WHERE s.gallery_id=?""", (gid,)).fetchone()
-    except Exception:
-        return False
-    finally:
-        con.close()
-    return bool(r and (r[2] == "word" or ((r[1] or "") not in ("", r[0]) and r[2] != "none")))
-
-def codewords_waiting(con):
-
-    try:
-        rows = con.execute("""SELECT s.id FROM sessions s LEFT JOIN galleries g ON g.session_id=s.id
-                              WHERE TRIM(COALESCE(s.gallery_codeword, '')) != '' AND s.stage NOT IN ('closed', 'lost')
-                              AND (g.session_id IS NULL OR (g.uploaded_at IS NULL AND COALESCE(g.cw_fixed, '') = ''
-                                   AND COALESCE(g.upload_state, '') NOT IN ('up', 'uploading', 'awaiting')))""").fetchall()
-    except Exception:
-        rows = con.execute("""SELECT id FROM sessions WHERE TRIM(COALESCE(gallery_codeword, '')) != ''
-                              AND stage NOT IN ('closed', 'lost')""").fetchall()
-    return [r[0] for r in rows]
-
-def codewords_kept(con):
-
-    try:
-        return con.execute("""SELECT COUNT(*) FROM sessions s JOIN galleries g ON g.session_id=s.id
-                              WHERE TRIM(COALESCE(s.gallery_codeword, '')) != '' AND s.stage NOT IN ('closed', 'lost')
-                              AND (g.uploaded_at IS NOT NULL OR COALESCE(g.cw_fixed, '') != ''
-                                   OR COALESCE(g.upload_state, '') IN ('up', 'uploading', 'awaiting'))""").fetchone()[0]
-    except Exception:
-        return 0
-
-def codewords_off_confirm(n):
-
-    return ("Turn passphrases off for every session type? "
-            + (f"{n} session{' loses its' if n == 1 else 's lose their'} passphrase, as "
-               f"{'its gallery is' if n == 1 else 'their galleries are'} not online yet. " if n else "No session changes. ")
-            + "Galleries already online keep theirs.")
-
-def word_refused(unchecked=False):
-
-    import hostcheck
-    if static_host():
-        return WORD_REFUSED_STATIC
-    caps = host_check_now()
-    if unchecked and not caps:
-        return WORD_UNCHECKED
-    return WORD_REFUSED if hostcheck.gate_fails(caps) else ""
+    if r is None:
+        return ""
+    key, ekey, was, redo, fixed, off, word = r
+    if off and not norm_codeword(word):
+        return "" if (ekey or key) == key else WORD_STALE[0].upper() + WORD_STALE[1:] + "."
+    if not codeword_made(word):
+        if redo:
+            return REDO_WORDS
+        return NO_WORD if fixed == "word" or (ekey or "") not in ("", key) else ""
+    if codeword_key_cached(key, was or gid, word) != (ekey or key):
+        return REDO_WORDS if redo else WORD_STALE[0].upper() + WORD_STALE[1:] + "."
+    return ""
 
 def host_shared():
 
@@ -1240,11 +1222,10 @@ def upload_gallery(gid, days=None, unopened_until=None, progress=lambda done, to
 
     if not GID_OK.match(gid):
         raise ValueError("bad gallery id")
-    if has_codeword(gid):
 
-        why = word_refused(unchecked=True)
-        if why:
-            raise RuntimeError(why)
+    why = word_problem(gid)
+    if why:
+        raise RuntimeError(why)
     host = gallery_host()
     refresh_page(gid)
     built = [p for p in (OUT_ROOT / gid).iterdir() if p.is_file() and p.name not in (ONLINE_MARK, DL_MARK, WAS_MARK)
@@ -2517,6 +2498,9 @@ def register(ctx):
             ctx.add_column(_con, "galleries", "cw_fixed", "TEXT")
             if "uploaded_at" in _gcols:
                 _con.execute("UPDATE galleries SET cw_fixed='none' WHERE uploaded_at IS NOT NULL")
+        for col_ in ("cw_redo", "cw_tell", "cw_off"):
+            if col_ not in _gcols:
+                ctx.add_column(_con, "galleries", col_, "INTEGER DEFAULT 0")
         gcols = [r[1] for r in _con.execute("PRAGMA table_info(galleries)")]
         for col, decl in (("upload_state", "TEXT DEFAULT ''"), ("uploaded_at", "TEXT"), ("removed_at", "TEXT"), ("upload_error", "TEXT DEFAULT ''")):
             if col not in gcols:
@@ -2577,6 +2561,7 @@ def register(ctx):
         _con.execute("""UPDATE galleries SET upload_state=CASE WHEN uploaded_at IS NOT NULL AND removed_at IS NULL THEN 'up' ELSE 'error' END,
                         upload_error='the upload stopped when the app restarted: press Upload again'
                         WHERE upload_state IN ('uploading', 'awaiting')""")
+        flag_new_words(_con)
         _con.commit(); _con.close()
 
     def legacy_before_delete(gid, host):
@@ -3029,43 +3014,28 @@ def register(ctx):
         import photostore
         con = ctx.connect()
         try:
-            rows = list(photostore.files(con, sid, kind, done_only=True))
+            sel = photostore.selection(con, sid)
         finally:
             con.close()
-        rows.sort(key=lambda r: natural(Path(r["name"])))
+        rows = [e_["current"] for e_ in sel if e_["current"]["state"] == "done"
+                and (kind != "final" or e_["versions"] or "retouched" in photostore.marks_of(e_["item"]))]
         return [(r["name"], (lambda r=r: io.BytesIO(photostore.plain_bytes(r)))) for r in rows]
 
     def delivery_set(sid):
 
-        exports, finals = uploaded(sid), uploaded(sid, "final")
-        if not finals:
-            return exports
-        stems = [Path(n_).stem for n_, _ in exports]
-        swap = {}
-        extra = []
-        for f_ in finals:
-            fs = Path(f_[0]).stem
-            best = None
-            for i_, st in enumerate(stems):
-                lo, flo = st.lower(), fs.lower()
-                if flo == lo or (flo.startswith(lo) and not flo[len(lo)].isalnum()):
-                    rank = (len(st), fs.startswith(st))
-                    if best is None or rank > best[0]:
-                        best = (rank, i_)
-            if best is None:
-                extra.append(f_)
-            else:
-                swap.setdefault(best[1], []).append(f_)
-        out = []
-        for i_, e_ in enumerate(exports):
-            out += swap.get(i_, [e_])
-        return out + extra
+        return uploaded(sid)
 
     app.config["gallery_delivery_set"] = delivery_set
 
+    def _kinds(kind):
+
+        return ("export", "version") if kind == "export" else ("version",) if kind == "final" else (kind,)
+
     def newest_upload(sid, kind):
 
-        r_ = q("SELECT MAX(done_at) m FROM photo_files WHERE session_id=? AND kind=? AND state='done'", (sid, kind), one=True)
+        ks = _kinds(kind)
+        r_ = q(f"SELECT MAX(done_at) m FROM photo_files WHERE session_id=? AND kind IN ({','.join('?' * len(ks))}) AND state='done'",
+               (sid,) + ks, one=True)
         return r_["m"] if r_ else None
 
     def new_since_build(s, g, kind):
@@ -3073,12 +3043,14 @@ def register(ctx):
         if not (g and g["built_at"]):
             return 0
         upto = g["built_upto"] if "built_upto" in g.keys() else None
+        ks = _kinds(kind)
+        in_ = f"kind IN ({','.join('?' * len(ks))})"
         if upto:
-            r_ = q("SELECT COUNT(*) n FROM photo_files WHERE session_id=? AND kind=? AND state='done' AND done_at > ?",
-                   (s["id"], kind, upto), one=True)
+            r_ = q(f"SELECT COUNT(*) n FROM photo_files WHERE session_id=? AND {in_} AND state='done' AND done_at > ?",
+                   (s["id"],) + ks + (upto,), one=True)
         else:
-            r_ = q("SELECT COUNT(*) n FROM photo_files WHERE session_id=? AND kind=? AND state='done' AND date(done_at, 'localtime') > ?",
-                   (s["id"], kind, g["built_at"][:10]), one=True)
+            r_ = q(f"SELECT COUNT(*) n FROM photo_files WHERE session_id=? AND {in_} AND state='done' AND date(done_at, 'localtime') > ?",
+                   (s["id"],) + ks + (g["built_at"][:10],), one=True)
         return r_["n"] if r_ else 0
 
     def dress(brand):
@@ -3113,7 +3085,7 @@ def register(ctx):
             finals = uploaded(sid, "final")
             if needs_finals(s) and not finals and not proofs_ok:
 
-                JOBS[sid] = dict(state="error", done=0, total=0, error="Upload the retouched finals on the Retouch row first.")
+                JOBS[sid] = dict(state="error", done=0, total=0, error=NO_VERSIONS_YET)
                 return redirect(back)
             if build_from_finals(s, len(finals)) and finals:
                 src = delivery_set(sid)
@@ -3133,9 +3105,23 @@ def register(ctx):
             x("UPDATE galleries SET source_dir=? WHERE session_id=?", (str(src) + "/", sid))
             upto = None
         word = (s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or ""
-        key = codeword_key(g["key"], cw_id(g, gid), word)
         fixed = g["cw_fixed"] if "cw_fixed" in g.keys() else None
-        if fixed and ((fixed == "none") != (not norm_codeword(word)) or (fixed == "word" and (g["ekey"] or "") not in ("", key))):
+        if redo_flag(g) and not codeword_made(word):
+
+            JOBS[sid] = dict(state="error", done=0, total=0, error=REDO_WORDS)
+            return redirect(back)
+        if not fixed and not codeword_made(word) and not off_flag(g):
+
+            typed_ = bool(norm_codeword(word))
+            word = suggest_codeword()
+            x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (word, sid))
+            if typed_:
+                x("UPDATE galleries SET cw_tell=1 WHERE session_id=?", (sid,))
+                ctx.audit("The gallery passphrase typed by hand was replaced by one the app made (galleries now always "
+                          "use one). The client needs the new passphrase.", sid=sid, who="Lumen Aureum")
+        key = codeword_key(g["key"], cw_id(g, gid), word)
+        if fixed and not redo_flag(g) and not (off_flag(g) and not norm_codeword(word)) and (
+                fixed == "none" or (g["ekey"] or "") not in ("", key)):
 
             JOBS[sid] = dict(state="error", done=0, total=0,
                              error="This gallery is already online " + ("without a passphrase" if fixed == "none" else "with its passphrase")
@@ -3267,11 +3253,9 @@ def register(ctx):
 
     def adopt_source(s):
 
-        n_fin, n_up = len(uploaded(s["id"], "final")), len(uploaded(s["id"]))
-        if n_fin:
-            return dict(kind="finals", n=n_fin, words=f"the {n_fin} retouched final{'' if n_fin == 1 else 's'} uploaded here")
+        n_up = len(uploaded(s["id"]))
         if n_up:
-            return dict(kind="uploads", n=n_up, words=f"the {n_up} photo{'' if n_up == 1 else 's'} uploaded here")
+            return dict(kind="uploads", n=n_up, words=f"the {n_up} photo{'' if n_up == 1 else 's'} in the selection here")
         return dict(kind="gallery", n=0, words="the photos in the gallery itself, taken back out with its key")
 
     def _host_cfg():
@@ -3355,7 +3339,8 @@ def register(ctx):
         if g_ is None:
             x("INSERT INTO galleries (session_id, key) VALUES (?,?)", (sid, key))
         want_days = gdays(sid) * (2 if s["extension_used"] else 1)
-        x("""UPDATE galleries SET key=?, ekey=?, cw_fixed='none', built_at=NULL, n_files=?, out_dir='', source_dir='',
+
+        x("""UPDATE galleries SET key=?, ekey=?, cw_fixed='none', cw_redo=1, built_at=NULL, n_files=?, out_dir='', source_dir='',
              upload_state='up', uploaded_at=?, removed_at=NULL, dark_at=NULL, upload_error='', host_fp=?, link_base=?,
              sealed_gen=0, page_set=NULL, limits_days=?, limits_contact=?, picks_hash='', draft_n=NULL, draft_at=NULL,
              proof=0, built_upto=NULL, adopted=?, adopted_old=1, adopted_fmt=?, adopt_until=? WHERE session_id=?""",
@@ -3399,9 +3384,7 @@ def register(ctx):
             host = gallery_host()
             m, fmt = adopt_manifest(host, gid, key)
             src_ = adopt_source(s)
-            if src_["kind"] == "finals":
-                src, upto = uploaded(sid, "final"), newest_upload(sid, "final")
-            elif src_["kind"] == "uploads":
+            if src_["kind"] == "uploads":
                 src, upto = uploaded(sid), newest_upload(sid, "export")
             else:
                 import hostfiles
@@ -3410,7 +3393,7 @@ def register(ctx):
                     gone = [it.get("o") or it["f"] for it in m["items"] if b.stat(f"{gid}/{it.get('o') or it['f']}") is None]
                 if gone:
                     raise AdoptRefused(f"{len(gone)} of the gallery's photos are missing on the web host; upload the "
-                                       "finals to this session and try again.")
+                                       "photos to the selection here and try again.")
                 src, upto = pulled_back(host, gid, key, m), None
         except AdoptRefused as e:
             JOBS[sid] = dict(state="error", done=0, total=0, error=str(e))
@@ -3705,6 +3688,7 @@ def register(ctx):
             mark_online(gid)
             with app.app_context():
                 mark_page_set(sid)
+                redo_done(sid)
                 ctx.audit(("Download gallery" if is_download(gid) else "Gallery") + f" uploaded ({k} files)"
                           + (", in place of the one that was online" if replace else "")
                           + ((f", put back online for one download (until {ctx.nice(until_)} if it isn't used)" if once_ else
@@ -3737,6 +3721,22 @@ def register(ctx):
                             add_leftover(gid, host_fingerprint())
                         except Exception:
                             app.logger.exception("gallery leftover %s", gid)
+
+    def redo_done(sid):
+
+        g_ = gal(sid)
+        if off_flag(g_) and g_["cw_fixed"] != "none" and (g_["ekey"] or g_["key"]) == g_["key"]:
+
+            x("UPDATE galleries SET cw_fixed='none' WHERE session_id=?", (sid,))
+            window_changed(sid)
+            ctx.audit("The gallery is online without a passphrase, at the same link.", sid=sid, who="Lumen Aureum")
+            return
+        if not redo_flag(g_):
+            return
+        x("UPDATE galleries SET cw_redo=0, cw_fixed='word', cw_tell=1 WHERE session_id=?", (sid,))
+        window_changed(sid)
+        ctx.audit("The gallery is online with its new passphrase, at the same link. The client needs the new passphrase.",
+                  sid=sid, who="Lumen Aureum")
 
     def do_update(sid, gid, job=None):
 
@@ -3781,6 +3781,7 @@ def register(ctx):
             mark_online(gid)
             with app.app_context():
                 mark_page_set(sid)
+                redo_done(sid)
                 if old_:
                     x("UPDATE galleries SET adopted_old=0, limits_days=?, limits_contact=? WHERE session_id=?",
                       (days_, contact_email(), sid))
@@ -3846,6 +3847,10 @@ def register(ctx):
         if g["upload_state"] == "up" and not g["removed_at"] and not replace:
             gid = s["gallery_id"]
             if gid and not online_is_current(gid):
+                why_ = word_problem(gid)
+                if why_:
+                    x("UPDATE galleries SET upload_error=? WHERE session_id=?", (why_, sid))
+                    return
                 try:
                     if not ctx.hooks.guard("gallery_upload", lambda: do_update(sid, gid), sid=sid, gallery_id=gid,
                                            n_files=g["n_files"], update=True, kind="update",
@@ -3869,11 +3874,11 @@ def register(ctx):
         word = (s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or ""
         if codeword_key(g["key"], cw_id(g, gid), word) != (g["ekey"] or g["key"]):
             x("UPDATE galleries SET upload_state=?, upload_error=? WHERE session_id=?",
-              ("up" if replace else "error", "the passphrase changed after the gallery was built: press Rebuild, then Upload", sid))
+              ("up" if replace else "error", WORD_STALE, sid))
             return
-        if norm_codeword(word) and word_refused(unchecked=True):
+        if not codeword_made(word) and not (off_flag(g) and not norm_codeword(word)):
             x("UPDATE galleries SET upload_state=?, upload_error=? WHERE session_id=?",
-              ("up" if replace else "error", word_refused(unchecked=True), sid))
+              ("up" if replace else "error", REDO_WORDS if redo_flag(g) else NO_WORD, sid))
             return
         try:
 
@@ -3954,6 +3959,14 @@ def register(ctx):
         gid = s["gallery_id"] or ""
         if not (g and g["upload_state"] == "removed" and g["removed_at"] and GID_OK.match(gid)
                 and (OUT_ROOT / gid / "manifest.bin").is_file()):
+            return redirect(back)
+        word_ = (s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or ""
+        if not codeword_made(word_) and not (off_flag(g) and not norm_codeword(word_)):
+
+            from flask import session as _fs, g as _g
+            x("UPDATE galleries SET cw_redo=1 WHERE session_id=?", (sid,))
+            _g.refused = True
+            _fs["notice"] = REDO_WORDS
             return redirect(back)
         if request.form.get("mode") == "once":
             pieces = zip_pieces(gid, g["ekey"] or g["key"]) if gate_built(gid) else []
@@ -4178,7 +4191,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                     dark += 1
                 elif not (GID_OK.match(gid or "") and (OUT_ROOT / gid / "manifest.bin").is_file()):
                     missing.append(r["client"])
-                elif static_host() and has_codeword(gid):
+                elif redo_flag(r):
                     no_check.append(r["client"])
                 else:
                     old = old_for(r["host_fp"])
@@ -4253,9 +4266,9 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             msg += " Not moved: " + ", ".join(missing[:8]) + (" and more" if len(missing) > 8 else "") + \
                    ". Rebuild those on their sessions, then move again."
         if no_check:
-            msg += " Left on the earlier host, as this web host can't check passphrases: " + ", ".join(no_check[:8]) + \
+            msg += " Left on the earlier host until each has a new passphrase: " + ", ".join(no_check[:8]) + \
                    (" and more" if len(no_check) > 8 else "") + \
-                   ". Turn passphrases off for galleries here (Setup, Online galleries) and remove each one's passphrase, or choose a host that can check passphrases."
+                   ". Press Give it a new passphrase on those sessions, then move again."
         if failed:
             msg += " Still on the earlier host after a failed upload: " + ", ".join(failed[:8]) + \
                    (" and more" if len(failed) > 8 else "") + ". Press Upload on those sessions."
@@ -4747,8 +4760,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
 
     def sync_once(sids=None):
 
+        began_, looked_ = time.time(), {}
         if sids is None:
-            LAST_CHECK["at"] = time.time()
             check_moved()
             try:
                 clear_leftovers()
@@ -4768,7 +4781,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             fp_now = ""
         for r in rows:
             if sids is not None:
-                LAST_CHECK.setdefault("sid", {})[r["sid"]] = time.time()
+                looked_[r["sid"]] = time.time()
             gid = r["gallery_id"]
             dl = online_download(gid)
             first = dl_start(r["sid"], r["sd_shipped"], r["first_visit"]) if dl else r["first_visit"]
@@ -4964,6 +4977,9 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                     x("UPDATE galleries SET prune_due=NULL WHERE session_id=?", (r["sid"],))
             except Exception:
                 app.logger.exception("gallery prune %s", gid)
+        if sids is None:
+            LAST_CHECK["at"] = began_
+        LAST_CHECK.setdefault("sid", {}).update(looked_)
         if sids is not None:
             return failed
         if app.config["clock_ok"]():
@@ -5174,9 +5190,6 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             elif now_.get("kind") == "unreachable" and not out:
                 out.append(dict(text="Your web host could not be reached at the last daily check. Check its settings in Setup.",
                                 link=url_for("setup_step", step="galleries"), level="fix"))
-        if has_host() and static_host() and codewords_on():
-            out.append(dict(text=NO_CODEWORD_CHECK + " Choose what to do in Online galleries.",
-                            link=url_for("setup_step", step="galleries") + "#no-cw-check", level="fix"))
         return out
 
     ctx.hooks.alerts.append(host_alerts)
@@ -5458,6 +5471,10 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         back = url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery"
         if not (g and g["upload_state"] == "up" and not g["removed_at"]) or restored_once(g):
             return redirect(back)
+        if redo_flag(g):
+            _g.refused = True
+            _fs["notice"] = REDO_WORDS
+            return redirect(back)
         try:
             day = date.fromisoformat((request.form.get("day") or "")[:10])
         except ValueError:
@@ -5586,6 +5603,12 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                     app.logger.warning("replace link: the kept %s does not open; not carried", name)
         new, key = new_gid(), new_key()
         word = (s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or ""
+        if not codeword_made(word):
+            typed_ = bool(norm_codeword(word))
+            word = suggest_codeword()
+            x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (word, sid))
+            if typed_:
+                x("UPDATE galleries SET cw_tell=1 WHERE session_id=?", (sid,))
         new_ekey = codeword_key(key, new, word)
         picks_hash = ""
         for name, payload in carried.items():
@@ -5807,8 +5830,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         gid = s["gallery_id"] or ""
         if g and g["built_at"] and is_download(gid) != (wants_download(s) or is_adopted(g)):
             return 0
-        if use_fin:
-            return new_since_build(s, g, "final") + (new_since_build(s, g, "export") if g and is_download(gid) else 0)
+        if use_fin and not (g and is_download(gid)):
+            return new_since_build(s, g, "final")
         return new_since_build(s, g, "export")
 
     def codeword_changed(s, g):
@@ -5964,8 +5987,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         except Exception:
             fp_ = ""
         fids = {}
-        for r_ in q("""SELECT session_id, id, name FROM photo_files WHERE kind IN ('final', 'export') AND state='done'
-                       ORDER BY kind='final' DESC, id"""):
+        for r_ in q("""SELECT session_id, id, name FROM photo_files WHERE kind IN ('version', 'export') AND state='done'
+                       ORDER BY kind='version' DESC, id"""):
             if r_["session_id"] not in fids:
                 fids[r_["session_id"]] = r_["id"]
         k = dict(today=date.today(), has_host=has_, fp=fp_, base=base_url(), served=served_changed() or {}, fids=fids,
@@ -6152,7 +6175,6 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                                       proof=proof_built(s["id"]),
                                       rh=ctx.refund_hold_state(s["id"]),
                                       updating=UPDATING.get(s["id"]),
-                                      cw_on=bool(ctx.C.POLICY[s["type"]].get("gallery_codeword")),
                                       stale_cw=codeword_changed(s, g),
 
                                       brand_rebuild=rebuild_fields(s, g) if details_changed(s, g) else None,
@@ -6162,8 +6184,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                                       stale_mark=bool(g and g["built_at"] and not proof_built(s["id"]) and s["stage"] != "closed"
                                                       and not is_download(gid) and not wants_download(s) and not adopted_old(g)
                                                       and (setting_("proof_mark") or "") in ("tiled", "corner")),
-                                      word_no=word_refused() if g and g["upload_state"] != "up" and norm_codeword(
-                                          (s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or "") else "",
+                                      redo=redo_flag(g), off=off_flag(g), tell=bool(g and "cw_tell" in g.keys() and g["cw_tell"]),
                                       back=url_for("client_stage", hid=s["household_id"]) + f"?s={s['id']}#gallery",
                                       link=gallery_link(s["id"]) if g and g["upload_state"] == "up" else None,
                                       stale=bool(g and gid and g["upload_state"] == "up" and not online_is_current(gid)),
@@ -6218,7 +6239,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                   "Your photos are ready. Open your gallery to pick your favorites:") + "\n" + link,
                  f"The gallery is open for {days} days after you first open it."
                  + (" Please download your photos in that time." if dl else "")
-                 + (" When it asks, enter the passphrase you chose with me." if "&c=1" in link else ""),
+                 + (" When it asks, enter the passphrase I gave you." if "&c=1" in link else ""),
                  f"Thank you,\n{sign}" if sign else "Thank you"]
         body = "\n\n".join(lines)
         from formats import drop_codewords
@@ -6245,6 +6266,240 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         return [row]
 
     ctx.hooks.session_actions.append(new_link_row)
+
+    def client_name(s):
+        hh_ = q("SELECT name FROM households WHERE id=?", (s["household_id"],), one=True)
+        return (hh_["name"] if hh_ else "") or "the client"
+
+    def redo_busy(sid):
+        return (JOBS.get(sid) or {}).get("state") == "running" or sid in UPDATING
+
+    @app.get("/session/<int:sid>/gallery/new-passphrase", endpoint="gallery_new_word")
+    def gallery_new_word(sid):
+
+        from flask import render_template, session as _fs
+        s = session(sid)
+        g = gal(sid)
+        back = url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery"
+        if not redo_flag(g):
+            _fs["notice"] = "This gallery has a passphrase the app made already."
+            return redirect(back)
+        if being_deleted(s):
+            return refuse_deleting(s, back)
+        old_ = norm_codeword((s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or "")
+        return render_template("gallery_new_word.html", s=s, word=suggest_codeword(), who=client_name(s), back=back,
+                               had_word=bool(old_) and (g["ekey"] or "") not in ("", g["key"]), busy=redo_busy(sid),
+                               online=bool(g["upload_state"] == "up" and not g["removed_at"]))
+
+    @app.post("/session/<int:sid>/gallery/new-passphrase", endpoint="gallery_new_word_go")
+    def gallery_new_word_go(sid):
+
+        from flask import session as _fs, g as _g
+        s = session(sid)
+        g = gal(sid)
+        back = url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery"
+        if being_deleted(s):
+            return refuse_deleting(s, back)
+        word = norm_codeword(request.form.get("word") or "")
+        if not redo_flag(g):
+            _g.refused = True
+            _fs["notice"] = "This gallery has a passphrase the app made already."
+            return redirect(back)
+        if not codeword_made(word):
+            _g.refused = True
+            _fs["notice"] = "Not changed: use the passphrase the app made for you on that page."
+            return redirect(url_for("gallery_new_word", sid=sid))
+        if redo_busy(sid):
+            _g.refused = True
+            _fs["notice"] = "Not changed: the gallery is being built or updated right now. Try again once that is done."
+            return redirect(back)
+        fields = None if adopted_old(g) else rebuild_fields(s, g)
+        if not adopted_old(g) and not fields:
+            _g.refused = True
+            _fs["notice"] = ("Not changed: nothing is left here to build this gallery from. Add its photos to the "
+                             "selection, then give it a new passphrase.")
+            return redirect(back)
+        x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (word, sid))
+        ctx.audit("Gave the gallery a new passphrase (made by the app). It is built again and updated online at the same "
+                  "link; the message to the client follows once it is up.", sid=sid)
+        if adopted_old(g):
+            return gallery_bring_up_to_date(sid)
+        live = bool(g["upload_state"] == "up" and not g["removed_at"])
+        return start_build(sid, fields.get("from"), fields.get("source_dir", ""), fields.get("proofs_ok"),
+                           then_upload=live and has_host())
+
+    @app.post("/session/<int:sid>/gallery/remove-passphrase", endpoint="gallery_remove_word")
+    def gallery_remove_word(sid):
+        from flask import session as _fs, g as _g
+        s = session(sid)
+        g = gal(sid)
+        back = url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery"
+        if being_deleted(s):
+            return refuse_deleting(s, back)
+        note = " ".join((request.form.get("note") or "").split())[:300]
+        if not note:
+            _g.refused = True
+            _fs["notice"] = "Not removed: say why the passphrase comes off. The note goes into History."
+            return redirect(back)
+        if redo_busy(sid):
+            _g.refused = True
+            _fs["notice"] = "Not removed: the gallery is being built or updated right now. Try again once that is done."
+            return redirect(back)
+        fields = rebuild_fields(s, g) if g and g["built_at"] else None
+        if g and g["built_at"] and not fields:
+            _g.refused = True
+            _fs["notice"] = "Not removed: nothing is left here to build this gallery from again."
+            return redirect(back)
+        if g is None:
+            ensure(s)
+        x("UPDATE sessions SET gallery_codeword='' WHERE id=?", (sid,))
+        x("UPDATE galleries SET cw_off=1, cw_redo=0, cw_tell=0 WHERE session_id=?", (sid,))
+        ctx.audit(f"Removed the gallery passphrase: {note}", sid=sid)
+        if not fields:
+            _fs["notice"] = "The passphrase is removed. The gallery will open from its link alone."
+            return redirect(back)
+        g = gal(sid)
+        live = bool(g["upload_state"] == "up" and not g["removed_at"])
+        return start_build(sid, fields.get("from"), fields.get("source_dir", ""), fields.get("proofs_ok"),
+                           then_upload=live and has_host())
+
+    @app.post("/session/<int:sid>/gallery/add-passphrase", endpoint="gallery_add_word")
+    def gallery_add_word(sid):
+
+        from flask import session as _fs
+        s = session(sid)
+        g = gal(sid)
+        back = url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery"
+        if being_deleted(s):
+            return refuse_deleting(s, back)
+        if not off_flag(g):
+            return redirect(back)
+        if g["cw_fixed"]:
+            x("UPDATE galleries SET cw_off=0, cw_redo=1 WHERE session_id=?", (sid,))
+            ctx.audit("Adding a passphrase to the gallery again", sid=sid)
+            return redirect(url_for("gallery_new_word", sid=sid))
+        x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (suggest_codeword(), sid))
+        x("UPDATE galleries SET cw_off=0, cw_tell=1 WHERE session_id=?", (sid,))
+        ctx.audit("Added a passphrase to the gallery again (made by the app)", sid=sid)
+        _fs["notice"] = "Added a passphrase. Build the gallery again so it asks for it, and tell the client."
+        return redirect(back)
+
+    def word_mail(s, word):
+
+        from urllib.parse import quote as qu
+        who = next(iter(ctx.client_people(s["household_id"], s["type"], email=True)), None)
+        first = ((who["name"] or "").split() or [""])[0] if who else ""
+        both = [p_ for p_ in ctx.couple_of(s["household_id"], s["type"]) if (p_["email"] or "").strip()]
+        if both:
+            who = dict(name="", email=",".join(p_["email"].strip() for p_ in both))
+            first = " and ".join(((p_["name"] or "").split() or [""])[0] for p_ in both if (p_["name"] or "").strip())
+        if not who or not (who["email"] or "").strip():
+            return ""
+        sign = setting_("photographer_name") or setting_("business_name") or setting_("studio_name")
+        title = ((s["title"] if "title" in s.keys() else "") or "").strip()
+        body = "\n\n".join([f"Hi {first}," if first else "Hello,",
+                             "Your gallery now asks for a passphrase. Open it from the same link as before, and when it "
+                             "asks, enter:\n" + word,
+                             f"Thank you,\n{sign}" if sign else "Thank you"])
+        subject = "Your gallery's passphrase" + (f": {title}" if title else "")
+        return f"mailto:{qu(who['email'], safe='@,')}?subject={qu(subject)}&body={qu(body)}"
+
+    TELL_HOW = {"email": "by email", "text": "by text message", "print": "on a printed passphrase card",
+                "phone": "by phone or in person", "other": "another way"}
+
+    def link_emailed(sid):
+
+        return bool(q("""SELECT 1 FROM audit WHERE session_id=? AND (action LIKE '%gallery link by email%'
+                         OR action LIKE 'The new gallery link was sent%')""", (sid,), one=True))
+
+    def word_text(s, word):
+
+        ppl = ctx.client_people(s["household_id"], s["type"])
+        phone_ = next((re.sub(r"[^0-9+]", "", p_["phone"] or "") for p_ in ppl if len(re.sub(r"[^0-9+]", "", p_["phone"] or "")) >= 7), "")
+        sign = setting_("photographer_name") or setting_("business_name") or setting_("studio_name")
+        body = (f"Your gallery now asks for a passphrase. Open it from the same link as before and enter: {word}"
+                + (f" ({sign})" if sign else ""))
+        return phone_, body
+
+    def tell_row(s):
+
+        g = gal(s["id"])
+        if not (g and "cw_tell" in g.keys() and g["cw_tell"]):
+            return []
+        return [dict(what="The gallery has a new passphrase: tell the client", primary=True, verb="Tell the client",
+                     href=url_for("gallery_tell_word", sid=s["id"]))]
+
+    ctx.hooks.session_actions.append(tell_row)
+
+    @app.get("/session/<int:sid>/gallery/tell-passphrase", endpoint="gallery_tell_word")
+    def gallery_tell_word(sid):
+
+        from flask import render_template
+        s = session(sid)
+        word = (s["gallery_codeword"] or "").strip()
+        phone_, sms_body = word_text(s, word)
+        from urllib.parse import quote as qu
+        return render_template("gallery_tell_word.html", s=s, word=word, who=client_name(s),
+                               back=url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery",
+                               mail=word_mail(s, word), emailed=link_emailed(sid), sms_body=sms_body,
+                               sms=f"sms:{phone_}?&body={qu(sms_body)}" if phone_ else "",
+                               pending=bool((gal(sid) or {"cw_tell": 0})["cw_tell"]))
+
+    @app.get("/session/<int:sid>/gallery/passphrase-card", endpoint="gallery_word_card")
+    def gallery_word_card(sid):
+
+        from flask import render_template
+        s = session(sid)
+        return ctx.html_pdf(render_template("gallery_word_card.html", s=s, word=(s["gallery_codeword"] or "").strip(),
+                                            studio=setting_("business_name") or setting_("studio_name"),
+                                            sign=setting_("photographer_name") or setting_("business_name")),
+                            "gallery-passphrase.pdf")
+
+    @app.post("/session/<int:sid>/gallery/passphrase-sent", endpoint="gallery_word_sent")
+    def gallery_word_sent(sid):
+
+        s = session(sid)
+        how = request.form.get("how") or "other"
+        if how not in TELL_HOW:
+            how = "other"
+        x("UPDATE galleries SET cw_tell=0 WHERE session_id=?", (sid,))
+        ctx.audit(f"Told the client the gallery's passphrase {TELL_HOW[how]}", sid=sid)
+        word = (s["gallery_codeword"] or "").strip()
+        if how == "email" and request.form.get("mail"):
+            draft = word_mail(s, word)
+            if draft:
+                return redirect(draft)
+        if how == "print" and request.form.get("card"):
+            return gallery_word_card(sid)
+        if how == "text" and request.form.get("sms"):
+            from urllib.parse import quote as qu
+            phone_, body = word_text(s, word)
+            if phone_:
+                return redirect(f"sms:{phone_}?&body={qu(body)}")
+        return redirect(ctx.safe_back(request.form.get("back"))
+                        or url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery")
+
+    def redo_today():
+
+        out = []
+        try:
+            rows = q("""SELECT s.*, h.name AS household FROM galleries g JOIN sessions s ON s.id=g.session_id
+                        JOIN households h ON h.id=s.household_id WHERE g.cw_redo=1 ORDER BY h.name""")
+        except Exception:
+            return out
+        for s_ in rows:
+            if redo_busy(s_["id"]) or being_deleted(s_):
+                continue
+            link = url_for("gallery_new_word", sid=s_["id"])
+            out.append(dict(text=f"Give {s_['household']}'s gallery a new passphrase", link=link,
+                            who=dict(name=s_["household"], link=url_for("client_stage", hid=s_["household_id"], s=s_["id"]),
+                                     hid=s_["household_id"]),
+                            verb="Give it a new passphrase", when=date.today().isoformat(),
+                            help="It went online without a passphrase the app made. It keeps working as it is, but "
+                                 "can't be updated, extended or moved until it has one."))
+        return out
+
+    ctx.hooks.today.append(redo_today)
 
     def step_action(label, s):
         here = url_for("client_stage", hid=s["household_id"]) + f"?s={s['id']}#gallery"
@@ -6286,15 +6541,11 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         if not (g and g["built_at"]) or (is_download(gid) != dl_next):
             n_fin = len(uploaded(s["id"], "final"))
             fin = build_from_finals(s, n_fin)
-            n = n_fin if fin else len(uploaded(s["id"]))
+            n = len(uploaded(s["id"])) if (n_fin or not fin) else 0
             if not n:
                 return None
-            what = f"{n} {'retouched final' if fin else 'edited photo'}{'' if n == 1 else 's'} uploaded, no gallery yet"
+            what = f"{n} photo{'' if n == 1 else 's'} in the selection, no gallery yet"
             verb = "Build download gallery" if dl_next else "Build gallery"
-            cw_on = bool(ctx.C.POLICY[s["type"]].get("gallery_codeword"))
-            if cw_on and not s["gallery_codeword"] and not (g and g["cw_fixed"] == "none") and not gallery_download_too(s):
-
-                return dict(what=what, verb="Add the passphrase, then build", href=here)
 
             return dict(what=what, verb=verb, post=url_for("build_gallery", sid=s["id"]),
                         fields={"from": "finals" if fin else "uploads"}, reloads=True)
@@ -6442,7 +6693,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
 
         finals = uploaded(s["id"], "final")
         if picking_type(s) and picks_in(s) and not finals and not proofs_ok:
-            return None, "Upload the retouched finals on the Retouch row first."
+            return None, NO_VERSIONS_YET
         src = delivery_set(s["id"]) if finals else uploaded(s["id"])
         if not src and FOLDERS:
             g_ = gal(s["id"])

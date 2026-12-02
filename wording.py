@@ -24,7 +24,8 @@ FIELDS = {
         ("HOW YOU DELIVER", "how the photos reach the client"),
         ("DELIVERY DAYS", "days until the photos are ready"),
         ("THE LINK", "for delivery by download link: how long the link stays open (empty otherwise)"),
-        ("HOW LONG", "how long you keep unedited files"),
+        ("HOW LONG", "how long you keep the original files from the session (Originals): every file, used or not"),
+        ("HOW LONG EDITED", "how long you keep your copies of the edited photos the client sees (the selection)"),
         ("THE PHOTOS", "who owns the photos, or what the license covers"),
         ("HOW I MAY USE THEM", "your portfolio permission"),
         ("MINORS", "the parent-or-guardian sentence, when a minor is photographed"),
@@ -74,7 +75,7 @@ If I cannot photograph your session because of illness, injury, emergency or equ
 If photos are lost, damaged or not taken, for any reason, or I do not do something this agreement says, I will, at your choice, refund the part of the price that covers what was lost or not done, or reshoot it at no charge if that is possible. In no case will I owe you more than you have paid me under this agreement. This is your only remedy against me. I am not responsible for indirect or consequential losses, such as the cost of re-staging an event, or for emotional distress. This section does not limit my responsibility for harm I cause through gross negligence or on purpose.
 
 # 6. What I provide, and what you receive
-[WHAT I PROVIDE] Before delivery I may show you proofs in a private gallery so you can choose favorites. Proofs are for choosing only and are not the delivered photos. You receive the edited photos [HOW YOU DELIVER], within [DELIVERY DAYS] days of the session. [THE LINK] I keep the unedited files and my copies of the edited photos for [HOW LONG] after delivery, then delete them. Copies in my backups are removed as those backups are replaced. If you ask me in writing, I will delete your photos sooner. Please keep your own copies of the photos you receive.
+[WHAT I PROVIDE] Before delivery I may show you proofs in a private gallery so you can choose favorites. Proofs are for choosing only and are not the delivered photos. You receive the edited photos [HOW YOU DELIVER], within [DELIVERY DAYS] days of the session. [THE LINK] I keep the original files from your session for [HOW LONG] after delivery and my copies of the edited photos for [HOW LONG EDITED], then delete them. Copies in my backups are removed as those backups are replaced. If you ask me in writing, I will delete your photos sooner. Please keep your own copies of the photos you receive.
 
 # 7. The photos
 [THE PHOTOS]
@@ -167,6 +168,23 @@ def no_proofs_text(text):
 def no_link_text(text):
 
     for old, new in NO_LINK_SWAPS:
+        text = text.replace(old, new)
+    return text
+
+KEEP_SWAPS = [
+    ("I keep the unedited files and my copies of the edited photos for [HOW LONG] after delivery, then delete them.",
+     "I keep the unedited files for [HOW LONG] and my copies of the edited photos for [HOW LONG EDITED] after delivery,"
+     " then delete them."),
+    ("I keep the unedited files for [HOW LONG] after delivery, then delete them.",
+     "I keep the unedited files for [HOW LONG] and my copies of the edited photos for [HOW LONG EDITED] after delivery,"
+     " then delete them."),
+]
+
+def two_keeps_text(text):
+
+    for old, new in KEEP_SWAPS:
+        if "[HOW LONG EDITED]" in text:
+            break
         text = text.replace(old, new)
     return text
 

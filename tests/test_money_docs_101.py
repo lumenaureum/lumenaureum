@@ -147,7 +147,7 @@ def test_refunds_recorded_the_old_way_fold_into_credits(tmp_path, monkeypatch):
     assert t["quoted"] == 300 and round(t["due"], 2) == 200 and t["refund_credit"] == 40
     assert not _q(A, "SELECT 1 FROM lines WHERE fee_key LIKE 'refund:%'")
 
-def test_deleting_a_refunded_session_names_its_issued_documents(tmp_path, monkeypatch):
+def test_deleting_a_session_with_issued_documents_archives_it_and_their_numbers_stay_used(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
     sid = _new(A, c, "family", subject_name="Ava")
     _line(c, sid, "45")
@@ -157,11 +157,11 @@ def test_deleting_a_refunded_session_names_its_issued_documents(tmp_path, monkey
     inv, rec = _number(A, sid, "INV"), _number(A, sid, "R")
     _pay(c, sid, "45", kind="refund")
     page = _page(c, f"/session/{sid}/edit")
-    assert f"Issued documents {inv}, {rec} are kept in History" in page
+    assert "Archive session" in page and inv in page and rec in page
+    assert "are kept in History" not in page
     assert c.post(f"/session/{sid}/delete", environ_base=E).status_code == 302
-    assert not _q(A, "SELECT 1 FROM sessions WHERE id=?", (sid,))
-    note = _q(A, "SELECT note FROM audit WHERE action LIKE 'Deleted the%session%'")[0][0]
-    assert inv in note and rec in note
+    assert _q(A, "SELECT archived FROM sessions WHERE id=?", (sid,))[0][0]
+    assert {r_[0] for r_ in _q(A, "SELECT number FROM doc_numbers WHERE session_id=?", (sid,))} == {inv, rec}
     other = _new(A, c, "family", subject_name="Ben")
     _line(c, other, "100")
     c.post(f"/session/{other}/invoice/issue", environ_base=E)

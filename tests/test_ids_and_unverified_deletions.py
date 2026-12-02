@@ -145,7 +145,7 @@ def test_apply_goes_through_the_normal_delete_and_signs_it(tmp_path, monkeypatch
     with A.app.test_request_context():
         key, good, legacy, forged = A._sort_deletions(A.db())
         assert {d_["id"] for d_ in good} == {hid, other} and not forged
-    assert any("Deleted a client record" in a for (a,) in _q(A, "SELECT action FROM audit"))
+    assert any("Purged a client record" in a for (a,) in _q(A, "SELECT action FROM audit"))
     assert "Review and decide" not in c.get("/", environ_base=E).get_data(as_text=True)
 
 def test_apply_only_touches_what_the_page_listed(tmp_path, monkeypatch):

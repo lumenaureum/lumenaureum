@@ -49,6 +49,7 @@ def keyed(monkeypatch):
     import plugin_install as P
     from test_300_plugin_install import PUB
     monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     return P
 
 def test_a_refused_package_keeps_the_code_counts_nothing_and_keeps_the_link(keyed, tmp_path, monkeypatch):
@@ -333,6 +334,7 @@ def test_error_pages_are_the_apps_own_with_a_way_back(tmp_path, monkeypatch):
         assert "Werkzeug" not in page and "The requested URL" not in page, path
 
 def test_a_plugin_file_too_large_says_the_plugin_is_too_large(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     A, c = studio(tmp_path, monkeypatch)
     monkeypatch.setitem(A.app.config, "MAX_CONTENT_LENGTH", 1024)
     r = c.post("/settings/plugins/add", data=dict(how="file", current=TEST_PASSWORD, code="123456",

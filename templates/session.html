@@ -182,14 +182,10 @@
     <label><span>Don't show{{ help("Photos the client asked you not to show.") }}</span><input name="veto" value="{{ s.veto }}"></label>
   </div>
   <p class="ui-mute">You choose up to {{ C.MARKETING_PICKS }} photos for your portfolio. The client may suggest favorites, and you never show a photo they asked you not to.</p>
-  {% set gcw_ = C.POLICY[s.type].get('gallery_codeword') or s.gallery_codeword %}
-  {% set cwfix_ = gallery_cw_fixed(s.id) if gcw_ else none %}
-  {%- if cwfix_ %}
-  <div class="ui-form-row"><span class="ui-label">Gallery passphrase</span><span id="f-gallery_codeword-fixed">{{ ('"' ~ s.gallery_codeword ~ '"') if cwfix_ == 'word' and s.gallery_codeword else 'None' }}</span></div>
-  <p class="ui-mute" id="cw-fixed">{% if cwfix_ == 'none' %}The gallery is online without a passphrase, so the link you sent keeps working as it is. To ask for one, replace the link on the client page (Gallery, More...), then add the passphrase there.{% else %}The gallery is online, so its passphrase stays as it is: the link you sent keeps working.{% endif %}</p>
-  {%- elif gcw_ %}{%- set cwr_ = session.pop('cw_refused', None) %}{% set cwr_ = cwr_ if cwr_ and cwr_.sid == s.id else None %}
-  <div class="ui-form-row"><label class="ui-check" for="f-gallery_codeword">Gallery passphrase</label><input name="gallery_codeword" id="f-gallery_codeword" maxlength="60" class="ui-grow" value="{{ cwr_.word if cwr_ else (s.gallery_codeword or '') }}" autocomplete="off" placeholder="three words, e.g. heron maple tide"{% if cwr_ %} aria-invalid="true" aria-describedby="cw-refused"{% endif %}>{{ help("Three words the client chose. The gallery asks for them; with only the link, someone would have to guess them, so the app asks you to confirm a short or common word before saving it. Make one for me fills in five random words. It's never printed on the letter or written into any email the app drafts: the client chooses it with you in person or on the phone. Once the gallery is online, the word stays as it is so the link you sent keeps working.") }}<button class="ui-btn ui-btn-quiet" name="cw_make" value="1">Make one for me</button></div>
-  {%- if cwr_ %}<p id="cw-refused" class="ui-late">Not saved: this passphrase is too easy to guess. Use three or more words, or 14 letters or more, then save.{% if s.gallery_codeword %} The saved passphrase is still "{{ s.gallery_codeword }}".{% endif %}</p>{% endif %}{% endif %}
+  
+  {% set cwfix_ = gallery_cw_fixed(s.id) %}
+  <div class="ui-form-row"><span class="ui-label">Gallery passphrase</span><span id="f-gallery_codeword-shown">{{ ('"' ~ s.gallery_codeword ~ '"') if s.gallery_codeword else 'Made when the gallery is built' }}</span></div>
+  <p class="ui-mute" id="cw-fixed">{% if gallery_redo(s.id) %}The gallery went online without a passphrase the app made: Give it a new passphrase on the client page's Gallery block.{% elif cwfix_ %}The gallery is online, so its passphrase stays as it is: the link you sent keeps working.{% else %}Made by the app. New passphrase on the client page's Gallery block makes another, until the gallery is online.{% endif %}</p>
   <div class="ui-form-grid"><label><span>Retouch picks{{ help("The photos the client picked for retouching, with their notes.") }}</span><textarea name="retouch_picks" rows="3">{{ s.retouch_picks or '' }}</textarea></label></div>
   <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save delivery</button></div>
   </form>
@@ -206,10 +202,14 @@
 
 {% call ui.section('History', id='log') %}<p>{{ ui.go(client_page ~ '#history', 'History and notes for ' ~ s.household) }}</p>{% endcall %}
 
-{% call ui.section('Mark lost or delete', id='remove') %}
+{% call ui.section('Mark lost, archive, or delete', id='remove') %}
   <div class="ui-btnrow">
     {% if s.stage != 'lost' %}{{ ui.action(url_for('session_stage', sid=s.id), 'Mark lost', dict(stage='lost'), client_page, 'quiet', inplace=false, confirm='Mark this session as lost? It can be reopened.') }}{% endif %}
-    <form method="post" action="{{ url_for('session_delete', sid=s.id) }}" class="ui-action"{% if payments|rejectattr('voided')|list %} data-no-confirm{% endif %} data-confirm="Delete this session and everything on it?{% if issued_docs %} Issued {{ 'documents' if issued_docs|length > 1 else 'document' }} {{ issued_docs|join(', ') }} {{ 'are' if issued_docs|length > 1 else 'is' }} kept in History, and {{ 'their numbers are' if issued_docs|length > 1 else 'its number is' }} never used again.{% endif %}{% if print_orders_n %} {{ print_orders_n }} print order{{ 's' if print_orders_n > 1 else '' }} from its gallery {{ 'are' if print_orders_n > 1 else 'is' }} deleted with it.{% endif %}"><button class="ui-btn ui-btn-quiet">Delete session</button></form>
+    
+    {% if s.archived %}{{ ui.action(url_for('session_unarchive', sid=s.id), 'Unarchive session', {}, here, 'quiet', inplace=false) }}
+    {% elif official %}<form method="post" action="{{ url_for('session_delete', sid=s.id) }}" class="ui-action" data-confirm="Archive this session? It has {{ official|join(', ') }}, so it is kept, not deleted: its documents stay read-only and findable by number, and its History stays. It leaves the client page's list and Today. Unarchive brings it back in one click."><button class="ui-btn ui-btn-quiet">Archive session</button></form>
+    <p class="ui-mute" id="why-archive">Archive, not delete: it has {{ official|join(', ') }}.</p>
+    {% else %}<form method="post" action="{{ url_for('session_delete', sid=s.id) }}" class="ui-action" data-confirm="Delete this session? This goes: {{ destroys|join(', ') }}. One line without its name stays in History.{% if expenses %} Its expenses stay in your year's totals, as overhead.{% endif %} For {{ recent_days }} days you can bring it all back from Recently deleted on the client details page; after that its photos are destroyed.{% if issued_docs %} Issued {{ 'documents' if issued_docs|length > 1 else 'document' }} {{ issued_docs|join(', ') }} {{ 'keep their numbers' if issued_docs|length > 1 else 'keeps its number' }}, never used again.{% endif %}"><button class="ui-btn ui-btn-quiet">Delete session</button></form>{% endif %}
   </div>
 {% endcall %}
 </div>

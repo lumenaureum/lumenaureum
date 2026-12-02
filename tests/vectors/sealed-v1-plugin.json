@@ -1,0 +1,85 @@
+{
+ "format": "LAS1",
+ "notes": "Purpose 05 (plugin), added in 1.7 beside the frozen sealed-v1.json, whose keys it uses by name. Opened by the app alone; the browser and web host libraries refuse the purpose.",
+ "purposes": {
+  "plugin": {
+   "code": 5,
+   "mode": 2,
+   "max": 25165824,
+   "kinds": ""
+  }
+ },
+ "valid": [
+  {
+   "name": "plugin-typical",
+   "purpose": "plugin",
+   "gid": "",
+   "link_key": null,
+   "recipient": "recipient",
+   "eph": "eph",
+   "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaab",
+   "info_hex": "6c756d656e2d61757265756d207365616c6564004c415331020500",
+   "salt_hex": "045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b204b13e88845b1097932af9942f1c7165bfb6c9d9a01e64f29399fcf1db6560e7bd90be9936e1b728d8bdd05411257eb25a8fca89d2ece83870266d5d73abf5190c",
+   "ikm_hex": "385b35d5cf5ecbda01e51d34ded339ac5106b80709342c6a788ae379eaca4733",
+   "key_hex": "cd3ea48136c85313f6013db1dd935a4a3b8b4b697687fdc917afefc02dfd04fe",
+   "aad_hex": "4c415331020500a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2",
+   "plaintext_hex": "7b2276223a312c226964223a223031323334353637383961626364656630313233343536373839616263646566222c227061636b616765223a225545734642674141414141414141414141414141414141414141414141413d3d222c22706164223a2230303030303030303030303030303030227d",
+   "envelope_hex": "4c415331020500a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2a0a1a2a3a4a5a6a7a8a9aaabd1b4877fdea6278f67e7ae3ad970057feb3cf29bc98167d6270cfa5ab865d3da0175706cade1dc0d4a82eb15975f102ad40871715e74df96b04e83cd6ddcdd9103aabf261e2accee3a90c5bcc29b59c87d3eaa40b3d6116ebd122f3c09405380b185b226c68e904a0348fbfa25178b0fa6980c1ae50c6f1aca65694960a662a39590700284",
+   "envelope_b64u": "TEFTMQIFAKedkBuuDkf2BF8-ezQaLyTeDsZ7TGuWmNbRRKXQj1Jy3Mwb6viTGGsFMt-dpwpcllT8rt0QpsIAOpHQKNPbWndewclruj89YbKgoaKjpKWmp6ipqqvRtId_3qYnj2fnrjrZcAV_6zzym8mBZ9YnDPpauGXT2gF1cGyt4dwNSoLrFZdfECrUCHFxXnTflrBOg81t3N2RA6q_Jh4qzO46kMW8wptZyH0-qkCz1hFuvRIvPAlAU4CxhbImxo6QSgNI-_olF4sPppgMGuUMbxrKZWlJYKZio5WQcAKE"
+  }
+ ],
+ "invalid": [
+  {
+   "name": "plugin-other-studio",
+   "purpose": "plugin",
+   "recipient": "other_recipient",
+   "envelope_hex": "4c415331020500a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2a0a1a2a3a4a5a6a7a8a9aaabd1b4877fdea6278f67e7ae3ad970057feb3cf29bc98167d6270cfa5ab865d3da0175706cade1dc0d4a82eb15975f102ad40871715e74df96b04e83cd6ddcdd9103aabf261e2accee3a90c5bcc29b59c87d3eaa40b3d6116ebd122f3c09405380b185b226c68e904a0348fbfa25178b0fa6980c1ae50c6f1aca65694960a662a39590700284",
+   "check": "",
+   "open": "E_KID"
+  },
+  {
+   "name": "plugin-last-tag-byte-changed",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_hex": "4c415331020500a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2a0a1a2a3a4a5a6a7a8a9aaabd1b4877fdea6278f67e7ae3ad970057feb3cf29bc98167d6270cfa5ab865d3da0175706cade1dc0d4a82eb15975f102ad40871715e74df96b04e83cd6ddcdd9103aabf261e2accee3a90c5bcc29b59c87d3eaa40b3d6116ebd122f3c09405380b185b226c68e904a0348fbfa25178b0fa6980c1ae50c6f1aca65694960a662a39590700285",
+   "check": "",
+   "open": "E_AUTH"
+  },
+  {
+   "name": "plugin-first-ciphertext-byte-changed",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_hex": "4c415331020500a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2a0a1a2a3a4a5a6a7a8a9aaabd0b4877fdea6278f67e7ae3ad970057feb3cf29bc98167d6270cfa5ab865d3da0175706cade1dc0d4a82eb15975f102ad40871715e74df96b04e83cd6ddcdd9103aabf261e2accee3a90c5bcc29b59c87d3eaa40b3d6116ebd122f3c09405380b185b226c68e904a0348fbfa25178b0fa6980c1ae50c6f1aca65694960a662a39590700284",
+   "check": "",
+   "open": "E_AUTH"
+  },
+  {
+   "name": "plugin-opened-as-inquiry",
+   "purpose": "inquiry",
+   "recipient": "recipient",
+   "envelope_hex": "4c415331020500a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2a0a1a2a3a4a5a6a7a8a9aaabd1b4877fdea6278f67e7ae3ad970057feb3cf29bc98167d6270cfa5ab865d3da0175706cade1dc0d4a82eb15975f102ad40871715e74df96b04e83cd6ddcdd9103aabf261e2accee3a90c5bcc29b59c87d3eaa40b3d6116ebd122f3c09405380b185b226c68e904a0348fbfa25178b0fa6980c1ae50c6f1aca65694960a662a39590700284",
+   "check": "E_PURPOSE",
+   "open": "E_PURPOSE"
+  },
+  {
+   "name": "inquiry-opened-as-plugin",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_hex": "4c415331020300a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2a0a1a2a3a4a5a6a7a8a9aaabb165af75a99bf8c225f5985b2892a7e650324ac240524d111d9b91e92a89a61607ffffd8",
+   "check": "E_PURPOSE",
+   "open": "E_PURPOSE"
+  },
+  {
+   "name": "plugin-limit-plus-one",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_rule": {
+    "prefix_hex": "4c415331020500a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2",
+    "fill_byte": "00",
+    "total_len": 25165825
+   },
+   "check": "E_LONG",
+   "open": "E_LONG"
+  }
+ ]
+}

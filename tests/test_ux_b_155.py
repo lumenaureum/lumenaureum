@@ -40,7 +40,7 @@ def test_backups_speaks_plainly_and_uses_the_shared_buttons(env):
     run(A, "INSERT OR REPLACE INTO settings (key, value) VALUES ('setup_complete', '1')")
     page = _page(c, "/vault")
     assert "Sealed sessions" not in page and "Master key set<" not in page
-    assert "Sessions in the safe copy" in page or "No master key yet" in page
+    assert "Sessions in the key backup" in page or "No master key yet" in page
     src = (TPL / "vault.html").read_text()
     assert 'class="quiet"' not in src and 'class="grow"' not in src and 'class="primary"' not in src
     assert '<button class="ui-btn ui-btn-quiet">Check the newest backup opens</button>' in src
@@ -48,7 +48,7 @@ def test_backups_speaks_plainly_and_uses_the_shared_buttons(env):
 
     assert "ui.chip('Master key: set up', 'done')" in src and "master[:18] }}...{{" not in src
     import vault.web as VW
-    assert VW.OBJ_WORDS["session"] == "Sessions in the safe copy"
+    assert VW.OBJ_WORDS["session"] == "Sessions in the key backup"
 
     setup = (TPL / "setup.html").read_text()
     assert '<div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save the backup time</button></div>' in setup
@@ -116,7 +116,7 @@ def test_an_upload_line_names_its_files_in_name_order(tmp_path, monkeypatch):
 def test_gallery_block_names_the_real_step_and_the_codeword_line_is_plain():
     src = (TPL / "_gallery_block.html").read_text()
     assert "Edit row" not in src and "on the Upload edited photos step" in src
-    assert "None yet." not in src and "Choose it with the client, or have the app make one." in src
+    assert "None yet." not in src and "The passphrase is made when the gallery is built" in src
 
 def test_thumbnail_delete_sits_on_the_picture_and_selected_delete_stays_in_reach():
     assert re.search(r"\.ui-thumb-del \{ position: absolute; right: 4px; top: 4px;", CSS)

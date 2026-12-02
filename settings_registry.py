@@ -221,6 +221,17 @@ GROUPS = [
                                                           "wordpress showit wix other website inquiry form")]),
     ]),
     dict(id="data", title="Data and backups", pages=[
+        dict(id="keeping", label="Keeping photos", sub="originals and selection: how long each is kept",
+             what="How long the originals (every file from the shoot) and the photos the client sees (the selection) are "
+                  "kept after delivery, for each session type. Both numbers print in the agreement.",
+             ep="settings_keeping", args={},
+             fields=[
+                 dict(key=None, label="How long the originals are kept", anchor="keeping", input=None,
+                      words="keep keeping retention raw raws originals unedited files outtakes every frame backup "
+                            "used unused delete deletion days years contract agreement"),
+                 dict(key=None, label="How long the selection is kept", anchor="keeping", input=None,
+                      words="selection keep keeping retention edited photos delivered copies delete deletion days"),
+             ]),
         dict(id="backups", label="Backups", sub="where they go, back up now, list",
              what="Where backups go, when they run, and the backups made so far.",
              ep="vault_view", args={}, match=[("setup_step", {"step": "storage"}), ("vault_restore", {})],

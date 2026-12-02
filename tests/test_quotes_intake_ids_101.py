@@ -220,7 +220,7 @@ def test_task_and_event_marks_are_seeded_at_unlock(tmp_path, monkeypatch):
         A.g.db.commit()
         assert A.next_id("tasks") == tid + 1
 
-def test_a_deleted_sessions_history_is_labeled_on_its_replacement(tmp_path, monkeypatch):
+def test_a_deleted_sessions_history_goes_with_it_and_its_number_is_never_reused(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
     gone = _new(A, c, "family", subject_name="Ava")
     _line(c, gone)
@@ -230,14 +230,8 @@ def test_a_deleted_sessions_history_is_labeled_on_its_replacement(tmp_path, monk
     assert c.post(f"/session/{gone}/delete", environ_base=E).status_code == 302
     new = _new(A, c, "family", subject_name="Ava")
     assert new == gone + 1
-    assert not _q(A, "SELECT 1 FROM audit WHERE session_id=? AND note LIKE ?", (new, f"quote {old_q},%"))
-
+    assert not _q(A, "SELECT 1 FROM audit WHERE note LIKE ?", (f"quote {old_q},%",))
+    assert _q(A, "SELECT 1 FROM audit WHERE action='A session was deleted' AND session_id IS NULL")
     assert "/history?client=1" in _stage(c, new)
-    page = c.get("/history?client=1", environ_base=E).get_data(as_text=True)
-    hist = page[page.index('class="hlist"'):]
-    rows = re.findall(r'<div class="hrow.*?</div>\s*</div>', hist, re.S)
-    quote_row = next(r_ for r_ in rows if f"quote {old_q}," in r_)
-    assert "From a deleted session" in quote_row
-    assert "From a deleted session" not in rows[0]
     r = c.post(f"/session/{gone}", data={"title": "stale tab"}, environ_base=E)
     assert r.status_code == 410 and _q(A, "SELECT title FROM sessions WHERE id=?", (new,))[0][0] != "stale tab"

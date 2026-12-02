@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Gallery passphrase</title>
+<style>
+  body { font-family: Georgia, serif; color: #222; }
+  .card { width: 3.5in; border: 1px solid #999; border-radius: 6px; padding: 0.3in; }
+  .k { font-size: 10pt; color: #555; margin: 0 0 6pt; }
+  .w { font-size: 18pt; font-weight: bold; margin: 0 0 10pt; word-spacing: 4pt; }
+  .n { font-size: 9pt; color: #555; margin: 0; }
+</style></head><body>
+<div class="card">
+  <p class="k">{{ studio or 'Your photographer' }}: your gallery passphrase</p>
+  <p class="w">{{ word }}</p>
+  <p class="n">Open your gallery from your link, then enter these words when it asks.{% if sign %} {{ sign }}{% endif %}</p>
+</div>
+</body></html>
+

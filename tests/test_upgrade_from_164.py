@@ -25,7 +25,7 @@ EXPECTED = json.loads((FIXTURE / "expected.json").read_text())
 SIDE_FILES = ("keyring.json", "deletions.json", "doc-numbers.json", "ntfy.json")
 E = {"REMOTE_ADDR": "127.0.0.1"}
 SCHEMA = 10
-NOW = 10
+NOW = 11
 DIRS = ("galleries", "galleries-kept", "host", "web", "photos", "faces")
 HOST, EARLIER = EXPECTED["hosts"]["current"], EXPECTED["hosts"]["earlier"][0]
 BY = EXPECTED["sessions_by_name"]
@@ -217,7 +217,7 @@ def test_the_schema_stays_10_after_one_upgrade_backup(tmp_path, monkeypatch):
 
     _place(tmp_path)
     A, c, taken = _open(tmp_path, monkeypatch, version=_next_version())
-    assert A.SCHEMA_VERSION == NOW == SCHEMA
+    assert A.SCHEMA_VERSION == NOW == SCHEMA + 1
     assert _q(A, "PRAGMA user_version")[0][0] == NOW
     assert taken == ["upgrade"] and SCHEMA_AT_BACKUP == [SCHEMA]
 
@@ -492,7 +492,8 @@ def test_the_1_2_galleries_picks_and_download_galleries_survive(upgraded):
             assert len(whole) == z["size"] and all(zf.read(n) == fulls[n] for n in zf.namelist())
     assert {str(r[0]): r[1] for r in _q(A, "SELECT id, delivery_method FROM sessions")} == EXPECTED["delivery_method"]
     finals = {}
-    for s_, name in _q(A, "SELECT session_id, name FROM photo_files WHERE kind='final' AND state='done' ORDER BY session_id, name"):
+    for s_, name in _q(A, """SELECT session_id, name FROM photo_files WHERE state='done' AND (kind='version'
+                             OR (kind='export' AND note=?)) ORDER BY session_id, name""", (A.FINALS_NOTE,)):
         finals[str(s_)] = finals[str(s_)] + "," + name if str(s_) in finals else name
     assert finals == EXPECTED["finals"]
 
@@ -747,22 +748,25 @@ def test_the_s3_backup_location_and_its_pinned_certificate_are_kept(upgraded, mo
         other.close()
     assert S3mod.pin_for(addr) == pin
 
-def test_codewords_on_by_default_and_off_for_the_type_turned_off(upgraded):
+def test_passphrases_are_kept_and_galleries_online_without_one_made_here_are_flagged(upgraded):
 
     A, c, taken, _ = upgraded
     import config as C
-    assert EXPECTED["codeword_policy"] == {"engagement": True, "event": True, "family": True, "headshot": False,
-                                           "wedding": True}
-    assert {t: C.POLICY[t].get("gallery_codeword") for t in sorted(C.SESSION_TYPES)} == EXPECTED["codeword_policy"]
+    from plugins.gallery import codeword_made
     assert {k: v for k, v in C.POLICY["headshot"].items() if k != "gallery_codeword"} == EXPECTED["headshot_policy"]
     assert hashlib.sha256(_q(A, "SELECT value FROM settings WHERE key='rules'")[0][0].encode()).hexdigest() \
         == EXPECTED["rules_sha256"]
     hid = _q(A, "SELECT household_id FROM sessions WHERE id=?", (BY["upton"],))[0][0]
-    assert 'name="gallery_codeword"' in _page(c, f"/inquiry?hid={hid}&type=family")
-    assert 'name="gallery_codeword"' not in _page(c, f"/inquiry?hid={hid}&type=headshot")
+    assert 'name="gallery_codeword"' not in _page(c, f"/inquiry?hid={hid}&type=family")
     assert {str(r[0]): r[1] for r in _q(A, "SELECT id, gallery_codeword FROM sessions WHERE gallery_codeword != ''")} \
         == EXPECTED["codewords"]
-    assert EXPECTED["codewords"][str(BY["upton"])] and EXPECTED["codewords"][str(BY["lane"])]
+    rows = _q(A, """SELECT g.session_id, g.cw_redo, g.upload_state, g.removed_at, s.gallery_codeword
+                    FROM galleries g JOIN sessions s ON s.id=g.session_id""")
+    want = {r[0]: int(r[2] in ("up", "uploading", "awaiting") and r[3] is None and not codeword_made(r[4])) for r in rows}
+    assert {r[0]: r[1] for r in rows} == want and any(want.values())
+    assert all(r[2] == "up" for r in rows if want[r[0]])
+    today = _page(c, "/")
+    assert today.count("gallery a new passphrase") >= sum(want.values())
 
 def test_the_replaced_link_is_kept_with_the_clients_picks_and_draft(upgraded):
 

@@ -149,11 +149,7 @@ def test_the_host_check_finds_a_gate_anyone_can_walk_around(site, tmp_path, monk
     assert hostcheck.gate_holds(host, root, (GID, G.key_bytes(key))) is False
     assert hostcheck.gate_holds(host, root) is False
     assert not [p for p in d.parent.iterdir() if p.name.startswith(".la-gate")]
-    caps = dict(kind="ok", gate=False)
-    assert hostcheck.gate_fails(caps) and hostcheck.gate_fails(dict(kind="none"))
-    assert not hostcheck.gate_fails(dict(kind="ok", gate=True))
-    monkeypatch.setattr(G, "host_check_now", lambda: caps)
-    assert "can't go there" in G.word_refused()
+    assert not hasattr(G, "word_refused") and not hasattr(hostcheck, "gate_fails")
 
 def test_a_proxy_in_front_of_the_host_is_seen():
     import hostcheck
@@ -305,7 +301,8 @@ def test_today_says_plainly_what_a_failing_host_means_for_codeword_galleries_alr
     import hostcheck
     was = dict(kind="ok", gate=True)
     msg = hostcheck.worse(was, dict(kind="ok", gate=False))
-    assert "could now try passphrases much faster" in msg and "take those galleries down" in msg
+    assert "nothing there limits guesses at a gallery's passphrase" in msg and "five words are what protect it" in msg
+    assert "take those galleries down" not in msg
     assert "stay sealed" not in msg
     assert hostcheck.worse(was, dict(kind="ok", gate=None)) == ""
 
@@ -329,8 +326,12 @@ def _app_with_gallery(tmp_path, monkeypatch, word="spruce otter raven"):
     con.close()
     return A, c, G, key
 
-def test_a_gallery_with_a_codeword_is_refused_on_a_host_that_hands_files_out(tmp_path, monkeypatch):
-    A, c, G, key = _app_with_gallery(tmp_path, monkeypatch)
+@pytest.mark.parametrize("caps", [dict(kind="ok", gate=False), dict(kind="none"), {}])
+def test_a_gallery_with_a_made_passphrase_goes_up_on_a_host_that_hands_files_out(tmp_path, monkeypatch, caps):
+
+    from plugins.gallery import suggest_codeword
+    word = suggest_codeword()
+    A, c, G, key = _app_with_gallery(tmp_path, monkeypatch, word=word)
     started = []
 
     class _T:
@@ -340,18 +341,21 @@ def test_a_gallery_with_a_codeword_is_refused_on_a_host_that_hands_files_out(tmp
         def start(self):
             pass
     monkeypatch.setitem(G, "codeword_key", lambda k, i, w: "e" + key[1:] if w else k)
-    monkeypatch.setitem(G, "host_check_now", lambda: dict(kind="ok", gate=False))
+    monkeypatch.setitem(G, "host_check_now", lambda: caps)
     monkeypatch.setattr(G["threading"], "Thread", _T)
+    c.post("/session/1/gallery/upload", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    assert started
+    con = A.connect()
+    con.execute("UPDATE sessions SET gallery_codeword='spruce otter raven' WHERE id=1")
+    con.execute("UPDATE galleries SET upload_state='built' WHERE session_id=1")
+    con.commit()
+    con.close()
+    started.clear()
     c.post("/session/1/gallery/upload", environ_base={"REMOTE_ADDR": "127.0.0.1"})
     con = A.connect()
     st, err = con.execute("SELECT upload_state, upload_error FROM galleries WHERE session_id=1").fetchone()
     con.close()
-    assert st == "error" and err == G["WORD_REFUSED"] and not started
-    assert "try passphrases as fast as their computer allows" in err
-
-    monkeypatch.setitem(G, "host_check_now", lambda: dict(kind="ok", gate=True))
-    c.post("/session/1/gallery/upload", environ_base={"REMOTE_ADDR": "127.0.0.1"})
-    assert started
+    assert st == "error" and err == G["NO_WORD"] and not started
 
 def test_the_host_check_fetches_a_live_gallery_without_the_proof(tmp_path, monkeypatch):
 

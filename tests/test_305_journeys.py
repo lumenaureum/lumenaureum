@@ -13,7 +13,8 @@ BUDGETS = {
     "j03_book_signed_and_deposit": dict(taps=5, pages=0, dismissals=0, forced=0, opens=1, screens=1.0),
     "j04_shoot_day_to_shot": dict(taps=1, pages=0, dismissals=0, forced=0, opens=0, screens=0.5),
     "j05_usb_only_booking_to_closed": dict(taps=19, pages=5, dismissals=0, forced=0, opens=0, screens=2.0),
-    "j06_link_picks_to_finals": dict(taps=11, pages=5, dismissals=0, forced=1, opens=0, screens=4.5),
+
+    "j06_link_picks_to_finals": dict(taps=11, pages=5, dismissals=0, forced=1, opens=0, screens=5.0),
     "j07_chase_unpaid_balance": dict(taps=6, pages=2, dismissals=0, forced=0, opens=1, screens=1.0),
     "j08_change_shoot_date": dict(taps=2, pages=0, dismissals=0, forced=0, opens=0, screens=0.5),
     "j09_change_delivery_method": dict(taps=3, pages=0, dismissals=0, forced=0, opens=0, screens=1.0),
@@ -252,7 +253,7 @@ def test_j06_link_delivery_with_picks_to_retouched_finals_out(studio):
     run(A, lambda: A.advance(sid))
     w = Walker(A, c)
     w.open(page_of(sid))
-    w.upload("final", [("family-0.jpg", jpeg("white")), ("family-2.jpg", jpeg("white"))], upload, sid)
+    w.upload("version", [("family-0.jpg", jpeg("white")), ("family-2.jpg", jpeg("white"))], upload, sid)
     w.tap("Send the invoice")
     w.tap("Issue and email it")
     w.tap("Mark sent")

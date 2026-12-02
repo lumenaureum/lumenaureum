@@ -270,6 +270,19 @@ def test_the_closing_day_can_be_changed_but_never_before_tomorrow(env):
     c.post("/session/1/gallery/adopt", data={"link": link, "until": tomorrow, "back": "/c/1?s=1"}, environ_base=E)
     assert row(A, "SELECT adopt_until FROM galleries WHERE session_id=1")[0] == tomorrow
 
+def bring_up_to_date_with_a_passphrase(c):
+
+    import re as _re
+    c.post("/session/1/gallery/bring-up-to-date", environ_base=E)
+    j = c.get("/session/1/gallery/status", environ_base=E).get_json()
+    assert j["state"] == "error" and "needs a new passphrase" in j["error"], j
+    page = c.get("/session/1/gallery/new-passphrase", environ_base=E).get_data(as_text=True)
+    word = _re.search(r'name="word" value="([a-z ]+)"', page).group(1)
+    c.post("/session/1/gallery/new-passphrase", data={"word": word}, environ_base=E)
+    for t in [t for t in threading.enumerate() if t.name == "gallery-1"]:
+        t.join(timeout=120)
+    return word
+
 def test_bring_up_to_date_keeps_the_link_and_key(env, monkeypatch):
     A, c, G, host, key, photos, m = env
     adopt(c, f"{BASE}{GID}/#k={key}")
@@ -277,23 +290,24 @@ def test_bring_up_to_date_keeps_the_link_and_key(env, monkeypatch):
     with A.app.test_request_context():
         link = A.app.config["gallery_link"](1)
     old = set(snapshot(host / GID))
-    c.post("/session/1/gallery/bring-up-to-date", environ_base=E)
-    for t in [t for t in threading.enumerate() if t.name == "gallery-1"]:
-        t.join(timeout=120)
+
+    assert row(A, "SELECT cw_redo FROM galleries WHERE session_id=1")[0] == 1
+    word = bring_up_to_date_with_a_passphrase(c)
     j = c.get("/session/1/gallery/status", environ_base=E).get_json()
     assert j["state"] == "done", j
     assert row(A, "SELECT gallery_id FROM sessions WHERE id=1")[0] == GID
     g = row(A, "SELECT * FROM galleries WHERE session_id=1")
-    assert g["key"] == key and (g["ekey"] or g["key"]) == key and g["adopted_old"] == 0 and g["sealed_gen"] == 1
-    assert g["page_set"] and g["built_at"]
+    ekey = G.codeword_key(key, GID, word)
+    assert g["key"] == key and g["ekey"] == ekey and g["adopted_old"] == 0 and g["sealed_gen"] == 1
+    assert g["page_set"] and g["built_at"] and g["cw_redo"] == 0 and g["cw_fixed"] == "word"
     with A.app.test_request_context():
-        assert A.app.config["gallery_link"](1) == link
+        assert A.app.config["gallery_link"](1) == link + "&c=1"
     import hostfiles
     now = snapshot(host / GID)
-    gated = hostfiles.name_for(hostfiles.proof_of(G.key_bytes(key)), "manifest.bin")
+    gated = hostfiles.name_for(hostfiles.proof_of(G.key_bytes(ekey)), "manifest.bin")
     assert gated in now and "manifest.bin" not in now
-    new_m = json.loads(G.open_any(key, now[gated], "manifest.bin")[0])
-    assert G.open_any(key, now[gated], "manifest.bin")[1] == "1.0"
+    new_m = json.loads(G.open_any(ekey, now[gated], "manifest.bin")[0])
+    assert G.open_any(ekey, now[gated], "manifest.bin")[1] == "1.0"
     assert new_m["dl"] == 1 and new_m["title"] == "Autumn Dance 2026" and len(new_m["items"]) == 3
     assert [it["n"] for it in new_m["items"]] == [n for n, _ in photos]
     assert "seen.key" not in now and "limits.php" in now and "gate.php" in now
@@ -360,9 +374,7 @@ def test_bring_the_photos_home_after_bringing_the_gallery_up_to_date(env):
 
     A, c, G, host, key, photos, m = env
     adopt(c, f"{BASE}{GID}/#k={key}")
-    c.post("/session/1/gallery/bring-up-to-date", environ_base=E)
-    for t in [t for t in threading.enumerate() if t.name == "gallery-1"]:
-        t.join(timeout=120)
+    bring_up_to_date_with_a_passphrase(c)
     assert c.get("/session/1/gallery/status", environ_base=E).get_json()["state"] == "done"
     c.post("/session/1/gallery/close-now", environ_base=E)
     assert row(A, "SELECT upload_state FROM galleries WHERE session_id=1")[0] == "removed"

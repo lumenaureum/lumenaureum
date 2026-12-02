@@ -30,7 +30,8 @@
     row.querySelector('.dz-name').textContent = file.name;
     zone.querySelector('.dz-list').appendChild(row);
     const bar = row.querySelector('.mbar span'), pct = row.querySelector('.dz-pct');
-    const kind = zone.dataset.kind, name = encodeURIComponent(file.name), q = 'kind=' + kind + '&size=' + file.size;
+    const kind = zone.dataset.kind, name = encodeURIComponent(file.name),
+      q = 'kind=' + kind + (zone.dataset.of ? '&of=' + encodeURIComponent(zone.dataset.of) : '') + '&size=' + file.size;
     const tag = kind + '/' + file.name + '/' + file.size;
     if (flying.has(tag)) { row.remove(); return false; }
     flying.add(tag);
@@ -85,7 +86,7 @@
     const odd = list.filter(f => !RAW_EXT.test(f.name));
     if (zone.dataset.kind === 'raw' && odd.length && !confirm((odd.length === list.length ? (list.length === 1 ? 'This doesn\'t' : 'These don\'t')
         : odd.length + ' of these don\'t') + ' look like RAW files (' + odd.slice(0, 3).map(f => f.name).join(', ') + (odd.length > 3 ? ', ...' : '')
-        + '). Edited photos go in Edited exports, which the gallery is built from. Upload them as RAWs anyway?')) return;
+        + '). Originals keeps every file from the shoot, images the client gave you too; the client\'s gallery is built from the Selection. Keep them in Originals?')) return;
     if (list.length > 1) say('Uploading ' + list.length + ' files');
     const pool = new Set();
     const run = f => { const p = send(zone, f).then(r => { if (r) ok++; pool.delete(p); }); pool.add(p); return p; };
@@ -211,13 +212,15 @@
     const note = (msg, bad) => { const n = document.createElement('p'); n.className = 'ui-note' + (bad ? ' ui-note-error' : ' ui-note-ok');
       n.setAttribute('role', bad ? 'alert' : 'status'); n.textContent = msg; (grid || f).before(n); if (!bad) setTimeout(() => n.remove(), 7000); };
     if (!j || !j.ok) { note((j && j.message) || 'No answer from the app. Reload the page to see whether it was deleted.', true); return; }
+    if (li && li.dataset.version) {           // a newer version deleted: the one beneath it shows again, as the app has it
+      note(j.message); if (window.laRefresh) await window.laRefresh(); else location.reload(); return; }
     const y = scrollY; li.remove();
     const left = grid ? [...grid.querySelectorAll('.ui-thumb')] : [];
     const k_ = li && li.dataset.kind && document.querySelector('[data-photo-n="' + li.dataset.kind + '"]');
     if (k_) {                                 // the Photos section's summary line counts the whole kind (1.5 final look)
       const n = Math.max(0, (+k_.dataset.n || 0) - 1), b = Math.max(0, (+k_.dataset.bytes || 0) - (+li.dataset.size || 0));
       k_.dataset.n = n; k_.dataset.bytes = b;
-      k_.textContent = n ? n + (n === 1 ? ' file, ' : ' files, ') + size(b) + ', sealed' : 'none now';
+      k_.textContent = n ? n + ' ' + (n === 1 ? (k_.dataset.one || 'file') : (k_.dataset.many || 'files')) + ', ' + size(b) + ', sealed' : 'none now';
     }
     const n_ = !k_ && kind && kind.querySelector('.ui-photokind-n');
     if (n_) n_.textContent = left.length ? left.length + (left.length === 1 ? ' file, ' : ' files, ') + size(left.reduce((a, t) => a + (+t.dataset.size || 0), 0)) + ', sealed' : 'none now';

@@ -30,7 +30,7 @@ def test_the_photos_section_shows_the_latest_upload_and_never_everything(env):
     sec = _photos(page)
     assert '<section class="ui-sec' in page[page.rindex("<", 0, page.index('id="photos-sec"')):page.index('id="photos-sec"')]
     assert '<details class="ui-fold' not in sec
-    assert re.search(r"<b>RAWs</b> <span[^>]*>18 files, [\d.]+ KB, sealed</span>", sec), sec[:600]
+    assert re.search(r"<b>Originals</b> <span[^>]*>18 files, [\d.]+ KB, sealed</span>", sec), sec[:600]
     shown = re.findall(r'<li class="ui-thumb" data-size="\d+" data-kind="raw">.*?alt="([^"]+)"', sec, re.S)
     assert shown == [f"NEW_{n:02d}.jpg" for n in range(15, 3, -1)]
     assert "OLD_1.jpg" not in sec
@@ -49,7 +49,7 @@ def test_find_a_file_shows_only_the_matches(env):
     import html
     sec = _photos(html.unescape(c.get("/c/1?s=1&find=smith", environ_base=E).get_data(as_text=True)))
     assert 'name="find" value="smith"' in sec and "2 files match." in sec
-    names = re.findall(r'<span class="ui-thumb-name" title="([^"]+)"', sec)
+    names = re.findall(r'<a class="ui-thumb-name" title="([^"]+)"', sec)
     assert sorted(names) == ["Smith_0412.jpg", "Smith_0413.jpg"]
     sec = _photos(html.unescape(c.get("/c/1?s=1&find=nothing-like-it", environ_base=E).get_data(as_text=True)))
     assert 'No file name holds "nothing-like-it".' in sec and "ui-thumb-name" not in sec

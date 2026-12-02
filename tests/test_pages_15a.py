@@ -101,7 +101,7 @@ def test_edit_session_details_renders_at_every_stage(env, stage, days):
         assert f'id="{part}"' in page, part
     assert 'href="/c/1?s=1"' in page
     assert "<table class=\"data" not in page
-    assert "Save details" in page and "Record payment" in page and "Delete session" in page
+    assert "Save details" in page and "Record payment" in page and "Archive session" in page
     head = page.split('<header class="ui-head"', 1)[1].split("</header>", 1)[0]
     assert not re.search(r"<(button|form)\b", head)
     assert ("Reopen at Booked" in page) == (stage == "lost")

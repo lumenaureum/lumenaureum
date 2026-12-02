@@ -415,8 +415,6 @@ def first_contact_message(c):
             " gives, tick Trust this server, and test again.")
 
 SECRET_FIELDS = ("primary_secret_key", "secondary_secret_key", "gallery_secret_key", "gallery_password")
-CW_OFF_WORDS = ("Turned gallery passphrases off for every session type and for sessions not online yet, as the web host"
-                " can't check them")
 STEP_PREFIXES = {"storage": ("primary_", "secondary_"), "galleries": ("gallery_",)}
 
 def offer_trust(locs):
@@ -661,42 +659,6 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                        htaccess=None, features=[(k_, l_, False, "the host couldn't be checked") for k_, l_ in hostcheck.FEATURES])
         put(gallery_host_caps=json.dumps(dict(fp=fingerprint_of(gh), setup=res, now=res, checked=time.time())))
         return res
-
-    def codewords_off(log=True, con=None, save=None):
-
-        from plugins.gallery import codewords_kept, codewords_waiting
-        types = [dict(t, policy=dict(t.get("policy") or {}, gallery_codeword=False)) for t in C.TYPES]
-        (save or save_rules)(TYPES=types)
-        own = con is None
-        con = connect() if own else con
-        try:
-            ids = codewords_waiting(con)
-            con.executemany("UPDATE sessions SET gallery_codeword='' WHERE id=?", [(i,) for i in ids])
-            kept = codewords_kept(con)
-            if own:
-                con.commit()
-        finally:
-            if own:
-                con.close()
-        if log:
-            _app().audit_after(CW_OFF_WORDS)
-        n = len(ids)
-        from flask import session as fs_
-        fs_["notice"] = ((fs_.get("notice") or "Saved.") + " Passphrases are off for galleries here."
-                         + (f" Cleared the passphrase on {n} session{'' if n == 1 else 's'} not online yet." if n else "")
-                         + (f" {kept} galler{'y' if kept == 1 else 'ies'} already online keep{'s' if kept == 1 else ''}"
-                            f" {'its' if kept == 1 else 'their'} passphrase." if kept else ""))
-
-    @app.post("/setup/galleries/codewords-off", endpoint="setup_codewords_off")
-    def setup_codewords_off():
-
-        if (VW.config().get("gallery_host") or {}).get("type") != "s3":
-            abort(400)
-        codewords_off(log=False)
-        return redirect(url_for("setup_step", step="galleries"))
-
-    app.config.setdefault("ep_words", {})["setup_codewords_off"] = CW_OFF_WORDS
-    app.config["codewords_off"] = codewords_off
 
     @app.post("/setup/galleries/app-key", endpoint="setup_gallery_app_key")
     def setup_gallery_app_key():
@@ -1406,11 +1368,6 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                     cfg.get("gallery_host") or cfg.get("gallery_host_off"), get("gallery_base_url", "")))
                 if clash:
                     return clash
-                from plugins.gallery import NO_CODEWORD_CHECK, codewords_on
-                if (gh or {}).get("type") == "s3" and codewords_on() and not f.get("s3_codewords_off"):
-
-                    return NO_CODEWORD_CHECK + (" Passphrases are on: turn passphrases off for galleries here, or choose a"
-                                                " host that can check passphrases.")
                 msg = offer_trust([("Web host: ", "gallery_", gh)])
                 if msg:
                     return msg
@@ -1459,9 +1416,6 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 if at_site_top(cfg.get("gallery_host"), get("gallery_base_url", "")):
                     from flask import session as fs_
                     fs_["notice"] = (fs_.get("notice") or "Saved.") + " " + SITE_TOP_WORDS
-                if f.get("s3_codewords_off") and (cfg.get("gallery_host") or {}).get("type") == "s3":
-                    codewords_off()
-
             return None
         if step == "network":
             return None
@@ -1528,14 +1482,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                     gal, request.form.get("gallery_base_url", ""))))
             go_on =(url_for("setup_step", step=SLUGS[SLUGS.index("galleries") + 1])
                      if request.args.get("go") and not complete() and "galleries" in done() else "")
-            from plugins.gallery import NO_CODEWORD_CHECK, codewords_off_confirm, codewords_on, codewords_waiting
-            if codewords_on():
-                con_ = connect()
-                try:
-                    base.update(cw_confirm=codewords_off_confirm(len(codewords_waiting(con_))))
-                finally:
-                    con_.close()
-            base.update(gallery=gal, host_caps=host_caps(), no_cw_check=NO_CODEWORD_CHECK if codewords_on() else "", web_certs=cert_rows(), cert_msg=request.args.get("cert", ""),
+            base.update(gallery=gal, host_caps=host_caps(), web_certs=cert_rows(), cert_msg=request.args.get("cert", ""),
                         go_on=go_on,
                         gallery_marked=gal.get("type") == "local" and
                         os.path.isfile(os.path.join(gal.get("path", ""), B.LocalBackend.MARKER)))

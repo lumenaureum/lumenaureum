@@ -59,7 +59,7 @@ def test_a_name_with_words_after_it_holds_the_session(note):
 def test_two_names_in_one_entry_never_reach_the_host(env):
     A, c, S, tmp, web = env
     switch_on(c)
-    ids = {n: session_photo(A, n, kind="final" if "Edit" in n else "export", color=(i * 60, 90, 200 - i * 50))
+    ids = {n: session_photo(A, n, kind="version" if "Edit" in n else "export", color=(i * 60, 90, 200 - i * 50))
            for i, n in enumerate(NAMES)}
     ex(A, "UPDATE sessions SET veto=? WHERE id=1", ("IMG_0042 and IMG_0043",))
     c.post("/settings/studio-page/photos/from/1", data={"file": [ids["IMG_0043.jpg"], ids["IMG_0042-Edit.jpg"]]},

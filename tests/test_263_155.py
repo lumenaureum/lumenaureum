@@ -71,21 +71,17 @@ def test_the_personal_project_path_is_findable_at_every_step(env):
 
     page = text(c, f"/c/{hid}?s={sid}")
     assert "Nothing open" not in tasks(page)
-    assert "3 edited photos uploaded, no gallery yet" in tasks(page)
+    assert "3 photos in the selection, no gallery yet" in tasks(page)
     today = text(c, "/")
     assert "Waiting on the client or nothing to do now" not in today
-    assert "3 edited photos uploaded, no gallery yet" in today
+    assert "3 photos in the selection, no gallery yet" in today
     edit = text(c, f"/session/{sid}/edit")
-    assert "3 edited photos uploaded, no gallery yet" in edit and "Gallery block on the client page" in edit
+    assert "3 photos in the selection, no gallery yet" in edit and "Gallery block on the client page" in edit
     raw = c.get(f"/session/{sid}/edit", environ_base=E).get_data(as_text=True)
     assert f'/c/{hid}?s={sid}#gallery' in raw
     assert "Gallery g-" not in edit
 
-    if A.C.POLICY["portfolio"].get("gallery_codeword"):
-        assert "Add the passphrase, then build" in tasks(page)
-        r = c.post(f"/session/{sid}/codeword", data={"cw_make": "1", "back": f"/c/{hid}?s={sid}"}, environ_base=E)
-        assert r.status_code in (200, 302)
-        page = text(c, f"/c/{hid}?s={sid}")
+    assert "Add the passphrase" not in tasks(page)
 
     assert "Build download gallery" in tasks(page)
     raw = c.get(f"/c/{hid}?s={sid}", environ_base=E).get_data(as_text=True)

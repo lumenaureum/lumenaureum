@@ -114,7 +114,7 @@ def test_a_real_deletion_and_a_forged_deletions_entry_show_here(env):
     A.DELETIONS_JSON.write_text(json.dumps(json.loads(A.DELETIONS_JSON.read_text()) + [{"id": 77, "created": "x", "mac": "0" * 64}]))
     A.reapply_deletions()
     lines = _lines(_page(c))
-    assert "Deleted a client record and everything about it" in lines
+    assert "Purged a client record and everything about it" in lines
     assert any("did not verify" in t for t in lines)
 
 def test_an_import_line_shows_like_any_other(env):

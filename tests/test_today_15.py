@@ -98,7 +98,7 @@ def test_each_session_is_one_line_with_its_one_action_and_opens_the_client_page(
     assert "Collect the $318.00 balance first" in lines["line-s3"] and 'class="ui-todo-when ui-late">&middot; Was due ' in lines["line-s3"]
     assert ">Record payment ($318.00)</a>" in lines["line-s3"]
 
-    assert ">Upload the RAWs</a>" in lines["line-s4"] and "Upload original photos" in lines["line-s4"]
+    assert ">Upload to Originals</a>" in lines["line-s4"] and "Upload original photos" in lines["line-s4"]
     assert 'id="f-sd_shipped-3"' in page
     assert 'href="/c/4?s=4#row-t' in lines["line-s4"]
 
@@ -184,7 +184,7 @@ def test_today_action_is_the_one_place_a_line_gets_its_action(env):
         assert A.today_action(s1, [], None)["a"]["verb"] == "Shoot done"
         s4 = A.q("SELECT * FROM sessions WHERE id=4", one=True)
         rows = A.focus_rows([a for a in A.build_actions(only_sid=4) if a["who"]["link"] == "/session/4"], s4, A.totals(4))
-        assert A.today_action(s4, rows, None)["a"]["verb"] == "Upload the RAWs"
+        assert A.today_action(s4, rows, None)["a"]["verb"] == "Upload to Originals"
     src = open(os.path.join(os.path.dirname(A.__file__), "app.py")).read()
     board = src[src.index("def today_board("):src.index("def shoot_block(")]
     assert board.count("today_action(") == 1

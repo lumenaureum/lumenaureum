@@ -243,8 +243,7 @@ def register(ctx):
             draft = mail_(s) if callable(mail_) and gallery_link(s["id"]) else ""
         except Exception:
             draft = ""
-        cw_ = bool(ctx.C.POLICY[s["type"]].get("gallery_codeword")) and bool(
-            (s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or "")
+        cw_ = bool((s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or "")
         return draft, cw_
 
     def files_row(s):
@@ -326,7 +325,7 @@ body { margin: 0; font: 12.5pt/17.5pt "Times New Roman", Times, serif; color: #0
 <div class="body">
   <p>{{ greeting }}</p>
   <p>Thank you for letting me photograph {{ who }}{{ when }}. {% if download %}Your photos are finished and ready to download.{% elif proofs %}Your proofs are ready to pick from.{% else %}Your photos are finished, and I think you are going to love them.{% endif %}</p>
-  <p>Scan the code below with your phone's camera to open your private gallery{% if download %}, where you can download each photo or all of them at once{% endif %}. The code on this letter is the key to it, so keep the letter somewhere safe.{% if codeword %} When the gallery asks, enter the passphrase you chose with {{ studio or photographer or 'your photographer' }}.{% endif %}</p>
+  <p>Scan the code below with your phone's camera to open your private gallery{% if download %}, where you can download each photo or all of them at once{% endif %}. The code on this letter is the key to it, so keep the letter somewhere safe.{% if codeword %} When the gallery asks, enter the passphrase {{ studio or photographer or 'your photographer' }} gave you.{% endif %}</p>
   {% if qr %}<div class="qr">{{ qr|safe }}</div>{% else %}<div class="qr noqr">QR code goes here<br>(gallery not linked yet)</div>{% endif %}
   <div class="cap">{{ 'Scan to download your photos' if download else 'Scan to open your proofs' if proofs else 'Scan to open your photos' }}</div>
   <p>The gallery is available for {{ days }} days after you first open it, so open it when you have some quiet time to enjoy them.</p>

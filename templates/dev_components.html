@@ -157,7 +157,7 @@
 {% call ui.section('Photos on the rows', id='demo-photos') %}
   {% set dz_ = dict(what='Upload original photos', drop='raw', drop_verb='Browse RAW files', drop_main=true, note='Only one copy so far', when='', sid=0,
                     alt=dict(verb='I backed it up another way', post=url_for('dev_components_post'), fields=dict(what='ok'))) %}
-  {% set rt_ = dict(what='Retouch 2 photos', drop='final', drop_verb='Browse retouched photos', drop_main=true, note='1 of 2 retouched photos in', sid=0,
+  {% set rt_ = dict(what='Retouch 2 photos', drop='version', drop_verb='Browse retouched versions', drop_main=true, note='1 of 2 retouched photos in', sid=0,
                     retouch=[dict(name='IMG_0042.jpg', note='soften the shadows', done=true), dict(name='IMG_0057.jpg', note='crop tighter', done=false)]) %}
   {% set dl_ = dict(what='Get the photos to Alex', verb='Mark mailed', post=url_for('dev_components_post'), fields=dict(what='ok'),
                     deliver=dict(sid=0, step='letter_mailed', mail='mailto:alex@example.com?subject=Your%20gallery', codeword=true, usual='letter',

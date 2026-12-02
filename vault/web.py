@@ -181,7 +181,7 @@ KIND_WORDS = {"db": "Daily", "manual": "Back up now", "upgrade": "Before the upd
 OBJ_WORDS = {"db": "Daily backups", "faces": "Daily backups, faces", "manual": "Back up now", "manual-faces": "Back up now, faces",
              "upgrade": "Before an update", "upgrade-faces": "Before an update, faces", "reset": "Before a reset",
              "reset-faces": "Before a reset, faces",
-             "found": "Found in the backup folder", "session": "Sessions in the safe copy",
+             "found": "Found in the backup folder", "session": "Sessions in the key backup",
              "session-lost": "Sessions locked to a lost master key"}
 
 def check_backup(connect, master_secret):

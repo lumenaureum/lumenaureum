@@ -90,7 +90,7 @@ def test_a_move_never_writes_older_picks_over_newer_ones(env, tmp_path):
     go_live(A, G, days_ago(3))
     stamp(A, G)
     con = A.connect()
-    key = con.execute("SELECT key FROM galleries WHERE session_id=1").fetchone()[0]
+    key = con.execute("SELECT ekey FROM galleries WHERE session_id=1").fetchone()[0]
     con.close()
     older = sealed(G, key, "picks", GID)
     (host / GID / "picks.las").write_bytes(older)

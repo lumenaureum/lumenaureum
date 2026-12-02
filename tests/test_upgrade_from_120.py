@@ -137,7 +137,7 @@ def test_the_schema_moves_to_the_current_version_after_a_sealed_backup(upgraded)
     assert A.SCHEMA_VERSION >= V120_SCHEMA
     assert _q(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION
     assert taken == (["upgrade"] if A.SCHEMA_VERSION > V120_SCHEMA else [])
-    assert A.SCHEMA_VERSION == 10 and taken == ["upgrade"]
+    assert A.SCHEMA_VERSION == 11 and taken == ["upgrade"]
     cols = {t: [r[1] for r in _q(A, f"PRAGMA table_info({t})")] for t in ("bill_snapshots", "sessions", "galleries")}
     assert "html" in cols["bill_snapshots"] and {"priced_on", "delivery_method"} <= set(cols["sessions"])
     assert set(NEW_GALLERY_COLS) | {"proof", "prune_due"} <= set(cols["galleries"])
@@ -392,7 +392,8 @@ def test_finals_picks_and_deliver_without_picks_are_kept(upgraded):
     reyes, diaz = EXPECTED["sessions_by_name"]["reyes"], EXPECTED["sessions_by_name"]["diaz"]
     from plugins import gallery as G
     finals = {}
-    for sid, name in _q(A, "SELECT session_id, name FROM photo_files WHERE kind='final' AND state='done' ORDER BY session_id, name"):
+    for sid, name in _q(A, """SELECT session_id, name FROM photo_files WHERE state='done' AND (kind='version'
+                             OR (kind='export' AND note=?)) ORDER BY session_id, name""", (A.FINALS_NOTE,)):
         finals[str(sid)] = finals[str(sid)] + "," + name if str(sid) in finals else name
     assert finals == EXPECTED["finals"] and set(finals) == {str(reyes)}
     built_from = [it["n"] for it in EXPECTED["download_galleries"][str(reyes)]["items"]]

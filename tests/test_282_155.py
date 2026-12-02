@@ -116,9 +116,10 @@ def test_studio_page_upload_saves_first_and_preview_asks(studio):
     prev = pub.split('action="/settings/studio-page/preview"', 1)[1].split(">", 1)[0]
     assert 'data-ui-save-first="#words, #photos form[data-sp-desc], #sp-widget-sites" data-ui-save-first-ask' in prev
 
-def test_the_gallery_block_saves_a_typed_codeword_before_any_action():
+def test_the_gallery_block_saves_before_any_action():
     src = (TPL / "_gallery_block.html").read_text()
-    assert '<div id="gallery" class="ui-gal" data-ui-part data-ui-save-first="#f-codeword-{{ s.id }} form">' in src
+
+    assert '<div id="gallery" class="ui-gal" data-ui-part>' in src and "f-codeword-" not in src
     for words in ("Save and build the gallery", "Save and put online", "Save and put the proofs online",
                   "Save and put online before payment", "Save and build from the folder"):
         assert words in src, words

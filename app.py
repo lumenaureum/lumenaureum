@@ -521,7 +521,7 @@ def _stale_clients():
                 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.household_id=h.id AND (s.stage NOT IN ('closed','lost')
                                 OR COALESCE(s.shoot_date, s.created, '') > ?))
                 AND EXISTS (SELECT 1 FROM sessions s WHERE s.household_id=h.id)""", (cutoff,))
-    return [dict(text=f"{r['name']}: nothing open for {C.CLOSED_CLIENT_YEARS} years. Review and delete their record?",
+    return [dict(text=f"{r['name']}: nothing open for {C.CLOSED_CLIENT_YEARS} years. Review and purge their record?",
                  link=url_for("client_view", hid=r["id"]) + "#their-data") for r in rows]
 
 hooks.today.append(_stale_clients)
@@ -804,8 +804,8 @@ def audit(action, sid=None, hid=None, eid=None, note="", who="Owner", route="", 
         r = q("SELECT household_id, event_id FROM sessions WHERE id=?", (sid,), one=True)
         if r:
             hid, eid = r["household_id"], eid or r["event_id"]
-    x("INSERT INTO audit (at, household_id, session_id, event_id, action, note, who, route, data) VALUES (?,?,?,?,?,?,?,?,?)",
-      (datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"), hid, sid, eid, action, note or "", who, route, data))
+    return x("INSERT INTO audit (at, household_id, session_id, event_id, action, note, who, route, data) VALUES (?,?,?,?,?,?,?,?,?)",
+             (datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"), hid, sid, eid, action, note or "", who, route, data))
 
 def _title(tid):
     r = q("SELECT title, session_id, event_id, done FROM tasks WHERE id=?", (tid,), one=True)
@@ -1063,7 +1063,7 @@ EP_WORDS = {"quote_license": "Changed the license terms on the quote", "quote_se
             "quote_requote": "Requoted at current fees", "quote_exempt": "Changed the taxes on the quote",
             "upload_gallery_req": "Asked to upload the gallery", "build_gallery": "Started building the gallery",
             "gallery_sync_now": "Checked the gallery", "retention_raw": "Picked the RAW folder",
-            "retention_keep": "Kept the RAWs another year", "vault_new": "Started creating the vault master key", "retention_seal": "Encrypted the readable copies for editing",
+            "vault_new": "Started creating the vault master key", "retention_seal": "Encrypted the readable copies for editing",
             "retention_unseal": "Opened the sealed photos for a reprint",
             "vault_confirm": "Confirmed the vault master key was saved", "vault_schedule": "Changed the daily backup time", "retention_early": "Deleted the photos early at the client's written request", "overhead_add": "Added a business expense",
             "quick": "Updated the session", "settings_import": "Imported settings from a file", "setup_hide_list": "Hid the finish-setting-up list", "contact_new": "Added a contact", "settings_reset": "Reset the database",
@@ -1071,7 +1071,8 @@ EP_WORDS = {"quote_license": "Changed the license terms on the quote", "quote_se
             "master_key_later": "Put off checking the master key for a week", "client_check_in": "Checked in by email (a draft)",
             "session_codeword": "Added the gallery passphrase"}
 
-QUIET_ENDPOINTS = {"client_check_now", "login", "login_2fa", "dev_components_post", "idle_stay", "gallery_status", "client_delete", "session_delete", "unconfirmed_apply", "vault_check", "vault_backup_now", "wording_edit",
+QUIET_ENDPOINTS = {"session_unarchive", "session_bring_back", "client_orphan_lines_remove", "client_delete_lost",
+                   "client_reset", "client_check_now", "login", "login_2fa", "dev_components_post", "idle_stay", "gallery_status", "client_delete", "session_delete", "unconfirmed_apply", "vault_check", "vault_backup_now", "wording_edit",
                    "master_key_check", "calendar_link_settings"}
 
 @app.after_request
@@ -3602,9 +3603,13 @@ def _workflow(sid, only_now=False):
                     paid_ = r["done"] and r["outcome"] == "na" and r["outcome_note"] == PAID_NOTE
 
                     app_na_ = bool(r["done"]) and r["outcome"] == "na" and (r["outcome_note"] or "").startswith("Settled: ")
-                    steps.append(dict(label=r["title"], done=bool(r["done"]), kind="do", task_id=r["id"], due=r["due"],
+
+                    no_rt_ = (step[1] == RETOUCH_TASK and not r["done"] and bool(s["sd_shipped"])
+                              and not (s["retouch_picks"] or "").strip())
+                    steps.append(dict(label=r["title"], done=bool(r["done"]) or no_rt_, kind="do", task_id=r["id"], due=r["due"],
                                       outcome=r["outcome"] if r["outcome"] not in (None, "done") and not paid_ and not app_na_ else None,
-                                      na_why=(r["outcome_note"] or "")[len("Settled: "):] if app_na_ else "",
+                                      na_why="nothing picked to retouch" if no_rt_ else
+                                      (r["outcome_note"] or "")[len("Settled: "):] if app_na_ else "",
                                       settled="paid in full" if paid_ else why_,
                                       off=r["outcome"] == "na" and r["outcome_note"] == OFF_NOTE,
                                       declinable=r["title"] in CLIENT_DECLINABLE,
@@ -3646,9 +3651,12 @@ def delivery_ahead(st_, s):
 
 def create_session(household_id, type_, stage="inquiry", title="", shoot_date=None, event_id=None,
                    subject_ids=()):
-    sid = x("""INSERT INTO sessions (id, household_id, type, stage, title, shoot_date, event_id, gallery_id, created, stage_changed)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (next_id("sessions"), household_id, type_, stage, title, shoot_date or None, event_id, sealed.link_id("g"), now_local(), now_local()))
+    from plugins.gallery import suggest_codeword
+    sid = x("""INSERT INTO sessions (id, household_id, type, stage, title, shoot_date, event_id, gallery_id, created, stage_changed,
+                                     gallery_codeword)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (next_id("sessions"), household_id, type_, stage, title, shoot_date or None, event_id, sealed.link_id("g"), now_local(),
+             now_local(), suggest_codeword()))
     for pid in subject_ids:
         x("INSERT OR IGNORE INTO session_people VALUES (?,?)", (sid, pid))
     x("INSERT INTO stage_log (session_id, stage) VALUES (?,?)", (sid, stage))
@@ -3695,7 +3703,7 @@ def open_sessions_without(pid):
     p = q("SELECT household_id FROM people WHERE id=?", (pid,), one=True)
     if not p:
         return []
-    return q("""SELECT * FROM sessions s WHERE household_id=? AND stage NOT IN ('closed','lost')
+    return q("""SELECT * FROM sessions s WHERE household_id=? AND stage NOT IN ('closed','lost') AND archived IS NULL
                 AND NOT EXISTS (SELECT 1 FROM session_people sp WHERE sp.session_id=s.id AND sp.person_id=?)
                 ORDER BY COALESCE(shoot_date,'9999'), id""", (p["household_id"], pid))
 
@@ -4122,7 +4130,7 @@ def advance_all(force=False):
     if not force and _t.time() - _ADV["at"] < 300:
         return
     _ADV["at"] = _t.time()
-    for r in q("SELECT id FROM sessions WHERE stage NOT IN ('closed','lost')"):
+    for r in q("SELECT id FROM sessions WHERE stage NOT IN ('closed','lost') AND archived IS NULL"):
         advance(r["id"])
 
 def _advance_after_post(resp):
@@ -4175,7 +4183,7 @@ def _needs_you():
         FROM tasks t JOIN sessions s ON s.id=t.session_id JOIN households h ON h.id=s.household_id
         LEFT JOIN events e ON e.id=s.event_id
         WHERE t.done IS NULL AND t.due IS NOT NULL AND t.due <= ? AND s.stage NOT IN ('closed','lost')
-        ORDER BY t.due, t.sort""", (soon,)):
+        AND s.archived IS NULL ORDER BY t.due, t.sort""", (soon,)):
         if r["event_id"]:
             key = (r["event_id"], r["title"])
             if key in seen:
@@ -4189,7 +4197,7 @@ def _needs_you():
     flow, seen_ev = [], {}
     for r in q("""SELECT s.*, h.name AS household, e.name AS event_name FROM sessions s
         JOIN households h ON h.id=s.household_id LEFT JOIN events e ON e.id=s.event_id
-        WHERE s.stage NOT IN ('closed','lost')"""):
+        WHERE s.stage NOT IN ('closed','lost') AND s.archived IS NULL"""):
         if r["event_id"]:
             if r["event_id"] in seen_ev:
                 seen_ev[r["event_id"]]["n"] += 1
@@ -4824,6 +4832,9 @@ def letter_gate(s):
         return None
     sid = s["id"]
     close_ = dict(sid=sid, step="letter_mailed")
+    if not s["gallery_built"] and C.delivery_method(s["type"], s["delivery_method"]) == "link":
+        return dict(what="Mail QR letter once the gallery is built", wait="After the gallery is built", close=close_,
+                    detail="The letter carries the gallery link: build the gallery first.")
     proofs_ = app.config.get("gallery_proofs")
     if (proofs_ and proofs_(sid)) or proofs_only(s, flow_for(sid)):
         dep = deposit_held(sid)
@@ -5057,33 +5068,33 @@ def _photo_row(a, st, s):
 def _photo_row_notes(a, st, s, lab, sid, here):
     if lab == "Back up photos":
         b = backup_state(sid)
-        a.update(drop="raw", drop_verb="Browse RAW files", note="",
+        a.update(drop="raw", drop_verb="Browse files for Originals", note="",
                  alt=dict(verb="I backed it up another way", post=url_for("backup_elsewhere", sid=sid), fields={},
                           confirm=BACKUP_ELSEWHERE_ASK, confirm_sets="sure"))
         if b["n"] and not b["two"]:
 
-            a.update(note=f"{b['n']} RAW file{'' if b['n'] == 1 else 's'} in · Only one copy so far", verb="Add a backup location", href=url_for("setup_step", step="storage"),
+            a.update(note=f"{b['n']} file{'' if b['n'] == 1 else 's'} in Originals · Only one copy so far", verb="Add a backup location", href=url_for("setup_step", step="storage"),
                      post=None, fields=None)
         else:
-            a.update(verb="Upload the RAWs", href=here + "#row-t" + str(st["task_id"]), post=None, fields=None, drop_main=True)
+            a.update(verb="Upload to Originals", href=here + "#row-t" + str(st["task_id"]), post=None, fields=None, drop_main=True)
             if b["n"]:
-                a["note"] = f"On both storage locations: {b['both']} of {b['n']} RAWs"
+                a["note"] = f"On both storage locations: {b['both']} of {b['n']} files in Originals"
     elif lab == "Edit":
-        a.update(drop="export", drop_verb="Browse edited photos")
+        a.update(drop="export", drop_verb="Browse photos for the selection")
         n_ = q("SELECT COUNT(*) n FROM photo_files WHERE session_id=? AND kind='export' AND state='done'", (sid,), one=True)["n"]
         if n_:
-            a["note"] = f"{n_} edited photo{'' if n_ == 1 else 's'} in"
+            a["note"] = f"{n_} photo{'' if n_ == 1 else 's'} in the selection"
     elif lab == "Send retouched photos":
         rs = retouch_state(s)
         if rs["n"] and not rs["all_in"]:
 
             a.update(what=f"Retouch {rs['n']} photo{'' if rs['n'] == 1 else 's'}", retouch=rs["picks"], detail="",
-                     note=f"{rs['n_in']} of {rs['n']} retouched photos in" if rs["n_in"] else "",
-                     drop="final", drop_verb="Browse retouched photos", verb="Upload the retouched photos",
+                     note=f"{rs['n_in']} of {rs['n']} marked retouched" if rs["n_in"] else "",
+                     drop="version", drop_verb="Browse retouched versions", verb="Upload the retouched versions",
                      href=here + "#row-t" + str(st["task_id"]), post=None, fields=None, drop_main=True, primary=True)
         elif rs["n"]:
-            a.update(detail="", note=f"{rs['n']} retouched photo{' is' if rs['n'] == 1 else 's are'} in", drop="final",
-                     drop_verb="Browse retouched photos")
+            a.update(detail="", note=f"{rs['n']} photo{' is' if rs['n'] == 1 else 's are'} marked retouched", drop="version",
+                     drop_verb="Browse retouched versions")
 
 def build_actions(only_sid=None):
 
@@ -5093,7 +5104,7 @@ def build_actions(only_sid=None):
     seen_events = set()
     rows = q("""SELECT s.*, h.name AS household, e.name AS event_name, e.date AS event_date FROM sessions s
         JOIN households h ON h.id=s.household_id LEFT JOIN events e ON e.id=s.event_id
-        WHERE s.stage NOT IN ('closed','lost')""" + ("" if only_sid is None else
+        WHERE s.stage NOT IN ('closed','lost')""" + (" AND s.archived IS NULL" if only_sid is None else
         " AND (s.id=? OR (s.event_id IS NOT NULL AND s.event_id=(SELECT event_id FROM sessions WHERE id=?)))"),
         () if only_sid is None else (only_sid, only_sid))
     if only_sid is None and "wf_pre" not in g:
@@ -5249,7 +5260,12 @@ def build_actions(only_sid=None):
             if st.get("ahead") and st.get("key") == "sd_shipped" and not collect_ and (own_open_ or owed_rel > 0.005):
                 first_ = next((todo_word(o_["label"]) for o_ in (cur["steps"] if cur else [])
                                if not o_["done"] and not o_.get("ahead") and o_.get("key") != "balance_paid"), "")
-                if owed_rel > 0.005:
+                if owed_rel > 0.005 and not inv_:
+
+                    a.update(wait="After payment", when=None,
+                             detail=f"The photos are released on payment: send the invoice ({money(owed_rel)}) first, "
+                                    "then record the handover once it is paid.")
+                elif owed_rel > 0.005:
                     a.update(wait="After payment", when=None,
                              detail=f"The photos are released on payment: {money(owed_rel)} first, then record the handover.")
                 else:
@@ -5716,6 +5732,10 @@ def quick(sid):
         x("UPDATE sessions SET date_tentative=0 WHERE id=?", (sid,))
         if s["stage"] == "booked" and can_enter("shot", s["shoot_date"], sid):
             move_on(sid, "shot", "the shoot happened on its tentative date")
+    elif act == "extend" and gallery_redo(sid):
+        from plugins import gallery as _G
+        g.refused = True
+        session["notice"] = _G.REDO_WORDS
     elif act == "extend":
         x("UPDATE sessions SET extension_used=1 WHERE id=?", (sid,))
         hooks.fire("gallery_window_changed", sid)
@@ -6001,7 +6021,8 @@ def today_board(acts):
     contacts = {}
     for s in q("""SELECT s.*, h.name AS household, e.name AS event_name, e.venue AS venue FROM sessions s
                   JOIN households h ON h.id=s.household_id LEFT JOIN events e ON e.id=s.event_id
-                  WHERE s.stage NOT IN ('closed','lost') ORDER BY COALESCE(s.shoot_date,'9999'), s.start_time, s.id"""):
+                  WHERE s.stage NOT IN ('closed','lost') AND s.archived IS NULL
+                  ORDER BY COALESCE(s.shoot_date,'9999'), s.start_time, s.id"""):
         ev = bool(s["event_id"])
         if ev and reps.get(s["event_id"]) != s["id"]:
             continue
@@ -6344,7 +6365,7 @@ HISTORY_AREAS = [
     (("payment", "deposit", "refund", "void", "recorded ", "balance", "check #", "paid"), "payments"),
     (("quote", "fee", "discount", "line", "sales tax", "tax ", "price", "invoice", "receipt"), "request_quote"),
     (("agreement", "release", "signed", "wording", "document", "sample", "reviewed", "session details", "session sheet", "statement"), "description"),
-    (("upload", "photo", "gallery", "sealed", "raw", "export", "letter", "download"), "photo_library"),
+    (("upload", "photo", "gallery", "sealed", "raw", "export", "originals", "selection", "retouch", "newer version", "letter", "download"), "photo_library"),
     (("shoot date", "start time", "time and place", "stops", "tentative", "reschedul"), "event"),
     (("moved to", "stage", "lost", "reopen", "booked", "inquiry"), "arrow_forward"),
     (("intake",), "assignment"),
@@ -6426,7 +6447,7 @@ HISTORY_KINDS = [
     (("did not verify", "unsigned entry", "changed outside"), "Checks"),
     (("after this backup was made",), "Restores"),
     (("imported file", "imported clients", "removed an import"), "Imports"),
-    (("deleted", "removed"), "Deletions"),
+    (("deleted", "removed", "purged", "client reset", "archived"), "Deletions"),
 ]
 HISTORY_KIND_OF_ICON = {"payments": "Payments", "money_off": "Payments", "request_quote": "Quotes and bills",
                         "description": "Paperwork", "photo_library": "Photos and galleries", "cloud_upload": "Photos and galleries",
@@ -6757,9 +6778,11 @@ def client_stage(hid):
     h = q("SELECT * FROM households WHERE id=?", (hid,), one=True) or abort(404)
     people = q("SELECT * FROM people WHERE household_id=? ORDER BY role='parent' DESC, id", (hid,))
     sess = q("SELECT * FROM sessions WHERE household_id=? ORDER BY stage IN ('closed','lost'), COALESCE(shoot_date,'9999')", (hid,))
+    want_ = g.get("stage_sid") or request.args.get("s", type=int)
+    sess = [s_ for s_ in sess if not s_["archived"] or s_["id"] == want_]
     if not sess:
         return redirect(url_for("client_view", hid=hid))
-    sid = g.get("stage_sid") or request.args.get("s", type=int) or sess[0]["id"]
+    sid = want_ or sess[0]["id"]
     sr = next((x_ for x_ in sess if x_["id"] == sid), sess[0])
     mark_seen(sr["id"])
     if sr["stage"] in ("shot", "delivered"):
@@ -6972,7 +6995,7 @@ def session_rows(where="1=1", args=()):
     rows = []
     found = q("""SELECT s.*, h.name AS household, e.name AS event_name
         FROM sessions s JOIN households h ON h.id=s.household_id LEFT JOIN events e ON e.id=s.event_id
-        WHERE """ + _check_filter(where) + """ ORDER BY COALESCE(s.shoot_date,'9999'), s.id""", args)
+        WHERE (""" + _check_filter(where) + """) AND s.archived IS NULL ORDER BY COALESCE(s.shoot_date,'9999'), s.id""", args)
     prefetch_workflows(r["id"] for r in found)
     for r in found:
         done_ = r["stage"] in ("closed", "lost")
@@ -7171,7 +7194,7 @@ def search_history(term):
 @app.get("/pipeline")
 def pipeline():
     rows = q("""SELECT s.*, h.name AS household, e.name AS event_name, e.date AS event_date FROM sessions s
-        JOIN households h ON h.id=s.household_id LEFT JOIN events e ON e.id=s.event_id
+        JOIN households h ON h.id=s.household_id LEFT JOIN events e ON e.id=s.event_id WHERE s.archived IS NULL
         ORDER BY COALESCE(s.shoot_date, '9999'), s.id""")
     cols = {st: [] for st in C.STAGES + C.OFF_PIPELINE}
     grouped = {}
@@ -7525,6 +7548,8 @@ def settings_labels():
     session["notice"] = (f'Merged "{old}" into "{into}" on {who}.' if joins else f'Renamed "{old}" to "{into}" on {who}.')
     return redirect(back_)
 
+app.config.setdefault("ep_words", {})["retention_keep"] = lambda f: {
+    "originals": "Kept the originals another year", "selection": "Kept the selection another year"}.get(f.get("bucket"), "Kept the photos another year")
 app.config.setdefault("ep_words", {})["settings_labels"] = lambda f: (
     "Merged a client label" if f.get("act") == "merge" else "Renamed a client label")
 
@@ -8057,11 +8082,8 @@ def inquiry():
                                people=q("SELECT * FROM people WHERE household_id=? ORDER BY role='parent' DESC, id",
                                         (hid,)) if h else [],
                                plans=q("""SELECT id, title, type, shoot_date FROM sessions WHERE household_id=? AND plan_of IS NULL
-                                          AND stage NOT IN ('closed','lost') ORDER BY id""", (hid,)) if h else [])
+                                          AND stage NOT IN ('closed','lost') AND archived IS NULL ORDER BY id""", (hid,)) if h else [])
     f = request.form
-    ask_ = _weak_codeword_ask(" ".join((f.get("gallery_codeword") or "").split())[:60], url_for("inquiry"))
-    if ask_:
-        return ask_
     t_ = f.get("type", "")
     hid = f.get("household_id", type=int)
     if t_ not in C.SESSION_TYPES or not hid or not q("SELECT 1 FROM households WHERE id=?", (hid,), one=True):
@@ -8143,11 +8165,6 @@ def inquiry():
 
             x("INSERT INTO tasks (id, session_id, title, due, sort, stage, own) VALUES (?,?,?,?,999,?,1)",
               (next_id("tasks"), head_["id"], PLAN_RESIGN, None, head_["stage"]))
-    if f.get("cw_make"):
-        from plugins import gallery as _G
-        x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (_G.suggest_codeword(), sid))
-    elif (f.get("gallery_codeword") or "").strip():
-        x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (" ".join(f["gallery_codeword"].split())[:60], sid))
     answers = {k: f.get("i_" + k, "").strip() for k, _ in C.INTAKE.get(t_, [])}
     if any(answers.values()):
         x("UPDATE sessions SET intake=? WHERE id=?", (json.dumps(answers), sid))
@@ -8179,10 +8196,13 @@ def client_view(hid):
         if open_:
             offer = dict(p=p_, sessions=[dict(id=r_["id"], what=(r_["title"] or "").strip() or C.SESSION_TYPES.get(r_["type"], r_["type"]),
                                                when=nice(r_["shoot_date"]) if r_["shoot_date"] else "") for r_ in open_])
+    history_ = client_history(hid)
     return render_template(
         "client.html", h=h, show_grad=show_grad, show_gender=show_gender, show_born=show_born,
         people=people, offer=offer,
-        sessions=q("SELECT * FROM sessions WHERE household_id=? ORDER BY COALESCE(shoot_date,'9999') DESC", (hid,)),
+        sessions=q("SELECT * FROM sessions WHERE household_id=? AND archived IS NULL ORDER BY COALESCE(shoot_date,'9999') DESC", (hid,)),
+        archived=archived_sessions(hid), recent=recently_deleted(hid), history=history_,
+        orphans=len(orphan_lines(hid)), lost=lost_sessions(hid), official=official_records, recent_days=RECENT_DAYS,
         log=q("SELECT * FROM log WHERE household_id=? ORDER BY at DESC", (hid,)),
         referrer=q("SELECT id, name FROM households WHERE id=?", (h["referred_by"],), one=True),
         referred=q("SELECT id, name FROM households WHERE referred_by=?", (hid,)),
@@ -8437,7 +8457,8 @@ def session_edit(sid):
         docs=q("""SELECT doc.*, COALESCE(NULLIF(doc.covers, ''), p.name) AS person FROM documents doc LEFT JOIN people p ON p.id=doc.about_person
                   WHERE doc.session_id=?""", (sid,)),
         lines=q("SELECT * FROM lines WHERE session_id=?", (sid,)),
-        payments=q("SELECT * FROM payments WHERE session_id=? ORDER BY received", (sid,)), issued_docs=issued_numbers(sid),
+        payments=q("SELECT * FROM payments WHERE session_id=? ORDER BY received", (sid,)), issued_docs=issued_numbers(sid), official=official_records(sid),
+        destroys=what_delete_destroys(sid), recent_days=RECENT_DAYS,
         print_orders_n=(app.config.get("print_orders_of") or (lambda s_: 0))(sid),
         receipt_no=(q("SELECT number FROM doc_numbers WHERE session_id=? AND kind='R'", (sid,), one=True) or {"number": ""})["number"],
         expenses=q("SELECT * FROM expenses WHERE session_id=? ORDER BY date", (sid,)),
@@ -8463,7 +8484,7 @@ STAMPED = {"sessions": ("title", "type", "shoot_date", "start_time", "duration_m
 
            "intake": ("intake",),
            "delivery": ("gallery_built", "letter_mailed", "first_visit", "extension_used", "sd_shipped", "delivery_method",
-                        "favorites", "veto", "retouch_picks", "gallery_codeword"),
+                        "favorites", "veto", "retouch_picks"),
            "picks": ("favorites", "veto", "retouch_picks"),
            "when": ("shoot_date", "start_time", "stops"),
            "people": ("name", "relation", "gender", "role", "is_minor", "grad_year", "email", "phone", "birth_year",
@@ -8473,7 +8494,7 @@ STAMPED = {"sessions": ("title", "type", "shoot_date", "start_time", "duration_m
 STAMP_TABLE = {"intake": "sessions", "delivery": "sessions", "picks": "sessions", "when": "sessions", "event_rights": "events"}
 DELIVERY_FORM_FIELDS = (("gallery_built", "Gallery built"), ("letter_mailed", "QR letter mailed"), ("first_visit", "First visit"),
                         ("sd_shipped", "Files delivered"), ("favorites", "Portfolio suggestions"), ("veto", "Don't show"),
-                        ("gallery_codeword", "Gallery passphrase"), ("retouch_picks", "Retouch picks"))
+                        ("retouch_picks", "Retouch picks"))
 PICKS_FORM_FIELDS = (("retouch_picks", "Retouch"), ("favorites", "Portfolio suggestions"), ("veto", "Don't show"))
 WHEN_FORM_FIELDS = (("shoot_date", "Date"), ("start_time", "Start"), ("where", "Where"))
 PERSON_FORM_FIELDS = (("name", "Name"), ("relation", "Who"), ("email", "Email"), ("phone", "Phone"), ("birth_date", "Born or due"),
@@ -8762,15 +8783,6 @@ def _first_visit_confirm(sid, s_, fv_, extension_used, action, cancel):
                            action=action, fields=list(request.form.items(multi=True)),
                            confirm_name="confirm_close", yes="Save, and close the gallery", cancel=cancel)
 
-def _weak_codeword_ask(word, action, cancel=None):
-
-    from plugins import gallery as _G
-    if not word or request.form.get("cw_ok") or request.form.get("cw_make") or _G.codeword_strong(word):
-        return None
-    g.refused = True
-    return render_template("confirm_codeword.html", word=word, action=action, cancel=cancel,
-                           fields=[(k_, v_) for k_, v_ in request.form.items(multi=True) if k_ not in ("cw_ok", "cw_make")])
-
 def gallery_cw_fixed(sid):
 
     if not q("SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True):
@@ -8780,38 +8792,32 @@ def gallery_cw_fixed(sid):
 
 app.jinja_env.globals["gallery_cw_fixed"] = gallery_cw_fixed
 
-def cw_fixed_words(fixed):
+def gallery_redo(sid):
 
-    if fixed == "none":
-        return ("Not saved: the gallery is already online without a passphrase, so the link you sent keeps working as it "
-                "is. To ask for a passphrase, replace the link first (the client page, Gallery, More...), then add the "
-                "passphrase there.")
-    return "Not saved: the gallery is already online, so its passphrase stays as it is: the link you sent keeps working."
+    if not q("SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True):
+        return False
+    try:
+        r_ = q("SELECT cw_redo FROM galleries WHERE session_id=?", (sid,), one=True)
+    except sqlite3.OperationalError:
+        return False
+    return bool(r_ and r_["cw_redo"])
+
+app.jinja_env.globals["gallery_redo"] = gallery_redo
 
 @app.post("/session/<int:sid>/codeword")
 def session_codeword(sid):
 
     s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
     back_ = safe_back(request.form.get("back")) or url_for("client_stage", hid=s_["household_id"], s=sid)
-    g_ = q("SELECT cw_fixed FROM galleries WHERE session_id=?", (sid,), one=True) if q(
-        "SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None
+    if gallery_cw_fixed(sid):
+        return _refuse("Not changed: the gallery is already online, so its passphrase stays as it is: the link you sent "
+                       "keeps working.", back_)
     from plugins import gallery as _G
-    made_ = bool(request.form.get("cw_make"))
-    new_cw = _G.suggest_codeword() if made_ else " ".join((request.form.get("gallery_codeword") or "").split())[:60]
-    if g_ and g_["cw_fixed"]:
-        return _refuse(cw_fixed_words(g_["cw_fixed"]), back_)
-    if not new_cw:
-        return _refuse("Type a passphrase, or press Make one for me. Nothing was saved.", back_)
-    ask_ = _weak_codeword_ask(new_cw, url_for("session_codeword", sid=sid), back_)
-    if ask_:
-        return ask_
+    new_cw = _G.suggest_codeword()
     x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (new_cw, sid))
     g.touched_sid = sid
-    if made_:
-        import sidestore
-        sidestore.put("notice", f"Made the passphrase \"{new_cw}\"")
-    else:
-        session["notice"] = "Saved the gallery passphrase"
+    import sidestore
+    sidestore.put("notice", f"New passphrase: \"{new_cw}\"")
     return redirect(back_)
 
 @app.post("/session/<int:sid>/delivery")
@@ -8821,13 +8827,9 @@ def session_delivery(sid):
     s_ = session_full(sid)
     if _stale_edit("delivery", sid, DELIVERY_FORM_FIELDS, s_):
         return _clash_page(sid, "delivery")
-    cw_typed_ = " ".join((f.get("gallery_codeword") or "").split())[:60]
-    fixed_ = q("SELECT cw_fixed FROM galleries WHERE session_id=?", (sid,), one=True) if q(
-        "SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None
-    if cw_typed_ != (s_["gallery_codeword"] or "") and not (fixed_ and fixed_["cw_fixed"]):
-        ask_ = _weak_codeword_ask(cw_typed_, url_for("session_delivery", sid=sid), url_for("session_edit", sid=sid) + "#delivery")
-        if ask_:
-            return ask_
+    if f.get("extension_used") and not s_["extension_used"] and gallery_redo(sid):
+        from plugins import gallery as _G
+        return _refuse(_G.REDO_WORDS, url_for("session_edit", sid=sid) + "#delivery")
     for k_, lab in (("gallery_built", "Gallery built"), ("letter_mailed", "Letter mailed"), ("first_visit", "First visit"),
                     ("sd_shipped", "Files delivered")):
         v = (f.get(k_) or "").strip()
@@ -8866,19 +8868,6 @@ def session_delivery(sid):
         set_delivery_method(sid, f["delivery_method"])
     if "retouch_picks" in f:
         x("UPDATE sessions SET retouch_picks=? WHERE id=?", ((f.get("retouch_picks") or "")[:5000], sid))
-    if f.get("cw_make"):
-        from plugins import gallery as _Gm
-        f = f.copy(); f["gallery_codeword"] = _Gm.suggest_codeword()
-    if "gallery_codeword" in f and (f.get("gallery_codeword") or "").strip() != (s_["gallery_codeword"] or ""):
-        g_ = q("SELECT cw_fixed FROM galleries WHERE session_id=?", (sid,), one=True) if q(
-            "SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None
-        from plugins import gallery as _G
-        new_cw = " ".join((f.get("gallery_codeword") or "").split())[:60]
-        if g_ and g_["cw_fixed"]:
-            session["notice"] = cw_fixed_words(g_["cw_fixed"])
-            session["notice_refused"] = True
-        else:
-            x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (new_cw, sid))
     x("""UPDATE sessions SET gallery_built=?, letter_mailed=?, first_visit=?, extension_used=?, sd_shipped=?,
          favorites=?, veto=? WHERE id=?""",
       (f.get("gallery_built") or None, f.get("letter_mailed") or None, f.get("first_visit") or None,
@@ -8889,21 +8878,29 @@ def session_delivery(sid):
 
 @app.post("/session/<int:sid>/delete")
 def session_delete(sid):
-    s = session_full(sid)
 
-    held = q("SELECT COALESCE(SUM(amount), 0) v FROM payments WHERE session_id=? AND voided IS NULL", (sid,), one=True)["v"]
-    held += (app.config.get("print_money_held") or (lambda s_: 0))(sid)
-    if abs(held) > 0.005:
-        session["notice"] = (f"This session still holds {money(held)} in recorded payments, so it wasn't deleted. If a "
-                             "payment was entered by mistake, void it. If you gave the money back, record a refund. "
-                             "Then you can delete the session.")
-        g.refused = True
-        return redirect(url_for("session_edit", sid=sid) + "#money")
+    s = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    hid = s["household_id"]
+    off_ = official_records(sid)
+    if off_:
+        if not s["archived"]:
+            _archive(sid, "Kept, not deleted: it has " + and_words(off_) + ".")
+        session["notice"] = ("Archived, not deleted: it has " + and_words(off_) + ". Everything is kept; it is off the "
+                             "client page's list and Today. Unarchive it from Archived sessions on the client page.")
+        return redirect(url_for("client_view", hid=hid) + "#archived")
 
-    _start_session_delete(sid, s)
-    session["notice"] = "Deleting this session: its gallery comes down and its photos are destroyed first. The progress shows at the bottom of the page."
-    left = q("SELECT id FROM sessions WHERE household_id=? AND id != ? LIMIT 1", (s["household_id"], sid), one=True)
-    return redirect(url_for("client_stage", hid=s["household_id"]) if left else url_for("client_view", hid=s["household_id"]))
+    def line(n_, words_, on_, skipped_, nums_):
+        if not n_:
+            return None, ""
+        return "A session was deleted", (f"{words_[0][0].upper() + words_[0][1:]}. Under Recently deleted until {nice(on_)}; "
+                                         "its photos and gallery files are destroyed then." +
+                                         (" " + _numbers_note(nums_) if nums_ else ""))
+    _delete_sessions_job(hid, [sid], "Deleting a session", line)
+    session["notice"] = (f"Deleting {session_words(s)}: its gallery comes off the web first. It stays under Recently "
+                         f"deleted on the client details page for {RECENT_DAYS} days, where Bring back restores it. The "
+                         "progress shows at the bottom of the page.")
+    left = q("SELECT id FROM sessions WHERE household_id=? AND id != ? AND archived IS NULL LIMIT 1", (hid, sid), one=True)
+    return redirect(url_for("client_stage", hid=hid) if left else url_for("client_view", hid=hid) + "#recently-deleted")
 
 def _gallery_down_again(sids):
 
@@ -8920,69 +8917,6 @@ def _gallery_still_down(sids):
 
     if app.config.get("gallery_online") and any(app.config["gallery_online"](sid) for sid in sids):
         raise RuntimeError("A gallery went online again during the delete; the records were kept. Delete again.")
-
-def _start_session_delete(sid, s):
-    import jobs
-    act = f"Deleted the {C.SESSION_TYPES.get(s['type'], s['type'])} session" + (f" ({nice(s['shoot_date'])})" if s["shoot_date"] else "")
-    hid, created, eid = s["household_id"], s["created"], s["event_id"]
-
-    def work(job):
-        said_ = _delete_session(sid, hid, created, act, eid)
-        return "Deleted the session and everything on it." + (" " + said_ if said_ else "")
-    jobs.start(app, f"session-delete:{sid}", "Deleting a session and everything on it", work)
-
-def _delete_session(sid, hid, created, act, eid=None):
-
-    if not q("SELECT 1 FROM sessions WHERE id=? AND created=?", (sid, created), one=True):
-        return
-    n_orders = app.config.get("print_orders_of") or (lambda s_: 0)
-    orders_before = n_orders(sid)
-    if app.config.get("gallery_take_down"):
-        try:
-            app.config["gallery_take_down"](sid)
-        except Exception:
-            app.logger.exception("take-down on delete %s", sid)
-            raise RuntimeError("Could not take the gallery down; no photos or records were deleted and the session was "
-                               "kept. Check the web host, then delete the session again.")
-    if n_orders(sid) > orders_before:
-        raise RuntimeError("A print order the client sent was collected as the gallery came down, so the session and its "
-                           "photos were kept (the gallery is down). Look at the order, then delete the session again.")
-    if app.config.get("retention_purge_now"):
-        try:
-            app.config["retention_purge_now"](sid)
-        except Exception:
-            app.logger.exception("purge on delete %s", sid)
-            raise RuntimeError("Could not delete this session's sealed photos; the session was kept. Check the vault storage.")
-    _gallery_down_again([sid])
-    import locks
-    with locks.WRITES:
-        if not q("SELECT 1 FROM sessions WHERE id=? AND created=?", (sid, created), one=True):
-            return
-        _gallery_still_down([sid])
-        held = q("SELECT COALESCE(SUM(amount), 0) v FROM payments WHERE session_id=? AND voided IS NULL", (sid,), one=True)["v"]
-        held += (app.config.get("print_money_held") or (lambda s_: 0))(sid)
-        if abs(held) > 0.005:
-            raise RuntimeError(f"The session now holds {money(held)} in recorded payments, so its records were kept "
-                               "(its gallery and photos are gone). Void or refund the payment, then delete it again.")
-        kept_ = issued_numbers(sid)
-        g.tx = True
-        try:
-            _delete_session_rows(sid)
-            audit(act, sid=sid, hid=hid, eid=eid, note=("Issued documents kept in History: " + ", ".join(kept_)) if kept_ else "",
-                  route=f"/session/{sid}/delete")
-            g.pop("tx", None)
-            db().commit()
-        except BaseException:
-            g.pop("tx", None)
-            db().rollback()
-            raise
-        _record_deletion(sid, created, kind="session")
-        if eid:
-            try:
-                if not _org_line(eid):
-                    return ORG_LINE_KEPT
-            except Exception:
-                app.logger.exception("organizer's line after delete %s", sid)
 
 def _pass_plan_on(sid):
 
@@ -9008,6 +8942,455 @@ def _delete_session_rows(sid):
         x("DELETE FROM " + tbl_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref=?) OR (kind='release' AND ref IN "
           "(SELECT id FROM documents WHERE session_id=?))", (sid, sid))
     x("DELETE FROM sessions WHERE id=?", (sid,))
+
+RECENT_DAYS = 7
+
+_KEEP_WHILE_RECENT = {"vault_keys", "vault_objects", "studio_files", "studio_inquiries", "deleted_sessions", "sessions"}
+_RESTORE_LAST = ("quote_marks", "session_crew", "credit_uses", "refund_credits")
+
+def official_records(sid):
+
+    out = []
+    nums = issued_numbers(sid)
+    if nums:
+        out.append(("issued documents " if len(nums) > 1 else "issued document ") + ", ".join(nums))
+    elif q("SELECT 1 FROM bill_snapshots WHERE session_id=?", (sid,), one=True):
+        out.append("an issued invoice or receipt")
+    signed_ = {r_["kind"] for r_ in q("SELECT DISTINCT kind FROM documents WHERE session_id=? AND status='signed'", (sid,))}
+    for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
+        if q("SELECT 1 FROM " + tbl_ + " WHERE kind='agreement' AND ref=?", (sid,), one=True):
+            signed_.add("agreement")
+        if q("SELECT 1 FROM " + tbl_ + " WHERE kind='release' AND ref IN (SELECT id FROM documents WHERE session_id=?)",
+             (sid,), one=True):
+            signed_.add("release")
+    out += [f"a signed {k_}" for k_ in ("agreement", "release") if k_ in signed_]
+    n_ = q("SELECT COUNT(*) n FROM payments WHERE session_id=?", (sid,), one=True)["n"]
+    if n_:
+        out.append("a recorded payment" if n_ == 1 else f"{n_} recorded payments")
+    for sql_, words_ in (("SELECT 1 FROM print_orders WHERE session_id=?", "a print order"),
+                         ("SELECT 1 FROM write_offs WHERE session_id=?", "a waived balance"),
+                         ("SELECT 1 FROM deposit_credits WHERE from_session=?", "a deposit credit"),
+                         ("SELECT 1 FROM credit_uses WHERE session_id=?", "a deposit credit used"),
+                         ("SELECT 1 FROM tax_adjustments WHERE session_id=?", "a tax correction")):
+        try:
+            if q(sql_, (sid,), one=True):
+                out.append(words_)
+        except sqlite3.OperationalError:
+            pass
+    return out
+
+app.jinja_env.globals["official_records"] = official_records
+
+def and_words(items):
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1] if items else ""
+
+def session_words(s_):
+
+    return (f"the {C.SESSION_TYPES.get(s_['type'], s_['type'])} session" +
+            (f" of {nice(s_['shoot_date'][:10])}" if s_["shoot_date"] else ""))
+
+def what_delete_destroys(sid):
+
+    out = ["its quote, steps and notes", "its History lines"]
+    if q("SELECT 1 FROM galleries WHERE session_id=?", (sid,), one=True) if q(
+            "SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None:
+        out.append("its gallery (taken off the web now)")
+    if q("SELECT 1 FROM photo_files WHERE session_id=?", (sid,), one=True) or \
+            q("SELECT 1 FROM retention WHERE session_id=? AND raw_dir != ''", (sid,), one=True):
+        out.append("its photos")
+    return out
+
+def _cell(v):
+    import base64
+    return {"b64": base64.b64encode(v).decode()} if isinstance(v, (bytes, bytearray, memoryview)) else v
+
+def _uncell(v):
+    import base64
+    return base64.b64decode(v["b64"]) if isinstance(v, dict) and "b64" in v else v
+
+def _session_snapshot(sid):
+
+    out = {}
+
+    def put(t_, rows_):
+        if rows_:
+            out[t_] = {"cols": list(rows_[0].keys()), "rows": [[_cell(v_) for v_ in tuple(r_)] for r_ in rows_]}
+    put("sessions", q("SELECT * FROM sessions WHERE id=?", (sid,)))
+    for t_ in _session_tables():
+        put(t_, q("SELECT * FROM " + dbmod.ident(t_) + " WHERE session_id=?", (sid,)))
+    for t_ in ("doc_snapshots", "doc_snapshots_old"):
+        put(t_, q("SELECT * FROM " + t_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref=?) OR (kind='release' "
+                  "AND ref IN (SELECT id FROM documents WHERE session_id=?))", (sid, sid)))
+    return out
+
+def _session_tables():
+    names = [r_["name"] for r_ in q("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    return [t_ for t_ in names if t_ not in _KEEP_WHILE_RECENT and t_ not in ("doc_snapshots", "doc_snapshots_old")
+            and "session_id" in dbmod.columns(db(), t_)]
+
+def _restore_rows(data):
+
+    con = db()
+    names = {r_["name"] for r_ in q("SELECT name FROM sqlite_master WHERE type='table'")}
+    order = (["sessions"] + sorted(t_ for t_ in data if t_ not in ("sessions", "doc_snapshots", "doc_snapshots_old")
+                                   and t_ not in _RESTORE_LAST)
+             + [t_ for t_ in _RESTORE_LAST if t_ in data] + [t_ for t_ in ("doc_snapshots", "doc_snapshots_old") if t_ in data])
+    moved = {}
+    refs = {"quote_marks": ("vid", "quote_versions"), "session_crew": ("expense_id", "expenses")}
+    for t_ in order:
+        if t_ not in names or t_ not in data:
+            continue
+        have = set(dbmod.columns(con, t_))
+        int_id = any(r_[1] == "id" and r_[5] == 1 and (r_[2] or "").upper() == "INTEGER"
+                     for r_ in con.execute("PRAGMA table_info(" + dbmod.ident(t_) + ")"))
+        for row_ in data[t_]["rows"]:
+            d_ = {k_: _uncell(v_) for k_, v_ in zip(data[t_]["cols"], row_) if k_ in have}
+            if t_ in refs and d_.get(refs[t_][0]) is not None:
+                d_[refs[t_][0]] = moved.get(refs[t_][1], {}).get(d_[refs[t_][0]], d_[refs[t_][0]])
+            if t_.startswith("doc_snapshots") and d_.get("kind") == "release":
+                d_["ref"] = moved.get("documents", {}).get(d_["ref"], d_["ref"])
+
+            def ins(dd_):
+                cols_ = list(dd_)
+                return con.execute("INSERT INTO " + dbmod.ident(t_) + " (" + ",".join(dbmod.ident(c_) for c_ in cols_)
+                                   + ") VALUES (" + ",".join("?" * len(cols_)) + ")", tuple(dd_[c_] for c_ in cols_)).lastrowid
+            try:
+                ins(d_)
+            except sqlite3.IntegrityError:
+                if not (int_id and t_ != "sessions" and "id" in d_):
+                    raise RuntimeError("This session can't be brought back: a record it held is in use by another one.") from None
+                old_ = d_.pop("id")
+                moved.setdefault(t_, {})[old_] = ins(d_)
+
+def _recently_delete(sid):
+
+    s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)
+    nums_ = issued_numbers(sid)
+    _pass_plan_on(sid)
+    data = _session_snapshot(sid)
+    top_ = {t_: q("SELECT COALESCE(MAX(id), 0) n FROM " + t_, one=True)["n"] for t_ in ("expenses", "books")}
+    _keep_books([sid], why="session deleted")
+    kept_ = {t_: [r_["id"] for r_ in q("SELECT id FROM " + t_ + " WHERE id > ?", (n_,))] for t_, n_ in top_.items()}
+    for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
+        x("DELETE FROM " + tbl_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref=?) OR (kind='release' AND ref IN "
+          "(SELECT id FROM documents WHERE session_id=?))", (sid, sid))
+    for tbl_ in data:
+        if tbl_ not in ("sessions", "doc_snapshots", "doc_snapshots_old"):
+            x("DELETE FROM " + dbmod.ident(tbl_) + " WHERE session_id=?", (sid,))
+    x("DELETE FROM sessions WHERE id=?", (sid,))
+    on_ = (today() + timedelta(days=RECENT_DAYS)).isoformat()
+    words_ = session_words(s_)
+    x("""INSERT INTO deleted_sessions (session_id, household_id, created, deleted_at, destroy_on, what, data)
+         VALUES (?,?,?,?,?,?,?)""",
+      (sid, s_["household_id"], s_["created"], now_local(), on_, words_[0].upper() + words_[1:],
+       json.dumps(dict(rows=data, kept=kept_, event_id=s_["event_id"]), default=str)))
+    return words_, on_, nums_
+
+def _delete_sessions_job(hid, sids, label, line):
+
+    import jobs
+    import locks
+
+    def work(job):
+        down, skipped = [], []
+        for sid in sids:
+            if not q("SELECT 1 FROM sessions WHERE id=?", (sid,), one=True):
+                continue
+            if official_records(sid):
+                skipped.append(sid)
+                continue
+            if app.config.get("gallery_take_down"):
+                try:
+                    app.config["gallery_take_down"](sid)
+                except Exception:
+                    app.logger.exception("take-down on delete %s", sid)
+                    raise RuntimeError("Could not take a gallery down, so " + (
+                        "that session and the rest were kept" if down else "nothing was deleted") + ". Check the web host, "
+                        "then delete again." + (f" {len(down)} gallery(ies) already came down; their sessions are kept." if down else ""))
+            down.append(sid)
+        _gallery_down_again(down)
+        done, words_, on_, eids, nums = [], [], None, set(), []
+        with locks.WRITES:
+            g.tx = True
+            try:
+                for sid in down:
+                    s_ = q("SELECT event_id FROM sessions WHERE id=?", (sid,), one=True)
+                    if not s_:
+                        continue
+                    if official_records(sid):
+                        skipped.append(sid)
+                        continue
+                    _gallery_still_down([sid])
+                    if s_["event_id"]:
+                        eids.add(s_["event_id"])
+                    w_, on_, n_ = _recently_delete(sid)
+                    done.append(sid)
+                    words_.append(w_)
+                    nums += [k_ for k_ in n_ if k_ not in nums]
+                act_, note_ = line(len(done), words_, on_, [s2_ for s2_ in skipped
+                                                           if q("SELECT 1 FROM sessions WHERE id=?", (s2_,), one=True)], nums)
+                if act_:
+                    aid_ = audit(act_, hid=hid, note=note_, route=f"/client/{hid}")
+                    if done:
+                        x("UPDATE deleted_sessions SET audit_id=? WHERE session_id IN (" + ",".join("?" * len(done)) + ")",
+                          (aid_, *done))
+                g.pop("tx", None)
+                db().commit()
+            except BaseException:
+                g.pop("tx", None)
+                db().rollback()
+                raise
+        org_kept = False
+        for eid in eids:
+            try:
+                org_kept = not _org_line(eid) or org_kept
+            except Exception:
+                app.logger.exception("organizer's line after delete %s", eid)
+        said_ = (f"Deleted {len(done)} session{'s' if len(done) != 1 else ''}: under Recently deleted on the client page "
+                 f"until {nice(on_)}." if done else "Nothing was deleted.")
+        if skipped:
+            said_ += f" Kept {len(skipped)}: {'they have' if len(skipped) > 1 else 'it has'} something official on it."
+        return said_ + (" " + ORG_LINE_KEPT if org_kept else "")
+    jobs.start(app, f"session-delete:{sids[0]}" if len(sids) == 1 else f"sessions-delete:{hid}", label, work)
+
+def recently_deleted(hid):
+    return [dict(sid=r_["session_id"], what=r_["what"], on=r_["destroy_on"], at=r_["deleted_at"])
+            for r_ in q("SELECT session_id, what, destroy_on, deleted_at FROM deleted_sessions WHERE household_id=? "
+                        "ORDER BY deleted_at DESC, session_id", (hid,))]
+
+def archived_sessions(hid):
+    return q("SELECT * FROM sessions WHERE household_id=? AND archived IS NOT NULL ORDER BY archived DESC, id", (hid,))
+
+def _sw(sid):
+    s_ = q("SELECT type, shoot_date FROM sessions WHERE id=?", (sid,), one=True)
+    return session_words(s_) if s_ else "a session"
+
+def _archive(sid, why=""):
+    x("UPDATE sessions SET archived=? WHERE id=? AND archived IS NULL", (today().isoformat(), sid))
+    audit("Archived the session: kept with its documents and History, off the client page's list and Today", sid=sid,
+          note=why)
+
+def _destroy_kept(r_):
+
+    import locks
+    data = json.loads(r_["data"])
+    rows_ = data.get("rows") or {}
+
+    def first(t_):
+        t2_ = rows_.get(t_)
+        return dict(zip(t2_["cols"], [_uncell(v_) for v_ in t2_["rows"][0]])) if t2_ and t2_["rows"] else None
+    s_ = first("sessions") or dict(id=r_["session_id"], gallery_id=None)
+    gal_ = first("galleries") or {}
+    destroy_session_photos(r_["session_id"], rows_)
+    if app.config.get("retention_purge_gone"):
+        app.config["retention_purge_gone"](s_, first("retention"), gal_.get("source_dir") or "")
+    with locks.WRITES:
+        g.tx = True
+        try:
+            _forget_personal([r_["session_id"]])
+            x("DELETE FROM deleted_sessions WHERE session_id=?", (r_["session_id"],))
+            g.pop("tx", None)
+            db().commit()
+        except BaseException:
+            g.pop("tx", None)
+            db().rollback()
+            raise
+    if r_["created"]:
+        _record_deletion(r_["session_id"], r_["created"], kind="session")
+
+PHOTO_TABLES = ("photo_files",)
+
+def destroy_session_photos(sid, rows=None):
+
+    import photostore
+    con = connect()
+    try:
+        if rows:
+            con.execute("PRAGMA foreign_keys=OFF")
+            names_ = {r_[0] for r_ in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for t_ in PHOTO_TABLES:
+                if t_ not in names_ or not (rows.get(t_) or {}).get("rows"):
+                    continue
+                have_ = set(dbmod.columns(con, t_))
+                cols_ = [c_ for c_ in rows[t_]["cols"] if c_ in have_]
+                for v_ in rows[t_]["rows"]:
+                    d_ = {k_: _uncell(w_) for k_, w_ in zip(rows[t_]["cols"], v_)}
+                    con.execute("INSERT OR IGNORE INTO " + dbmod.ident(t_) + " (" + ",".join(dbmod.ident(c_) for c_ in cols_)
+                                + ") VALUES (" + ",".join("?" * len(cols_)) + ")", tuple(d_[c_] for c_ in cols_))
+        photostore.delete_session(con, sid)
+    finally:
+        con.close()
+
+def destroy_recently_deleted(hid=None):
+
+    rows_ = (q("SELECT * FROM deleted_sessions WHERE household_id=?", (hid,)) if hid is not None else
+             q("SELECT * FROM deleted_sessions WHERE destroy_on <= ?", (today().isoformat(),)))
+    n = 0
+    for r_ in rows_:
+        if hid is not None:
+            _destroy_kept(r_)
+            n += 1
+            continue
+        try:
+            _destroy_kept(r_)
+            n += 1
+        except Exception:
+            app.logger.exception("destroying recently deleted session %s", r_["session_id"])
+    return n
+
+def orphan_lines(hid):
+
+    return q("""SELECT * FROM audit WHERE household_id=? AND session_id IS NOT NULL
+                AND session_id NOT IN (SELECT id FROM sessions) AND session_id NOT IN (SELECT session_id FROM deleted_sessions)
+                ORDER BY id""", (hid,))
+
+_KEPT_NUMBERS = re.compile(r"Issued documents kept in History: (.+)$")
+
+def _remove_orphan_lines(hid):
+
+    rows_ = orphan_lines(hid)
+    nums = []
+    for r_ in rows_:
+        m_ = _KEPT_NUMBERS.search((r_["note"] or "").strip())
+        if m_:
+            nums += [n_.strip() for n_ in m_.group(1).split(",") if n_.strip() and n_.strip() not in nums]
+    if rows_:
+        x("DELETE FROM audit WHERE id IN (" + ",".join("?" * len(rows_)) + ")", tuple(r_["id"] for r_ in rows_))
+    return len(rows_), nums
+
+def _numbers_note(nums):
+    return (f"Issued document number{'s' if len(nums) > 1 else ''} {', '.join(nums)} stay{'' if len(nums) > 1 else 's'} "
+            "accounted for, never used again.") if nums else ""
+
+@app.post("/session/<int:sid>/unarchive")
+def session_unarchive(sid):
+    s_ = q("SELECT household_id, archived FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    if s_["archived"]:
+        x("UPDATE sessions SET archived=NULL WHERE id=?", (sid,))
+        audit("Unarchived the session: back on the client page and Today", sid=sid)
+    session["notice"] = "Unarchived: the session is back on the client page."
+    return redirect(safe_back(request.form.get("back")) or url_for("client_stage", hid=s_["household_id"], s=sid))
+
+@app.post("/client/<int:hid>/restore/<int:rid>")
+def session_bring_back(hid, rid):
+
+    sid = rid
+    r_ = q("SELECT * FROM deleted_sessions WHERE session_id=? AND household_id=?", (sid, hid), one=True)
+    if not r_:
+        session["notice"] = "That session is no longer under Recently deleted."
+        session["notice_refused"] = True
+        return redirect(url_for("client_view", hid=hid))
+    data = json.loads(r_["data"])
+    try:
+        for t_, ids_ in (data.get("kept") or {}).items():
+            if t_ in ("expenses", "books") and ids_:
+                x("DELETE FROM " + t_ + " WHERE id IN (" + ",".join("?" * len(ids_)) + ")", tuple(ids_))
+        _restore_rows(data.get("rows") or {})
+    except (RuntimeError, sqlite3.IntegrityError):
+        db().rollback()
+        app.logger.exception("bringing back session %s", sid)
+        session["notice"] = ("That session can't be brought back: a record it held is now used by another one. It stays "
+                             f"under Recently deleted until {nice(r_['destroy_on'])}.")
+        session["notice_refused"] = True
+        return redirect(url_for("client_view", hid=hid) + "#recently-deleted")
+    x("DELETE FROM deleted_sessions WHERE session_id=?", (sid,))
+    if r_["audit_id"] and not q("SELECT 1 FROM deleted_sessions WHERE audit_id=?", (r_["audit_id"],), one=True):
+        x("DELETE FROM audit WHERE id=?", (r_["audit_id"],))
+    audit("Brought the session back from Recently deleted", sid=sid)
+    if data.get("event_id"):
+        try:
+            _org_line(data["event_id"])
+        except Exception:
+            app.logger.exception("organizer's line after bringing back %s", sid)
+    gal_ = q("SELECT 1 FROM galleries WHERE session_id=?", (sid,), one=True) if q(
+        "SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None
+    session["notice"] = ("Brought back, with its photos and History." + (
+        " Its gallery came off the web when it was deleted: put it online again from Gallery if the client should see it."
+        if gal_ else ""))
+    return redirect(url_for("client_stage", hid=hid, s=sid))
+
+@app.post("/client/<int:hid>/history/deleted-sessions")
+def client_orphan_lines_remove(hid):
+
+    if not q("SELECT 1 FROM households WHERE id=?", (hid,), one=True):
+        abort(404)
+    n_, nums = _remove_orphan_lines(hid)
+    if n_:
+        audit(f"Removed {n_} History line{'s' if n_ != 1 else ''} of deleted sessions", hid=hid, note=_numbers_note(nums))
+        session["notice"] = f"Removed {n_} History line{'s' if n_ != 1 else ''} of deleted sessions."
+    else:
+        session["notice"] = "No History lines of deleted sessions to remove."
+    return redirect(safe_back(request.form.get("back")) or url_for("client_view", hid=hid) + "#history")
+
+def lost_sessions(hid):
+
+    out, kept = [], []
+    for s_ in q("SELECT * FROM sessions WHERE household_id=? AND stage='lost' AND archived IS NULL ORDER BY COALESCE(shoot_date, created)", (hid,)):
+        (kept if official_records(s_["id"]) else out).append(s_)
+    return out, kept
+
+@app.post("/client/<int:hid>/delete-lost")
+def client_delete_lost(hid):
+    if not q("SELECT 1 FROM households WHERE id=?", (hid,), one=True):
+        abort(404)
+    go_, kept = lost_sessions(hid)
+    if not go_:
+        session["notice"] = "No Lost sessions to delete" + (": the Lost sessions left have something official on them." if kept else ".")
+        return redirect(url_for("client_view", hid=hid) + "#sessions")
+
+    def line(n_, words_, on_, skipped_, nums_):
+        if not n_:
+            return None, ""
+        return (f"Deleted {n_} Lost session{'s' if n_ != 1 else ''}",
+                f"Under Recently deleted until {nice(on_)}; their photos and gallery files are destroyed then."
+                + (f" Kept {and_words([_sw(s2_) for s2_ in skipped_])}: something official on "
+                   f"{'them' if len(skipped_) > 1 else 'it'}." if skipped_ else "")
+                + (" " + _numbers_note(nums_) if nums_ else ""))
+    _delete_sessions_job(hid, [s_["id"] for s_ in go_ + kept], "Deleting Lost sessions", line)
+    session["notice"] = (f"Deleting {len(go_)} Lost session{'s' if len(go_) != 1 else ''}. The progress shows at the bottom of the page."
+                         + (f" Kept {and_words([session_words(s_) for s_ in kept])}: something official on "
+                            f"{'them' if len(kept) > 1 else 'it'}." if kept else ""))
+    return redirect(url_for("client_view", hid=hid) + "#sessions")
+
+@app.post("/client/<int:hid>/reset")
+def client_reset(hid):
+
+    h_ = q("SELECT id, name FROM households WHERE id=?", (hid,), one=True) or abort(404)
+    if (request.form.get("confirm") or "").strip().upper() != "RESET":
+        session["notice"] = "Type RESET to confirm. Nothing was changed."
+        session["notice_refused"] = True
+        return redirect(url_for("client_view", hid=hid) + "#reset-client")
+    live_ = q("SELECT id, archived FROM sessions WHERE household_id=?", (hid,))
+    arch_ = []
+    for s_ in live_:
+        if official_records(s_["id"]):
+            if not s_["archived"]:
+                _archive(s_["id"], "Reset client")
+            arch_.append(s_["id"])
+    go_ = [s_["id"] for s_ in live_ if s_["id"] not in arch_]
+
+    def line(n_, words_, on_, skipped_, nums_):
+        n_lines, nums = _remove_orphan_lines(hid)
+        nums = nums_ + [k_ for k_ in nums if k_ not in nums_]
+        bits = []
+        if n_:
+            bits.append(f"Deleted {n_} session{'s' if n_ != 1 else ''}: under Recently deleted until {nice(on_)}.")
+        for s2_ in skipped_:
+            _archive(s2_, "Reset client")
+        k_ = len(arch_) + len(skipped_)
+        if k_:
+            bits.append(f"Archived {k_} with something official.")
+        if n_lines:
+            bits.append(f"Removed {n_lines} History line{'s' if n_lines != 1 else ''} of sessions deleted before.")
+        if nums:
+            bits.append(_numbers_note(nums))
+        return "Client reset", " ".join(bits) or "Nothing to remove."
+    _delete_sessions_job(hid, go_, f"Resetting {h_['name']}", line)
+    session["notice"] = (f"Resetting {h_['name']}: " + (f"{len(go_)} session{'s' if len(go_) != 1 else ''} go under Recently "
+                         "deleted" if go_ else "no session to delete") + (f", {len(arch_)} archived" if arch_ else "")
+                         + ". Their details stay. The progress shows at the bottom of the page.")
+    return redirect(url_for("client_view", hid=hid))
 
 def household_rows(hid):
 
@@ -9194,6 +9577,8 @@ def reapply_deletions():
                         for s_ in sids:
                             for pr_ in con.execute("SELECT * FROM photo_files WHERE session_id=?", (s_,)).fetchall():
                                 these_ += _ps.delete(con, pr_, commit=False)
+                if con.execute("SELECT 1 FROM sqlite_master WHERE name='deleted_sessions'").fetchone():
+                    con.execute("DELETE FROM deleted_sessions WHERE household_id=?", (d_["id"],))
                 con.execute("UPDATE households SET referred_by=NULL WHERE referred_by=?", (d_["id"],))
                 for c_ in ("payer_hid", "contact_hid"):
                     if c_ in ev_cols:
@@ -9267,11 +9652,11 @@ def _redelete_sessions(entries):
 @app.post("/client/<int:hid>/delete")
 def client_delete(hid):
 
-    if request.form.get("confirm", "").strip() != "DELETE":
+    if request.form.get("confirm", "").strip().upper() not in ("PURGE", "DELETE"):
         return redirect(url_for("client_view", hid=hid) + "?delete=nope")
     h_ = q("SELECT id, name, created FROM households WHERE id=?", (hid,), one=True) or abort(404)
     _start_client_delete(h_)
-    session["notice"] = f"Deleting {h_['name']}: galleries come down and photos are destroyed first. The progress shows at the bottom of the page."
+    session["notice"] = f"Purging {h_['name']}: galleries come down and photos are destroyed first. The progress shows at the bottom of the page."
     return redirect(url_for("home"))
 
 def _start_client_delete(h_):
@@ -9281,8 +9666,8 @@ def _start_client_delete(h_):
 
     def work(job):
         _delete_client(hid, created)
-        return "Deleted the client record and everything about it."
-    jobs.start(app, f"client-delete:{hid}", f"Deleting {h_['name']} and everything about them", work)
+        return "Purged the client record and everything about it."
+    jobs.start(app, f"client-delete:{hid}", f"Purging {h_['name']} and everything about them", work)
 
 def _aside_items():
     try:
@@ -9373,6 +9758,12 @@ def _delete_client(hid, created):
                 raise RuntimeError("Could not delete all of this client's photos" + (
                     f" (those of {n_} of their {len(sids)} sessions are gone)" if n_ else "")
                     + "; the client record was kept. Check the vault storage, then delete the client again.")
+    try:
+        destroy_recently_deleted(hid)
+    except Exception:
+        app.logger.exception("recently deleted sessions on client purge %s", hid)
+        raise RuntimeError("Could not destroy the photos of this client's recently deleted sessions; the client record "
+                           "was kept. Check the vault storage, then purge the client again.") from None
     _gallery_down_again(sids)
     import locks
     with locks.WRITES:
@@ -9410,7 +9801,7 @@ def _delete_client_rows(hid, created, sids):
         if c_ in dbmod.columns(db(), "events"):
             x("UPDATE events SET " + dbmod.ident(c_) + "=NULL WHERE " + dbmod.ident(c_) + "=?", (hid,))
     x("DELETE FROM households WHERE id=?", (hid,))
-    audit("Deleted a client record and everything about it")
+    audit("Purged a client record and everything about it")
 
 def _keep_books(sids, why="client deleted"):
 
@@ -10775,11 +11166,12 @@ def file_name_order(name):
 
     return [(0, int(p_), "") if p_.isdigit() else (1, 0, p_.casefold()) for p_ in re.split(r"(\d+)", name or "") if p_]
 
+UPLOAD_WORDS = {"raw": ("file to Originals", "files to Originals"), "export": ("photo to the selection", "photos to the selection"),
+                "version": ("newer version", "newer versions")}
+
 def _audit_upload_locked(sid, row):
-    import photostore
     kind = row["kind"]
-    what = photostore.KINDS[kind].lower()
-    one = what[:-1]
+    one, many = UPLOAD_WORDS.get(kind, ("file", "files"))
     route_ = f"photos-batch:{kind}"
     last = q("SELECT id, at, route, data FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,), one=True)
     batch = None
@@ -10794,8 +11186,13 @@ def _audit_upload_locked(sid, row):
     names = (batch or {}).get("names", []) + [row["name"]]
     n, size = len(names), int((batch or {}).get("bytes", 0)) + int(row["size"] or 0)
     mb = f"{size / 1048576:.1f} MB"
-    label = ("RAWs" if kind == "raw" else what) if n > 1 else one.replace("raw", "RAW")
-    text = (f"Uploaded {n} {label} ({mb}, sealed)" if n > 1 else f"Uploaded {label} {row['name']} (sealed)")
+    if n > 1:
+        text = f"Uploaded {n} {many} ({mb}, sealed)"
+    elif kind == "version":
+        of_ = q("SELECT name FROM photo_files WHERE id=?", (row["version_of"],), one=True) if row["version_of"] else None
+        text = f"Uploaded a newer version of {of_['name'] if of_ else 'a photo'}: {row['name']} (sealed)"
+    else:
+        text = f"Uploaded {row['name']} to {'Originals' if kind == 'raw' else 'the selection'} (sealed)"
     named_ = sorted(names, key=file_name_order)
     note = "" if n == 1 else ", ".join(named_[:3]) + (f" and {n - 3} more" if n > 3 else "")
     data = json.dumps(dict(names=names[-500:], bytes=size))
@@ -10811,14 +11208,16 @@ def photos_status(sid):
     import photostore
     q("SELECT 1 FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
     from urllib.parse import unquote
-    blocked = photos_blocked(sid)
+    blocked = photos_blocked(sid, _upload_kind())
     if blocked:
         return {"ok": False, "message": blocked}, 409
     con = connect()
     try:
         from vault import keys as VK
-        r = photostore.start(con, sid, request.args.get("kind", ""), unquote(request.headers.get("X-File-Name", "")),
-                             request.args.get("size", type=int), master_pub=VK.master_pub(con), label=_photo_label(sid))
+        kind_, name_ = _upload_kind(), unquote(request.headers.get("X-File-Name", ""))
+        of_ = version_target(con, sid, name_, request.args.get("of", "")) if kind_ == "version" else None
+        r = photostore.start(con, sid, kind_, name_, request.args.get("size", type=int), master_pub=VK.master_pub(con),
+                             label=_photo_label(sid), version_of=of_)
     except photostore.UploadError as e:
         return {"ok": False, "message": str(e)}, 400
     except OSError as e:
@@ -10829,18 +11228,56 @@ def photos_status(sid):
         con.close()
     return {"ok": True, "received": r["received"], "piece": photostore.PIECE}
 
-def photos_blocked(sid):
+def _upload_kind():
+
+    k_ = request.args.get("kind", "")
+    return "version" if k_ == "final" else k_
+
+def version_target(con, sid, name, of=""):
+
+    import photostore
+    if of:
+        r_ = con.execute("SELECT * FROM photo_files WHERE id=? AND session_id=?", (of, sid)).fetchone()
+        if r_ is not None and r_["kind"] == "version":
+            r_ = con.execute("SELECT * FROM photo_files WHERE id=? AND session_id=?", (r_["version_of"], sid)).fetchone()
+        if r_ is None or r_["kind"] != "export":
+            raise photostore.UploadError("That photo is no longer in the selection.")
+        return r_["id"]
+    try:
+        clean_ = photostore.clean_name(name)
+    except photostore.UploadError:
+        clean_ = name
+    if con.execute("SELECT 1 FROM photo_files WHERE session_id=? AND kind='version' AND name=?", (sid, clean_)).fetchone():
+        return None
+    it = photostore.match_item(con, sid, name)
+    if it is None:
+        s_ = con.execute("SELECT retouch_picks FROM sessions WHERE id=?", (sid,)).fetchone()
+        if s_ is not None and (s_["retouch_picks"] or "").strip():
+
+            return None
+        raise photostore.UploadError(f"{name} matches no photo in the selection by its name. To add it as a photo of its "
+                                     "own, drop it on the selection; to put it in place of a photo with another name, "
+                                     "open that photo and use Add a newer version.")
+    return it["id"]
+
+def photos_blocked(sid, kind=""):
 
     import locks
-    if q("SELECT 1 FROM sqlite_master WHERE name='retention'", one=True) and \
-            q("SELECT 1 FROM retention WHERE session_id=? AND purged_at IS NOT NULL", (sid,), one=True):
-        return "This session's photos were deleted at the end of their keeping time; nothing more can be added."
+    if q("SELECT 1 FROM sqlite_master WHERE name='retention'", one=True):
+        r_ = q("SELECT * FROM retention WHERE session_id=?", (sid,), one=True)
+        if r_ and r_["purged_at"]:
+            return "This session's photos were deleted at the end of their keeping time; nothing more can be added."
+        col_ = {"raw": "orig_purged_at", "export": "sel_purged_at", "version": "sel_purged_at"}.get(kind)
+        if r_ and col_ and col_ in r_.keys() and r_[col_]:
+            return (("Originals" if kind == "raw" else "The selection") + " was deleted at the end of its keeping time; "
+                    "nothing more can be added to it.")
     if int(sid) in locks.SEALING:
         return "This session's photos are being sealed or deleted right now. Try again in a few minutes."
     return ""
 
-IMAGE_KINDS = ("export", "final")
-_NOT_AN_IMAGE = "{name} isn't a JPEG or PNG image that opens, so it wasn't kept. {what} take the finished images."
+IMAGE_KINDS = ("export", "version")
+_NOT_AN_IMAGE = "{name} isn't a JPEG or PNG image that opens, so it wasn't kept. {what} takes the finished images (Originals keeps any file)."
+_IMAGE_WHAT = {"export": "The selection", "version": "A newer version"}
 
 def _image_head(b):
     return b.startswith(b"\xff\xd8\xff") or b.startswith(b"\x89PNG\r\n\x1a\n")
@@ -10883,7 +11320,7 @@ def store_photo(sid, kind, name, data):
     import photostore
     from vault import keys as VK
     if not data or not _image_head(data[:8]):
-        raise photostore.UploadError(_NOT_AN_IMAGE.format(name=name, what=photostore.KINDS[kind]))
+        raise photostore.UploadError(_NOT_AN_IMAGE.format(name=name, what=_IMAGE_WHAT.get(kind, "The selection")))
     con = connect()
     try:
         row = photostore.start(con, sid, kind, name, len(data), create=True, master_pub=VK.master_pub(con),
@@ -10915,12 +11352,12 @@ def photos_upload(sid):
     q("SELECT 1 FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
     import locks
     length = request.content_length or 0
-    blocked = photos_blocked(sid)
+    blocked = photos_blocked(sid, _upload_kind())
     if blocked:
         return {"ok": False, "message": blocked}, 409
     con, row = connect(), None
     try:
-        row = photostore.start(con, sid, request.args.get("kind", ""), unquote(request.headers.get("X-File-Name", "")),
+        row = photostore.start(con, sid, _upload_kind(), unquote(request.headers.get("X-File-Name", "")),
                                request.args.get("size", type=int), create=False)
         lk = locks.photo(row["id"])
         if not lk.acquire(blocking=False):
@@ -10934,14 +11371,14 @@ def photos_upload(sid):
                 head = body.read(min(8, length))
                 if not _image_head(head):
                     photostore.delete(con, row)
-                    raise photostore.UploadError(_NOT_AN_IMAGE.format(name=row["name"], what=photostore.KINDS[row["kind"]]))
+                    raise photostore.UploadError(_NOT_AN_IMAGE.format(name=row["name"], what=_IMAGE_WHAT.get(row["kind"], "The selection")))
                 body = _Prefixed(head, body)
             from vault import keys as VK
             got = photostore.append(con, row, request.args.get("offset", type=int, default=-1), body, length,
                                     master_pub=VK.master_pub(con), label=_photo_label(sid))
             if got == row["size"] and row["kind"] in IMAGE_KINDS and not _decodes(photostore, con, row["id"]):
                 photostore.delete(con, con.execute("SELECT * FROM photo_files WHERE id=?", (row["id"],)).fetchone())
-                raise photostore.UploadError(_NOT_AN_IMAGE.format(name=row["name"], what=photostore.KINDS[row["kind"]]))
+                raise photostore.UploadError(_NOT_AN_IMAGE.format(name=row["name"], what=_IMAGE_WHAT.get(row["kind"], "The selection")))
         finally:
             lk.release()
         done = got == row["size"]
@@ -10951,6 +11388,8 @@ def photos_upload(sid):
 
             if row["kind"] == "export":
                 note = settle_by_exports(sid)
+            elif row["kind"] == "version":
+                note = version_arrived(sid, row)
             if not os.environ.get("CRM_TESTING"):
                 threading.Thread(target=_mirror_now, name="photo-mirror", daemon=True).start()
         return {"ok": True, "received": got, "done": done, "note": note}
@@ -11048,14 +11487,13 @@ app.config.setdefault("quiet_endpoints", set()).add("photos_delete_many")
 
 def _bulk_label(rows):
 
-    import photostore
     kinds = {r_["kind"] for r_ in rows}
     if len(kinds) != 1:
         return "files" if len(rows) != 1 else "file"
     k_ = kinds.pop()
-    if len(rows) == 1:
-        return "RAW" if k_ == "raw" else photostore.KINDS[k_].lower()[:-1]
-    return "RAWs" if k_ == "raw" else photostore.KINDS[k_].lower()
+    one, many = {"raw": ("file from Originals", "files from Originals"), "export": ("photo from the selection", "photos from the selection"),
+                 "version": ("newer version", "newer versions")}.get(k_, ("file", "files"))
+    return one if len(rows) == 1 else many
 
 def bulk_photo_rows(sid, what, find="", picked=()):
 
@@ -11127,6 +11565,196 @@ def photos_delete_many(sid):
         f" {left} still uploading {'was' if left == 1 else 'were'} left as {'it is' if left == 1 else 'they are'}." if left else "")
     return redirect(back)
 
+def photo_mark_words(r):
+
+    out = []
+    try:
+        if r["n_versions"]:
+            out.append(f"v{r['n_versions'] + 1}")
+        marks = r["marks"] or set()
+        if "client" in marks:
+            out.append("Client-supplied")
+        if "retouched" in marks:
+            out.append("Retouched")
+        elif r["asked"] or "retouch" in marks:
+            out.append("Retouch requested")
+    except (KeyError, IndexError, TypeError):
+        pass
+    return out
+
+def photo_delete_ask(r):
+
+    k_ = r["kind"]
+    if k_ == "version" and ("version_of" not in r.keys() or r["version_of"]):
+        return f"Delete the newer version {r['name']}? The version beneath it is what the client sees again. This cannot be undone."
+    if k_ == "raw":
+        return (f"Delete {r['name']} from Originals? Originals is only ever added to: delete only a file that does not belong to "
+                "this shoot. It is removed from the app and its backup copy. This cannot be undone.")
+    n_ = r["n_versions"] if "n_versions" in r.keys() else 0
+    return (f"Delete {r['name']}" + (f" and its {n_ + 1} versions" if n_ else "") + " from the selection? It is removed "
+            "from the app and its backup copy. This cannot be undone.")
+
+app.jinja_env.globals.update(photo_mark_words=photo_mark_words, delete_ask=photo_delete_ask)
+
+def _photo_of(sid, fid):
+    import photostore
+    con = connect()
+    try:
+        r_ = con.execute("SELECT rowid, * FROM photo_files WHERE id=? AND session_id=?", (fid, sid)).fetchone()
+        if r_ is not None and r_["kind"] == "version" and r_["version_of"]:
+            r_ = con.execute("SELECT rowid, * FROM photo_files WHERE id=? AND session_id=?", (r_["version_of"], sid)).fetchone()
+        if r_ is None or r_["kind"] not in ("raw", "export", "version"):
+            return None, []
+        vers = []
+        if r_["kind"] != "raw":
+            vers = sorted(con.execute("SELECT rowid, * FROM photo_files WHERE version_of=? AND session_id=?", (r_["id"], sid)).fetchall(),
+                          key=photostore._newest_first, reverse=True)
+        return r_, vers
+    finally:
+        con.close()
+
+@app.get("/session/<int:sid>/photo/<fid>", endpoint="photo_page")
+def photo_page(sid, fid):
+
+    import photostore
+    s_ = q("SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id WHERE s.id=?",
+           (sid,), one=True) or abort(404)
+    item, vers = _photo_of(sid, fid)
+    if item is None:
+        abort(404)
+    asked = retouch_requested(sid, s_).get(item["id"], "") if item["kind"] != "raw" else ""
+    done_vers = [v_ for v_ in vers if v_["state"] == "done"]
+    cur = done_vers[0] if done_vers else item
+    image_ = photostore.name_stem(item["name"]) and item["name"].lower().rsplit(".", 1)[-1] in ("jpg", "jpeg", "png")
+    return render_template("photo_page.html", s=s_, item=item, vers=vers, cur=cur, marks=photostore.marks_of(item),
+                           asked=asked, back=stage_url(sid) + "#photos", image_ok=bool(image_),
+                           blocked=photos_blocked(sid, "version" if item["kind"] != "raw" else "raw"),
+                           about=BUCKET_WORDS["raw" if item["kind"] == "raw" else "export"][3].format(client=s_["household"] or "the client")
+                           if not (item["kind"] != "raw" and selection_is_delivery(sid))
+                           else SELECTION_IS_DELIVERY.format(client=s_["household"] or "the client"))
+
+MARK_WORDS = {"client": ("Marked {name} client-supplied", "Took the client-supplied mark off {name}"),
+              "retouch": ("Asked for retouching on {name}", "Took the retouch request off {name}"),
+              "retouched": ("Marked {name} retouched", "Marked {name} not retouched yet")}
+
+@app.post("/session/<int:sid>/photo/<fid>/mark", endpoint="photo_mark")
+def photo_mark(sid, fid):
+
+    import photostore
+    item, _v = _photo_of(sid, fid)
+    if item is None:
+        abort(404)
+    mark, on = request.form.get("mark", ""), request.form.get("set") == "1"
+    ok_ = ("client",) if item["kind"] == "raw" else ("retouch", "retouched")
+    if mark not in ok_:
+        abort(400)
+    con = connect()
+    try:
+        changed = photostore.set_mark(con, item["id"], mark, on)
+    finally:
+        con.close()
+    if changed:
+        audit(MARK_WORDS[mark][0 if on else 1].format(name=item["name"]), sid=sid)
+    return redirect(safe_back(request.form.get("back")) or url_for("photo_page", sid=sid, fid=item["id"]))
+
+app.config.setdefault("quiet_endpoints", set()).update({"photo_mark", "originals_to_selection"})
+
+@app.post("/session/<int:sid>/photo/<fid>/to-selection", endpoint="originals_to_selection")
+def originals_to_selection(sid, fid):
+
+    import photostore
+    item, _v = _photo_of(sid, fid)
+    if item is None or item["kind"] != "raw":
+        abort(404)
+    back = url_for("photo_page", sid=sid, fid=item["id"])
+    blocked = photos_blocked(sid, "export")
+    if blocked or item["state"] != "done" or item["size"] > (256 << 20):
+        session["notice"] = blocked or (f"{item['name']} can't be copied from here: " + (
+            "it is sealed in the vault." if item["state"] == "sealed" else "it is too large for a gallery photo."))
+        g.refused = True
+        return redirect(back)
+    try:
+        data = photostore.plain_bytes(item)
+        got = store_photo(sid, "export", item["name"], data)
+    except photostore.UploadError as e:
+        session["notice"] = str(e)
+        g.refused = True
+        return redirect(back)
+    finally:
+        data = None
+    if got == "added":
+        audit(f"Copied {item['name']} from Originals into the selection", sid=sid)
+        settle_by_exports(sid)
+        session["notice"] = f"{item['name']} is in the selection now; the original stays in Originals."
+    else:
+        session["notice"] = f"{item['name']} was already in the selection."
+    return redirect(back)
+
+@app.get("/session/<int:sid>/originals.zip", endpoint="originals_zip")
+def originals_zip(sid):
+
+    import zipfile
+    import photostore
+    s_ = q("SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id WHERE s.id=?",
+           (sid,), one=True) or abort(404)
+    con = connect()
+    try:
+        rows = con.execute("SELECT * FROM photo_files WHERE session_id=? AND kind='raw' AND state='done' ORDER BY name",
+                           (sid,)).fetchall()
+    finally:
+        con.close()
+    if not rows:
+        session["notice"] = "Nothing in Originals to download."
+        g.refused = True
+        return redirect(stage_url(sid) + "#photos")
+    audit(f"Downloaded all originals ({len(rows)} file{'' if len(rows) == 1 else 's'})", sid=sid)
+
+    class _Out:
+        def __init__(self):
+            self.buf, self.n = bytearray(), 0
+
+        def write(self, b):
+            self.buf += b
+            self.n += len(b)
+            return len(b)
+
+        def tell(self):
+            return self.n
+
+        def flush(self):
+            pass
+
+    def body():
+        out = _Out()
+        used = set()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+            for r_ in rows:
+                nm, k_ = r_["name"], 2
+                while nm.lower() in used:
+                    st_, ext_ = os.path.splitext(r_["name"])
+                    nm, k_ = f"{st_} ({k_}){ext_}", k_ + 1
+                used.add(nm.lower())
+                try:
+                    with zf.open(nm, "w", force_zip64=r_["size"] > (2 << 30)) as w_:
+                        for piece in photostore.iter_plain(r_):
+                            w_.write(piece)
+                            if len(out.buf) >= (1 << 20):
+                                yield bytes(out.buf)
+                                out.buf.clear()
+                except Exception as e:
+                    app.logger.error("Originals zip of session %s stopped at %s: %s", sid, r_["name"], e or type(e).__name__)
+                    return
+                if out.buf:
+                    yield bytes(out.buf)
+                    out.buf.clear()
+        if out.buf:
+            yield bytes(out.buf)
+    import re as _re
+    from urllib.parse import quote as _qu
+    fname = _re.sub(r"[^A-Za-z0-9 _.-]+", "", f"{s_['household']} originals.zip").strip() or "originals.zip"
+    return app.response_class(body(), mimetype="application/zip", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{_qu(fname)}", "Cache-Control": "no-store, private"})
+
 _MIRROR_LOCK = threading.Lock()
 
 def mirror_photos():
@@ -11173,6 +11801,8 @@ def _advance_loop():
                 with app.app_context():
                     advance_all(force=True)
                     app.config["master_tick"](force=True)
+                    if clock_ok():
+                        destroy_recently_deleted()
         except Exception:
             app.logger.exception("advance loop")
         _t.sleep(300)
@@ -11203,25 +11833,82 @@ def _mirror_loop():
             app.logger.exception("photo orphan sweep")
         _t.sleep(900)
 
+BUCKET_WORDS = {
+
+    "raw": ("Originals", "file", "files",
+            "Every file from the shoot, used or not: a complete backup of the shoot. Only ever added to; kept until "
+            "your agreement says to delete it.",
+            "Drop everything from the shoot here to keep it in Originals, or"),
+    "export": ("Selection", "photo", "photos",
+               "The photos {client} sees, each in its newest version: the gallery is built from these.",
+               "Drop your finished photos here for {client}'s gallery, or"),
+}
+SELECTION_IS_DELIVERY = "These are what {client} receives, each in its newest version (no picking round for this session)."
+
+def selection_is_delivery(sid):
+
+    try:
+        return not any(st[:2] == ("auto", "favorites") for v_ in flow_for(sid).values() for st in v_)
+    except Exception:
+        return False
+
+def retouch_requested(sid, s=None):
+
+    import photostore
+    s = s or q("SELECT id, retouch_picks FROM sessions WHERE id=?", (sid,), one=True)
+    out = {}
+    con = connect()
+    try:
+        for it in con.execute("""SELECT id, marks FROM photo_files WHERE session_id=? AND (kind='export'
+                                 OR (kind='version' AND version_of IS NULL))""", (sid,)):
+            if "retouch" in photostore.marks_of(it):
+                out[it["id"]] = "owner"
+        for l_ in (s["retouch_picks"] or "").splitlines() if s else []:
+            m_ = _PICK_NAME.match(l_.strip())
+            if m_:
+                it = photostore.match_item(con, sid, m_.group("name"))
+                if it is not None:
+                    out[it["id"]] = "client"
+    finally:
+        con.close()
+    return out
+
 def photo_summary(sid):
 
     import photostore
     con = connect()
     try:
         rows = photostore.files(con, sid)
+        sel = photostore.selection(con, sid, states=("done", "partial", "sealed"))
     finally:
         con.close()
+    s_ = q("SELECT h.name AS household, s.id, s.retouch_picks FROM sessions s JOIN households h ON h.id=s.household_id "
+           "WHERE s.id=?", (sid,), one=True)
+    client_ = (s_["household"] if s_ else "") or "the client"
+    asked = retouch_requested(sid, s_) if s_ else {}
+    nat = lambda r: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", r["name"])]
     out = {}
-    wants_ = app.config.get("gallery_wants_finals")
-    s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)
-    for k, label in photostore.KINDS.items():
-        if k == "final" and not any(r["kind"] == k for r in rows) and not (callable(wants_) and s_ and wants_(s_)):
-            continue
-        rs = sorted((r for r in rows if r["kind"] == k),
-                    key=lambda r: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", r["name"])])
+    for k in ("raw", "export"):
+        label, one, many, about, drop = BUCKET_WORDS[k]
+        if k == "export" and selection_is_delivery(sid):
+            about = SELECTION_IS_DELIVERY
+        if k == "raw":
+            rs = sorted((dict(r, marks=photostore.marks_of(r), n_versions=0, item_id=r["id"]) for r in rows if r["kind"] == k),
+                        key=nat)
+        else:
+            rs = []
+            for e in sel:
+                it, cur = e["item"], e["current"]
+                d = dict(cur, marks=photostore.marks_of(it), n_versions=len(e["versions"]), item_id=it["id"],
+                         item_name=it["name"], asked=asked.get(it["id"], ""), note=it["note"] if "note" in it.keys() else "")
+                rs.append(d)
+            rs += [dict(r, marks=set(), n_versions=0, item_id=r["version_of"], asked="", note="") for r in rows
+                   if r["kind"] == "version" and r["state"] == "partial"]
         done = [r for r in rs if r["state"] == "done"]
-        out[k] = dict(label=label, done=done, partial=[r for r in rs if r["state"] == "partial"],
-                      sealed=[r for r in rs if r["state"] == "sealed"], bytes=sum(r["size"] for r in done))
+        allbytes = sum(r["size"] for r in rows if r["state"] == "done" and (r["kind"] == k or (k == "export" and r["kind"] == "version")))
+        out[k] = dict(label=label, one=one, many=many, about=about.format(client=client_), drop=drop.format(client=client_),
+                      done=done, partial=[r for r in rs if r["state"] == "partial"],
+                      sealed=[r for r in rs if r["state"] == "sealed"], bytes=allbytes)
     return out
 
 PHOTO_BATCH_GAP = 30 * 60
@@ -11444,7 +12131,7 @@ def settle_backup(sid):
     for r_ in open_:
         x("UPDATE tasks SET done=?, outcome='done' WHERE id=? AND done IS NULL", (today().isoformat(), r_["id"]))
     if open_:
-        audit(f"Upload original photos done: the {st['n']} RAW{'' if st['n'] == 1 else 's'} are on both storage locations", sid=sid,
+        audit(f"Upload original photos done: the {st['n']} file{'' if st['n'] == 1 else 's'} in Originals are on both storage locations", sid=sid,
               who="Lumen Aureum")
     return bool(open_)
 
@@ -11455,6 +12142,34 @@ def settle_backups():
     for r_ in q("""SELECT DISTINCT t.session_id FROM tasks t JOIN photo_files p ON p.session_id=t.session_id AND p.kind='raw'
                    WHERE t.own=0 AND t.title='Back up photos' AND t.done IS NULL"""):
         settle_backup(r_["session_id"])
+
+STANDALONE_NOTE = ("A retouched photo for the client's retouching; it matched no photo in the selection by its name, so "
+                   "it is a photo of its own")
+
+def version_arrived(sid, row):
+
+    import photostore
+    if not row["version_of"]:
+        con = connect()
+        try:
+            photostore.set_mark(con, row["id"], "retouched", True)
+            con.execute("UPDATE photo_files SET note=? WHERE id=? AND COALESCE(note,'')=''", (STANDALONE_NOTE, row["id"]))
+            con.commit()
+        finally:
+            con.close()
+        return ""
+    if row["version_of"] not in retouch_requested(sid):
+        return ""
+    con = connect()
+    try:
+        changed = photostore.set_mark(con, row["version_of"], "retouched", True)
+        it = con.execute("SELECT name FROM photo_files WHERE id=?", (row["version_of"],)).fetchone()
+    finally:
+        con.close()
+    if changed and it:
+        audit(f"Marked {it['name']} retouched: its newer version {row['name']} arrived", sid=sid, who="Lumen Aureum")
+        return f"{it['name']} is marked retouched."
+    return ""
 
 def settle_by_exports(sid):
 
@@ -11474,28 +12189,46 @@ _PICK_NAME = re.compile(r"^\s*(?P<name>[^:\n]*?\.(?:jpe?g|png|tiff?|heic|webp|ne
 
 def retouch_state(s):
 
+    import photostore
     lines = [l_.strip() for l_ in (s["retouch_picks"] or "").splitlines() if l_.strip()]
-    if not lines:
-        return dict(picks=[], n=0, n_in=0, all_in=True, n_fin=0)
-    finals = [r_["name"].lower() for r_ in q("SELECT name FROM photo_files WHERE session_id=? AND kind='final' AND state='done'",
-                                             (s["id"],))]
-    picks, loose = [], 0
-    for l_ in lines:
-        m_ = _PICK_NAME.match(l_)
-        if m_:
-            stem = m_.group("name").rsplit(".", 1)[0].lower()
-            picks.append(dict(name=m_.group("name"), note=(m_.group("note") or "").strip(),
-                              done=any(f_.rsplit(".", 1)[0].startswith(stem) for f_ in finals)))
-        else:
-            picks.append(dict(name="", note=l_, done=False))
-            loose += 1
+    con = connect()
+    try:
+        items = {r_["id"]: r_ for r_ in con.execute("""SELECT id, name, marks FROM photo_files WHERE session_id=? AND
+                                                         (kind='export' OR (kind='version' AND version_of IS NULL))""",
+                                                     (s["id"],))}
+        done_ = {i_ for i_, r_ in items.items() if "retouched" in photostore.marks_of(r_)}
+        picks, loose, named = [], 0, set()
+        for l_ in lines:
+            m_ = _PICK_NAME.match(l_)
+            if m_:
+                it = photostore.match_item(con, s["id"], m_.group("name"))
+                if it is None:
+
+                    st_ = photostore.name_stem(m_.group("name"))
+                    it = next((r_ for i_, r_ in items.items() if i_ in done_ and i_ not in named
+                               and photostore.name_stem(r_["name"]).startswith(st_)), None)
+                if it is not None:
+                    named.add(it["id"])
+                picks.append(dict(name=m_.group("name"), note=(m_.group("note") or "").strip(),
+                                  done=bool(it is not None and it["id"] in done_), id=it["id"] if it is not None else ""))
+            else:
+                picks.append(dict(name="", note=l_, done=False, id=""))
+                loose += 1
+    finally:
+        con.close()
+    for i_, r_ in sorted(items.items(), key=lambda kv: photostore.natural_key(kv[1]["name"])):
+        if i_ not in named and "retouch" in photostore.marks_of(r_):
+            named.add(i_)
+            picks.append(dict(name=r_["name"], note="", done=i_ in done_, id=i_))
     if loose:
-        spare = len(finals) - sum(1 for p_ in picks if p_["done"])
+        spare = len(done_ - named)
         for p_ in picks:
             if not p_["name"] and spare > 0:
                 p_["done"], spare = True, spare - 1
+    if not picks:
+        return dict(picks=[], n=0, n_in=0, all_in=True, n_fin=len(done_))
     n_in = sum(1 for p_ in picks if p_["done"])
-    return dict(picks=picks, n=len(picks), n_in=n_in, all_in=n_in == len(picks), n_fin=len(finals))
+    return dict(picks=picks, n=len(picks), n_in=n_in, all_in=n_in == len(picks), n_fin=len(done_))
 
 def retouch_refused(sid):
 
@@ -11505,8 +12238,8 @@ def retouch_refused(sid):
     st = retouch_state(s_)
     if st["all_in"]:
         return ""
-    return (f"Not done yet: {st['n_in']} of {st['n']} retouched photos are in. Drop the retouched photos on the Retouch row "
-            "first.")
+    return (f"Not done yet: {st['n_in']} of {st['n']} photos are marked retouched. Drop the retouched versions on the "
+            "Retouch row first, or mark a photo Retouched on its page.")
 
 app.jinja_env.globals["retouch_state"] = retouch_state
 app.config["retouch_refused"] = retouch_refused
@@ -11799,6 +12532,7 @@ def agreement_ctx(sid):
                 free=total <= 0.005 and not plan,
                 cancel=C.cancel_text(s["type"], total <= 0.005 and not plan), late=C.late_text(s["type"], total <= 0.005 and not plan), outfits=C.POLICY[s["type"]]["outfits"], animals=s["type"] in C.ANIMAL_TYPES, stype=s["type"],
                 delivery=session_delivery_text(sid), keep_raw=C.fill(s["type"], "keep_raw"),
+                keep_selection=C.fill(s["type"], "keep_selection"),
                 link_days=C.gallery_days(s["type"]) if C.delivery_method(s["type"], s["delivery_method"]) == "link"
                 and C.galleries_on() else None,
                 license_use=C.fill(s["type"], "license_use"),
@@ -11838,6 +12572,8 @@ def agreement_view(sid):
         text_ = wording.no_link_text(text_)
     if not a.get("proofs", True):
         text_ = wording.no_proofs_text(text_)
+    if a.get("keep_selection") and a["keep_selection"] != a.get("keep_raw"):
+        text_ = wording.two_keeps_text(text_)
     a["custom"] = C.dw(wording.render(text_, agreement_fields(a)))
 
     return a
@@ -11921,7 +12657,7 @@ def agreement_fields(a):
 
             "THE LINK": (f"The link stays open for {a['link_days']} days after you first open it; ask once and I'll extend"
                          " it.") if a.get("link_days") else "",
-            "HOW LONG": a["keep_raw"], "THE PHOTOS": photos, "HOW I MAY USE THEM": use,
+            "HOW LONG": a["keep_raw"], "HOW LONG EDITED": a.get("keep_selection") or a["keep_raw"], "THE PHOTOS": photos, "HOW I MAY USE THEM": use,
             "MINORS": minors_,
             "PRODUCTS": ("I handle the products you lend me with care and return them as we agreed. While they are in my care,"
                          " my responsibility for loss or damage is limited to the price of this session.") if a["products"] else "",
@@ -12057,12 +12793,26 @@ def _seed_number_marks_locked():
     qn = max([q("SELECT COALESCE(MAX(id), 0) n FROM quote_versions", one=True)["n"]] +
              [int(m_.group(1)) for r_ in sent_
               if (m_ := re.match(r"quote (\d{1,9}),", r_["note"] or ""))] +
-             [_audit_quote_id(r_["data"]) for r_ in sent_])
+             [_audit_quote_id(r_["data"]) for r_ in sent_] +
+             _recent_quote_ids())
     if qn > int(marks.get("Q", 0)):
         marks["Q"] = qn
         changed = True
     if changed:
         _save_number_marks(marks)
+
+def _recent_quote_ids():
+
+    out = []
+    if not q("SELECT 1 FROM sqlite_master WHERE name='deleted_sessions'", one=True):
+        return out
+    for r_ in q("SELECT data FROM deleted_sessions"):
+        try:
+            t_ = (json.loads(r_["data"]).get("rows") or {}).get("quote_versions") or {}
+            out += [int(dict(zip(t_["cols"], v_))["id"]) for v_ in t_.get("rows") or []]
+        except (ValueError, KeyError, TypeError):
+            continue
+    return out
 
 def _audit_quote_id(data):
 
@@ -12151,6 +12901,8 @@ def _seed_id_marks():
     con = db()
     top_s = con.execute("SELECT MAX(COALESCE((SELECT MAX(id) FROM sessions), 0), "
                         "COALESCE((SELECT MAX(session_id) FROM audit), 0))").fetchone()[0]
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='deleted_sessions'").fetchone():
+        top_s = max(top_s, con.execute("SELECT COALESCE(MAX(session_id), 0) FROM deleted_sessions").fetchone()[0])
     top_h = con.execute("SELECT MAX(COALESCE((SELECT MAX(id) FROM households), 0), "
                         "COALESCE((SELECT MAX(household_id) FROM audit), 0))").fetchone()[0]
 
@@ -12459,8 +13211,8 @@ PLUGINS_PAGE = """{% extends "base.html" %}{% from "_macros.html" import help wi
 </div>{% endfor %}
 {% macro owner_check(id_) %}<div><label class="l" for="pl-cur-{{ id_ }}">Current password</label><input type="password" id="pl-cur-{{ id_ }}" name="current" autocomplete="current-password" required></div>
     <div><label class="l" for="pl-code-{{ id_ }}">Two-factor code{{ help("The code from your phone's authenticator app, or one of your recovery codes.") }}</label><input id="pl-code-{{ id_ }}" name="code" inputmode="numeric" autocomplete="one-time-code" required></div>{% endmacro %}
-<h2 class="ui-sec-title" id="added" style="max-width:760px;margin-top:24px">Added plugins</h2>
 {% if changed %}<p class="sui-tip" style="max-width:760px;border-left:3px solid var(--gold);padding:2px 10px">Restart the studio for the plugin changes made since it started to take effect.{% if not plugin_errors %}{{ restart_now() }}{% endif %}</p>{% endif %}
+{% if adding_shown %}<h2 class="ui-sec-title" id="added" style="max-width:760px;margin-top:24px">Added plugins</h2>
 {% for a in added %}<div class="card f" style="max-width:760px" id="added-{{ a.name }}">
   <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><span class="grow"><b>{{ a.name }}</b> <span class="mute" style="font-size:13px">{{ a.status }}</span></span></div>
   <details style="margin-top:6px"><summary>Remove</summary>
@@ -12474,14 +13226,16 @@ PLUGINS_PAGE = """{% extends "base.html" %}{% from "_macros.html" import help wi
   <p class="sub" style="margin:0 0 10px">Only plugins signed by Lumen Aureum can be added. A plugin you add stays off until you turn it on here. Adding one restarts the studio, so you sign in again.{{ help("A plugin runs inside Lumen Aureum with full access to your records. The studio checks Lumen Aureum's signature on every file before it adds a plugin, and again at every start. It never updates a plugin by itself: to get a newer version, add it again.") }}</p>
   {% if not can_add %}<p class="mute" style="margin:0">Plugins can't be added yet: this version of Lumen Aureum has no key to check them with.</p>{% else %}
   <form method="post" action="{{ url_for('plugin_add') }}" class="f" autocomplete="off" data-busy-says="Adding..."><input type="hidden" name="how" value="link">
-    <div><label class="l" for="pl-link">Add from a link{{ help("The link Lumen Aureum gives for the plugin. The studio downloads it once, over https, and checks it before anything is added.") }}</label><input type="url" id="pl-link" name="link" value="{{ keep_link }}" placeholder="https://" inputmode="url" required></div>
+    <div><label class="l" for="pl-link">Add from a link{{ help("The link Lumen Aureum gives for the plugin, or a link to a plugin file sealed to this studio. The studio downloads it once, over https, opens and checks it itself before anything is added.") }}</label><input type="url" id="pl-link" name="link" value="{{ keep_link }}" placeholder="https://" inputmode="url" required></div>
     {{ owner_check('link') }}
     <div class="sui-save"><button class="ui-btn ui-btn-primary">Add from the link</button></div></form>
   <form method="post" action="{{ url_for('plugin_add') }}" class="f" enctype="multipart/form-data" autocomplete="off" data-busy-says="Adding..." style="margin-top:14px"><input type="hidden" name="how" value="file">
-    <div><label class="l" for="pl-file">Add from a file{{ help("A plugin file from Lumen Aureum (a .zip). Nothing is downloaded.") }}</label><input type="file" id="pl-file" name="package" accept=".zip,application/zip" required style="width:auto"></div>
+    <div><label class="l" for="pl-file">Add from a file{{ help("A plugin file from Lumen Aureum (a .zip), or a plugin file sealed to this studio. Nothing is downloaded.") }}</label><input type="file" id="pl-file" name="package" accept=".zip,.bin,application/zip,application/octet-stream" required style="width:auto"></div>
     {{ owner_check('file') }}
-    <div class="sui-save"><button class="ui-btn ui-btn-primary">Add from the file</button></div></form>{% endif %}
-</div>
+    <div class="sui-save"><button class="ui-btn ui-btn-primary">Add from the file</button></div></form>
+  {% if plugin_key %}<div style="margin-top:14px" id="plugin-key"><label class="l" for="pl-key">This studio's plugin key{{ help("Someone who makes a plugin just for you can seal it to this key, so only this studio can open it, wherever the file is kept. It is safe to share: it opens nothing by itself, and a sealed plugin still needs Lumen Aureum's signature. Add a sealed plugin from its link or its file, as any other.") }}</label>
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><input id="pl-key" value="{{ plugin_key }}" readonly spellcheck="false" style="font-family:monospace;font-size:12px;flex:1;min-width:0"> <a class="go" href="{{ url_for('plugin_key_file') }}" download>Save as a file &rsaquo;</a></div></div>{% endif %}{% endif %}
+</div>{% endif %}
 {% endblock %}"""
 
 PLUGIN_WORDS = {
@@ -12635,6 +13389,19 @@ def plugin_page(name):
 app.config.setdefault("ep_words", {})["plugins_settings"] = lambda f: (
     f"Turned {(SWITCHES.get(f.get('name')) or {}).get('label') or f.get('name')} {'on' if f.get('turn') == 'on' else 'off'}")
 
+def plugin_adding_shown():
+
+    if os.environ.get("CRM_PLUGIN_ADD", "").strip() == "1":
+        return True
+    import plugin_install as P_
+    try:
+        if P_.stored(db()):
+            return True
+    except Exception:
+        pass
+    root = P_.home()
+    return bool(ADDED or ADDED_OFF) or (root.is_dir() and any(not n_.startswith(".") for n_ in os.listdir(root)))
+
 def _added_page():
 
     import plugin_install as P_
@@ -12665,8 +13432,26 @@ def _added_page():
         else:
             st_ = f"Version {want_ or '?'}. It loads at the next start."
         added.append(dict(name=n_, status=st_))
+    shown = plugin_adding_shown()
+    pkey = ""
+    if shown:
+        try:
+            pkey = P_.plugin_key(db(), create=True)
+        except Exception:
+            app.logger.exception("plugin key")
     return dict(added=added, can_add=bool(P_.PLUGIN_SIGNING_KEY), changed=bool(PLUGIN_CHANGES), can_restart=P_.can_restart(),
-                keep_link=__import__("sidestore").take("plugin_link", ""))
+                keep_link=__import__("sidestore").take("plugin_link", ""), plugin_key=pkey, adding_shown=shown)
+
+@app.get("/settings/plugins/plugin-key.txt")
+def plugin_key_file():
+
+    import plugin_install as P_
+    from flask import Response
+    if not plugin_adding_shown():
+        abort(404)
+    pkey = P_.plugin_key(db(), create=True)
+    return Response(pkey + "\n", mimetype="text/plain",
+                    headers={"Content-Disposition": 'attachment; filename="studio-plugin-key.txt"'})
 
 def _owner_confirms(f, what):
 
@@ -12744,6 +13529,11 @@ def plugin_add():
         if f.get("how") != "file":
             __import__("sidestore").put("plugin_link", (f.get("link") or "").strip()[:2000])
         return redirect(url_for("plugins_settings") + "#add")
+    if not plugin_adding_shown():
+        g.refused = True
+        session["notice"] = "Adding plugins isn't turned on for this install, so nothing was added."
+        session["notice_refused"] = True
+        return redirect(url_for("plugins_settings"))
     th = app.config.get("auth_throttle")
     if th is not None and th.ip_blocked(request.remote_addr or ""):
         return refuse("Too many wrong tries. Try again later. Nothing was changed.")
@@ -12760,12 +13550,14 @@ def plugin_add():
                 up = request.files.get("package")
                 if not up or not up.filename:
                     return refuse("Choose the plugin's file first. Nothing was added.")
-                data = up.stream.read(P_.MAX_PACKAGE + 1)
-                m, files = P_.verify_package(data, taken=taken)
+                data = up.stream.read(max(P_.MAX_PACKAGE, P_.max_sealed()) + 1)
+                if not P_.is_sealed(data) and len(data) > P_.MAX_PACKAGE:
+                    raise P_.Refused(P_.TOO_BIG)
+                m, data, files = P_.verify_any(data, P_.studio_keys(db()), taken=taken)
                 source = "a file"
             else:
                 link = (f.get("link") or "").strip()
-                m, data, files = P_.from_link(link, taken=taken)
+                m, data, files = P_.from_link(link, taken=taken, keys=P_.studio_keys(db()))
                 source = P_.link_for_history(link)
         except P_.Refused as e:
             return refuse(e.words)
@@ -14732,6 +15524,37 @@ def _save_rules(**kv):
       (json.dumps(merged),))
     apply_settings()
 
+@app.route("/settings/keeping", methods=["GET", "POST"], endpoint="settings_keeping")
+def settings_keeping():
+
+    if request.method == "POST":
+        types = [dict(t) for t in C.TYPES]
+        changed = []
+        for t in types:
+            k_ = t["key"]
+            if f"orig_{k_}" not in request.form and f"sel_{k_}" not in request.form:
+                continue
+            orig_ = _int_or_none(request.form.get(f"orig_{k_}")) or C.originals_keep_days(k_)
+            sel_ = _int_or_none(request.form.get(f"sel_{k_}")) or C.selection_keep_days(k_)
+            orig_, sel_ = max(1, min(C.KEEP_MAX, orig_)), max(1, min(C.KEEP_MAX, sel_))
+            if (orig_, sel_) == (C.originals_keep_days(k_), C.selection_keep_days(k_)):
+                continue
+            pol = dict(t.get("policy") or {})
+            pol.update(keep_raw_days=orig_, keep_originals_days=orig_, keep_selection_days=sel_)
+            t["policy"] = pol
+            changed.append(f"{C.SESSION_TYPES.get(k_, k_)}: originals {C.days_words(orig_)}, selection {C.days_words(sel_)}")
+        if changed:
+            _save_rules(TYPES=types)
+            audit("Changed how long photos are kept", note="; ".join(changed))
+        return redirect(url_for("settings_keeping", saved="keeping-form") + "#keeping")
+    rows = [dict(key=t["key"], label=C.SESSION_TYPES.get(t["key"], t["key"]), orig=C.originals_keep_days(t["key"]),
+                 sel=C.selection_keep_days(t["key"]), orig_words=C.days_words(C.originals_keep_days(t["key"])),
+                 sel_words=C.days_words(C.selection_keep_days(t["key"]))) for t in C.TYPES]
+    return render_template("settings_keeping.html", types=rows)
+
+SETTINGS_ENDPOINTS.add("settings_keeping")
+app.config.setdefault("quiet_endpoints", set()).add("settings_keeping")
+
 @app.post("/settings/retouch", endpoint="settings_retouch")
 def settings_retouch():
 
@@ -14976,19 +15799,6 @@ def _walk_state():
     except ValueError:
         return {}
 
-def _no_cw_check():
-
-    from plugins import gallery as _G
-    if not _G.static_host():
-        return None
-    con = connect()
-    try:
-        n_ = len(_G.codewords_waiting(con))
-    finally:
-        con.close()
-    return dict(words=_G.NO_CODEWORD_CHECK, confirm=_G.codewords_off_confirm(n_),
-                choose=url_for("setup_step", step="galleries", replace="gallery", _anchor="f"))
-
 @app.route("/settings/type/<key>/walk/<int:n>", methods=["GET", "POST"])
 def type_walk(key, n):
 
@@ -14999,7 +15809,7 @@ def type_walk(key, n):
     st = _walk_state()
     mine = st.setdefault(key, {"done": [], "skipped": []})
     if request.method == "POST" and n < len(steps):
-        step, act = steps[n], request.form.get("act") or ("save" if request.form.get("cw_all_off") else None)
+        step, act = steps[n], request.form.get("act")
         if act == "save":
             before_ = json.dumps(t, sort_keys=True)
             plan_had_ = int(t.get("installments") or 0)
@@ -15013,8 +15823,6 @@ def type_walk(key, n):
                     reapply_discount(r_["id"])
             if step["id"] == "steps":
                 _sync_type_sessions(key)
-            if step["id"] == "codeword" and request.form.get("cw_all_off") and _no_cw_check():
-                app.config["codewords_off"](con=db(), save=_save_rules)
         if act in ("save", "keep", "finish"):
             mine["done"] = sorted(set(mine["done"]) | {step["id"]})
             mine["skipped"] = [i for i in mine["skipped"] if i != step["id"]]
@@ -15035,7 +15843,7 @@ def type_walk(key, n):
     step = steps[n]
     auto_label = {k_: v_[0] for k_, v_ in AUTO.items()}
     return render_template("walk.html", t=t, steps=steps, n=n, step=step, value=step["get"](), preview=step["preview"](),
-                           no_cw=_no_cw_check() if step["id"] == "codeword" else None, mine=mine, summary=False, reuse=W.reuse(key, step.get("reuse", step["id"])),
+                           mine=mine, summary=False, reuse=W.reuse(key, step.get("reuse", step["id"])),
                            step_rows=C.step_rows(t, auto_label) if step["id"] == "steps" else None)
 
 @app.post("/settings/type/<key>/walk/approve")
@@ -15409,10 +16217,9 @@ def type_edit(key):
                            **{k_: (f.get(k_) or "").strip()[:200] for k_, _, _ in C.FILL_INS},
                            notice_hours=max(0, min(2000, _int_or_none(f.get("notice_hours")) or 0)),
                            late_minutes=max(0, min(2000, _int_or_none(f.get("late_minutes")) or 0)),
-                           keep_raw_days=max(1, min(3650, _int_or_none(f.get("keep_raw_days")) or C.raw_keep_days(key))))
+                           **_keep_days_from(f, key))
         if f.get("delivery_method") in C.DELIVERY_METHODS:
             t["policy"]["delivery_method"] = f["delivery_method"]
-        t["policy"]["gallery_codeword"] = bool(f.get("gallery_codeword"))
         dd_ = _int_or_none(f.get("delivery_days"))
         general_ = C.EVENT_DELIVERY_DAYS if t["kind"] == "event" else C.DELIVERY_DAYS
         if dd_ and dd_ > 0 and dd_ != general_:
@@ -15433,16 +16240,22 @@ def type_edit(key):
             sync_workflow_tasks(r_["id"])
             if q(UNAGREED_SQL + " AND id=?", (key, r_["id"]), one=True):
                 reapply_discount(r_["id"])
-        if f.get("cw_all_off") and _no_cw_check():
-            app.config["codewords_off"](con=db(), save=_save_rules)
         return redirect(url_for("type_edit", key=key, saved=1))
     import walkthrough as W
     auto_label = {k_: v_[0] for k_, v_ in AUTO.items()}
     return render_template("type_edit.html", t=t, step_rows=C.step_rows(t, auto_label), stages=C.STEP_STAGES, policy=C.POLICY[key],
                            dep_setup=C.deposit_follows_setup(t) or C.DEPOSIT_RULE.get(key) is None, dep_rule=C.DEPOSIT_RULE.get(key),
                            questions="\n".join(q_[1] for q_ in C.INTAKE[key]), reuse=lambda fid: W.reuse(key, fid),
-                           auto_label=auto_label, saved=request.args.get("saved"), no_cw=_no_cw_check(),
+                           auto_label=auto_label, saved=request.args.get("saved"),
                            type_panels=[Markup(h_) for h_ in (fn(t) for fn in hooks.type_panels) if h_])
+
+def _keep_days_from(f, key):
+
+    one_ = _int_or_none(f.get("keep_raw_days"))
+    orig_ = _int_or_none(f.get("keep_originals_days")) or one_ or C.originals_keep_days(key)
+    sel_ = _int_or_none(f.get("keep_selection_days")) or one_ or C.selection_keep_days(key)
+    orig_, sel_ = max(1, min(C.KEEP_MAX, orig_)), max(1, min(C.KEEP_MAX, sel_))
+    return dict(keep_raw_days=orig_, keep_originals_days=orig_, keep_selection_days=sel_)
 
 def _put_steps(t, steps, off):
 
@@ -15629,7 +16442,7 @@ def _wipe_after_backup(saved):
     con.execute("VACUUM")
     return saved
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 MIGRATIONS = {}
 
 def _migrate_2(con):
@@ -15699,6 +16512,90 @@ def _migrate_10(con):
     pass
 
 MIGRATIONS[10] = _migrate_10
+
+def _schema_11_delete(con):
+
+    con.execute("""CREATE TABLE IF NOT EXISTS deleted_sessions (session_id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL,
+  created TEXT, deleted_at TEXT NOT NULL, destroy_on TEXT NOT NULL, what TEXT NOT NULL DEFAULT '', audit_id INTEGER,
+  data TEXT NOT NULL)""")
+    if "archived" not in dbmod.columns(con, "sessions"):
+        dbmod.add_column(con, "sessions", "archived", "TEXT")
+
+RETENTION_BUCKET_COLS = (("sel_keep_days", "INTEGER"), ("sel_keep_until", "TEXT"), ("sel_purged_at", "TEXT"),
+                         ("orig_purged_at", "TEXT"))
+FINALS_NOTE = "Was in Retouched finals before 1.7; it matched no photo in the selection, so it is a photo of its own"
+
+def _schema_11_buckets(con, commit=True):
+
+    cols = dbmod.columns(con, "photo_files")
+    for col, decl in (("version_of", "TEXT"), ("marks", "TEXT DEFAULT ''"), ("note", "TEXT DEFAULT ''")):
+        if col not in cols:
+            dbmod.add_column(con, "photo_files", col, decl)
+    con.execute("CREATE INDEX IF NOT EXISTS photo_files_version ON photo_files(version_of)")
+    import photostore
+    for (sid,) in con.execute("SELECT DISTINCT session_id FROM photo_files WHERE kind='final'").fetchall():
+        items = con.execute("SELECT id, name, marks FROM photo_files WHERE session_id=? AND kind='export'", (sid,)).fetchall()
+        for f_ in con.execute("SELECT id, name FROM photo_files WHERE session_id=? AND kind='final' ORDER BY rowid", (sid,)).fetchall():
+            fs = photostore.name_stem(f_["name"])
+            best = None
+            for it in items:
+                lo = photostore.name_stem(it["name"])
+                if lo and (fs == lo or (fs.startswith(lo) and (not fs[len(lo)].isalnum()
+                                                               or (len(fs) == len(lo) + 1 and fs[-1].isalpha())))):
+                    if best is None or len(lo) > len(photostore.name_stem(best["name"])):
+                        best = it
+            if best is not None:
+                con.execute("UPDATE photo_files SET kind='version', version_of=? WHERE id=?", (best["id"], f_["id"]))
+                mk = set((con.execute("SELECT marks FROM photo_files WHERE id=?", (best["id"],)).fetchone()[0] or "").split())
+                con.execute("UPDATE photo_files SET marks=? WHERE id=?",
+                            (" ".join(m_ for m_ in photostore.MARKS if m_ in mk | {"retouched"}), best["id"]))
+            else:
+                con.execute("UPDATE photo_files SET kind='export', marks='retouched', note=? WHERE id=?", (FINALS_NOTE, f_["id"]))
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='retention'").fetchone():
+        rcols = dbmod.columns(con, "retention")
+        if "sel_keep_days" not in rcols:
+            for col, decl in RETENTION_BUCKET_COLS:
+                if col not in rcols:
+                    dbmod.add_column(con, "retention", col, decl)
+            have = dbmod.columns(con, "retention")
+            sets = ["sel_keep_days=keep_days" if "keep_days" in have else "",
+                    "sel_keep_until=keep_until" if "keep_until" in have else "",
+                    "sel_purged_at=purged_at, orig_purged_at=purged_at" if "purged_at" in have else ""]
+            sets = [s_ for s_ in sets if s_]
+            if sets:
+                con.execute("UPDATE retention SET " + ", ".join(sets))
+            if "notice" in have:
+                for sid_, n_ in con.execute("SELECT session_id, notice FROM retention WHERE notice LIKE '%\"purge\"%'").fetchall():
+                    try:
+                        nd_ = json.loads(n_ or "{}")
+                    except ValueError:
+                        continue
+                    if isinstance(nd_, dict) and nd_.get("purge") and "purge_sel" not in nd_:
+                        nd_["purge_sel"] = nd_["purge"]
+                        con.execute("UPDATE retention SET notice=? WHERE session_id=?", (json.dumps(nd_), sid_))
+    if commit:
+        con.commit()
+
+def _schema_11_passphrases(con, commit=True):
+
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='galleries'").fetchone():
+        return
+    cols = dbmod.columns(con, "galleries")
+    for col in ("cw_redo", "cw_tell", "cw_off"):
+        if col not in cols:
+            dbmod.add_column(con, "galleries", col, "INTEGER DEFAULT 0")
+    from plugins.gallery import flag_new_words
+    flag_new_words(con)
+    if commit:
+        con.commit()
+
+def _migrate_11(con):
+
+    _schema_11_delete(con)
+    _schema_11_buckets(con, commit=False)
+    _schema_11_passphrases(con, commit=False)
+
+MIGRATIONS[11] = _migrate_11
 
 class SchemaTooNew(RuntimeError):
     pass
@@ -15980,6 +16877,7 @@ DROP TABLE write_offs_one;""")
                        SELECT 'release', id, NULL, ? FROM documents WHERE kind='release' AND status='signed'""", (legacy,))
     import photostore
     photostore.migrate(con)
+    _schema_11_buckets(con)
     pcols = [r[1] for r in con.execute("PRAGMA table_info(people)")]
     for col, decl in (("relation", "TEXT DEFAULT ''"), ("gender", "TEXT DEFAULT ''"), ("birth_year", "INTEGER")):
         if col not in pcols:
@@ -16125,6 +17023,9 @@ CREATE INDEX IF NOT EXISTS audit_sid ON audit(session_id);""")
         con.commit()
         have = 1
     _migrate(con, have, backed_up=backed_up)
+    _schema_11_delete(con)
+    _schema_11_passphrases(con)
+    con.commit()
     _write_schema_mark(_schema_version(con))
     con.close()
 
@@ -16653,6 +17554,26 @@ def _added_plugin_off():
     for n_, a_ in ADDED.items():
         if ep_ in a_["endpoints"] and not plugin_on(n_):
             abort(404)
+
+ARCHIVED_POSTS = {"session_unarchive", "session_delete"}
+
+@app.before_request
+def _archived_read_only():
+    if request.method != "POST" or not request.view_args or request.endpoint in ARCHIVED_POSTS:
+        return None
+    sid_ = request.view_args.get("sid")
+    if not isinstance(sid_, int) or not datakey.is_unlocked():
+        return None
+    try:
+        r_ = q("SELECT household_id, archived FROM sessions WHERE id=?", (sid_,), one=True)
+    except sqlite3.Error:
+        return None
+    if not r_ or not r_["archived"]:
+        return None
+    session["notice"] = "This session is archived, so nothing on it changes. Unarchive it first (one click, at the top of the session)."
+    session["notice_refused"] = True
+    g.refused = True
+    return redirect(url_for("client_stage", hid=r_["household_id"], s=sid_))
 
 def _sync_added_plugins():
 

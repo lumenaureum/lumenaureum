@@ -6,8 +6,9 @@ sealed in pieces, each file under its own key, the format blind to what the file
 
 Formal name (in these format docs only): LAP = Lumen Aureum Perpetuum, files kept at rest, in pieces.
 
-What it holds today: the photo store's kinds `raw` (RAWs from the shoot), `export` (the edited exports a gallery is
-built from) and `final` (retouched finals). Expected later, as new kinds with the format unchanged: signed agreements
+What it holds today: the photo store's kinds `raw` (Originals: every file from the shoot), `export` (the selection: the
+presented photos a gallery is built from) and `version` (a newer version of a selection photo: retouched, re-cropped or
+replaced; before 1.7 the kind `final`, retouched finals). Expected later, as new kinds with the format unchanged: signed agreements
 (the final PDF with its signature page), other documents worth keeping sealed (model releases, signed waivers), print
 files kept for remakes, video clips, and files a client sends the studio (which arrive through the web host, then are
 kept at home in this format).
@@ -105,15 +106,17 @@ as its pieces are sealed.
 
 ### Galleries with a passphrase
 
-A photographer can have a gallery ask for a word the client chose. The gallery is then encrypted, as above, under:
+Every gallery asks for a passphrase (since 1.7; before, a photographer could turn it off). The gallery is encrypted,
+as above, under:
 
     key = PBKDF2-SHA256(word, salt = link secret (32 bytes) || gallery ID (ASCII; for a gallery moved to its link ID in 1.4, the ID it had), 600000 rounds, 32 bytes)
 
 The word is normalized first: Unicode NFKC, trimmed, lowercase, runs of spaces made single. The link carries the
 32-byte link secret as before, plus `c=1`, which tells the page to ask for the word; the word is never printed or
 sent anywhere. The link alone, or the word alone, opens nothing; with the link, every guess at the word costs the
-600,000 rounds. Someone who has the link (a found letter, say) can guess offline, so a single dictionary word would
-not hold for long: the app accepts only three or more different words of three letters or more, or 14 or more letters, and suggests
-five random words. The key proof and the picks use this final key. Whether a gallery has a passphrase is fixed when it is
-first published, so a link already sent always keeps working. Test vectors: `tests/vectors/gallery-codeword.json`.
+600,000 rounds. Someone who has the link (a found letter, say) can guess offline, so the app makes every passphrase itself: five
+words drawn at random from a list of 1,054 (about 50 bits); nobody types their own. A gallery put online before 1.7
+without such a passphrase is flagged and gets a new one (built again under the same link secret and ID). The key proof and the picks use this final key. Which passphrase a gallery has is fixed when it is
+first published, so a link already sent always keeps working (a link from before its gallery had one lacks `c=1`, and
+the page asks for the passphrase once the link's key alone doesn't open it). Test vectors: `tests/vectors/gallery-codeword.json`.
 

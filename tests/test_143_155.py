@@ -73,7 +73,7 @@ def test_shredding_is_described_as_final_only_once_older_backups_age_out():
     design = open(os.path.join(ROOT, "vault", "DESIGN.md")).read()
     assert "once the database backups made before the deletion" in design
     sec = open(os.path.join(ROOT, "docs", "security.md")).read()
-    part = sec[sec.index("## Deleting a client"):sec.index("## Record numbers")]
+    part = sec[sec.index("## Deleting a session, and purging a client"):sec.index("## Record numbers")]
     assert "key that opens them is destroyed" in part and "until those backups age out" in part
 
 def _members(folder, **kw):

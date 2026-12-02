@@ -193,7 +193,7 @@ def test_client_delete_and_export(env):
         assert con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
         left = [r[0] + " " + (r[1] or "") for r in con.execute("SELECT action, note FROM audit")]
         assert not any("Harlow" in x_ or "Ava" in x_ or "river" in x_ for x_ in left)
-        assert any("Deleted a client record" in x_ for x_ in left)
+        assert any("Purged a client record" in x_ for x_ in left)
         assert [tuple(r) for r in con.execute("SELECT received, amount, tax FROM books")] == [("2026-03-02", 106.0, 6.0)]
     finally:
         con.close()

@@ -73,6 +73,7 @@ def keyed(monkeypatch):
     import plugin_install as P
     monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
     monkeypatch.setattr(P, "LINK_PEER_OK", lambda a: True)
+    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     return P
 
 def studio(tmp_path, monkeypatch):
@@ -473,6 +474,7 @@ def test_a_changed_folder_is_refused_at_start_and_put_back_at_sign_in(keyed, tmp
 
 def test_with_no_key_nothing_is_added_and_nothing_added_before_loads(tmp_path, monkeypatch):
     import plugin_install as P
+    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
     A, c = studio(tmp_path, monkeypatch)
     _m, data = build()
@@ -493,7 +495,7 @@ P.PLUGIN_SIGNING_KEY = PUBKEY
 """
 
 def _run(code, data):
-    env = dict(os.environ, CRM_TESTING="1", CRM_DB=str(data / "crm.db"), CRM_STORAGE_CFG=str(data / "storage.json"),
+    env = dict(os.environ, CRM_TESTING="1", CRM_PLUGIN_ADD="1", CRM_DB=str(data / "crm.db"), CRM_STORAGE_CFG=str(data / "storage.json"),
                CRM_PHOTOS_ROOT=str(data.parent / "photos"), CRM_GALLERY_ROOT=str(data / "galleries"),
                CRM_GALLERY_SYNC="0")
     r = subprocess.run([sys.executable, "-c", (RUN_ENV + code).replace("PUBKEY", repr(PUB))], cwd=ROOT, env=env,

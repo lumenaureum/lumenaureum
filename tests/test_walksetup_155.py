@@ -43,10 +43,6 @@ def _on_s3(A):
     _sql(A, "INSERT INTO settings (key, value) VALUES ('gallery_base_url', 'https://example.com/g/') "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
 
-def _codewords():
-    import config as C
-    return {t: bool(C.POLICY[t].get("gallery_codeword")) for t in C.SESSION_TYPES}
-
 def _sessions(A):
 
     A.app.view_functions["build_gallery"]
@@ -63,46 +59,6 @@ def _sessions(A):
 def _words(A):
     return dict(_sql(A, "SELECT id, gallery_codeword FROM sessions"))
 
-def test_turning_codewords_off_clears_sessions_not_online_yet_and_keeps_the_rest(env):
-    A, c = env
-    _on_s3(A)
-    _sessions(A)
-    c.post("/setup/galleries/codewords-off", environ_base=E)
-    w = _words(A)
-    assert w[1] == "" and w[2] == ""
-    assert w[3] and w[4]
-    assert w[5]
-    assert not any(_codewords().values())
-    page = html.unescape(c.get("/setup/galleries", environ_base=E).get_data(as_text=True))
-    assert ("Passphrases are off for galleries here. Cleared the passphrase on 2 sessions not online yet. 2 galleries "
-            "already online keep their passphrase.") in page
-
-def test_the_confirm_says_how_many_sessions_change(env):
-    A, c = env
-    _on_s3(A)
-    _sessions(A)
-    page = html.unescape(c.get("/setup/galleries", environ_base=E).get_data(as_text=True))
-    m = re.search(r'formaction="/setup/galleries/codewords-off" formnovalidate data-confirm="([^"]*)"', page)
-    assert m and m.group(1) == ("Turn passphrases off for every session type? 2 sessions lose their passphrase, as their "
-                                "galleries are not online yet. Galleries already online keep theirs.")
-    from plugins import gallery as G
-    assert G.codewords_off_confirm(1).startswith("Turn passphrases off for every session type? 1 session loses its "
-                                                 "passphrase, as its gallery is not online yet.")
-    assert G.codewords_off_confirm(0) == ("Turn passphrases off for every session type? No session changes. Galleries "
-                                          "already online keep theirs.")
-
-def test_choosing_s3_in_setup_clears_them_too(env):
-    A, c = env
-    _sessions(A)
-    f = dict(gallery_days="30", unopened_days="14", gallery_base_url="https://example.com/g/", gallery_type="s3",
-             gallery_bucket="galleries", gallery_access_key="AK", gallery_secret_key="SK",
-             gallery_endpoint="https://s3.example.com")
-    page = html.unescape(c.get("/setup/galleries", environ_base=E).get_data(as_text=True))
-    assert 'name="s3_codewords_off" value="1" data-confirm="Turn passphrases off for every session type? 2 sessions' in page
-    c.post("/setup/galleries", data=dict(f, s3_codewords_off="1"), environ_base=E)
-    w = _words(A)
-    assert w[1] == "" and w[2] == "" and w[3]
-
 def _type_form(**kw):
     import config as C
     f = {"questions": "\n".join(q for _, q in C.INTAKE["family"]), "notice_hours": "48", "late_minutes": "30",
@@ -110,60 +66,23 @@ def _type_form(**kw):
     f.update(kw)
     return f
 
-def test_the_switch_says_it_with_the_two_choices_on_s3_only(env):
-    A, c = env
-    page = c.get("/settings/type/family", environ_base=E).get_data(as_text=True)
-    assert 'id="no-cw-check"' not in page
-    _on_s3(A)
-    _sessions(A)
-    page = html.unescape(c.get("/settings/type/family", environ_base=E).get_data(as_text=True))
-    block = page.split('id="f-gallery_codeword"', 1)[1].split('name="indoors"', 1)[0]
-    assert 'id="no-cw-check" class="sui-cw" data-show-if="gallery_codeword=1"' in block
-    assert SAYS in block
-    assert re.search(r'<button type="submit" class="ui-btn ui-btn-quiet" name="cw_all_off" value="1" data-confirm="Turn '
-                     r'passphrases off for every session type\? 2 sessions[^"]*">Turn passphrases off for galleries here</button>',
-                     block)
-    assert re.search(r'<a class="ui-btn ui-btn-quiet" href="/setup/galleries\?replace=gallery#f">Choose a host that can '
-                     r'check passphrases</a>', block)
+def test_on_s3_nothing_turns_passphrases_off_and_every_session_keeps_its_own(env):
 
-def test_turning_a_type_codeword_back_on_while_on_s3_is_allowed(env):
-    A, c = env
-    _on_s3(A)
-    c.post("/setup/galleries/codewords-off", environ_base=E)
-    assert not any(_codewords().values())
-    r = c.post("/settings/type/family", data=_type_form(gallery_codeword="1"), environ_base=E)
-    assert r.status_code == 302 and _codewords()["family"]
-    page = html.unescape(c.get("/settings/type/family", environ_base=E).get_data(as_text=True))
-    assert SAYS in page and "Turn passphrases off for galleries here" in page
-
-def test_turn_off_at_the_switch_saves_the_type_first_then_turns_them_off(env):
     A, c = env
     _on_s3(A)
     _sessions(A)
-    r = c.post("/settings/type/family", data=_type_form(gallery_codeword="1", notice_hours="72", cw_all_off="1"),
-               environ_base=E)
-    assert r.status_code == 302
-    import config as C
-    assert C.POLICY["family"]["notice_hours"] == 72
-    assert not any(_codewords().values())
-    assert _words(A)[1] == ""
-
-def test_the_walk_through_screen_says_it_too(env):
-    A, c = env
-    _on_s3(A)
+    before = _words(A)
+    page = html.unescape(c.get("/setup/galleries", environ_base=E).get_data(as_text=True))
+    assert "Turn passphrases off" not in page and SAYS not in page and "s3_codewords_off" not in page
+    assert c.post("/setup/galleries/codewords-off", environ_base=E).status_code in (404, 405)
+    type_page = c.get("/settings/type/family", environ_base=E).get_data(as_text=True)
+    assert "gallery_codeword" not in type_page and "cw_all_off" not in type_page
+    c.post("/settings/type/family", data=_type_form(gallery_codeword="1", cw_all_off="1"), environ_base=E)
     import walkthrough as W
     import config as C
-    t = next(t_ for t_ in C.TYPES if t_["key"] == "family")
-    n = [s["id"] for s in W.steps_for(t)].index("codeword")
-    page = html.unescape(c.get(f"/settings/type/family/walk/{n}", environ_base=E).get_data(as_text=True))
-    assert SAYS in page and 'name="cw_all_off"' in page
-    c.post(f"/settings/type/family/walk/{n}", data={"gallery_codeword": "1", "cw_all_off": "1"}, environ_base=E)
-    assert not any(_codewords().values())
-
-def test_a_type_switch_off_s3_never_turns_others_off(env):
-    A, c = env
-    c.post("/settings/type/family", data=_type_form(gallery_codeword="1", cw_all_off="1"), environ_base=E)
-    assert all(_codewords().values())
+    t = next(t for t in C.TYPES if t["key"] == "family")
+    assert "codeword" not in [s_["id"] for s_ in W.steps_for(t)]
+    assert _words(A) == before
 
 def test_your_nas_says_a_mounted_share_is_a_folder(env):
     A, c = env

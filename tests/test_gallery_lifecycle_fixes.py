@@ -261,6 +261,9 @@ def test_long_words_wrap_on_a_phone(site, browser):
 def test_a_proofing_visit_asks_for_no_saved_picks_that_are_not_there(site, browser):
     sid = site.gallery("Lane")
     ctx = browser.new_context(**DESK)
+    from test_gallery_lifecycle_e2e import answer_words
+    site.link(sid)
+    answer_words(ctx)
     page = ctx.new_page()
     missing = []
     page.on("response", lambda r: missing.append(r.url) if r.status == 404 else None)

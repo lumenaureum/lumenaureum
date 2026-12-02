@@ -207,7 +207,7 @@ def main(argv):
 
             base = Path(argv[1]).resolve()
             label = P.clean_name(str(m.get("label") or f"session {m.get('session')}"))
-            kind = m.get("kind") if m.get("kind") in P.KINDS or m.get("kind") in P.OTHER_KINDS else "other"
+            kind = m.get("kind") if m.get("kind") in P.UPLOAD_KINDS + ("final",) or m.get("kind") in P.OTHER_KINDS else "other"
             out = (base / label / kind / P.clean_name(str(m.get("name") or kp.stem))).resolve()
             if base not in out.parents:
                 print(f"skipped {kp.name}: unsafe path")

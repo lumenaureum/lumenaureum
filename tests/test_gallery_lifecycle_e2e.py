@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import socket
@@ -123,7 +124,11 @@ class Site:
 
     def link(self, sid):
         with self.A.app.app_context():
-            return self.A.app.config["gallery_link"](sid)
+            link = self.A.app.config["gallery_link"](sid)
+        r = self.q("SELECT gallery_id, gallery_codeword FROM sessions WHERE id=?", (sid,))[0]
+        if r[0] and r[1]:
+            WORDS[r[0]] = r[1]
+        return link
 
     def sync(self):
         self.c.post("/gallery/sync", environ_base=E)
@@ -160,8 +165,22 @@ def browser():
     b.close()
     pw.stop()
 
+WORDS = {}
+
+def answer_words(ctx):
+
+    ctx.add_init_script("""(() => { const W = %s;
+      const id = Object.keys(W).find(g => location.pathname.includes("/" + g + "/"));
+      if (!id) return;
+      new MutationObserver(() => {
+        const i = document.querySelector('input[aria-label="Gallery passphrase"]');
+        if (i && !i.dataset.answered && i.offsetParent !== null) { i.dataset.answered = "1"; i.value = W[id]; i.form.requestSubmit(); }
+      }).observe(document, { childList: true, subtree: true });
+    })();""" % json.dumps(WORDS))
+
 def _open(browser, url, opts=DESK, errors=None):
     ctx = browser.new_context(accept_downloads=True, **opts)
+    answer_words(ctx)
     page = ctx.new_page()
     if errors is not None:
         page.on("pageerror", lambda e: errors.append(str(e)))

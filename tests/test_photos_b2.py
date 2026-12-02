@@ -114,9 +114,9 @@ def test_back_up_and_edit_rows_carry_their_drop_zones(env):
     page = _page(c)
     needs = _needs(page)
     back = _row(needs, "Upload original photos")
-    assert back and "Browse RAW files" in back and "Mark done" not in back
+    assert back and "Browse files for Originals" in back and "Mark done" not in back
     assert re.search(r'class="dropzone ui-drop" id="dz-raw-1"[^>]*data-kind="raw"', needs)
-    assert "Drop your RAW files here, or" in needs
+    assert "Drop everything from the shoot here to keep it in Originals, or" in needs
     assert re.search(r'class="dropzone ui-drop" id="dz-export-1"[^>]*data-kind="export"', needs)
     assert "Mark done" in _row(needs, "Upload edited photos") and "Mark done" in _row(needs, "Cull")
     rest = page.split("</section>", 1)[1]
@@ -151,7 +151,7 @@ def test_two_locations_clear_back_up_once_every_raw_is_on_both(env):
     upload(c, 1, "IMG_0001.NEF", fake_raw())
     upload(c, 1, "IMG_0002.NEF", fake_raw())
     row = _row(_needs(_page(c)), "Upload original photos")
-    assert "On both storage locations: 0 of 2 RAWs" in row and not _task(A, "Back up photos")[0]
+    assert "On both storage locations: 0 of 2 files in Originals" in row and not _task(A, "Back up photos")[0]
     import photostore
     mark = photostore.config_mark({"type": "local", "path": str(tmp / "second")})
     _sql(A, "UPDATE photo_files SET mirrored=? WHERE name='IMG_0001.NEF'", (mark,))
@@ -163,9 +163,9 @@ def test_two_locations_clear_back_up_once_every_raw_is_on_both(env):
     _sql(A, "UPDATE photo_files SET mirrored=?", (mark,))
     page = _page(c)
     assert _task(A, "Back up photos")[0] and not _row(_needs(page), "Upload original photos")
-    assert "Upload original photos done: the 2 RAWs are on both storage locations" in _history(A)
+    assert "Upload original photos done: the 2 files in Originals are on both storage locations" in _history(A)
     _page(c)
-    assert _history(A).count("Upload original photos done: the 2 RAWs are on both storage locations") == 1
+    assert _history(A).count("Upload original photos done: the 2 files in Originals are on both storage locations") == 1
 
 def test_edited_photos_arriving_settle_cull_and_edit_with_a_note(env):
     A, c, tmp = env
@@ -238,7 +238,7 @@ def test_retouch_row_leads_with_each_pick_its_note_and_the_finals_drop_zone(env)
     rows = re.findall(r'class="ui-todo-what">\s*([^<]+)', needs)
     assert rows[0].strip() == "Retouch 2 photos", rows
     assert "<b>img1.jpg</b>: warmer skin" in needs and "<b>img2.jpg</b>: crop tighter" in needs
-    assert re.search(r'id="dz-final-1"[^>]*data-kind="final"', needs) and "Browse retouched photos" in needs
+    assert re.search(r'id="dz-version-1"[^>]*data-kind="version"', needs) and "Browse retouched versions" in needs
     rows_ = needs.split('<ul class="ui-todos">', 1)[1].split("</ul>", 1)[0]
     assert "Send retouched photos" not in rows_
 
@@ -247,14 +247,14 @@ def test_send_retouched_photos_is_done_only_with_a_final_for_every_pick(env):
     _retouch_session(A)
     tid = _sql(A, "SELECT id FROM tasks WHERE session_id=1 AND title='Send retouched photos'")[0][0]
     r = c.post(f"/task/{tid}", data={"set": "1", "back": "/c/1?s=1"}, environ_base=E, follow_redirects=True)
-    assert "Not done yet: 0 of 2 retouched photos are in" in r.get_data(as_text=True)
+    assert "Not done yet: 0 of 2 photos are marked retouched" in r.get_data(as_text=True)
     assert not _task(A, "Send retouched photos")[0]
     c.post("/close", data={"task": tid, "outcome": "done", "back": "/c/1?s=1"}, environ_base=E)
     assert not _task(A, "Send retouched photos")[0]
     upload(c, 1, "img1-Edit.jpg", jpeg(), kind="final")
     needs = _needs(_page(c))
-    assert "1 of 2 retouched photos in" in _row(needs, "Retouch 2 photos")
-    assert '<span class="ui-chip ui-chip-done">In</span> <b>img1.jpg</b>' in needs and "</span> <b>img2.jpg</b>" not in needs
+    assert "1 of 2 marked retouched" in _row(needs, "Retouch 2 photos")
+    assert '<span class="ui-chip ui-chip-done">Retouched</span> <b>img1.jpg</b>' in needs and "</span> <b>img2.jpg</b>" not in needs
     upload(c, 1, "IMG2.jpg", jpeg(), kind="final")
     needs = _needs(_page(c))
     assert "Retouch 2 photos" not in needs and "Mark done" in _row(needs, "Send retouched photos")
@@ -566,7 +566,7 @@ def test_raws_dropped_on_the_back_up_row_update_it_in_place(browser, env):
         p.goto(BASE + "/c/1?s=1")
         p.evaluate("window.__stay = 1")
         row = p.locator(".ui-todo", has_text="Upload original photos")
-        assert row.get_by_role("button", name="Browse RAW files").count() == 1
+        assert row.get_by_role("button", name="Browse files for Originals").count() == 1
         p.set_input_files("#dz-raw-1-in", files=[{"name": "IMG_0001.NEF", "mimeType": "application/octet-stream",
                                                  "buffer": fake_raw()}])
         p.locator(".ui-todo", has_text="Only one copy so far").wait_for(timeout=16000)
@@ -592,7 +592,7 @@ def test_exports_dropped_on_the_edit_row_say_what_they_settled(browser, env):
 def test_the_components_page_shows_the_photo_rows_and_facts_with_actions(env):
     A, c, tmp = env
     t = c.get("/dev/components", environ_base=E).get_data(as_text=True)
-    for words in ("Retouch 2 photos", "Browse RAW files", "Get the photos to Alex", "Choose how to deliver", "Handed over in person",
+    for words in ("Retouch 2 photos", "Browse files for Originals", "Get the photos to Alex", "Choose how to deliver", "Handed over in person",
                   "Preview the gallery", "the client sees a warning"):
         assert words in t, words
 

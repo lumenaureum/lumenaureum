@@ -280,7 +280,7 @@ FEATURES = (("expiry", "Galleries close on their last day, even with Lumen Aureu
             ("picks", "Clients' picks come back by themselves (sealed)"),
             ("inquiry", "The studio page's inquiry form"),
             ("prints", "Print ordering from download galleries"),
-            ("codeword", "Galleries with a passphrase"))
+            ("codeword", "Limits guesses at a gallery passphrase"))
 GATE_NOTE = "its web server hands out gallery files without asking for the key"
 
 GATED = ("expiry", "codeword")
@@ -302,12 +302,6 @@ def capabilities(host, base_url, gallery=None):
         feats.append((key, label, ok, note))
     return dict(at=time.strftime("%Y-%m-%d %H:%M"), kind=p.kind, version=p.get("version", ""), detail=p.get("detail", ""),
                 htaccess=ht, gate=gate, proxy=p.get("proxy", ""), features=feats, cert=cert_state(base_url, p))
-
-def gate_fails(caps):
-
-    if not caps:
-        return False
-    return caps.get("gate") is False or caps.get("kind") == "none"
 
 def cert_state(base_url, p):
 
@@ -335,8 +329,7 @@ def worse(was, now):
                 "Galleries there keep the scripts they have until it is 7.4 or later again.")
     if was.get("gate") is not False and now.get("gate") is False and was.get("kind") == "ok":
         return ("Your web host now hands out gallery files without asking for the key, so galleries there no longer "
-                "close on their last day by themselves (Lumen Aureum still takes each one down on its last day), and no "
-                "new gallery with a passphrase can go there. Someone with the link of a gallery with a passphrase already "
-                "there could now try passphrases much faster: take those galleries down, or move to a web host that "
-                "passes the check in Setup, Online galleries.")
+                "close on their last day by themselves (Lumen Aureum still takes each one down on its last day), and "
+                "nothing there limits guesses at a gallery's passphrase: its five words are what protect it. Check the "
+                "host's settings, or move to a web host that passes the check in Setup, Online galleries.")
     return ""

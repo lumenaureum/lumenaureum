@@ -228,6 +228,123 @@ def verify_package(data, manifest=None, taken=()):
     check_fits(manifest, taken)
     return manifest, files
 
+SEALED_PURPOSE = "plugin"
+STUDIO_KEY = "site_inquiry_key"
+OLD_KEYS = "prints_old_keys"
+SEALED_ELSEWHERE = ("That plugin file was sealed for another studio, so it wasn't added. It has to be sealed with this "
+                    "studio's plugin key, shown under Add a plugin.")
+SEALED_BAD = "That plugin file is damaged or was changed after it was sealed, so it wasn't added."
+
+def max_sealed():
+    import sealed
+    return sealed.PURPOSES[SEALED_PURPOSE].max_len
+
+def is_sealed(data):
+
+    return bytes(data[:3]) == b"LAS"
+
+def _public_raw(k):
+    from cryptography.hazmat.primitives import serialization
+    return k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+
+def studio_pem(con, create=False):
+
+    r = con.execute("SELECT value FROM settings WHERE key=?", (STUDIO_KEY,)).fetchone()
+    if r and r[0]:
+        return r[0]
+    if not create:
+        return ""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING", (STUDIO_KEY, pem))
+    con.commit()
+    return studio_pem(con)
+
+def studio_keys(con):
+
+    import sealed
+    from cryptography.hazmat.primitives import serialization
+    pems = [studio_pem(con)]
+    try:
+        r = con.execute("SELECT value FROM settings WHERE key=?", (OLD_KEYS,)).fetchone()
+        old = json.loads(r[0]) if r and r[0] else []
+        pems += [p for p in old if isinstance(p, str)] if isinstance(old, list) else []
+    except ValueError:
+        pass
+    out = {}
+    for pem in pems:
+        try:
+            k = serialization.load_pem_private_key(pem.encode(), password=None)
+            out[sealed.kid_of(_public_raw(k))] = k
+        except Exception:
+            continue
+    return out
+
+def plugin_key(con, create=True):
+
+    from cryptography.hazmat.primitives import serialization
+    pem = studio_pem(con, create=create)
+    if not pem:
+        return ""
+    raw = _public_raw(serialization.load_pem_private_key(pem.encode(), password=None))
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+def public_from_text(text):
+
+    t = (text or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{87}", t):
+        raise ValueError("not a plugin key")
+    raw = base64.urlsafe_b64decode(t + "=")
+    if len(raw) != 65 or raw[0] != 0x04:
+        raise ValueError("not a plugin key")
+    return raw
+
+def seal_package(public_raw, package, size=0):
+
+    import sealed
+    package = bytes(package)
+    if not package or len(package) > MAX_PACKAGE:
+        raise ValueError("the package is empty or larger than a plugin can be")
+    head = json.dumps(dict(v=1, id=secrets.token_hex(16), package=base64.b64encode(package).decode("ascii")),
+                      separators=(",", ":"))[:-1] + ',"pad":"'
+    tail = '"}'
+    over = 80 + 12 + 16
+    pad = max(0, min(int(size or 0), max_sealed()) - over - len(head) - len(tail))
+    return sealed.seal_studio(SEALED_PURPOSE, bytes(public_raw), (head + "0" * pad + tail).encode("ascii"))
+
+def open_sealed(data, keys):
+
+    import sealed
+    if len(data) > max_sealed():
+        raise Refused(TOO_BIG)
+    try:
+        pt = sealed.open_studio(SEALED_PURPOSE, keys or {}, bytes(data))
+    except sealed.SealedError as e:
+        if e.code == "E_KID":
+            raise Refused(SEALED_ELSEWHERE, "it was sealed for another studio") from None
+        if e.code in ("E_VERSION", "E_PURPOSE", "E_MODE", "E_SCOPE"):
+            raise Refused(NOT_PLUGIN) from None
+        raise Refused(SEALED_BAD, "it was damaged or changed after it was sealed") from None
+    try:
+        body = json.loads(pt.decode("utf-8"))
+        ok = isinstance(body, dict) and body.get("v") == 1 and isinstance(body.get("id"), str) \
+            and re.fullmatch(r"[0-9a-f]{32}", body["id"]) and isinstance(body.get("package"), str)
+        package = base64.b64decode(body["package"], validate=True) if ok else b""
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        package = b""
+    if not package:
+        raise Refused(NOT_PLUGIN)
+    return package
+
+def verify_any(data, keys, taken=()):
+
+    if is_sealed(data):
+        data = open_sealed(data, keys)
+    m, files = verify_package(data, taken=taken)
+    return m, data, files
+
 def _get(url, cap, deadline):
 
     import calsend
@@ -267,7 +384,7 @@ def link_for_history(url):
         return "a link"
     return f"{u.scheme.lower()}://{host}{port}{u.path}"[:300] if host else "a link"
 
-def from_link(url, taken=()):
+def from_link(url, taken=(), keys=None):
 
     url = (url or "").strip()
     try:
@@ -277,7 +394,9 @@ def from_link(url, taken=()):
     if len(url) > MAX_LINK or not https:
         raise Refused("A plugin link must start with https://. Nothing was added.")
     deadline = time.monotonic() + DEADLINE
-    final, raw = _get(url, MAX_MANIFEST, deadline)
+    final, raw = _get(url, max(MAX_MANIFEST, max_sealed()), deadline)
+    if is_sealed(raw):
+        return verify_any(raw, keys, taken)
     m = parse_manifest(raw)
     verify_signature(m)
     check_fits(m, taken)

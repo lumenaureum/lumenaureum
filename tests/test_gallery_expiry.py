@@ -36,12 +36,15 @@ def env(tmp_path, monkeypatch):
     VW.write_config(cfg)
     from plugins import gallery as G
     key = G.new_key()
-    G.build(GID, src, key)
+    word = G.suggest_codeword()
+    ekey = G.codeword_key(key, GID, word)
+    G.build(GID, src, ekey)
     con = A.connect()
     con.execute("INSERT INTO households (name) VALUES ('Lane')")
-    con.execute("""INSERT INTO sessions (household_id, type, stage, shoot_date, gallery_id)
-                   VALUES (1, 'family', 'delivered', '2026-01-10', ?)""", (GID,))
-    con.execute("INSERT INTO galleries (session_id, key, built_at, n_files) VALUES (1, ?, ?, 1)", (key, date.today().isoformat()))
+    con.execute("""INSERT INTO sessions (household_id, type, stage, shoot_date, gallery_id, gallery_codeword)
+                   VALUES (1, 'family', 'delivered', '2026-01-10', ?, ?)""", (GID, word))
+    con.execute("INSERT INTO galleries (session_id, key, ekey, built_at, n_files) VALUES (1, ?, ?, ?, 1)",
+                (key, ekey, date.today().isoformat()))
     con.commit(); con.close()
     return A, c, G, host
 
@@ -143,7 +146,7 @@ def test_picks_come_back_by_themselves(env):
     go_live(A, G, None)
     assert (host / GID / "picks.php").is_file()
     con = A.connect()
-    key = con.execute("SELECT key FROM galleries WHERE session_id=1").fetchone()[0]
+    key = con.execute("SELECT ekey FROM galleries WHERE session_id=1").fetchone()[0]
     con.close()
     (host / GID / "picks.las").write_bytes(_client_picks(G, key, [
         {"i": 0, "name": "a.jpg", "r": True, "note": "soften the shadow", "m": True},
