@@ -9,6 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -22,6 +23,12 @@ def wenv(tmp_path, monkeypatch):
     c = signed_in_client(A)
     c.post("/setup/shoot", data={"preset_weddings": "1", "preset_engagements": "1", "preset_families": "1"}, environ_base=E)
     return A, c
+
+@pytest.fixture(autouse=True)
+def calm_day(request, monkeypatch):
+
+    if any(n in request.fixturenames for n in ("wenv", "wedenv")):
+        freeze_clock(monkeypatch)
 
 def sql(A, q_, args=()):
     con = A.connect()
@@ -204,3 +211,4 @@ def test_the_agreement_for_a_wedding_and_engagement_lists_every_quoted_line(wede
     assert "$3,400.00 for every session" in t or "for every session" in t
     quoted = t.split("Quoted", 1)[1].split("Price", 1)[0]
     assert "Engagement session" in quoted, quoted
+

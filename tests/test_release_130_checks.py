@@ -8,6 +8,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -19,6 +20,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     return A, c, tmp_path
 
@@ -124,3 +126,4 @@ def test_a_timeline_day_mark_with_a_count_has_a_role_for_its_label(env):
     assert marks, "three things on one day make one mark with a count"
     for m in marks:
         assert "aria-label" not in m or re.search(r'\brole="(img|button|note|listitem|group)"', m), m
+

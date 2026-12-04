@@ -157,3 +157,4 @@ def test_create_move_delete_restore_and_other_events_left_alone(radicale, tmp_pa
     S.sync(cal, {b: pub("2026-12-11", None, tentative=True)}, st, SINCE)
     assert _files(tmp_path) == sorted(["dentist.ics", b + ".ics"])
     assert S.remove_all(cal, st, SINCE) == 1 and _files(tmp_path) == ["dentist.ics"]
+

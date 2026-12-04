@@ -189,3 +189,4 @@ def test_one_sales_tax_keeps_the_columns_it_always_had(env):
     seed_year(A)
     row = get_zip(c, 2026)["sales-tax.csv"][0]
     assert "region" not in row and "tax" not in row and "sales tax" in row
+

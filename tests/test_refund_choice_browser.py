@@ -41,3 +41,4 @@ def test_the_refund_choice_follows_the_amount_until_picked_by_hand(browser, app_
         assert box.is_hidden()
     finally:
         ctx.close()
+

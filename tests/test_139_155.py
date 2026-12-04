@@ -9,6 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import CALM, freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -18,6 +19,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
+    freeze_clock(monkeypatch)
     import app as A
     c = signed_in_client(A)
     return A, c
@@ -36,7 +38,8 @@ def text(page):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page)))
 
 def _event(A, c, days_ago=60, price="60", tax_in=False, names=("Bell", "Chen", "Diaz")):
-    day = (date.today() - timedelta(days=days_ago)).isoformat()
+    day = (CALM - timedelta(days=days_ago)).isoformat()
+
     c.post("/events", data={"name": "Team day", "date": day}, environ_base=E)
     c.post("/event/1/billing", data={"billing": "families"}, environ_base=E)
     for n in names:
@@ -126,3 +129,4 @@ def test_before_the_event_a_familys_share_is_not_chased(env):
     _event(A, c, days_ago=-10, names=("Bell",))
     with A.app.test_request_context():
         assert A.event_family_open(1) == []
+

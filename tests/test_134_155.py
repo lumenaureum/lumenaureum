@@ -83,6 +83,7 @@ def _one_photo(site, name="IMG_1.NEF", size=3 << 20, sent=1 << 20):
     con.close()
     return sid, row
 
+@pytest.mark.real_clock("the shared site fixture signs in and starts the PHP web host before a test can pin")
 def test_photo_files_after_a_reset_are_removed_30_days_later_without_a_restart(site):
     import photostore
     _, row = _one_photo(site, sent=3 << 20)
@@ -118,3 +119,4 @@ def test_seal_now_says_an_unfinished_upload_holds_it_back(site):
     site.c.post(f"/session/{sid}/seal", environ_base=E)
     res = _job(f"seal:{sid}").get("message", "")
     assert "probe.NEF" in res and "unfinished" in res.lower()
+

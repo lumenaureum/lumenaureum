@@ -114,9 +114,23 @@
 
 <form method="post" class="sui-form f" id="originals" data-ui-autosave><input type="hidden" name="originals_posted" value="1"><input type="hidden" name="form_id" value="originals">
   {% call sui.section('Delivered photos') %}
-  {{ sui.switch('originals', 'Deliver my own JPEG files, exactly as I exported them', setting('deliver_originals') == '1', 'Off (the usual): the app saves each delivered photo again, in standard sRGB color, with nothing in it but your studio name and copyright notice. On: the client gets your files byte for byte, with your color profile (Adobe RGB stays Adobe RGB) and everything else your camera and editing app wrote into them: where each photo was taken (GPS location), your camera and lens, and its serial number. Remove those from your files before you upload them if the client should not have them. PNG files are always delivered as JPEG. Applies to download galleries and sealed cards you build from now on.', autosave=true) }}
+  {{ sui.switch('originals', 'Deliver my own JPEG files, exactly as I exported them', setting('deliver_originals') == '1', 'Off (the usual): the app saves each delivered photo again, in standard sRGB color, with nothing in it but your studio name and copyright notice. On: the client gets your files with the picture exactly as you exported it, your color profile (Adobe RGB stays Adobe RGB) and your camera, lens, exposure and date. Serial numbers, the camera owner name and maker notes are always taken out, and so is where each photo was taken unless you keep it below. PNG files are always delivered as JPEG. Applies to download galleries and sealed cards you build from now on.', autosave=true) }}
+  {{ sui.switch('originals_gps', 'Keep photo location (GPS)', setting('deliver_originals_gps') == '1', 'Anyone you share these photos with can see where they were taken. Only with your own JPEG files above; off: the location is taken out.', autosave=true) }}
   {% endcall %}
   <noscript>{{ sui.save_bar('originals', 'Save delivered photos', sticky=false) }}</noscript>
+</form>
+
+<form method="post" class="sui-form f" id="arca-words"><input type="hidden" name="arca_words_posted" value="1"><input type="hidden" name="form_id" value="arca-words">
+  {% call sui.section('Sealed files') %}
+  {% set aw_ = setting('arca_words') or '10' %}
+  <fieldset class="sui-field" id="f-arca_words"><legend class="l">Passphrase length</legend>
+    {% for n_, w_ in (('10', '10 words (recommended)'), ('12', '12 words'), ('14', '14 words')) %}
+    <label class="ui-check"><input type="radio" name="arca_words" value="{{ n_ }}"{{ ' checked' if aw_ == n_ or (n_ == '10' and aw_ not in ('12', '14')) }}> {{ w_ }}</label>
+    {% endfor %}
+    <p class="sui-tip">Longer is stronger, and a little more for the client to type, once. Each session gets its passphrase when you switch it to sealed file delivery; changing this later doesn't change it.</p>
+  </fieldset>
+  {% endcall %}
+  {{ sui.save_bar('arca-words', 'Save passphrase length', sticky=false) }}
 </form>
 <script src="{{ url_for('static', filename='gallery_look.js', v=static_v('gallery_look.js')) }}"></script>
 
@@ -277,10 +291,10 @@
 {% elif tab == 'calendar' %}
 
 {% set feed_ = calendar_feed_url() %}
-{% call sui.section('Calendar link', id='calendar-link', tip="Add this link to the calendar on your phone or computer (Apple Calendar, Outlook, or the free ICSx5 app on Android); it updates on its own every few hours. Nothing leaves your studio: your calendar asks the studio for it.", help_text="A private address your phone's calendar app subscribes to (Add calendar, then From URL or Subscribe). Each session shows as its type, day, start time, and length, and nothing else: never a client's name, a place, a note, or an amount. A penciled date shows as tentative. Entries show the session type name, so keep type names free of client names. The link reaches your studio only where the studio itself can be reached: on your home network, or away from home through a private network you set up for it, such as Tailscale. Calendar services that fetch from their own servers, like Google Calendar on the web, can't reach it. On Android, the free app ICSx5 subscribes from the phone itself, and the sessions then show in the Google Calendar app. After a restart the studio is locked until you sign in: the phone keeps what it had and fills in again after. The phone must trust the studio's certificate, as your browser does. Anyone who has the link sees when your sessions are, so keep it to yourself; if it got out, make a new one.") %}
+{% call sui.section('Calendar link', id='calendar-link', tip="Add this link to the calendar on your phone or computer (Apple Calendar, Outlook, or the free ICSx5 app on Android); it updates on its own every few hours. Nothing leaves your studio: your calendar asks the studio for it.", help_text="A private address your phone's calendar app subscribes to (Add calendar, then From URL or Subscribe). Each session shows only as 'Session', with its day, start time, and length: never the kind of session, a client's name, a place, a note, or an amount. A penciled date shows as tentative. The link reaches your studio only where the studio itself can be reached: on your home network, or away from home through a private network you set up for it, such as Tailscale. Calendar services that fetch from their own servers, like Google Calendar on the web, can't reach it. On Android, the free app ICSx5 subscribes from the phone itself, and the sessions then show in the Google Calendar app. After a restart the studio is locked until you sign in: the phone keeps what it had and fills in again after. The phone must trust the studio's certificate, as your browser does. Anyone who has the link sees when your sessions are, so keep it to yourself; if it got out, make a new one.") %}
   {% if feed_ %}
   {{ ui.fact('Calendar link', 'On') }}
-  {{ ui.fact('Each session shows', 'Its type, day, start time, and length') }}
+  {{ ui.fact('Each session shows', '"Session", with its day, start time, and length') }}
   <p class="sui-hint" id="cal-feed-url">{{ feed_ }}</p>
   <div class="ui-btnrow"><button type="button" class="ui-btn ui-btn-quiet" data-copy="#cal-feed-url">Copy the link</button>
     {{- ui.button_link(calendar_feed_url('webcal'), 'Subscribe on this device') }}
@@ -292,7 +306,7 @@
   {% endif %}
 {% endcall %}
 {% call sui.section('Send sessions to your calendar right away', id='calendar-send', tip="Optional, beside the link or instead of it.") %}
-  <div class="ui-form-row"><span class="ui-grow">Your studio adds each session to your Google, Outlook, or iCloud calendar as soon as you book or change it.{{ help("Your studio adds each session to a calendar you choose and keeps it up to date. It connects to that calendar service to do it, and sends only each session's type, day, start time, and length.") }}
+  <div class="ui-form-row"><span class="ui-grow">Your studio adds each session to your Google, Outlook, or iCloud calendar as soon as you book or change it.{{ help("Your studio adds each session to a calendar you choose and keeps it up to date. It connects to that calendar service to do it, and sends only 'Session' with each session's day, start time, and length.") }}
     {%- if plugin_on('calendar_send') and setting('calsend_kind') %} {{ ui.chip('On', 'done') }}{% endif %}</span>
     {%- if plugin_on('calendar_send') %}{{ ui.button_link(url_for('calendar_send_settings'), 'Open' if setting('calsend_kind') else 'Set up') }}
     {%- else %}{{ ui.button_link(url_for('plugin_page', name='calendar_send'), 'Set up') }}{% endif %}</div>
@@ -300,6 +314,15 @@
 
 {% elif tab == 'system' %}
 <div class="ui-sec" style="max-width:560px">{{ ui.fact('Database', db_path) }}{{ ui.fact('Plugins', plugins|join(', ') or 'none') }}</div>
+
+<form method="post" class="sui-form f" id="tlspq"><input type="hidden" name="tlspq_posted" value="1"><input type="hidden" name="form_id" value="tlspq">
+  {% call sui.section('Connections') %}
+  {{ sui.switch('tls_require_pq', 'Require post-quantum connections', tls_pq and tls_pq.on, "Browsers without post-quantum connections, such as Safari on older Macs, won't be able to open your studio. Current Chrome, Edge and Firefox can. Off (the usual): every browser gets in, and those that can use post-quantum connections always do.", tip="Connections to your studio are encrypted. Post-quantum encryption also protects them against future quantum computers. When this is on, browsers that cannot do it are refused. Most current browsers can.") }}
+  {% if tls_pq and tls_pq.proxy %}<p class="sui-tip">Your studio's HTTPS comes from your own proxy, so this does nothing here: set it on the proxy.</p>
+  {% elif tls_pq and not tls_pq.held %}<p class="sui-tip">{% if tls_pq.on %}<b>This can't be enforced here:</b> this installation can't limit connections to post-quantum ones, so every browser still gets in.{% else %}This can't be enforced here: this installation can't limit connections to post-quantum ones.{% endif %}</p>{% endif %}
+  {% endcall %}
+  {{ sui.save_bar('tlspq', 'Save connections', sticky=false) }}
+</form>
 {% call sui.danger_zone('Reset database', id='reset') %}
   <p class="sui-tip">Deletes every client, person, session, event, payment, and note.{{ help("Settings and the current price list stay. A copy of the database is saved first (sealed in the vault once a master key exists). If that fails, nothing is reset and no gallery comes down.") }}</p>
   <p class="sui-tip">Uploaded photos are removed 30 days later.{{ help("They stay that long with the saved copy of the database, so the reset can be undone by restoring it. Then they are deleted, with their backup copies.") }}</p>

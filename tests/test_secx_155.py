@@ -203,3 +203,4 @@ def test_the_gallery_page_tells_a_refused_device_why():
     words = "This gallery has reached the most devices it can save picks from. Please ask your photographer."
     assert page.count(words) == 1 and "—" not in words
     assert page.count("r.status === 507") == 2
+

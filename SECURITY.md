@@ -22,7 +22,9 @@ update to the latest release and test against it before reporting.
 - The app itself: sign-in, the encrypted database, backups, restores, and key rotation.
 - Client galleries: the link files on the web host and the viewer that opens them in the browser.
 - The photo file format (LAP1) and its key handling, described in [docs/photo-format.md](docs/photo-format.md).
-- The sealed message format (LAS1) and link files, described in [docs/sealed-format.md](docs/sealed-format.md).
+- The sealed message format (LAS2; LAS1 read only), link files and sealed files (LAA), described in
+  [docs/sealed-format.md](docs/sealed-format.md).
+- The cryptography listed in [docs/crypto-inventory.md](docs/crypto-inventory.md).
 - The container image published to ghcr.io.
 
 The design, threat model, and known limits are in [docs/security.md](docs/security.md). Problems that need someone

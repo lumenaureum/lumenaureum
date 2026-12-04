@@ -222,3 +222,4 @@ def test_older_code_refuses_a_newer_database(upgraded, monkeypatch):
     monkeypatch.setattr(A, "SCHEMA_VERSION", A.SCHEMA_VERSION - 1)
     with pytest.raises(A.SchemaTooNew):
         A.init_db()
+

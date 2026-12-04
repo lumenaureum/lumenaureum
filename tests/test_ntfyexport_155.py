@@ -173,3 +173,4 @@ def test_unsaved_changes_shows_while_typing_and_discard_puts_it_back(env):
     finally:
         b.close()
         pw.stop()
+

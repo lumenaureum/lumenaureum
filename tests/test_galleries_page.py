@@ -6,10 +6,12 @@ import sys
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_user_testing_fixes import _q
 
 def _env(tmp_path, monkeypatch):
     from test_fixes_141 import _served_env
+    freeze_clock(monkeypatch)
     return _served_env(tmp_path, monkeypatch)
 
 def _sql(e, sql, args=()):
@@ -135,3 +137,4 @@ def test_no_galleries_says_so(tmp_path, monkeypatch):
     _sql(e, "DELETE FROM galleries")
     html = _page(e, PE)
     assert not _cards(html) and "No galleries yet." in html and "0 galleries" in html
+

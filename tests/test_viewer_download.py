@@ -353,3 +353,4 @@ def test_a_failed_piece_says_try_again(built, browser):
         page.locator("#dlall button").click()
     assert zipfile.ZipFile(io.BytesIO(Path(d.value.path()).read_bytes())).testzip() is None
     ctx.close()
+

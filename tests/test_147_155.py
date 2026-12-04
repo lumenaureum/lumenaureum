@@ -190,3 +190,4 @@ def test_repeats_on_a_day_read_as_one_line_but_never_across_clients(env):
         INSERT INTO audit (at, household_id, action, who) VALUES ('2026-11-20 10:06:00', 2, 'Changed the address', 'Owner');""")
     lines = _lines(_page(c))
     assert lines == ["Changed the address", "Changed the address · 2 times"]
+

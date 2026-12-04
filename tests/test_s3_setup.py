@@ -208,3 +208,4 @@ def test_backups_is_one_settings_entry_and_explains_the_master_key(env, tmp_path
         from flask import url_for
         hits = [e for e in settings_index.entries({}, url_for) if e["text"] == "Where backups go"]
     assert hits and hits[0]["link"].endswith("/vault#f-primary_type")
+

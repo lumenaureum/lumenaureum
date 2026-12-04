@@ -16,6 +16,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
 from helpers import host_bytes, host_has, host_write
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 SECRET = b"SECRET-GPS-48.8584N"
@@ -62,6 +63,11 @@ def env(tmp_path, monkeypatch):
     con.commit(); con.close()
     from plugins import gallery as G
     return A, c, G, tmp_path, src, host
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def session(A, type_, **cols):
     con = A.connect()
@@ -611,3 +617,4 @@ def test_uploading_refreshes_the_block_in_place_when_it_is_done(env):
     assert "data-poll-up" not in c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
     js = (Path(ROOT) / "static" / "ui.js").read_text()
     assert "[data-poll-up]:not([data-poll-up-done])" in js and "r.upload !== 'uploading'" in js and "refreshParts();" in js
+

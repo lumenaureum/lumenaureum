@@ -140,3 +140,4 @@ def test_a_schema_step_and_a_new_version_take_one(tmp_path, monkeypatch):
     assert [s["kind"] for s in seen] == ["upgrade"]
     assert seen[0]["schema"] == 8 and seen[0]["was"] == T141.EXPECTED["app_version"]
     assert _q(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION
+

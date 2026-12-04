@@ -24,3 +24,4 @@ def test_gallery_dates_in_tests_cannot_expire_unnoticed():
     bad = offenders()
     assert not bad, ("fixed dates written to seen.txt/limits.txt (make them relative to the run, or mark the line "
                      f"'{MARK} <why it cannot expire>'):\n  " + "\n  ".join(bad))
+

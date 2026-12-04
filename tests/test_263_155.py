@@ -134,3 +134,4 @@ def test_held_for_payment_or_no_gallery_type_raises_nothing(env):
     add_photos(c, sid, 1)
     assert "no gallery yet" not in text(c, f"/c/{hid}?s={sid}")
     assert "Gallery block on the client page" not in text(c, f"/session/{sid}/edit")
+

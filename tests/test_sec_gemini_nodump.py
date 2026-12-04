@@ -66,3 +66,4 @@ def test_compose_sets_no_core_dumps():
     import re
     text = (ROOT / "compose.yaml").read_text()
     assert re.search(r"^    ulimits:\n      core: 0\b", text, re.M)
+

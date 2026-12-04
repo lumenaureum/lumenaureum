@@ -13,6 +13,7 @@ from datetime import date
 import pytest
 
 from helpers_tools import need_tool
+from clockpin import freeze_clock
 from helpers import hosted, host_bytes, host_has, host_write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,8 +33,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_GALLERY_ROOT", str(tmp_path / "galleries"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     from PIL import Image
+
     src = tmp_path / "photos" / "export" / "lane"
     src.mkdir(parents=True)
     Image.new("RGB", (32, 24), "red").save(src / "a.jpg", "JPEG")
@@ -269,3 +272,4 @@ def test_a_pick_saves_a_draft_after_a_moment(runs):
     assert p["v"] == 1 and p["at"] == r["kept"]["at"]
     assert p["picks"] == [{"i": 1, "name": "b.jpg", "k": "n:b.jpg", "r": True, "note": "less glare", "m": False, "v": False}]
     assert r["tray"].endswith("Saved  ·  Not sent yet")
+

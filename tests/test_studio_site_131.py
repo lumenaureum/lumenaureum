@@ -118,3 +118,4 @@ def test_the_send_button_reads_send_again_after_a_send():
     failed = run(dict(form, fail=True))
     assert failed["msg"] == "Failed." and failed["after"] == dict(text="Send", aria=None, disabled=False)
     assert not failed["cleared"]
+

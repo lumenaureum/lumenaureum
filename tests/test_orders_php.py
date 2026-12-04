@@ -24,7 +24,7 @@ GID = "g-galOrders14xAAAAAAAAAAA"
 def studio_key():
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
-    k = ec.generate_private_key(ec.SECP256R1())
+    k = ec.generate_private_key(ec.SECP384R1())
     return k, k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
 
 def payload(oid, n=1):
@@ -85,6 +85,7 @@ def call(url, data=None, proof=None, ctype="application/x-www-form-urlencoded", 
 def kept(d):
     return sorted(p.name for p in (d / "orders").glob("*.las")) if (d / "orders").is_dir() else []
 
+@pytest.mark.real_clock("orders.php runs in its own PHP server process and reads the real clock")
 def test_every_step_in_order(host):
     base, d, proof, G, key, spk = host
     u = base + "orders.php"
@@ -158,3 +159,4 @@ def test_the_offer_kid_file_and_orders_folder_are_denied_by_htaccess():
     from pathlib import Path
     ht = (Path(ROOT) / "plugins" / "gallery_assets" / "htaccess").read_text()
     assert "offer-kid\\.php" in ht and "RewriteRule ^orders(/|$) - [F,L]" in ht
+

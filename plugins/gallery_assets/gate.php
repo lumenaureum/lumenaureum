@@ -4,14 +4,15 @@
 // gallery is never opened), written by Lumen Aureum at upload and on an extension. The files are ciphertext either way.
 // The manifest, the print offer and the client's picks and draft are kept under names made from the key proof (see
 // hname), so on any web server, whether or not it reads .htaccess, nobody without the key can fetch them by name.
-// The gallery's state (limits.php, seen-at.php, once.php, done.php) begins with a PHP exit line, so fetching it shows
+// The gallery's state (limits.php, seen-at.php, once.php, done.php, closed.php) begins with a PHP exit line, so fetching it shows
 // nothing. Nothing under orders/ is ever served.
-header('X-Host-Scripts: 1.6.7');
+header('X-Host-Scripts: 1.8.0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 // A state file: its PHP form, after the exit line, or (a folder from before this layout) its plain one
 function st($n) {
-    $m = ['limits.txt' => 'limits.php', 'seen.txt' => 'seen-at.php', 'once.txt' => 'once.php', 'done.txt' => 'done.php'];
+    $m = ['limits.txt' => 'limits.php', 'seen.txt' => 'seen-at.php', 'once.txt' => 'once.php', 'done.txt' => 'done.php',
+          'closed.txt' => 'closed.php'];
     $raw = @file_get_contents(__DIR__ . '/' . $m[$n]);
     if ($raw !== false) { return strncmp($raw, "<?php exit; ?>\n", 15) === 0 ? (string)substr($raw, 15) : $raw; }
     return @file_get_contents(__DIR__ . '/' . $n);
@@ -28,16 +29,26 @@ $t = st('limits.txt');
 $lim = $t === false ? false : @parse_ini_string($t);
 // limits.php is uploaded with the gallery and rewritten on every check: missing or unreadable means closed, never open
 if ($lim === false || !isset($lim['days'], $lim['unopened_until'])) { http_response_code(410); exit; }
-// Closed: the gallery has gone dark. The answer names the photographer's email (limits.php contact, from Settings), the
+// Closed: the gallery has gone dark (or the client closed it: closed=1). The answer names the photographer's email (limits.php contact, from Settings), the
 // one way the page can still offer to reach them, since everything else about the studio is inside the sealed files.
-function dark($lim) {
+function dark($lim, $closed = false) {
     http_response_code(410);
     $c = isset($lim['contact']) ? (string)$lim['contact'] : '';
-    if ($c !== '' && strlen($c) <= 254 && filter_var($c, FILTER_VALIDATE_EMAIL) && !preg_match('/["\'<>\\\\]/', $c)) {
+    $ok = $c !== '' && strlen($c) <= 254 && filter_var($c, FILTER_VALIDATE_EMAIL) && !preg_match('/["\'<>\\\\]/', $c);
+    $out = ($closed ? ['closed' => 1] : []) + ($ok ? ['contact' => $c] : []);
+    if ($out) {
         header('Content-Type: application/json');
-        echo json_encode(['contact' => $c]);
+        echo json_encode($out);
     }
     exit;
+}
+// Closed by the client (close.php, 1.8): closed.php names this gallery's generation (limits.php gen). A gallery the
+// photographer reopened has a new one, so a close from before never closes it again.
+function closed_by_client($lim) {
+    $c = st('closed.txt');
+    if ($c === false || !isset($lim['gen'])) { return false; }
+    $c = @parse_ini_string($c);
+    return is_array($c) && isset($c['gen']) && hash_equals((string)$lim['gen'], (string)$c['gen']);
 }
 // A fixed last day closes at the exact instant Lumen Aureum wrote (limits.php unopened_ts, until_ts: the end of that day
 // in the photographer's time zone, as a Unix time). Galleries written before 1.3 have only the date: the end of it in UTC.
@@ -55,6 +66,7 @@ function day_end($lim, $ts, $day) {
     $done = st('done.txt');
     if ($done !== false && ctype_digit(trim($done)) && (int)trim($done) < $end) { $end = (int)trim($done); }
     if ($end === false || time() > $end) { dark($lim); }   // an unreadable date closes it too
+    if (closed_by_client($lim)) { dark($lim, true); }       // the client closed it (close.php): nothing more is served
     // In its last days (limits.php warn_days) the page says the gallery is about to sunset, and when it closes
     // (sent with the file itself, so only a visitor the gate serves learns the date)
     $warn = isset($lim['warn_days']) ? (int)$lim['warn_days'] : 0;
@@ -145,6 +157,9 @@ if ($name === 'manifest.bin' && $proved) {
     $las = array_values(array_filter(array_map('basename', (array)glob(__DIR__ . '/*.las')), function ($n) {
         return (bool)preg_match('/^[0-9a-f]{24}\.las$/', $n); }));
     header('X-Picks: ' . ($las ? implode(',', array_slice($las, 0, 64)) : 'none'));
+    // and the gallery's generation (limits.php gen, 1.8), which a request to close it must name (close.php): only a
+    // page that has it offers the client to close the gallery
+    if (isset($lim['gen']) && preg_match('/^[0-9a-f]{16}$/', (string)$lim['gen'])) { header('X-Gen: ' . $lim['gen']); }
 }
 $once = isset($lim['once']) ? array_filter(explode(',', (string)$lim['once']), function ($n) { return preg_match('/^[0-9a-f]{24}\.bin$/', $n); }) : [];
 if ($once) {

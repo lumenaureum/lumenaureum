@@ -292,3 +292,4 @@ def test_no_fold_on_the_client_page_hides_a_single_item(env):
         bad["components"] = thin
 
     assert not bad, f"Folds that hide a single item (rule 9): {bad}"
+

@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -24,6 +25,8 @@ def env(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
+
     c = signed_in_client(A)
     _sql(A, "INSERT INTO households (id, name) VALUES (1, 'Test Household')")
     _sql(A, "INSERT INTO people (household_id, name, role, email) VALUES (1, 'Sam Example', 'parent', 'sam@example.com')")
@@ -113,3 +116,4 @@ def test_browse_uploads_after_the_stage_moves_from_quoted_to_shot_in_place(brows
     finally:
         ctx.close()
     assert [tuple(r) for r in _sql(A, "SELECT name, kind, state FROM photo_files WHERE session_id=1")] == [("img1.jpg", "export", "done")]
+

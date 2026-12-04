@@ -41,22 +41,27 @@ def test_rotation(install, monkeypatch):
     assert new and new != old and K2.unwrap_master(secret) == new
     assert db.connect(key=new).execute("SELECT name FROM households").fetchone()[0] == "Harlow Family"
 
-def test_interrupted_rotation_blocks_start_until_finished(install):
+def test_an_interrupted_rotation_is_finished_at_start(install):
+
     A, secret = install
     import datakey
     import rotate
     import secrets
-    rotate.stage(datakey.dk(), secrets.token_bytes(32), TEST_PASSWORD)
-    fresh_modules()
-    with pytest.raises(SystemExit):
-        import app
-    fresh_modules()
-    import rotate as R
-    R.finish()
+    new = secrets.token_bytes(32)
+    rotate.stage(datakey.dk(), new, TEST_PASSWORD)
+    assert rotate.pending()
     fresh_modules()
     import app as A2
     import datakey as K2
-    assert K2.unwrap_password(TEST_PASSWORD)
+    import rotate as R2
+    assert not R2.pending()
+    assert K2.unwrap_password(TEST_PASSWORD) == new
+    import db as D
+    con = D.connect(key=new)
+    try:
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        con.close()
 
 def test_rotation_rekeys_uploaded_photos(install, monkeypatch):
 
@@ -95,3 +100,4 @@ def test_rotation_rekeys_uploaded_photos(install, monkeypatch):
     assert P2.append(con, r2n, 1 << 20, io.BytesIO(part[1 << 20:]), len(part) - (1 << 20)) == len(part)
     assert P2.plain_bytes(con.execute("SELECT * FROM photo_files WHERE id=?", (r2["id"],)).fetchone()) == part
     con.close()
+

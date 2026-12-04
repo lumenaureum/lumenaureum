@@ -100,6 +100,7 @@ def test_the_cookie_is_locked_down_and_holds_nothing_but_a_random_token(A):
     assert tok not in kept and OWNER not in kept
     assert oct(knownbrowser.path().stat().st_mode & 0o777) == "0o600"
 
+@pytest.mark.real_clock("a known-browser marker's expiry is a lifetime in seconds, not the calendar")
 @pytest.mark.parametrize("how", ["forged", "expired", "revoked", "other_install"])
 def test_a_marker_that_isnt_live_does_not_get_past_the_ceiling(A, how):
     import knownbrowser
@@ -253,3 +254,4 @@ def test_the_master_key_unlock_gives_no_marker_and_voids_the_others(A):
     assert r.status_code == 302
     assert _token(fresh) is None
     assert not knownbrowser.known(tok)
+

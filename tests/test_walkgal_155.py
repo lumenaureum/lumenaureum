@@ -235,3 +235,4 @@ def test_the_page_hides_retouch_and_portfolio_while_selling_prints(tmp_path):
         else:
             os.environ["CRM_GALLERY_ROOT"] = was
         fresh_modules()
+

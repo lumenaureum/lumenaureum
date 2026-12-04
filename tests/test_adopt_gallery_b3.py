@@ -16,6 +16,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -82,6 +83,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     c.post("/setup/shoot", data={"preset_families": "1"}, environ_base=E)
     from vault import web as VW
@@ -386,3 +388,4 @@ def test_bring_the_photos_home_after_bringing_the_gallery_up_to_date(env):
     finally:
         con.close()
     assert names == sorted(n for n, _ in photos)
+

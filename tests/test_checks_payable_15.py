@@ -26,3 +26,4 @@ def test_every_caller_passes_the_business_name():
     for t in ("settings.html", "type_edit.html"):
         html = open(os.path.join(root, "templates", t)).read()
         assert "business_name" in html and "C.TERMS " not in html
+

@@ -8,6 +8,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -23,6 +24,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_PHOTO_FOLDERS", "1")
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     assert c.master_secret
     shoot = (date.today() - timedelta(days=10)).isoformat()
@@ -131,7 +133,7 @@ def test_archives_and_photos_open_after_restoring_an_older_database(env):
 
     import io
     import json
-    import pyrage
+    import agecrypt as pyrage
     A, c, tmp, raw, store = env
     import photostore
     from vault import keys as VK, seal as VS, backends as VB
@@ -181,3 +183,4 @@ def test_sealed_photos_reprint_one_file_and_purge_from_the_vault(env):
     assert not photostore.files(con, 2)
     con.close()
     assert not list(store.rglob("*.lap"))
+

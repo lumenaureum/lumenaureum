@@ -128,3 +128,4 @@ def test_313c_a_retouching_credit_is_not_said_twice(studio):
     p = c.get(page_of(sid), environ_base=E).get_data(as_text=True)
     ids = [n.get("id") for n in parse(p).iter()]
     assert "retouch-credit" in ids and "overpaid-credit" not in ids
+

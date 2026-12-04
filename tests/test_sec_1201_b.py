@@ -140,7 +140,7 @@ def test_today_shows_a_bounded_part_of_a_flood_and_a_check_stops_collecting(env,
     assert page.count('<li class="ui-mail') == 3 and "5 website inquiries to review" in page and "The oldest 3 show here" in page
 
     monkeypatch.setitem(A.app.config["studio_page_collect"].__globals__, "INQ_WAITING_MAX", 5)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(pub, dict(GOOD, name="Late Visitor")))
     before = sorted(p_.name for p_ in (web / "inquiries").glob("*.las"))
     assert before
@@ -247,3 +247,4 @@ def test_inquiry_php_refuses_a_post_from_another_sites_page(tmp_path):
     finally:
         srv.terminate()
         srv.wait(timeout=10)
+

@@ -22,7 +22,7 @@ def err(fn):
 
 @pytest.fixture
 def studio():
-    k = ec.generate_private_key(ec.SECP256R1())
+    k = ec.generate_private_key(ec.SECP384R1())
     return k, pub(k)
 
 def test_round_trips_every_purpose(studio):
@@ -52,10 +52,10 @@ def test_seal_refusals(studio):
     assert err(lambda: S.seal_link("picks", GID, G[:31], b"x")) == "E_KEY"
     assert err(lambda: S.seal_link("picks", GID, "k" * 32, b"x")) == "E_KEY"
     assert err(lambda: S.seal_studio("inquiry", p[:64], b"x")) == "E_KEY"
-    assert err(lambda: S.seal_studio("inquiry", b"\x04" + b"\x01" * 64, b"x")) == "E_KEY"
+    assert err(lambda: S.seal_studio("inquiry", b"\x04" + b"\x01" * 96, b"x")) == "E_KEY"
     assert err(lambda: S.seal_studio("inquiry", b"\x02" + p[1:], b"x")) == "E_KEY"
-    assert err(lambda: S.seal_studio("inquiry", p, b"x" * (16384 - 107))) == "E_LONG"
-    assert len(S.seal_studio("inquiry", p, b"x" * (16384 - 108))) == 16384
+    assert err(lambda: S.seal_studio("inquiry", p, b"x" * (16384 - 139))) == "E_LONG"
+    assert len(S.seal_studio("inquiry", p, b"x" * (16384 - 140))) == 16384
     assert err(lambda: S.seal_studio("print-order", p, b"x", gid=GID, link_key=G[:16])) == "E_KEY"
     assert err(lambda: S.seal_studio("print-order", p, b"x", gid="no", link_key=G)) == "E_SCOPE"
 
@@ -117,7 +117,7 @@ def test_mode_arguments(studio):
 
 def test_key_map_carries_a_changed_studio_key(studio):
     old, old_p = studio
-    new = ec.generate_private_key(ec.SECP256R1())
+    new = ec.generate_private_key(ec.SECP384R1())
     sent_before = S.seal_studio("inquiry", old_p, b"before")
     sent_after = S.seal_studio("inquiry", pub(new), b"after")
     both = {S.kid_of(old_p): old, S.kid_of(pub(new)): new}
@@ -179,3 +179,4 @@ def test_library_stands_alone():
     for name in ("seal_link", "seal_studio"):
         params = inspect.signature(getattr(S, name)).parameters
         assert not {"nonce", "eph", "ephemeral", "iv"} & set(params)
+

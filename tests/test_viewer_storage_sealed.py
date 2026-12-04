@@ -67,3 +67,4 @@ def test_the_colors_are_sealed_too(built, browser):
     nothing_readable(store)
     assert json.loads(page.evaluate(LS_READ, [f"look:/g/{GID}/", g["key"], False]))["colors"]
     ctx.close()
+

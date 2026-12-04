@@ -309,3 +309,4 @@ def test_no_module_turns_certificate_checks_off():
     src = (Path(__file__).resolve().parent.parent / "vault" / "s3.py").read_text()
     for bad in ("check_hostname = False", "CERT_NONE", "_create_unverified_context", "verify_mode ="):
         assert bad not in src
+

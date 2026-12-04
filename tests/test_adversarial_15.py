@@ -2,11 +2,20 @@ import os
 import sys
 from datetime import timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_stage_logic_150 import (E, _day, _history, _in, _invoice_sent, _pay, _price, _ready_delivered,
                                   _session, _sql, _stage, env)
+from clockpin import freeze_clock
 
 DUE = "retention_due"
+
+@pytest.fixture(autouse=True)
+def calm_day(request, monkeypatch):
+
+    if not request.node.get_closest_marker("real_clock"):
+        freeze_clock(monkeypatch)
 
 def _due(A, sid=1):
     with A.app.app_context():
@@ -66,7 +75,10 @@ def test_h1_picks_long_after_the_gallery_opened_start_the_clock_on_the_move_day(
     d_ = _due(A, 2)
     assert d_ is not None and d_ >= A.today() + timedelta(days=keep)
 
+@pytest.mark.real_clock("needs an app change: stage_log.at defaults to SQLite's date('now','localtime'), which no pin "
+                        "reaches, so the move is dated on the real day")
 def test_h1_gallery_opened_after_the_move_dates_the_clock_from_the_visit(env):
+
     A, c = env
     _event_shot(A, 3, -10, picks=False)
     _sql(A, "UPDATE sessions SET first_visit=NULL WHERE id=3")
@@ -109,7 +121,10 @@ def test_h2_a_database_marked_by_row_number_is_marked_once_at_unlock(env):
     assert all(e == "1.4" for i, e in rows if i <= mark) and rows[-1][1] is None
     assert _due(A) is not None and (_due(A) - A.d(_day(A, -50))).days > 0
 
+@pytest.mark.real_clock("needs an app change: stage_log.at defaults to SQLite's date('now','localtime'), which no pin "
+                        "reaches, so the pass's moves are dated on the real day")
 def test_h2_moves_an_earlier_1_5_pass_made_are_marked_as_its_own_at_unlock(env):
+
     A, c = env
     _event_shot(A, 1, -180)
     _as_1_4(A)
@@ -299,3 +314,4 @@ def test_b_a_1_3_style_session_the_pass_moved_gets_no_deletion_date_from_the_mov
     with A.app.app_context():
         A.app.config["retention_pass"]()
     assert not _sql(A, "SELECT 1 FROM retention WHERE session_id=5 AND (sealed_at IS NOT NULL OR purged_at IS NOT NULL)")
+

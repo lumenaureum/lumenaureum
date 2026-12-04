@@ -236,6 +236,11 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     <label class="choice"><input type="checkbox" name="tax_print_shipping" value="1"{{ ' checked' if fc('tax_print_shipping', get('tax_print_shipping', '0') == '1') }}><span>Charge tax on shipping</span></label></div></div>{% endif %}
 
 {% elif step == 'shoot' %}{% import "_ui.html" as ui with context %}
+  
+  {%- set inq_ = request.args.get('inquiry') or '' -%}{%- set inqmsg_ = request.args.get('msg') or '' -%}
+  {%- if inq_.isdigit() %}{% set inq_back_ = url_for('inquiry', hid=inq_|int, msg=inqmsg_|int if inqmsg_.isdigit() else None) %}
+  <input type="hidden" name="back" value="{{ inq_back_ }}">
+  <p class="ui-mute"><a class="ui-go" href="{{ inq_back_ }}">Back to New inquiry</a></p>{% endif %}
   {% if complete %}<h2 class="ui-sec-title sui-step-sec">Your session types</h2>
   <div class="sui-types">{% for k_, l_ in types.items() %}{{ ui.list_row(url_for('type_edit', key=k_), l_, 'steps, intake, and terms', lead=ui.type_mark(k_, 'ui-type-nav')) }}{% endfor %}</div>
   <h2 class="ui-sec-title sui-step-sec" id="types">Add or remove a type</h2>{% endif %}
@@ -299,12 +304,16 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     {% endcall %}
     {{ trustbox(p, cur) }}</div>
   {{ s3_fields(p, cur) }}
-  <div class="be" data-be="gallery_s3"><div class="hint">A static website: Lumen Aureum takes each gallery down on its last day, and clients send their picks by email. Print orders and the inquiry form need a web host that runs PHP.{{ help("Every photo is sealed in this app before it goes up, so the bucket only ever holds files nobody can open without the client's link and passphrase. What a static website can't do is run the small scripts that ask for the key before handing out a file, close a gallery on its own, limit guesses at a passphrase, or take picks, orders, and inquiries back. Galleries here still ask for their passphrase: five words the app makes, which someone holding only the link can't guess in any useful time even with no limit on tries.") }}</div>
+  <div class="be" data-be="gallery_s3"><div class="hint">A static website: Lumen Aureum takes each gallery down on its last day, and clients send their picks by email. Print orders, the inquiry form, and clients closing their own gallery need a web host that runs PHP.{{ help("Every photo is sealed in this app before it goes up, so the bucket only ever holds files nobody can open without the client's link and passphrase. What a static website can't do is run the small scripts that ask for the key before handing out a file, close a gallery on its own, limit guesses at a passphrase, take picks, orders, and inquiries back, or let a client close their gallery themselves. Galleries here still ask for their passphrase: five words the app makes, which someone holding only the link can't guess in any useful time even with no limit on tries.") }}</div>
 </div>
   <div class="be" data-be="gallery_any">
     <label class="l" for="f-gallery_base_url">Where your galleries live online <b class="hardtag">hard to change later</b>{{ help("The web address of that folder. It must start with https://, so the web server needs a certificate. It is printed in every QR letter you mail. Letters already sent keep pointing at the old address.") }}</label><input id="f-gallery_base_url" name="gallery_base_url" placeholder="e.g. https://example.com/g/" value="{{ fv('gallery_base_url', '' if replace_ and request.method != 'POST' else get('gallery_base_url')) }}">
     
     <div class="hint" id="site-top" style="color:var(--amber, #b07a12)" data-names="{{ site_top.names|join(' ') }}"{{ '' if site_top.typed else ' hidden' }}>{{ site_top.words }}{{ help(site_top.help) }}</div></div>
+  
+  {% if sealed_here %}<div id="sealed-first" class="be" data-be="gallery_any" style="margin-top:10px">
+    <label class="choice"><input type="checkbox" name="sealed_remove_first" value="1"{{ ' checked' if fc('sealed_remove_first', false) }}><span>Remove sealed files from the current host first</span></label>
+    <div class="hint">{{ sealed_here }} sealed file{{ 's are' if sealed_here != 1 else ' is' }} on the web host in use now. Ticked, Lumen Aureum removes {{ 'them' if sealed_here != 1 else 'it' }} there before the new host's settings replace it, so {{ 'their collect links stop' if sealed_here != 1 else 'its collect link stops' }} working: make a new sealed file for a client who hasn't collected theirs yet. Nothing is removed if the new host doesn't pass its test.</div></div>{% endif %}
   {% endif %}
   {% if gcard_ and site_top.saved %}<div class="hint" id="site-top-saved" style="color:var(--amber, #b07a12)">{{ site_top.words }}{{ help(site_top.help) }}</div>{% endif %}
   {{ s3cert_panel(s3_certs, s3cert_msg) }}
@@ -321,6 +330,9 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     <table class="r" style="margin-top:0"><tbody>
     {% for key_, label_, works_, note_ in host_caps.features %}<tr><td>{{ label_ }}</td><td>{% if works_ %}Works{% else %}<span style="color:var(--amber, #b07a12)">Doesn't work</span>{% if note_ %}: {{ note_ }}{% endif %}{% endif %}</td></tr>
     {% endfor %}</tbody></table>{% endif %}
+    
+    {%- set arca_ = arca_host_verdict(host_caps) %}
+    <p id="hostcaps-sealed" style="margin:6px 0 0">Sealed file delivery by collect link: {% if arca_[0] %}Works.{% else %}<span style="color:var(--amber, #b07a12)">Doesn't work</span>: {{ arca_[1] }}{% endif %} Delivering a sealed file on a USB drive works with any web host, or none.</p>
     <div class="hint">{% if host_caps.kind == 'ok' %}PHP {{ host_caps.version }} runs there.{% elif host_caps.kind == 'old' %}{{ host_caps.detail }}.{% elif host_caps.kind == 'none' %}PHP does not run there, so galleries stay up a year instead of their window, and clients send their picks by email.{% elif host_caps.cert in ('untrusted', 'changed') %}{% else %}The host couldn't be checked at its web address{% if host_caps.detail %} ({{ host_caps.detail }}){% endif %}.{% endif %}
       {% if host_caps.cert == 'public' %}Its certificate is publicly trusted.{% elif host_caps.cert == 'pinned' %}Its certificate is the one you confirmed below.{% elif host_caps.cert == 'untrusted' %}Its certificate isn't trusted yet: check it below.{% elif host_caps.cert == 'changed' %}Its certificate changed since you confirmed it: check it below.{% endif %}
       {% if host_caps.gate is sameas false %}It hands out gallery files without asking for the key, so galleries there don't close on their last day by themselves (Lumen Aureum takes each one down on its last day instead), and nothing there limits guesses at a gallery's passphrase: its five words are what protect it. Every gallery's files stay sealed and hidden by names only its key finds.{% elif host_caps.gate is none and host_caps.htaccess is sameas false %}It ignores .htaccess files. Gallery files are kept under names only each gallery's key finds, and its state behind a PHP exit line, so nothing depends on them.{% endif %}

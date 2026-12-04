@@ -33,7 +33,7 @@
       <form method="post" action="{{ url_for('logout') }}" data-more-key="signout"><button class="ui-menu-item">Sign out</button></form>
     </div></details>
 </nav>
-<main id="main" tabindex="-1">
+<main id="main" tabindex="-1">{% set pqb_ = pq_banner() if pq_banner is defined else None %}{% if pqb_ %}<div class="toast ui-refused" role="alert" data-warn><span>{{ pqb_ }}</span></div>{% endif %}
 {% set jobs_ = jobs_visible() %}{% if jobs_ %}<aside class="jobs" aria-live="polite">{% for j in jobs_ %}
   <div class="job {{ j.state }}"><b>{{ j.label }}</b> <span{% if j.state == 'running' %} data-job-text="{{ j.key }}"{% endif %}>{% if j.state == 'running' %}{{ j.text }}{% elif j.state == 'error' %}{{ j.message }}{% else %}{{ j.message }}{% endif %}</span></div>{% endfor %}
   {% if jobs_|selectattr('state', 'equalto', 'running')|list %}<span hidden data-poll="{{ url_for('jobs_state') }}"></span>{% endif %}</aside>{% endif %}

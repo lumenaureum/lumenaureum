@@ -219,3 +219,4 @@ def test_a_bubble_without_script_still_opens_on_focus():
     assert ".qh-js .qh:not(.qh-open) .qh-pop { display: none; }" in css
     doc = open(os.path.join(os.path.dirname(__file__), "..", "templates", "_doc_style.html")).read()
     assert ".qh-js .qh:not(.qh-open) .qh-pop { display: none; }" in doc
+

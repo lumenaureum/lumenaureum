@@ -130,6 +130,7 @@ def test_take_the_old_copies_down_also_takes_deleted_sessions_galleries(site):
     site.c.post("/galleries/clear-old", environ_base=E)
     assert _files(site.host, gid) == [] and not site.q("SELECT 1 FROM gallery_leftovers")
 
+@pytest.mark.real_clock("the web host is a PHP program in its own process, which reads the real clock")
 def test_a_leftover_never_removes_a_gallery_that_is_online_again_there(site):
     sid = site.gallery("Online Again")
     gid = site.gid(sid)
@@ -140,6 +141,7 @@ def test_a_leftover_never_removes_a_gallery_that_is_online_again_there(site):
     site.sync()
     assert "manifest.bin" in _files(site.host, gid) and not site.q("SELECT 1 FROM gallery_leftovers")
 
+@pytest.mark.real_clock("measures elapsed time since the last try, not the calendar")
 def test_an_unreachable_earlier_host_is_tried_once_a_day(site, monkeypatch):
     sid = site.gallery("Picks Over There")
     _setup_host(site, _new_folder(site, "host2"))
@@ -214,6 +216,7 @@ def test_upload_and_rebuild_are_refused_while_the_session_is_being_deleted(site,
     time.sleep(0.3)
     assert site.q("SELECT upload_state FROM galleries WHERE session_id=?", (sid,))[0][0] == "removed"
 
+@pytest.mark.real_clock("the web host is a PHP program in its own process, which reads the real clock")
 def test_a_time_zone_change_moves_the_closing_instant_of_galleries_online(site, monkeypatch):
     sid = site.gallery("Night Owl")
     gid = site.gid(sid)
@@ -247,3 +250,4 @@ def _close_in(zone, day):
     from zoneinfo import ZoneInfo
     d = date.fromisoformat(day)
     return int(datetime.combine(d + timedelta(days=1), _t.min, tzinfo=ZoneInfo(zone)).timestamp()) - 1
+

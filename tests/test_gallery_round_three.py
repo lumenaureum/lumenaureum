@@ -11,6 +11,8 @@ from helpers import host_bytes, host_has, host_text, host_write
 from test_gallery_lifecycle_e2e import E, site
 from test_gallery_round_two import _files, _job, _new_folder, _setup_host
 
+pytestmark = pytest.mark.real_clock("every test here drives a web host in its own PHP server process, which reads the real clock; the app must read the same one")
+
 def _G(site):
     return site.A.app.view_functions["build_gallery"].__globals__
 
@@ -256,3 +258,4 @@ def test_no_put_back_online_while_the_session_is_being_deleted(site, monkeypatch
     page = r.get_data(as_text=True)
     assert r.status_code == 200 and "Going Away" in page
     assert "Put back online" not in page
+

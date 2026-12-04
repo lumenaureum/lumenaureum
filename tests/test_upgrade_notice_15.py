@@ -2,8 +2,10 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import HttpsClient, fresh_modules
+from helpers import HttpsClient, fresh_modules, pq_upgrade_for_tests
 from test_upgrade_from_140 import EXPECTED, _place, _same_places
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -43,6 +45,7 @@ def test_the_first_today_after_a_real_upgrade_says_it_was_updated(tmp_path, monk
     assert not datakey.is_unlocked()
     c.post("/login", data=dict(email=email, password=PW), environ_base=E)
     r = c.post("/login/2fa", data=dict(code=auth.totp(secret)), environ_base=E)
+    pq_upgrade_for_tests(A)
     assert r.status_code in (302, 303)
     assert datakey.is_unlocked()
     page = c.get("/", environ_base=E).get_data(as_text=True)
@@ -53,6 +56,7 @@ def test_the_first_today_after_a_real_upgrade_says_it_was_updated(tmp_path, monk
     assert "Moved on under the new stage rules" in note
     assert "Updated to Lumen Aureum" in c.get("/", environ_base=E).get_data(as_text=True)
 
+@pytest.mark.real_clock("makes sign-in codes from the real time the app checks them against")
 def test_a_restart_with_nothing_changed_says_nothing(tmp_path, monkeypatch):
 
     _place(tmp_path)
@@ -60,6 +64,7 @@ def test_a_restart_with_nothing_changed_says_nothing(tmp_path, monkeypatch):
     import auth
     c.post("/login", data=dict(email=email, password=PW), environ_base=E)
     c.post("/login/2fa", data=dict(code=auth.totp(secret)), environ_base=E)
+    pq_upgrade_for_tests(A)
     c.post("/today/update-notice-hide", data={"back": "/"}, environ_base=E)
     A2, c2, email, secret, _ = _start(tmp_path, monkeypatch)
     c2.post("/login", data=dict(email=email, password=PW), environ_base=E)
@@ -70,3 +75,4 @@ def test_a_restart_with_nothing_changed_says_nothing(tmp_path, monkeypatch):
     today = c2.get("/", environ_base=E)
     assert today.status_code == 200 and 'id="today-head"' in today.get_data(as_text=True)
     assert "Updated to Lumen Aureum" not in today.get_data(as_text=True)
+

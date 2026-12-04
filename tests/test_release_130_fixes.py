@@ -8,6 +8,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -22,8 +23,13 @@ def env(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     return A, c
+
+@pytest.fixture(autouse=True)
+def calm_day(env):
+    pass
 
 def run(A, sql, args=()):
     con = A.connect()
@@ -186,3 +192,4 @@ def test_the_studio_page_footer_credit_reads(env):
     small = re.search(r"#la small \{\{[^}]*color: #([0-9a-f]{6})", src).group(1)
     footer = re.search(r"footer \{\{ background: #([0-9a-f]{6})", src).group(1)
     assert _ratio(small, footer) >= 4.5
+

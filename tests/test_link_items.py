@@ -8,6 +8,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, seal_picks, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -22,6 +23,7 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(k, str(tmp_path / v))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     from PIL import Image
     src = tmp_path / "photos" / "export" / "lane"
@@ -276,3 +278,4 @@ def test_the_redirect_never_leaves_the_host(env):
     assert go("//Ab3dEf6hIj9k/index.html") == f"https://www.example.com/{GID}/" + tail
     assert go("///Ab3dEf6hIj9k/") == f"https://www.example.com/{GID}/" + tail
     assert go("/g/Ab3dEf6hIj9k/", "//evil.example/x") == ""
+

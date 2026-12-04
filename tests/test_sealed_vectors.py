@@ -15,6 +15,8 @@ V = json.loads(VFILE.read_text())
 K = V["keys"]
 VECTORS_SHA256 = "0314bc2a64b107a6974e22e49fb45e519489237d281f5befad18bfe1e80b0934"
 
+CLOSE = json.loads((ROOT / "tests" / "vectors" / "sealed-v2.json").read_text())["purposes"]["close"]
+
 REF = {
     "picks": "4c415331010119672d67616c3132333435363738394142434445464748494a4ba0a1a2a3a4a5a6a7a8a9aaab5a5e0713644c68ec"
              "bc2f53a513a93df6ba402dcb4736f9c501f8d9c070b9245243722642ab9b77018986ef6ea6d1e2c9040324efaf686816443a2fff"
@@ -42,10 +44,6 @@ def priv(name):
 def gk(name):
     return bytes.fromhex(K[name]) if name else None
 
-def fixed(monkeypatch, nonce_hex):
-    monkeypatch.setattr(S, "_nonce", lambda: bytes.fromhex(nonce_hex))
-    monkeypatch.setattr(S, "_ephemeral", lambda: priv("eph"))
-
 def rule_env(r):
     pre = bytes.fromhex(r["prefix_hex"])
     return pre + bytes.fromhex(r["fill_byte"]) * (r["total_len"] - len(pre))
@@ -57,18 +55,6 @@ def code(fn):
     except S.SealedError as e:
         return e.code
 
-def seal_v(v):
-    p = S.PURPOSES[v["purpose"]]
-    pt = bytes(i % 251 for i in range(v["plaintext_rule"]["len"])) if "plaintext_rule" in v else bytes.fromhex(v["plaintext_hex"])
-    if p.mode == 1:
-        env = S.seal_link(v["purpose"], v["gid"], gk(v["link_key"]), pt)
-    elif p.mode == 2:
-        env = S.seal_studio(v["purpose"], bytes.fromhex(K[v["recipient"] + "_public_hex"]), pt)
-    else:
-        env = S.seal_studio(v["purpose"], bytes.fromhex(K[v["recipient"] + "_public_hex"]), pt, gid=v["gid"],
-                            link_key=gk(v["link_key"]))
-    return env, pt
-
 def open_x(env, x):
     p = S.PURPOSES[x["purpose"]]
     if p.mode == 1:
@@ -79,21 +65,33 @@ def open_x(env, x):
         return lambda: S.open_studio(x["purpose"], km, env)
     return lambda: S.open_studio(x["purpose"], km, env, gid=x["gid"], link_key=gk(x["link_key"]))
 
+SUPERSEDED = {"version-LAS2"}
+
+HOST_LAS1 = "E_VERSION"
+
+def host_now(v):
+
+    return v["check"] or HOST_LAS1
+
 def test_vectors_file_is_frozen():
     assert hashlib.sha256(VFILE.read_bytes()).hexdigest() == VECTORS_SHA256, \
         "sealed-v1.json changed: it is frozen; a new version of the format gets a new file"
     assert V["format"] == "LAS1" and bytes.fromhex(V["label_hex"]) == S.LABEL
 
-def test_worked_vectors_byte_for_byte(monkeypatch):
-    fixed(monkeypatch, "a0a1a2a3a4a5a6a7a8a9aaab")
+def test_worked_vectors_still_open_and_las1_is_never_sealed():
+
     g = bytes(range(32))
     pt = b'{"v":1,"at":"2026-11-16T12:00:00.000Z","picks":[]}'
+    km = {S.kid_of(bytes.fromhex(K["recipient_public_hex"])): priv("recipient")}
+    assert S.open_link("picks", REF_ID, g, bytes.fromhex(REF["picks"])) == pt
+    assert S.open_link("draft", REF_ID, g, bytes.fromhex(REF["draft"])) == pt
+    assert S.open_studio("inquiry", km, bytes.fromhex(REF["inquiry"])) == b'{"v":1,"name":"Ada"}'
+    assert S.open_studio("print-order", km, bytes.fromhex(REF["print-order"]), gid=REF_ID, link_key=g) == \
+        b'{"v":1,"oid":"0123456789abcdef0123456789abcdef"}'
     rpk = bytes.fromhex(K["recipient_public_hex"])
-    assert S.seal_link("picks", REF_ID, g, pt).hex() == REF["picks"]
-    assert S.seal_link("draft", REF_ID, g, pt).hex() == REF["draft"]
-    assert S.seal_studio("inquiry", rpk, b'{"v":1,"name":"Ada"}').hex() == REF["inquiry"]
-    assert S.seal_studio("print-order", rpk, b'{"v":1,"oid":"0123456789abcdef0123456789abcdef"}', gid=REF_ID,
-                         link_key=g).hex() == REF["print-order"]
+    assert code(lambda: S.seal_studio("inquiry", rpk, b"x")) == "E_KEY"
+    assert code(lambda: S.seal_studio("print-order", rpk, b"x", gid=REF_ID, link_key=g)) == "E_KEY"
+    assert S.seal_link("picks", REF_ID, g, pt)[:4] == b"LAS2"
     by = {v["name"]: v for v in V["valid"]}
     for name, purpose in (("picks-typical", "picks"), ("draft-typical", "draft"), ("inquiry-typical", "inquiry"),
                           ("print-order-typical", "print-order")):
@@ -102,40 +100,41 @@ def test_worked_vectors_byte_for_byte(monkeypatch):
 def test_purpose_table_python():
 
     added = json.loads((ROOT / "tests" / "vectors" / "sealed-v1-plugin.json").read_text())["purposes"]
+    added = {**added, "close": CLOSE}
     assert {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()} == \
         {**V["purposes"], **added}
     assert S.KINDS == V["kinds"] and S.LINK_LEN == V["link_len"]
     assert list(S.PURPOSES) == list(V["purposes"]) + list(added)
 
-@pytest.mark.parametrize("v", V["valid"], ids=lambda v: v["name"])
-def test_valid_python(v, monkeypatch):
-    fixed(monkeypatch, v["nonce_hex"])
-    env, pt = seal_v(v)
-    if "envelope_hex" in v:
-        assert env.hex() == v["envelope_hex"]
-        assert S.encode(env) == v["envelope_b64u"] and S.decode(v["envelope_b64u"], v["purpose"]) == env
-    else:
-        assert len(env) == v["envelope_len"] == S.PURPOSES[v["purpose"]].max_len
-        assert hashlib.sha256(env).hexdigest() == v["envelope_sha256"]
+@pytest.mark.parametrize("v", [v for v in V["valid"] if "envelope_hex" in v], ids=lambda v: v["name"])
+def test_valid_python_still_opens(v):
+    env, pt = bytes.fromhex(v["envelope_hex"]), bytes.fromhex(v["plaintext_hex"])
+    assert S.encode(env) == v["envelope_b64u"] and S.decode(v["envelope_b64u"], v["purpose"]) == env
     p = S.PURPOSES[v["purpose"]]
     kid = None if p.mode == 1 else bytes.fromhex(K["kid_hex"])
     S.check(env, v["purpose"], v["gid"], kid)
-    S.host_check(env, v["purpose"], v["gid"], kid)
+    assert code(lambda: S.host_check(env, v["purpose"], v["gid"], kid)) == HOST_LAS1
     assert open_x(env, dict(purpose=v["purpose"], gid=v["gid"], link_key=v["link_key"],
                             recipient=v["recipient"]))() == pt
     assert S._key(bytes.fromhex(v["ikm_hex"]), bytes.fromhex(v["salt_hex"]),
                   bytes.fromhex(v["info_hex"])[len(S.LABEL):]).hex() == v["key_hex"]
     assert env[:len(bytes.fromhex(v["aad_hex"]))].hex() == v["aad_hex"]
 
-@pytest.mark.parametrize("v", V["invalid"], ids=lambda v: v["name"])
+@pytest.mark.parametrize("v", [v for v in V["invalid"] if v["name"] not in SUPERSEDED], ids=lambda v: v["name"])
 def test_invalid_python(v):
     env = rule_env(v["envelope_rule"]) if "envelope_rule" in v else bytes.fromhex(v["envelope_hex"])
     x = v["expect"]
     kid = bytes.fromhex(x["kid_hex"]) if x["kid_hex"] else None
     assert code(lambda: S.check(env, x["purpose"], x["gid"], kid)) == v["check"]
-    assert code(lambda: S.host_check(env, x["purpose"], x["gid"], kid)) == v["host"]
+    assert code(lambda: S.host_check(env, x["purpose"], x["gid"], kid)) == host_now(v)
     assert code(open_x(env, x)) == v["open"]
     assert v["open"] and (v["check"] or v["open"] in ("E_AUTH", "E_KID", "E_POINT"))
+
+def test_superseded_vector_now_fails_later():
+    v = next(v for v in V["invalid"] if v["name"] == "version-LAS2")
+    env = bytes.fromhex(v["envelope_hex"])
+    assert code(lambda: S.check(env, "picks", REF_ID)) == ""
+    assert code(open_x(env, v["expect"])) == "E_AUTH"
 
 @pytest.mark.parametrize("t", V["transport"], ids=lambda t: t["name"])
 def test_transport_python(t):
@@ -156,38 +155,10 @@ def _run(cmd):
 def test_vectors_javascript():
     res = _run([need_tool("node"), "tests/sealed_vectors.mjs", str(VFILE)])
     assert res["fail"] == [] and res["pass"] > 100
-    assert res["purposes"] == V["purposes"]
+    assert res["purposes"] == {**V["purposes"], "close": CLOSE}
 
 def test_vectors_php():
     res = _run([need_tool("php"), "tests/sealed_vectors.php", str(VFILE)])
     assert res["fail"] == [] and res["pass"] > 100
-    assert res["purposes"] == V["purposes"]
+    assert res["purposes"] == {**V["purposes"], "close": CLOSE}
 
-def test_fresh_seals_cross_between_javascript_and_python(tmp_path):
-
-    node = need_tool("node")
-    g = bytes.fromhex(K["link_key_hex"])
-    rpk = bytes.fromhex(K["recipient_public_hex"])
-    km = {S.kid_of(rpk): priv("recipient")}
-    picks = json.dumps({"v": 1, "at": "2026-11-16T12:00:00.000Z", "picks": [{"i": 0, "name": "a.jpg", "r": True,
-                                                                              "note": "café"}]}).encode()
-    py_env = S.seal_link("draft", "g-Gal_xyz-123ABCDEFGHIJKL", g, picks)
-    job = {"seal": [dict(purpose="picks", gid="g-Gal_xyz-123ABCDEFGHIJKL", link_key_hex=g.hex(), plaintext_hex=picks.hex()),
-                    dict(purpose="inquiry", gid="", recipient_public_hex=rpk.hex(), plaintext_hex=b'{"v":1,"name":"Bo"}'.hex()),
-                    dict(purpose="print-order", gid="g-Gal_xyz-123ABCDEFGHIJKL", link_key_hex=g.hex(), recipient_public_hex=rpk.hex(),
-                         plaintext_hex=b'{"v":1,"oid":"x"}'.hex())],
-           "open": [dict(purpose="draft", gid="g-Gal_xyz-123ABCDEFGHIJKL", link_key_hex=g.hex(), envelope_hex=py_env.hex()),
-                    dict(purpose="picks", gid="g-Gal_xyz-123ABCDEFGHIJKL", link_key_hex=g.hex(), envelope_hex=py_env.hex())]}
-    (tmp_path / "job.json").write_text(json.dumps(job))
-    res = _run([node, "tests/sealed_vectors.mjs", "cross", str(tmp_path / "job.json")])
-    js_picks, js_inq, js_order = (bytes.fromhex(h) for h in res["sealed"])
-    assert S.open_link("picks", "g-Gal_xyz-123ABCDEFGHIJKL", g, js_picks) == picks
-    assert S.open_studio("inquiry", km, js_inq) == b'{"v":1,"name":"Bo"}'
-    assert S.open_studio("print-order", km, js_order, gid="g-Gal_xyz-123ABCDEFGHIJKL", link_key=g) == b'{"v":1,"oid":"x"}'
-    assert res["opened"] == [picks.hex(), "E_PURPOSE"]
-    for env in (js_picks, js_inq, js_order, py_env):
-        S.host_check(env, {1: "picks", 3: "inquiry", 4: "print-order", 2: "draft"}[env[5]],
-                     "" if env[4] == 2 else "g-Gal_xyz-123ABCDEFGHIJKL")
-
-    again = _run([node, "tests/sealed_vectors.mjs", "cross", str(tmp_path / "job.json")])
-    assert again["sealed"][0] != res["sealed"][0] and again["sealed"][1][30:160] != res["sealed"][1][30:160]

@@ -118,3 +118,4 @@ def test_back_up_now_never_pushes_out_a_nightly(tmp_path, monkeypatch):
         assert con.execute("SELECT COUNT(DISTINCT name) FROM vault_objects WHERE kind='manual' AND deleted IS NULL").fetchone()[0] == BK.MANUAL_KEEP
     finally:
         con.close()
+

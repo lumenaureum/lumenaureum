@@ -18,3 +18,4 @@ def test_the_letter_waits_for_the_gallery(tmp_path, monkeypatch):
         assert A.letter_gate(_s(letter_mailed=1)) is None
         assert A.letter_gate(_s(stage="booked")) is None
 
+

@@ -52,3 +52,4 @@ def test_a_state_file_through_the_name_layer_is_capped_too():
     hf = hostfiles.HostFiles(B(), lambda folder: None)
     with pytest.raises(hostfiles.TooBig):
         hf.get_stream("gtest1/seen.txt", io.BytesIO())
+

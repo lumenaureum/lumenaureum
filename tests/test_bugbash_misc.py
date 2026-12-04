@@ -124,3 +124,4 @@ def test_search_finds_a_session_by_its_shoot_place(menv):
     assert "<mark>Riverside Park, north trail</mark>" in page and "<mark>Riverside Park</mark>" in page
     r = c.get("/search?q=north trail", environ_base=E)
     assert r.status_code == 302 and "/1" in r.location
+

@@ -101,3 +101,4 @@ def test_a_reviewed_document_stays_reviewed(tmp_path, monkeypatch):
     c.post("/settings/review/agreement", data={"revert": "1"}, environ_base=E)
     page = c.get(url, environ_base=E).data.decode()
     assert "SAMPLE wording, not yet reviewed by you" in page and "Two." not in page
+

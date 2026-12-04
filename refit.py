@@ -381,7 +381,7 @@ def run_all(ctx, G, only_sid=None, force=False):
     base = (b["value"] if b and b["value"] else "").strip()
     rows = q("""SELECT g.*, s.gallery_id, s.id AS sid, s.first_visit, s.retouch_picks, s.favorites, s.veto, s.stage
                 FROM galleries g JOIN sessions s ON s.id=g.session_id
-                WHERE g.removed_at IS NULL AND g.upload_state='up' AND g.sealed_gen=1
+                WHERE g.removed_at IS NULL AND g.upload_state='up' AND g.sealed_gen=1 AND s.delivery IS NULL
                 AND (g.page_set IS NULL OR g.page_set != ?) AND (g.host_fp IS NULL OR g.host_fp=?)""", (fp, cur))
 
     rows = [r for r in rows if (G.is_link(r["gallery_id"] or "") or ("adopted" in r.keys() and r["adopted"]))
@@ -447,3 +447,4 @@ def today_lines(G, q, label_of, retry=None):
     if any(v.get("cache_stuck") for v in (st.get("galleries") or {}).values()):
         out.append(dict(text="A cache in front of your host still serves the old gallery page."))
     return out
+

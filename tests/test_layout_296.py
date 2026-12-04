@@ -181,3 +181,4 @@ def test_month_calendar_names_keep_whole_words(browser, demo):
         assert ws and set(ws) == {"break-word"}, ws
     finally:
         ctx.close()
+

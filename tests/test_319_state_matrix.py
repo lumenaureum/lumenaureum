@@ -158,3 +158,4 @@ def test_319_every_state_keeps_the_invariants(tmp_path, monkeypatch, stage, offe
         bad += check(A, c, hid, sid, label)
     assert n > 2
     assert not bad, f"{len(bad)} broken invariant(s):\n  " + "\n  ".join(bad)
+

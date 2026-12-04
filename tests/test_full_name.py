@@ -43,3 +43,4 @@ def test_the_gone_dark_mark_survives_comment_stripping():
     page = (ROOT / "plugins" / "gallery_assets" / "viewer.html").read_text()
     stripped = re.sub(r"<!--(?!\[if).*?-->", "", page, flags=re.S)
     assert "<span hidden data-la-logo></span>" in stripped
+

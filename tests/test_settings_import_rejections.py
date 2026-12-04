@@ -123,3 +123,4 @@ def test_boundary_values_are_accepted(S):
                  enumerate(["flat", "hour", "each", "mile", "person"] * 40)]
     _, rules, fees, _ = S.parse(json.dumps(d), {})
     assert len(rules["TYPES"]) == 40 and len(fees) == 200
+

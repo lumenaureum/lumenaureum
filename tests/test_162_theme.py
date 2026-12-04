@@ -142,3 +142,4 @@ def test_first_paint_follows_the_app_setting(env, theme, scheme, bg):
     assert f"html {{ background: {bg}; }}" in head
     assert ("prefers-color-scheme: light" in head) == (theme == "auto")
     assert re.search(r"(?m)^html \{[^}]*background: none;", CSS)
+

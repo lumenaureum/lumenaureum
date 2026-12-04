@@ -190,3 +190,4 @@ def test_paramiko_license_is_lgpl_2_1_or_later():
     except Exception:
         return
     assert about.license_of(d.metadata) == "LGPL-2.1-or-later"
+

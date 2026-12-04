@@ -73,3 +73,4 @@ def test_settings_have_no_search_box_of_their_own(env):
     A, c = env
     for url in ("/about", "/settings/plugins", "/settings"):
         assert 'id="ui-find-q"' not in _page(c, url)
+

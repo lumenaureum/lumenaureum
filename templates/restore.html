@@ -34,8 +34,8 @@
   {% endcall %}
   {% if fresh %}<div class="sui-field"><label class="l" for="r-claim">Setup code{{ help("In SETUP-CODE.txt in your data folder, or in the app's log. It shows that you can open this machine's folders.") }}</label>
     <input id="r-claim" name="claim" placeholder="1A2B-3C4D-5E6F" autocomplete="off" required spellcheck="false"></div>{% endif %}
-  <div class="sui-field"><label class="l" for="r-secret">Master key{{ help("The key you saved when you set up the studio (it starts AGE-SECRET-KEY-1). Every backup is sealed to it. A backup made before a master key change needs the key the studio had then. The app uses it only to open this backup and does not keep it.") }}</label>
-    <input type="password" id="r-secret" name="secret" placeholder="AGE-SECRET-KEY-1..." required spellcheck="false" autocomplete="off"></div>
+  <div class="sui-field"><label class="l" for="r-secret">Master key{{ help("The key you saved when you set up the studio (it starts AGE-SECRET-KEY-PQ-1). Every backup is sealed to it. A backup made before a master key change, or before the master key upgrade, needs the key the studio had then (it starts AGE-SECRET-KEY-1). The app uses it only to open this backup and does not keep it.") }}</label>
+    <input type="password" id="r-secret" name="secret" placeholder="AGE-SECRET-KEY-PQ-1..." required spellcheck="false" autocomplete="off"></div>
   <div class="ui-btnrow" style="margin-top:12px"><button class="ui-btn ui-btn-primary">Check this backup</button></div>
 </form>
 {% if fresh %}<p style="margin-top:16px">{{ ui.go(url_for('setup_owner'), 'Set up a new studio instead') }}</p>{% endif %}

@@ -24,3 +24,4 @@ def test_no_hand_rolled_back_check_forgets_the_backslash():
             if re.search(r"""startswith\(["']//["']\)""", line) and "\\\\" not in line:
                 bad.append(f"{p.relative_to(ROOT)}:{n}")
     assert not bad, bad
+

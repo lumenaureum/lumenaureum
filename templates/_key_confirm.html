@@ -1,0 +1,13 @@
+
+{% macro shown(secret, qr) -%}
+{% if secret %}<div class="mkey">{{ secret }}</div>
+{% if qr %}<div class="mkey-qr" aria-label="The same key as a QR code, for the printed copy" role="img">{{ qr|safe }}</div>{% endif %}
+<div class="row noprint"><button type="button" class="ui-btn ui-btn-quiet" data-copy=".mkey">Copy</button>
+  <button type="button" class="ui-btn ui-btn-quiet" data-print>Print</button></div>{% endif %}
+{%- endmacro %}
+
+{% macro fields() -%}
+<label class="l" for="kc-key" style="margin-top:8px">{{ key_confirm_words }}</label>
+<input id="kc-key" name="confirm_key" autocomplete="off" spellcheck="false" autocapitalize="characters" required maxlength="200" style="width:100%;margin:0;font-family:ui-monospace, Menlo, monospace">
+{%- endmacro %}
+

@@ -1,9 +1,12 @@
 import os
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_user_testing_fixes import _app, _q, _new, E
 
 LICENSE_LINE = "Your license to use the photos is set out in your agreement"
@@ -91,6 +94,7 @@ def test_a_long_timeline_keeps_its_date_labels_apart(tmp_path, monkeypatch):
 
 def test_a_short_timeline_keeps_every_week(tmp_path, monkeypatch):
     import re
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     sid = _new(A, c, "family", shoot_date=__import__("datetime").date.today().isoformat())
     con = A.connect()
@@ -174,6 +178,7 @@ def test_no_app_drafted_email_carries_the_codeword(tmp_path, monkeypatch):
     assert drop_codewords("nothing here", ["", None]) == "nothing here"
 
 def test_the_gallery_link_email_never_carries_the_codeword(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     import prints_env as PE
     e = PE.make(tmp_path, monkeypatch)
     con = e.A.connect()
@@ -197,6 +202,7 @@ def _row(A, sql, *a):
     return _q(A, sql, a)[0]
 
 def test_replacing_a_leaked_link_kills_the_old_one_and_builds_a_new_one(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     import shutil
     import prints_env as PE
     monkeypatch.setenv("CRM_PHOTO_FOLDERS", "1")
@@ -242,6 +248,7 @@ def test_replacing_a_leaked_link_kills_the_old_one_and_builds_a_new_one(tmp_path
     assert f"/{new_gid}/#k={new_key}" in link and old_key not in link
 
 def test_replace_link_refuses_without_the_photos_and_changes_nothing(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     import prints_env as PE
     e = PE.make(tmp_path, monkeypatch)
     A, c = e.A, e.c
@@ -256,6 +263,7 @@ def test_replace_link_refuses_without_the_photos_and_changes_nothing(tmp_path, m
     assert "no longer here" in c.get("/c/1?s=1", environ_base=PE.E).get_data(as_text=True)
 
 def _served_env(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     import prints_env as PE
     import hostcheck
     e = PE.make(tmp_path, monkeypatch)
@@ -340,6 +348,7 @@ def test_put_the_published_page_back(tmp_path, monkeypatch):
     _check(e)
     assert "is not what Lumen Aureum put there" not in e.c.get("/", environ_base=PE.E).get_data(as_text=True)
 
+@pytest.mark.real_clock("certificate lifetimes are checked against the real time")
 def _cert(path, names):
     from datetime import datetime, timedelta, timezone
     from cryptography import x509
@@ -432,6 +441,7 @@ def test_pdfs_fetch_nothing_from_the_network_or_elsewhere_on_disk(tmp_path, monk
 
 def test_a_replaced_link_carries_the_clients_picks_and_draft_into_the_new_gallery(tmp_path, monkeypatch):
 
+    freeze_clock(monkeypatch)
     import json
     import shutil
     import sealed
@@ -494,3 +504,4 @@ def test_a_replaced_link_carries_the_clients_picks_and_draft_into_the_new_galler
     c.post("/gallery/sync", environ_base=PE.E)
     assert len([r for r in _q(A, "SELECT action FROM audit WHERE action LIKE 'Picks received%'")]) == n_before
     assert json.loads(pick_body)["picks"] == picks
+

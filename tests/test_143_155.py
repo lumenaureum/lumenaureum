@@ -210,3 +210,4 @@ def test_the_page_runs_under_its_own_policy_and_an_injected_script_does_not(tmp_
     finally:
         b.close()
         pw.stop()
+

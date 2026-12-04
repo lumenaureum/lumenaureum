@@ -119,3 +119,4 @@ def test_setup_code_file_is_owner_only_whatever_the_umask(tmp_path, monkeypatch)
         os.umask(old)
     p = netsec.code_file()
     assert code in p.read_text() and p.stat().st_mode & 0o777 == 0o600
+

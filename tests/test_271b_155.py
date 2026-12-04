@@ -86,3 +86,4 @@ def test_a_build_without_a_look_is_never_flagged_for_it(env):
     assert FLAG not in text(c, f"/c/{hid}?s={sid}")
     set_(A, "business_phone", "555-0199")
     assert FLAG in text(c, f"/c/{hid}?s={sid}")
+

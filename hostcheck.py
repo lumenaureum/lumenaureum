@@ -9,7 +9,7 @@ import urllib.request
 
 PHP_FLOOR = (7, 4)
 DOOR_LIMIT = 300
-SCRIPT_SET = "1.6.7"
+SCRIPT_SET = "1.8.0"
 PROBE_PHP = """<?php
 header('Cache-Control: no-store');
 header('Content-Type: application/json');
@@ -300,8 +300,156 @@ def capabilities(host, base_url, gallery=None):
         if key in GATED and works and gate is False:
             ok, note = False, GATE_NOTE
         feats.append((key, label, ok, note))
+    arca = collect_check(host, base_url) if works else dict(ok=None if p.kind == "unreachable" else False, https=None,
+                                                            detail=p.get("detail", "") or "PHP does not run there")
     return dict(at=time.strftime("%Y-%m-%d %H:%M"), kind=p.kind, version=p.get("version", ""), detail=p.get("detail", ""),
-                htaccess=ht, gate=gate, proxy=p.get("proxy", ""), features=feats, cert=cert_state(base_url, p))
+                htaccess=ht, gate=gate, proxy=p.get("proxy", ""), features=feats, cert=cert_state(base_url, p), arca=arca)
+
+ARCA_NO_PHP = "Sealed files need a web host that runs PHP."
+COLLECT_MARK = b'data-collect="1"'
+
+CLAIM_BARRIER = 10
+CLAIM_TIMEOUT = 10
+CLAIM_JOIN = 60
+LATE_WAIT = 30
+
+def collect_check(host, base_url):
+
+    import threading
+    from urllib.parse import urlsplit
+    import arcacollect
+    if urlsplit(base_url or "").scheme != "https":
+        return dict(ok=False, https=False, detail="its web address doesn't start with https")
+    d = arcacollect.new_set_id()
+    body = secrets.token_bytes(70000)
+    files = {".htaccess": (arcacollect.ASSETS / "htaccess").read_bytes(), "arca-1.bin": body,
+             "state.php": arcacollect.state_text(1, time.time() + 3600),
+             "collect.php": (arcacollect.ASSETS / "collect.php").read_bytes()}
+    try:
+        for n, b in files.items():
+            host.put_stream(f"{d}/{n}", io.BytesIO(b), content_type="application/octet-stream")
+    except Exception:
+        _drop_set(host, d, list(files))
+        return dict(ok=None, https=True, detail="the host would not take the check's files")
+    url = join(base_url, d + "/")
+    claimed = []
+    workers = []
+
+    def no(why):
+        return dict(ok=False, https=True, detail=why)
+
+    try:
+        try:
+            st, _h, b = HTTP("GET", url)
+        except Exception as e:
+            return dict(ok=None, https=True, detail=_no_answer(e))
+        if st != 200 or COLLECT_MARK not in b:
+            return no("the collect page didn't open at its folder's address (the folder's .htaccess may be ignored)")
+        try:
+            st, _h, b = HTTP("GET", "http://" + url.split("://", 1)[1], timeout=10)
+        except Exception:
+            st, b = 0, b""
+        if st == 200 and COLLECT_MARK in b:
+            return no("it serves the collect page over plain http")
+        for n in ("arca-1.bin", "state.php"):
+            st, b = fetch(url + n)
+            if st == 200 and (body[:64] in b or b"parts=" in b):
+                return no("it hands out a sealed file's folder by name, around the collect script")
+        answers = []
+        gate = threading.Barrier(2)
+
+        def claim():
+            try:
+                gate.wait(CLAIM_BARRIER)
+            except threading.BrokenBarrierError:
+                pass
+            try:
+                answers.append(HTTP("POST", url + "collect.php", headers={"Content-Type": "application/x-www-form-urlencoded"},
+                                    data=b"part=1", timeout=CLAIM_TIMEOUT))
+            except Exception:
+                answers.append((0, {}, b""))
+        workers.extend(threading.Thread(target=claim, daemon=True) for _ in range(2))
+        for t in workers:
+            t.start()
+        end = time.monotonic() + CLAIM_JOIN
+        for t in workers:
+            t.join(max(0.0, end - time.monotonic()))
+        if any(t.is_alive() for t in workers):
+            return dict(ok=None, https=True, detail="its web address didn't answer in time")
+        codes = sorted(a[0] for a in answers)
+        if codes != [303, 410]:
+            return no("two collects at the same moment did not give exactly one file")
+        won = next(a for a in answers if a[0] == 303)
+        m = re.search(r"(?:^|[;,\s])t1=([A-Za-z0-9_-]{43})", won[1].get("set-cookie", ""))
+        if not m:
+            return no("the collect gave no secure cookie")
+        tok = m.group(1)
+        claimed.append(f"claimed-1-{hashlib.sha384(tok.encode()).hexdigest()[:16]}.bin")
+        got = b""
+        for rng, want in (("bytes=0-99", body[:100]), ("bytes=100-", body[100:])):
+            st, h, b = HTTP("GET", url + "collect.php?p=1", headers={"Cookie": f"t1={tok}", "Range": rng})
+            if st != 206 or b != want or h.get("content-range", "") != f"bytes {0 if rng.endswith('99') else 100}-" \
+                    f"{99 if rng.endswith('99') else len(body) - 1}/{len(body)}":
+                return no("a download could not be resumed from where it stopped")
+            got += b
+        if got != body:
+            return no("a resumed download did not come back whole")
+        st, _h, b = HTTP("GET", url + "collect.php?p=1")
+        if st == 200 or body[:64] in b:
+            return no("it handed out a collected file without the collector's cookie")
+        st, b = fetch(url + claimed[0])
+        if st == 200 and body[:64] in b:
+            return no("it hands out a collected file by name, around the collect script")
+        return dict(ok=True, https=True, detail="")
+    except Exception:
+        return dict(ok=None, https=True, detail="the check could not finish")
+    finally:
+        names = list(files) + claimed + ["lock.php"]
+        end = time.monotonic() + LATE_WAIT
+        for t in workers:
+            t.join(max(0.0, end - time.monotonic()))
+        _drop_set(host, d, names)
+        late = [t for t in workers if t.is_alive()]
+        if late:
+            def again():
+                for t in late:
+                    t.join()
+                _drop_set(host, d, names)
+            threading.Thread(target=again, daemon=True).start()
+
+def _drop_set(host, d, names):
+    try:
+        listed = [n.split("/", 1)[1] for n in host.list(d + "/") if n.startswith(d + "/")]
+    except Exception:
+        listed = []
+    for n in sorted(set(names) | set(listed), key=lambda n_: n_ == "collect.php"):
+        try:
+            host.delete(f"{d}/{n}")
+        except Exception:
+            pass
+    try:
+        host.remove_dir(d + "/")
+    except Exception:
+        pass
+
+def arca_verdict(caps):
+
+    caps = caps or {}
+    if not caps:
+        return False, "The web host hasn't been checked yet. Run the check in Setup, Online galleries."
+    if caps.get("kind") == "none":
+        return False, ARCA_NO_PHP
+    if caps.get("kind") == "old":
+        return False, f"Sealed files need PHP 7.4 or later on the web host; it runs PHP {caps.get('version') or 'below 7.4'}."
+    a = caps.get("arca") or {}
+    if a.get("ok") is True:
+        return True, ""
+    if a.get("https") is False:
+        return False, "Sealed files need a web host whose address starts with https."
+    if not a:
+        return False, "The web host hasn't been checked for sealed files yet. Run the check in Setup, Online galleries."
+    return False, ("The web host failed the check for sealed files: " + (a.get("detail") or "it could not be checked")
+                   + ". Run the check again in Setup, Online galleries.")
 
 def cert_state(base_url, p):
 
@@ -333,3 +481,4 @@ def worse(was, now):
                 "nothing there limits guesses at a gallery's passphrase: its five words are what protect it. Check the "
                 "host's settings, or move to a web host that passes the check in Setup, Online galleries.")
     return ""
+

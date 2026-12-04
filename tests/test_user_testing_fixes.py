@@ -5,6 +5,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
@@ -102,6 +103,7 @@ def test_a_step_back_by_hand_stays(tmp_path, monkeypatch):
     assert _q(A, "SELECT hold_stage FROM sessions WHERE id=?", (sid,))[0][0] is None
 
 def test_mark_opened_takes_the_date_it_was_opened(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     with A.app.test_request_context():
         A.db()
@@ -256,3 +258,4 @@ def test_the_x_on_the_portfolio_line_records_not_allowed(tmp_path, monkeypatch):
     assert tot() == 300 and _q(A, "SELECT portfolio_no FROM sessions WHERE id=?", (sid,))[0][0] == 1
     c.post(f"/session/{sid}/money", data={"what": "line", "label": "Prints", "amount": "50"}, environ_base=E)
     assert tot() == 350
+

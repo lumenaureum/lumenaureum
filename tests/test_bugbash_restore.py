@@ -133,3 +133,4 @@ def test_a_pre_reset_copy_from_before_1_6_1_finds_its_faces_file():
     import restore as R
     assert [R.faces_partner(con, n) for n in ("db/a.age", "db/b.age", "db/c.age", "db/d.age")] == \
         ["db/af.age", None, "db/cf.age", None]
+

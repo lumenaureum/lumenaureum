@@ -5,9 +5,11 @@ import pytest
 
 import prints_env as PE
 from prints_env import E, GID
+from clockpin import freeze_clock
 
 @pytest.fixture
 def e(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     return PE.make(tmp_path, monkeypatch)
 
 def watch_deletes(e, monkeypatch):
@@ -112,3 +114,4 @@ def test_host_gone_for_good_warns_about_uncollected_orders(e):
     page = e.c.get("/galleries/move", environ_base=E).data.decode()
     assert "Orders clients sent to galleries on this host that the app has not collected yet may be lost" in page
     assert json.dumps(1)
+

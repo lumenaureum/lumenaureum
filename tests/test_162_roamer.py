@@ -136,3 +136,4 @@ def test_moving_a_date_says_the_new_date(tmp_path, monkeypatch):
                                           "back": f"/session/{sid}/edit"}, environ_base=E)
     page = _page(c, f"/session/{sid}/edit")
     assert "Moved to Thu Jun 19, 2031, 2:00 pm." in page
+

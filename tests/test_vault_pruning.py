@@ -9,6 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, unlock_new_install
+from clockpin import freeze_clock
 
 def ago(days):
     return (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
@@ -24,6 +25,11 @@ def env(tmp_path, monkeypatch):
     unlock_new_install(A)
     from vault import backup as BK, seal as S, web as W
     return A, BK, S, W, tmp_path, store
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def stored(store, name):
     return any(p.is_file() and name.split("/")[-1] in p.name for p in store.rglob("*"))
@@ -76,3 +82,4 @@ def test_reset_snapshots_are_dropped_after_thirty_days(env):
     con.close()
     assert gone and not kept
     assert not stored(store, old) and stored(store, new)
+

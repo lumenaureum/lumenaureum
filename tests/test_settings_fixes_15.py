@@ -144,6 +144,7 @@ def test_the_test_notice_works_before_saving_and_saves_what_went_through(env, mo
     r = c.post("/security/notice", data=dict(act="test", server="http://ntfy.example.net", topic=TOPIC), environ_base=E)
     assert r.status_code == 302 and len(sent) == 1
 
+@pytest.mark.real_clock("measures the idle sign-out time in real seconds, not the calendar")
 def test_after_the_page_learns_it_was_signed_out_the_sign_in_page_says_why(env):
     A, c = env
     import time
@@ -370,3 +371,4 @@ def test_an_upgraded_1_4_studio_shows_its_owner_line_in_local_time(tmp_path, mon
         A.db().commit()
     assert owner_line() == want_s
     assert U._q(A, "SELECT at FROM audit WHERE id=?", (rows[0][0],))[0][0] == stored
+

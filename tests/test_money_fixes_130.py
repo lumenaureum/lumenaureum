@@ -394,3 +394,4 @@ def test_quick_stage_never_moves_a_tentative_date_to_shot(env):
               VALUES (1, 1, 'newborn', 'booked', '2026-05-20', 1)""")
     post(c, "/session/1/quick", act="stage", stage="shot")
     assert one(A, "SELECT stage FROM sessions WHERE id=1")[0] == "booked"
+

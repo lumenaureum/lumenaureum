@@ -14,6 +14,7 @@ from fake_calendars import FakeGoogle, FakeGraph, rsa_key_json
 from test_264_160 import _studio, rows, run
 from test_calsend_plugin import _on, _page, _setup_google, google
 from test_client_page_141 import E, env
+from clockpin import freeze_clock
 
 def _pub(start, minutes=60, summary="Family session", all_day=False):
     end = start + (timedelta(days=1) if all_day else timedelta(minutes=minutes))
@@ -30,9 +31,10 @@ def gcal(tmp_path, monkeypatch):
     yield S, g, S.GoogleCalendar(S.GoogleConnection(key), g.calendar_id)
     g.close()
 
-def test_two_studios_sending_to_one_calendar_never_delete_each_others_events(gcal):
+def test_two_studios_sending_to_one_calendar_never_delete_each_others_events(gcal, monkeypatch):
 
     S, g, cal = gcal
+    freeze_clock(monkeypatch)
     since = datetime.now(timezone.utc) - timedelta(days=90)
     t = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=5)
     a = {S.ident("aa" * 32, ("s", 1)): _pub(t)}
@@ -41,6 +43,7 @@ def test_two_studios_sending_to_one_calendar_never_delete_each_others_events(gca
     S.sync(cal, b, {}, since)
     assert set(a) <= set(g.live()), "studio B deleted studio A's event"
 
+@pytest.mark.real_clock("the sign-in token's lifetime is in real seconds; the day under test is fixed in the test")
 def test_outlook_all_day_session_on_the_windows_first_day_is_not_added_twice(tmp_path, monkeypatch):
 
     import calsend as S
@@ -169,8 +172,9 @@ def test_stop_and_leave_does_not_strand_the_test_event(google):
     c.post("/settings/calendar-send/off", data={"remove": "0"}, environ_base=E)
     assert not [e for e in g.live().values() if e["summary"] == "Test event from your studio"]
 
-def test_the_page_does_not_say_inquiries_never_show_while_a_penciled_inquiry_is_sent(google):
+def test_the_page_does_not_say_inquiries_never_show_while_a_penciled_inquiry_is_sent(google, monkeypatch):
     A, c, g, key = google
+    freeze_clock(monkeypatch)
     _studio(A)
     run(A, "UPDATE sessions SET pencil_until=? WHERE id=3", ((date.today() + timedelta(days=5)).isoformat(),))
     _setup_google(c, g, key)
@@ -185,6 +189,7 @@ def _set_status(A, **kw):
     st = dict(_status(A), **kw)
     run(A, "UPDATE settings SET value=? WHERE key='calsend_status'", (json.dumps(st),))
 
+@pytest.mark.real_clock("measures the wait before trying again, in real seconds")
 def test_after_a_failure_saves_do_not_each_start_a_full_send(google):
 
     A, c, g, key = google
@@ -210,6 +215,7 @@ def test_after_a_failure_saves_do_not_each_start_a_full_send(google):
     st = _status(A)
     assert st["ok"] is True and not st.get("fails") and "Last sent" in _page(c)
 
+@pytest.mark.real_clock("measures the wait before trying again, in real seconds")
 def test_a_429_retry_after_is_honored_even_by_send_now(google):
     A, c, g, key = google
     _studio(A)
@@ -227,6 +233,7 @@ def test_a_429_retry_after_is_honored_even_by_send_now(google):
     c.post("/settings/calendar-send/now", environ_base=E)
     assert _status(A)["ok"] is True
 
+@pytest.mark.real_clock("measures the wait before trying again, in real seconds")
 def test_a_refused_sign_in_is_not_tried_again_on_every_save(google):
     A, c, g, key = google
     _studio(A)
@@ -242,6 +249,7 @@ def test_a_refused_sign_in_is_not_tried_again_on_every_save(google):
     c.post("/settings/calendar-link", data={"act": "on"}, environ_base=E)
     assert len(g.requests) == n
 
+@pytest.mark.real_clock("a running job's start time is in real seconds, not the calendar")
 def test_send_now_page_follows_the_job_and_updates_when_it_ends(google):
 
     A, c, g, key = google
@@ -313,14 +321,32 @@ def test_the_page_shows_the_google_calendars_name_not_its_id(google):
     page = _page(c)
     assert "Studio sessions" in page and g.calendar_id not in page
 
-def test_events_are_titled_with_the_singular_type_name(google):
+def test_events_are_titled_session_never_the_type(google):
 
     A, c, g, key = google
     _studio(A)
     _setup_google(c, g, key)
-    one = A.C.doc_label("family")
-    assert one != A.C.SESSION_TYPES["family"]
-    assert sorted(e["summary"] for e in g.live().values()) == sorted([one, one, one + " (penciled)"])
+    assert sorted(e["summary"] for e in g.live().values()) == sorted(["Session", "Session", "Session (penciled)"])
+    sent = g.bodies().lower()
+    for w_ in ("family", A.C.doc_label("family").lower(), str(A.C.SESSION_TYPES["family"]).lower()):
+        assert w_ not in sent, w_
+
+def test_events_sent_with_their_type_are_retitled_on_the_next_send(google, monkeypatch):
+
+    A, c, g, key = google
+    _studio(A)
+    monkeypatch.setattr(A, "OUTSIDE_SUMMARY", "Family session")
+    _setup_google(c, g, key)
+    before = g.live()
+    assert sorted(e["summary"] for e in before.values()) == sorted(["Family session", "Family session",
+                                                                    "Family session (penciled)"])
+    monkeypatch.setattr(A, "OUTSIDE_SUMMARY", "Session")
+    c.post("/settings/calendar-send/now", environ_base=E)
+    after = g.live()
+    assert set(after) == set(before)
+    assert sorted(e["summary"] for e in after.values()) == sorted(["Session", "Session", "Session (penciled)"])
+    assert [(e["start"], e["end"]) for _k, e in sorted(after.items())] == \
+        [(e["start"], e["end"]) for _k, e in sorted(before.items())]
 
 def test_caldav_status_heading_names_the_service_and_the_calendar(env, tmp_path):
     import test_calsend_caldav as T
@@ -338,3 +364,4 @@ def test_caldav_status_heading_names_the_service_and_the_calendar(env, tmp_path)
         page = _page(c)
         assert "Sending to 127.0.0.1" in page and "your calendar service" not in page
         assert "<b>Studio sessions</b>" in page.split('id="calsend-conn"')[1]
+

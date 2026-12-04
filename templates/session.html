@@ -183,9 +183,9 @@
   </div>
   <p class="ui-mute">You choose up to {{ C.MARKETING_PICKS }} photos for your portfolio. The client may suggest favorites, and you never show a photo they asked you not to.</p>
   
-  {% set cwfix_ = gallery_cw_fixed(s.id) %}
+  {% if not s.delivery %}{% set cwfix_ = gallery_cw_fixed(s.id) %}
   <div class="ui-form-row"><span class="ui-label">Gallery passphrase</span><span id="f-gallery_codeword-shown">{{ ('"' ~ s.gallery_codeword ~ '"') if s.gallery_codeword else 'Made when the gallery is built' }}</span></div>
-  <p class="ui-mute" id="cw-fixed">{% if gallery_redo(s.id) %}The gallery went online without a passphrase the app made: Give it a new passphrase on the client page's Gallery block.{% elif cwfix_ %}The gallery is online, so its passphrase stays as it is: the link you sent keeps working.{% else %}Made by the app. New passphrase on the client page's Gallery block makes another, until the gallery is online.{% endif %}</p>
+  <p class="ui-mute" id="cw-fixed">{% if gallery_redo(s.id) %}The gallery went online without a passphrase the app made: Give it a new passphrase on the client page's Gallery block.{% elif cwfix_ %}The gallery is online, so its passphrase stays as it is: the link you sent keeps working.{% else %}Made by the app. New passphrase on the client page's Gallery block makes another, until the gallery is online.{% endif %}</p>{% endif %}
   <div class="ui-form-grid"><label><span>Retouch picks{{ help("The photos the client picked for retouching, with their notes.") }}</span><textarea name="retouch_picks" rows="3">{{ s.retouch_picks or '' }}</textarea></label></div>
   <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save delivery</button></div>
   </form>
@@ -195,6 +195,27 @@
       <p class="ui-mute">Paste the whole email the client sent from the gallery.{{ help("Its fingerprint line shows whether the list is what they picked in the gallery. If they changed it while writing, the picks are still recorded and a to-do reminds you to ask which are final.") }}</p>
       <textarea name="text" rows="6" maxlength="20000" aria-label="The picks email"></textarea>
       <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Check and record</button></div></form>{% endcall %}{% endif %}
+{% endcall %}{% endif %}
+
+
+{% if s.delivery or s.stage not in ('lost',) %}{% call ui.section('Sealed file delivery', id='sealed-file') %}
+  {% if s.delivery == 'arca' %}
+  {{ ui.fact('Delivery', 'Sealed file delivery, since ' ~ nice((s.arca_since or '')[:10])) }}
+  <p class="ui-mute">{{ arca_trade }} No online gallery, print orders or studio page for this session.</p>
+  <div class="ui-form-row"><span class="ui-label">Sealed file passphrase</span><span id="sealed-passphrase">{{ ('"' ~ s.arca_word_ref ~ '"') if s.arca_word_ref else 'Removed with the original photos' }}</span></div>
+  <div class="ui-btnrow">{{ ui.button_link(url_for('sealed_file_page', sid=s.id), 'Make a sealed file', 'primary') }}</div>
+  <div id="offsite-backups">
+  {% if offsite_on %}{{ ui.fact('Off-site backups', 'Kept out: its photos stay on your studio\'s own server') }}
+  <p class="ui-mute">{{ offsite_trade }} {{ offsite_db_note }}</p>
+  <div class="ui-btnrow">{{ ui.action(url_for('session_offsite', sid=s.id), 'Let its photos go to off-site backups', {'keep_home': '0'}, here ~ '#sealed-file', 'quiet', inplace=false) }}</div>
+  {% else %}<p class="ui-mute">{{ offsite_trade }} Off by default.</p>
+  <div class="ui-btnrow">{{ ui.action(url_for('session_offsite', sid=s.id), 'Keep this session out of off-site backups', {'keep_home': '1'}, here ~ '#sealed-file', 'quiet', inplace=false, confirm='Keep this session\'s photos out of off-site backups? A fire, a theft or a failed disk at home could then lose them for good.') }}</div>{% endif %}
+  </div>
+  {% else %}
+  <p class="ui-mute">{{ arca_trade }}</p>
+  {% if arca_why %}<p class="ui-mute" id="sealed-why">Not available for this session: {{ arca_why|join('; ') }}.</p>
+  {% else %}<div class="ui-btnrow">{{ ui.action(url_for('session_arca', sid=s.id), 'Use Sealed file delivery', {'sure': '1'}, here ~ '#sealed-file', 'quiet', inplace=false, confirm='Deliver this session only by sealed file? This can\'t be turned off later.') }}</div>{% endif %}
+  {% endif %}
 {% endcall %}{% endif %}
 
 {% for lab, cnt, html in tabs %}{% call ui.section(lab, id=lab|lower|replace(' ', '-')) %}{{ html }}{% endcall %}{% endfor %}

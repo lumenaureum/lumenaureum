@@ -5,12 +5,18 @@ import pytest
 
 import prints_env as PE
 from prints_env import E, GID
+from clockpin import freeze_clock
 
 OID1, OID2 = "a" * 32, "b" * 32
 
 @pytest.fixture
 def e(tmp_path, monkeypatch):
     return PE.make(tmp_path, monkeypatch)
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def orders(e):
     return PE.q(e, "SELECT * FROM print_orders ORDER BY id")
@@ -216,3 +222,4 @@ def test_lines_of_an_invoiced_order_waiting_for_its_files_wait_for_change_the_or
     lid = PE.q(e, "SELECT id FROM print_order_lines ORDER BY n")[0]["id"]
     e.c.post(f"/prints/order/{oid}/line/{lid}", data={"do": "save", "qty": "9", "each": "1.00"}, environ_base=E)
     assert PE.q(e, "SELECT qty FROM print_order_lines WHERE id=?", (lid,))[0]["qty"] == 2
+

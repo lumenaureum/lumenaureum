@@ -76,7 +76,7 @@ def test_the_fixture_is_a_1_0_0_database():
 
 def test_upgrade_takes_a_backup_and_reaches_the_current_version(upgraded):
     A, c, taken, _ = upgraded
-    assert A.SCHEMA_VERSION == 11
+    assert A.SCHEMA_VERSION == 12
     assert taken == ["upgrade"]
     assert _q(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION
 
@@ -250,3 +250,4 @@ def test_an_invoice_issued_after_the_upgrade_has_no_1_0_0_refund_line(upgraded):
     data = json.loads(_q(A, "SELECT data FROM bill_snapshots WHERE number=?", (number,))[0][0])
     assert "Refund" not in [l["label"] for l in data["lines"]] and "refund_lines_1_0_0" not in data
     assert data["total"] == EXPECTED["sessions"][str(lane)]["quoted_without_refund_lines"]
+

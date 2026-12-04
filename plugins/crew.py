@@ -462,3 +462,4 @@ def register(ctx):
         return redirect(url_for("crew_list"))
 
     words["crew_delete"] = "Deleted someone from the crew list"
+

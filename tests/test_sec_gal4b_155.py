@@ -74,3 +74,4 @@ def test_fresh_install_link_named_and_older_both_adopt_only(site):
     assert "never put a gallery on this web host" in page and "named like a gallery link" in page
     site.c.post("/galleries/strays/remove", environ_base=E)
     assert (site.host / gid).is_dir() and (site.host / OLD).is_dir()
+

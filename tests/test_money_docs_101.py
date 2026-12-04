@@ -5,6 +5,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_user_testing_fixes import _app, _q, _new, E
 import pytest
 import time
@@ -79,6 +80,7 @@ def test_a_price_change_after_issue_retires_the_invoice_for_a_new_number(tmp_pat
     assert second != first and "Replaces" in page and first in page and "$350" in page
 
 def test_an_issued_receipt_stays_as_issued_after_a_refund(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     sid = _new(A, c, "family", subject_name="Ava")
     _line(c, sid, "300")
@@ -281,3 +283,4 @@ def test_no_empty_checks_line_without_a_business_name(tmp_path, monkeypatch):
         A.db()
         A.x("UPDATE settings SET value='Jo Rivera' WHERE key='photographer_name'")
     assert "Checks are made out to Jo Rivera" in _page(c, f"/session/{sid}/invoice")
+

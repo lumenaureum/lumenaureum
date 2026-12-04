@@ -330,7 +330,8 @@ def register(ctx):
             return
         fp = G.host_fingerprint()
         rows = q("""SELECT g.*, s.gallery_id, s.type, s.id AS sid, s.household_id FROM galleries g JOIN sessions s
-                    ON s.id=g.session_id WHERE g.upload_state='up' AND g.removed_at IS NULL AND (g.host_fp IS NULL OR g.host_fp=?)""",
+                    ON s.id=g.session_id WHERE g.upload_state='up' AND g.removed_at IS NULL AND s.delivery IS NULL
+                    AND (g.host_fp IS NULL OR g.host_fp=?)""",
                  (fp,))
         host = None
         for r_ in rows:
@@ -1348,7 +1349,7 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
 
     ORDER = """{% extends "base.html" %}{% from "_macros.html" import help with context %}{% block title %}Print order - Lumen Aureum{% endblock %}{% block body %}
 <p><a class="go" href="{{ back }}">&lsaquo; {{ client }}</a></p>
-<h1>Print order <span class="mute" style="font-weight:400;font-size:16px">{{ words }}{% if o.lab_name and o.state in ('ordered','shipped','delivered','remake','closed') %} at {{ o.lab_name }}{% endif %}{% if lab_numbers %}, no. {{ lab_numbers }}{% endif %}</span></h1>
+<h1>Print order <span class="mute" style="font-weight:400;font-size:16px">{{ words }}{% if o.lab_name and o.state in ('ordered','shipped','delivered','remake','closed') and not (pickup and o.state in ('shipped','delivered')) %} at {{ o.lab_name }}{% endif %}{% if lab_numbers %}, no. {{ lab_numbers }}{% endif %}</span></h1>
 <div class="card f" style="max-width:980px">
   <div><b>{{ who[0] }}</b> {{ who[1] }} {% if not who[2] %}<span class="mute">(not on file)</span>{% endif %}{% if p.who and p.who.phone %} &middot; {{ p.who.phone }}{% endif %}</div>
   <div class="sub">{% if rel %}{{ rel }} &middot; {% endif %}Collected {{ (o.collected_at or '')[:16].replace('T', ' ') }}{% if o.browser_at %} (the client's device said {{ local_time(o.browser_at) }}){% endif %} &middot; Prints made {{ lab_label }}</div>
@@ -1479,8 +1480,9 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
         sign = setting("photographer_name") or setting("business_name")
         first = (to[0].split() or [""])[0] if to[0] else ""
         body = "\n\n".join([f"Hi {first}," if first else "Hello,"] + lines + [f"Thank you,\n{sign}" if sign else "Thank you"])
-        words = [r_["gallery_codeword"] for r_ in q("""SELECT gallery_codeword FROM sessions WHERE household_id=
-                     (SELECT household_id FROM sessions WHERE id=?)""", (sid,))] if sid else []
+        words = [w_ for r_ in q("""SELECT gallery_codeword, arca_word_ref FROM sessions WHERE household_id=
+                     (SELECT household_id FROM sessions WHERE id=?)""", (sid,))
+                 for w_ in (r_["gallery_codeword"], r_["arca_word_ref"])] if sid else []
         subject, body = drop_codewords(subject, words), drop_codewords(body, words)
         return f"mailto:{_qu(to[1] or '', safe='@')}?subject={_qu(subject)}&body={_qu(body)}"
 
@@ -1539,7 +1541,7 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
             o["ship_lab_cents"] is not None else None
         inv_mail = mailto(who, f"Invoice {o['invoice_number']}", invoice_mail_lines(o), sid=o["session_id"]) if o["invoice_number"] else ""
         return render_template_string(
-            ORDER, o=o, p=p_, words=P.WORDS.get(o["state"], o["state"]), lines=view, flags=flags_of(o, ls), f=f_,
+            ORDER, o=o, p=p_, words=P.state_words(o["state"], sh.get("how") == "pickup"), lines=view, flags=flags_of(o, ls), f=f_,
             pay_balance=issued_figures(o)["balance"] if o["invoice_number"] else f_["balance"],
             who=who, client=client_of(o["session_id"])["name"], back=back_to(o), ship=sh,
             ship_lines=P.label_lines(sh, who[0]), rel=rel, dollars=P.dollars, cents=cents_s, nice=ctx.nice,
@@ -2475,7 +2477,7 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
         if not orders:
             return []
         view = [dict(id=o["id"], when=ctx.nice((o["collected_at"] or "")[:10]), who=who_of(dict(o))[0],
-                     words=P.WORDS.get(o["state"], o["state"])) for o in orders]
+                     words=P.state_words(o["state"], ship_of(o).get("how") == "pickup")) for o in orders]
         return [("Print orders", render_template_string(BLOCK, orders=view))]
 
     ctx.hooks.stage_blocks.append(block)
@@ -2498,3 +2500,4 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
 
     app.config["ep_words"]["prints_gallery_switch"] = lambda f: ("Offered prints from this gallery" if f.get("offer") else
                                                                  "Stopped offering prints from this gallery")
+

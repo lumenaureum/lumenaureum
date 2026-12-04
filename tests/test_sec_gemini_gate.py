@@ -381,3 +381,4 @@ def test_the_host_check_fetches_a_live_gallery_without_the_proof(tmp_path, monke
     monkeypatch.setattr(hostcheck, "gate_holds", lambda h, b, g=None: seen.append(g) or True)
     c.post("/setup/host-check", environ_base={"REMOTE_ADDR": "127.0.0.1"})
     assert seen == [(GID, G["key_bytes"](key))]
+

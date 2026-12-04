@@ -7,6 +7,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -29,10 +30,12 @@ def _raw(fx):
 
 @pytest.fixture
 def card_env(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     return _raw(T129.env)(tmp_path, monkeypatch)
 
 @pytest.fixture
 def page_env(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     return _raw(T141.env)(tmp_path, monkeypatch)
 
 def test_saved_card_zip_asks_card_handed_over(card_env):
@@ -149,6 +152,7 @@ print('restored faces', sorted(os.listdir(A.FACES)))
 @pytest.fixture
 def eq_env(tmp_path, monkeypatch):
     import test_155_155 as T155
+    freeze_clock(monkeypatch)
     return _raw(T155.env)(tmp_path, monkeypatch)
 
 def test_renewal_stays_until_updated_and_is_late_from_the_day(eq_env):
@@ -203,3 +207,4 @@ def test_an_open_earlier_year_still_accepts(page_env, monkeypatch):
     monkeypatch.setattr(A, "books_open_from", lambda: f"{A.today().year - 1}-01-01")
     _pay(c, last_year)
     assert _n_payments(A) == 1
+

@@ -122,6 +122,7 @@ no version for other script platforms. What each kind of host gives you:
 | The studio page's inquiry form | yes | no: the Contact page shows your email |
 | Print ordering from galleries ([Print orders](print-orders.md)) | yes | no: galleries say "For prints, email" with your address |
 | Galleries with a passphrase (every gallery has one) | yes, and wrong guesses are slowed down | yes, but nothing limits guesses: the passphrase's own strength protects the gallery |
+| Clients close their own gallery when they are done | yes: "I'm done, close my gallery" on the gallery page | no: clients cannot close an S3 gallery themselves; you close it (Close now) |
 
 Setup's Online galleries step checks the host you connect (that PHP runs there, its version, that it keeps a real
 gallery's files behind the gallery's gate, and whether a proxy or CDN sits in front of it) and shows which of these
@@ -135,6 +136,8 @@ host and its version.
 
 An S3-compatible bucket is always a static host: galleries there stay sealed and ask for their passphrase like
 anywhere else, with no limit on guesses (see [Security](security.md), "What a gallery link can and can't protect").
+Its other limits: no picks, inquiries or print orders come back by themselves, and clients cannot close an S3 gallery
+themselves (the page shows no close button there).
 
 ### Signing in to an SFTP web host
 Setup signs in with the app's own key by default: you paste its public line into the host's SSH keys once. If your
@@ -252,6 +255,25 @@ fingerprint against the container log. Keep it on your local network; do not exp
 - **Behind your own reverse proxy**, the proxy must replace `X-Forwarded-For` and `X-Forwarded-Proto`, never add to
   what the visitor sent: see [Behind a reverse proxy](operations.md#behind-a-reverse-proxy), with examples for nginx,
   Caddy and Traefik.
+
+## The app's HTTPS
+The app speaks only TLS 1.3, which every browser of the last several years supports. A browser that offers
+post-quantum key exchange (current Chrome, Edge and Firefox) gets it: the connection is then protected even against
+someone recording it today to decrypt later. A browser that doesn't (Safari on macOS Monterey, for example) is still
+let in, over ECDH on P-384. The app never offers the weaker P-256 or X25519 key exchange on their own.
+
+**Require post-quantum connections** (Settings, System, off by default) refuses every browser without post-quantum key
+exchange. Browsers without it, such as Safari on macOS Monterey, can't open your studio then. Current Chrome, Edge and
+Firefox can. It can't be turned on from a browser without post-quantum connections: from such a browser, the app
+says "Your current browser does not use post-quantum connections, so it would be refused. Switch to a browser that
+does, then turn this on." It takes effect at once; to turn it off, open Settings from one of those browsers. If the
+app can't confirm at start that it can hold the setting, Settings says it can't be enforced and it can't be turned on. With `CRM_TLS=off`
+(your own proxy) it does nothing: set it on your proxy instead.
+
+The certificate the app makes for itself has an ECDSA P-384 key, signed with SHA-384. A certificate an earlier
+version made (P-256) is replaced once, at the first start of this version: each browser then asks you to accept the
+new certificate, as on the first day (check the fingerprint in the app's log), and a phone that subscribes to the
+calendar link needs the new certificate installed again. Your own certificate (`CRM_TLS_CERT`) is never replaced.
 
 ## Settings in compose.yaml
 Set these under `environment:` in `compose.yaml`; leave out any you don't need.

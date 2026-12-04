@@ -48,3 +48,4 @@ def test_lock_clears_every_session_held_secret(env):
     setup._PENDING[("b", "second_password")] = (9e18, "two")
     datakey.lock()
     assert setup._PENDING == {}
+

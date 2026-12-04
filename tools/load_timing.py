@@ -12,6 +12,7 @@ import time
 from datetime import date, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DESCRIPTION = "How the app holds up at a large studio's size: times the main pages on a made-up studio."
 FIRST = ["Avery", "Blake", "Casey", "Drew", "Emery", "Finley", "Harper", "Jordan", "Kendall", "Logan", "Morgan",
          "Parker", "Quinn", "Reese", "Riley", "Rowan", "Sage", "Skyler", "Taylor", "Wren"]
 LAST = ["Ashford", "Birchwood", "Calloway", "Dunmore", "Ellery", "Fairbanks", "Glenhaven", "Hollister", "Ingram",
@@ -106,7 +107,7 @@ def timed(c, url, runs):
     return first, statistics.median(out), max(out), len(r.data)
 
 def main():
-    ap = argparse.ArgumentParser(description=(__doc__ or "Time the app's pages on a studio of a given size.").split("\n")[0])
+    ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument("--open", type=int, default=300)
     ap.add_argument("--clients", type=int, default=2000)
     ap.add_argument("--photos", type=int, default=1500)
@@ -192,3 +193,4 @@ def bulk(A, c, sid):
 
 if __name__ == "__main__":
     main()
+

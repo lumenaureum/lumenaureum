@@ -36,8 +36,13 @@ The **setup code** comes first. It shows you are the person who installed the ap
 done. It is in the file `SETUP-CODE.txt` in your `data` folder, which only the app's user can read: use
 `sudo cat data/SETUP-CODE.txt`, or find it in the container log with `docker compose logs lumenaureum` (from the
 TrueNAS app catalog: Apps, lumenaureum, Logs, or `SETUP-CODE.txt` in the data dataset). Then your name,
-email, password, and two-factor (an authenticator app), then your **master key**, shown once: save it in a password
-manager and print it. You also get recovery codes to print.
+email, password, and two-factor (an authenticator app), then your **master key**, shown once with a QR code: save it in
+a password manager and print it, then paste or type the whole key back from your saved copy (it must match exactly).
+You also get recovery codes to print.
+
+The password must be at least 16 characters, not a commonly used one, and not contain your email name or your
+studio's name. **Suggest a strong passphrase** offers six random words (add a word of your own for more); it is shown
+once and never kept. A long password matters because it is what unlocks your data.
 The first person to finish this step owns the install; the setup page closes to everyone else.
 
 Your client records, settings, backups, and uploaded photos are encrypted, and your password is what unlocks them; see
@@ -368,9 +373,11 @@ and delivery by Download link makes the third:
   large gallery). No picking and no proof mark. Released on payment, like a delivery gallery. The client's first open
   ticks **Files delivered**, and the gallery's days count from then. Each full-size file names your studio as its
   creator, and carries your copyright notice when you keep the copyright. Nothing else from your files goes along:
-  no location, no camera details. To deliver your own JPEG files exactly as you exported them instead (your color
-  profile, and everything else in them, location and camera details too), turn on Delivered photos in Settings,
-  Branding.
+  no location, no camera details. To deliver your own JPEG files exactly as you exported them instead (the picture untouched,
+  your color profile, camera, lens, exposure and date; never serial numbers or maker notes, and the location only if
+  you also tick **Keep photo location (GPS)**), turn on Delivered photos in Settings, Branding. Galleries already online
+  whose photos still carry location and camera serial numbers (your own files, delivered before this version) are
+  listed on Today with **Rebuild**; each goes from the list once its rebuilt copy is online, or it comes down.
 
 The Gallery block lists what is true about the gallery, each line with its actions: the photos ("The Sample Family can
 download 24 photos · made Mon Nov 16", **Preview the gallery**, and **Add them** when you uploaded more since); the
@@ -378,6 +385,16 @@ link (**Copy link**, **Email link**, **Replace this link**); the client's activi
 (**Look for client activity now**); and the closing date in its phase ("Online until Wed Dec 16 · 28 days left",
 "Closing Wed Dec 16 · in 3 days · the client sees a warning", "Closed Wed Dec 16, off the web"), with **Extend** or
 **Put back online**. **Offer prints from this gallery** is there too, when print orders are on.
+
+**The client closes their gallery.** On a web host that runs PHP, the gallery page has **I'm done, close my gallery**
+at the bottom. It asks first: download everything you want to keep, and closing ends the link for everyone who has it
+(and, when they apply, that their picks or print order are not sent yet). The request goes back sealed with the
+gallery's key, like picks, so nobody without the link can send it. The link stops opening at once ("This gallery has
+been closed"). At its next check Lumen Aureum takes the gallery off the web host and writes it in History; the photos
+here are kept, and print orders already sent are collected first and are not affected. The client page and Today say
+"<client> closed their gallery" with **Reopen** (only when they ask you: it goes back online for the days it had left,
+at least a week) or **Leave it closed**; the Gallery block keeps Reopen. A close sent before you reopened it never
+closes it again. Clients cannot close an S3 gallery themselves: there is no button on a host without PHP.
 
 A session delivered by Download link builds its download gallery straight away when the type has no picking round
 (real estate, products, food). A type with picks builds a proofing gallery first. When the picks come in, **Retouch 3
@@ -426,6 +443,64 @@ host that holds a copy; one that can't be reached then is listed on Move galleri
 later check, or with Take the old copies down. If an earlier host is gone for good (the account closed), use **This
 host is gone for good: forget it** there: History names any gallery that may still be online on it. Changing your
 time zone in Settings moves the closing instant of every gallery online at the next check.
+
+## Sealed file delivery
+For a client who needs more privacy than an online gallery gives (a private or sensitive session, a public figure),
+a session can deliver by **sealed file** instead. The client gets one file that holds the photos and the page that
+opens them. They open it on their own Windows or Mac computer, without internet, and type a passphrase of ten words (or 12 or 14, if you choose a longer one in Settings) that
+reaches them separately. Nothing is fetched from anywhere when it opens, and your web host never sees anything but the
+sealed file itself. It is not for everyone: most clients are better served by an online gallery.
+
+**The trade.** Choose it on **Edit session details**, under **Sealed file delivery**. It is for this session only,
+and it can't be turned off later: no online gallery, no gallery link or QR letter for one, no Download all, no print
+orders, no emailed previews, nothing on your studio page, and no back-and-forth through the file (no picks, messages
+or orders). Everything after delivery happens offline. It is offered only while the session's photos were never shown
+to the client another way, and never for a session in a group event. A phone or tablet can't open the file: the
+client needs a Windows or Mac computer.
+
+**Making one.** On the client page, the session's delivery block has **Make a sealed file**. Choose the photos (every
+photo in the selection, or the ones you tick), the size (**Delivery size**, the default, sharp on any screen and
+for prints to about 10 inches, with no camera details at all, or **Full size**: your JPEG exactly as you made it,
+with its camera, lens, exposure and date, but not the camera's and lens's serial numbers, which are taken out; where
+each photo was taken is taken out too, unless you tick **Keep photo location (GPS)**: anyone the photos are shared with
+can then see where they were taken) and how it reaches the client. A large set comes in several parts,
+each a complete file of its own, all opened by the same passphrase. Each file has a fingerprint (the SHA-384 of the
+file): its start is listed in History, and the letter prints it in full with the commands that let the client check the
+file on Windows or a Mac, as a step before typing the passphrase. The letter also says, in a few plain
+sentences, why the photos come this way. The passphrase is made by the app and shown under Sealed file delivery
+on Edit session details; each sealed file after the first gets a new one, so always send the newest letter. It is
+kept only while the session's original photos are kept, and goes at once if you purge the client.
+
+**Collect link.** The file waits on your web host, and the letter carries one link and QR code for the whole set. The
+client opens the link on their computer and presses Collect: each file can be collected once. If two people try, one
+of them is refused. Only the client sees that: History says "collected" either way, so you learn of a link that went
+astray only if the client tells you, or says they never got the file while the app shows it as collected. A file nobody
+collects within the session's gallery days is deleted from the web host. If you move to another web host in Setup, a
+sealed file already sent stays on the old one (its link keeps working); Setup warns, and if it has to come down, Today
+says so until you remove it there and confirm it, or set that host up again. History says when each file was collected, or that a
+collect started and didn't finish. If the download stalls (Safari, for one, first asks whether to allow downloads from
+the site), the client can try again in the same browser within a day: pressing Collect again, or reopening the link,
+which then shows **Resume download**, picks up the same file without counting as a second collect. A collect link needs a web host that runs PHP over https and passed the check for
+sealed files (**Setup**, under **What this host can do**); otherwise the app says why and offers the USB drive. Behind a
+proxy or CDN, the host itself must be reached over https too (on Cloudflare, SSL mode Full (strict)).
+
+**Deliver on a USB drive.** Nothing goes to any web host, so it works with any host, or none. Tick that the
+passphrase will reach the client separately (in person, or mailed on its own, never with the drive), then download
+each file and **How to open.txt** (it names nobody) and copy them to the top of the drive. Use a new or freshly wiped
+drive: deleting files is not wiping. exFAT opens on Windows and Mac. Once the files are on the drive, delete the
+downloaded copies from your computer. A drive has no tripwire: if a package arrives opened or goes missing, treat the
+file as copied (the passphrase still protects it). Mark the set **Delivered** or **Lost or canceled**, with a short
+note if you like.
+
+**The letter.** Each set has its letter: the passphrase, every file's fingerprint with how to check it, and plain instructions (with the
+collect link and QR code for a collect link). Mail it on its own. If anything goes wrong, **Make a sealed file** again,
+by either route. The new file has a new passphrase, so print its new letter: the earlier letter's passphrase doesn't
+open it. A set still waiting is replaced (taken off the web host, or its drive files deleted here), and History keeps
+what became of each; it says a set was taken off the web host only once the app has checked it is gone, and keeps
+trying at every check until it is. The web host is checked first: a file the client already collected
+is recorded as collected, not replaced, and while the client is downloading one the app won't replace it (it says when
+you can). What a sealed file protects, and what it doesn't, is in
+[Security](security.md#sealed-file-delivery).
 
 ## Print orders
 Print orders are off until you turn them on in **Settings, Plugins**. Then clients can order prints from their
@@ -524,7 +599,8 @@ view and its free Saturdays count only bookings and penciled dates.
 Settings, Calendar link, **Turn on the calendar link** makes a private link your phone's calendar app can subscribe
 to (on an iPhone, Add Subscribed Calendar, among the calendar accounts in the phone's Settings; on Android, an app
 that subscribes to calendar links, such as ICSx5). **Subscribe on this device** does it in one tap where the phone offers it. Each
-session shows as its type, day, start time, and length, and nothing else: never a name, a place, or a note. A
+session shows only as "Session", with its day, start time, and length: never the kind of session, a name, a place, or
+a note. A
 penciled date shows as tentative. It is off until you turn it on.
 
 The phone reaches the link only where it can reach the studio itself: on your home network, or a private network you

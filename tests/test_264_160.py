@@ -3,11 +3,19 @@ import re
 import sys
 from datetime import timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_client_page_141 import E, env
 
 SECRETS = ("Morgan", "Alex", "alex.morgan.long.address@example.com", "555-555-0142", "Longwood", "fountain",
            "Birch Hollow", "allergic", "Maple Lane", "Lakeside", "Cedar Hall", "Quiet Pines", "Otter")
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def run(A, sql, args=()):
     con = A.connect()
@@ -111,8 +119,11 @@ def test_the_feed_is_redacted_to_type_day_time_and_length(env):
 
     assert len(evs) == 3, evs
     summaries = sorted(re.search(r"SUMMARY:(.*?)\r\n", e_).group(1) for e_ in evs)
-    label = A.C.doc_label("family")
+    label = "Session"
     assert summaries == sorted([label, label, label + " (penciled)"])
+    for type_ in ("family", "wedding", "boudoir", "newborn"):
+        for w_ in {type_, A.C.doc_label(type_).lower(), str(A.C.SESSION_TYPES.get(type_, type_)).lower()}:
+            assert w_ not in text.lower(), w_
     pencil = next(e_ for e_ in evs if "(penciled)" in e_)
     assert "STATUS:TENTATIVE" in pencil
     booked = next(e_ for e_ in evs if "CONFIRMED" in e_ and "15" in e_)
@@ -204,3 +215,4 @@ def test_the_calendar_is_named_after_the_studio_or_studio_sessions():
     assert calfeed.cal_name("") == calfeed.cal_name("   ") == calfeed.cal_name(None) == "Studio sessions"
     body = calfeed.build([], "t" * 32, studio="Lantern Hill Photo")
     assert "X-WR-CALNAME:Lantern Hill Photo sessions" in body
+

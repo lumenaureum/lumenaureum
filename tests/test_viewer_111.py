@@ -126,6 +126,7 @@ def open_page(browser, host, key, gid=GID, store=None, init=""):
 def tray(page):
     return page.locator("#trayn").inner_text()
 
+@pytest.mark.real_clock("the gallery page runs in a real browser, which reads the real clock")
 def test_a_forged_draft_saying_sent_is_never_shown_as_sent(built, browser):
     G, g, _ = built
     host = Host(g["folder"], GID)
@@ -239,3 +240,4 @@ def test_pick_buttons_wait_until_the_photo_is_shown(built, browser):
     page.locator("#pr").click()
     assert page.locator("#pr").get_attribute("aria-pressed") == "true"
     ctx.close()
+

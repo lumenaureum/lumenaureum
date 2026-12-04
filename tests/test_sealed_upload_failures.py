@@ -103,3 +103,4 @@ def test_good_copies_match(seal):
     done = S.put_sealed([a, b], "db/x.age", _reader(S), rcpt)
     assert [d[0] for d in done] == [a, b] and done[0][1:] == done[1][1:]
     assert a.objects["db/x.age"] == b.objects["db/x.age"]
+

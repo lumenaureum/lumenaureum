@@ -10,7 +10,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import TEST_PASSWORD, fresh_modules, signed_in_client
+from helpers import confirm_data, TEST_PASSWORD, fresh_modules, signed_in_client
 from test_167_155 import E, TOTP, code, shown_key, start
 
 OWNER = "owner@example.com"
@@ -53,7 +53,7 @@ def ask(c):
     fresh_code()
     assert start(c).location.endswith("/security/new-master-key")
     new, _ = shown_key(c)
-    return new, c.post("/security/new-master-key", data=dict(tail=new[-6:]), environ_base=E)
+    return new, c.post("/security/new-master-key", data=confirm_data(c, "/security/new-master-key", new), environ_base=E)
 
 def fresh_code():
 
@@ -215,6 +215,7 @@ def test_it_takes_effect_from_a_signed_in_page_load_too(env):
     assert setting(A, "master_pending") is None and setting(A, "master_replaced_on")
     assert auth.MASTER_WAIT == timedelta(hours=48)
 
+@pytest.mark.real_clock("makes sign-in codes from the real time the app checks them against")
 def test_every_sign_in_says_so_while_it_waits_and_for_30_days_after(env):
     A, c, _ = env
     import auth
@@ -378,7 +379,7 @@ def test_the_copy_says_every_device_will_be_signed_out(env):
     start(c)
     new, body = shown_key(c)
     assert "every device is signed out, this one too" in html.unescape(body)
-    c.post("/security/new-master-key", data=dict(tail=new[-6:]), environ_base=E)
+    c.post("/security/new-master-key", data=confirm_data(c, "/security/new-master-key", new), environ_base=E)
     assert "every device is signed out, this one too" in page(c, "/security")
     doc = open(os.path.join(ROOT, "docs", "security.md")).read()
     assert "every device is signed out, the one that asked for it too" in doc
@@ -389,3 +390,4 @@ def test_the_phone_notice_for_a_new_master_key_is_listed_always_on(env):
     _ntfy(A)
     body = page(c, "/settings?tab=notifications")
     assert "A new master key was asked for without the old one" in body
+

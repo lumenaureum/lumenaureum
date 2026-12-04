@@ -17,3 +17,4 @@ def test_close_now_reads_only_the_gallery_it_closes(e):
     assert "at" not in G.LAST_CHECK
     assert list(G.LAST_CHECK.get("sid", {})) == [1]
 
+

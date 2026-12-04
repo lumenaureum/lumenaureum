@@ -325,3 +325,4 @@ def test_finals_become_newer_versions_and_retention_gets_both_numbers(env):
     assert tuple(ret[:4]) == (182, 182, until, until) and json.loads(ret[4])["purge_sel"] == ["2026-01-01", until]
     p = page(c, f"/session/{sid}/photo/{fid(A, sid, 'Collage.jpg', 'export')}")
     assert "matched no photo in the selection" in p
+

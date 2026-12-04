@@ -7,6 +7,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -18,6 +19,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     con = A.connect()
     con.execute("INSERT INTO households (id, name) VALUES (1, 'Lane')")
@@ -226,3 +228,4 @@ def test_a_child_without_a_birth_date_is_not_offered(env):
     con.commit(); con.close()
     sid = new_session(A, A.today() + timedelta(days=30))
     assert choices(A, sid) == [1]
+

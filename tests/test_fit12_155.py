@@ -9,6 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import CALM, freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -19,6 +20,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     c.post("/setup/shoot", data={"preset_weddings": "1", "preset_engagements": "1", "preset_families": "1",
                                  "preset_portraits": "1"}, environ_base=E)
@@ -40,7 +42,8 @@ def person(A, hid, name, rel="", email="", minor=0, role=None):
 
 def session(A, hid, type_, days=60, subjects=None):
     with A.app.test_request_context():
-        sid = A.create_session(hid, type_, stage="booked", shoot_date=(date.today() + timedelta(days=days)).isoformat(),
+        sid = A.create_session(hid, type_, stage="booked", shoot_date=(CALM + timedelta(days=days)).isoformat(),
+
                                subject_ids=subjects or ())
         A.db().commit()
     return sid
@@ -206,3 +209,4 @@ def test_the_client_page_today_and_details_use_the_shoots_place(env, monkeypatch
     want = f"sunset {A.clock(s_)} (local time at the shoot)"
     page = c.get(f"/session/{sid}", environ_base=E, follow_redirects=True).get_data(as_text=True)
     assert want in page
+

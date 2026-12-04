@@ -1,7 +1,9 @@
 import json
 import os
 import sys
-from datetime import date
+from datetime import date, time, timezone
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -9,6 +11,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_money_audit_130 import (E, env, get_zip, household, line, one, pay, post, run, session, tot,
                                   year)
 from test_285_155 import TWO, taxes
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def rows(A, sql, args=()):
     con = A.connect()
@@ -560,9 +568,10 @@ def test_a_print_payment_with_no_date_typed_is_dated_today_in_the_studios_time_z
 
     import prints_env as PE
     import test_print_orders as TP
-    from datetime import datetime, timezone
-    from zoneinfo import ZoneInfo
+    freeze_clock(monkeypatch, on=date(2027, 1, 1), at=time(9, 30), tz=timezone.utc)
     e = PE.make(tmp_path, monkeypatch)
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     oid, _total = TP.invoiced(e)
     utc_day = datetime.now(timezone.utc).date()
     zone = next(z_ for z_ in ("Pacific/Kiritimati", "Etc/GMT+12") if datetime.now(ZoneInfo(z_)).date() != utc_day)
@@ -576,6 +585,7 @@ def test_a_print_payment_with_no_date_typed_is_dated_today_in_the_studios_time_z
     monkeypatch.setattr(e.A, "books_open_from", lambda: "2000-01-01")
     e.c.post(f"/prints/order/{oid}/payment", data={"kind": "payment", "amount": "1.00"}, environ_base=E)
     assert [r_["received"] for r_ in PE.q(e, "SELECT received FROM print_payments")] == [studio_day]
+    assert (zone, studio_day) == ("Etc/GMT+12", "2026-12-31")
 
 def test_a_closed_years_deposit_is_not_corrected_below_what_already_moved_on_as_a_credit(env):
 
@@ -594,3 +604,4 @@ def test_a_closed_years_deposit_is_not_corrected_below_what_already_moved_on_as_
     post(c, f"/money/payment/{dep}/correct", should_be="0", why="the check was never cashed")
     assert tot(A, 1)["paid"] == 0.0 and tot(A, 2)["paid"] == 0.0 and tot(A, 1)["kept"] == 0.0
     assert ctx(A, A.credit_of, 1)["left"] == 0.0 and abs(year(A, 2027)["total"] + 100.0) < 0.005
+

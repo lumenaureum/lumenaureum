@@ -443,3 +443,4 @@ def register(ctx):
     add_nav = app.config.get("add_nav")
     if add_nav:
         add_nav("equipment", "Equipment", "equipment_list", "finances", active)
+

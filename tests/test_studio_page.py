@@ -353,3 +353,4 @@ def test_no_client_galleries_page_the_contact_page_says_how_a_gallery_opens(env)
         if f.endswith(".html"):
             assert "Client galleries" not in (out / f).read_text()
     assert "Your gallery opens from the private link in your letter or email." in (out / "contact" / "index.html").read_text()
+

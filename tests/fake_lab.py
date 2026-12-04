@@ -69,3 +69,4 @@ def make(ctx_prints, lab_id="testlab", fail=None, hang=None):
                status=status, cancel=cancel, file_rules=dict(max_bytes=40_000_000, quality=95, color="sRGB"),
                host_folder="testlab.d")
     return lab, fake
+

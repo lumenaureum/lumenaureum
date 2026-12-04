@@ -8,6 +8,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 from helpers import host_text
 
@@ -22,6 +23,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_GALLERY_ROOT", str(tmp_path / "galleries"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     from PIL import Image
     src = tmp_path / "photos" / "export" / "lane"
@@ -47,6 +49,10 @@ def env(tmp_path, monkeypatch):
                 (key, ekey, date.today().isoformat()))
     con.commit(); con.close()
     return A, c, G, host
+
+@pytest.fixture(autouse=True)
+def calm_day(env):
+    pass
 
 def go_live(A, G, first_visit, extension=0):
     G.upload_gallery(GID, A.C.GALLERY_DAYS, "2099-01-01")
@@ -168,3 +174,4 @@ def test_picks_come_back_by_themselves(env):
     assert one_veto(A) == "b.jpg"
     with pytest.raises(Exception):
         G.open_picks(b'{"picks": []}', key, GID)
+

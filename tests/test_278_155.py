@@ -63,3 +63,4 @@ def test_report_keeps_exact_addresses():
     th = auth.Throttle()
     lock(th, ["2001:db8:1:2::1", "2001:db8:1:2::2"])
     assert [ip for _, ip, _ in th.take_report()] == ["2001:db8:1:2::1", "2001:db8:1:2::2"]
+

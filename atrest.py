@@ -46,3 +46,4 @@ def encrypt_storage(cfg_path, key=None):
     _overwrite(p)
     os.replace(tmp, p)
     return True
+

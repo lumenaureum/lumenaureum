@@ -34,6 +34,19 @@ def test_the_action_is_pinned_by_commit_and_the_tool_by_version():
     assert re.search(r"uses: anchore/scan-action@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+", s)
     assert re.search(r"grype-version: v\d+\.\d+\.\d+\b", s)
 
+def test_a_fixable_critical_stops_the_release():
+
+    job = _publish_job()
+    s = _step("Stop the release on a fixable critical vulnerability")
+    assert job.index("Add that report to this run's summary") < job.index("Stop the release on a fixable critical")
+    assert "sbom: sbom.spdx.json" in s and "fail-build: true" in s
+    assert "severity-cutoff: critical" in s and "only-fixed: true" in s
+    assert "continue-on-error" not in s
+    assert re.search(r"uses: anchore/scan-action@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+", s)
+    report = _step("system libraries for known vulnerabilities")
+    assert re.search(r"grype-version: (v[\d.]+)", s).group(1) == re.search(r"grype-version: (v[\d.]+)", report).group(1)
+    assert "needs: publish" in CI[CI.index("\n  publish-index:\n"):]
+
 def test_the_summary_step_never_fails_the_release_either():
     s = _step("Add that report to this run's summary")
     assert "continue-on-error: true" in s and "tools/native_vuln_report.py native-vulns.json" in s
@@ -81,3 +94,4 @@ def test_a_real_report_runs_end_to_end(tmp_path):
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "native_vuln_report.py"), str(p), "arm64"],
                        capture_output=True, text=True)
     assert r.returncode == 0 and "| Critical | libharfbuzz0b |" in r.stdout
+

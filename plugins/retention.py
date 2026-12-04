@@ -16,6 +16,9 @@ FOLDERS = os.environ.get("CRM_PHOTO_FOLDERS", "") == "1"
 WARN_DAYS = 7
 
 BLOCK = """
+{% if kept_note %}<div class="ui-factrow" id="kept-home"><p class="ui-factrow-text">{{ kept_note }}</p></div>{% endif %}
+{% if offsite %}<div class="ui-factrow" id="offsite-backups"><p class="ui-factrow-text">{% if offsite.on %}Off-site backups: kept out. {{ offsite.trade }} {{ offsite.db_note }}{% else %}{{ offsite.trade }} Off unless you turn it on.{% endif %}</p>
+  <div class="ui-btnrow"><form method="post" action="{{ url_for('session_offsite', sid=s.id) }}" class="ui-action"{% if not offsite.on %} data-confirm="Keep this session's photos out of off-site backups? A fire, a theft or a failed disk at home could then lose them for good."{% endif %}><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="keep_home" value="{{ '0' if offsite.on else '1' }}"><button class="ui-btn ui-btn-quiet">{{ 'Let its photos go to off-site backups' if offsite.on else 'Keep this session out of off-site backups' }}</button></form></div></div>{% endif %}
 {% if folders %}<form method="post" action="{{ url_for('retention_raw', sid=s.id) }}" class="row" style="flex-wrap:wrap;gap:6px">
   <input type="hidden" name="back" value="{{ back }}">
   {% if dirs %}<span class="seg">{% for d_ in dirs %}<label><input type="radio" name="raw_dir" value="{{ d_ }}" data-autosubmit {{ 'checked' if r and r.raw_dir == d_ }}><span>{{ d_.rstrip('/').split('/')[-1] }}</span></label>{% endfor %}</span>
@@ -25,7 +28,7 @@ BLOCK = """
   {% if r.unsealed_dir %}<span class="mute" data-tip="Removed after {{ reprint_days }} days">Reprint copy: {{ r.unsealed_dir }}</span>
   {% elif lost %}<span class="mute">{{ lost }}</span>
   {% else %}<details class="early" {{ 'open' if failed or slow }}><summary>Open for a reprint</summary>{% if slow %}<div style="color:var(--crit);font-size:12.5px">Too many wrong keys from here. Try again {{ slow }}.</div>{% elif failed %}<div style="color:var(--crit);font-size:12.5px">That key did not open it.</div>{% endif %}<form method="post" action="{{ url_for('retention_unseal', sid=s.id) }}" class="row" style="margin-top:6px;align-items:end">
-    <input type="hidden" name="back" value="{{ back }}"><span class="grow" style="display:grid;gap:2px"><label class="l" for="unseal-key-{{ s.id }}">Master key</label><input type="password" id="unseal-key-{{ s.id }}" name="master" placeholder="AGE-SECRET-KEY-1..." autocomplete="off" required style="width:auto"></span><span style="display:grid;gap:2px"><label class="l" for="unseal-only-{{ s.id }}">Only these files</label><input id="unseal-only-{{ s.id }}" name="only" placeholder="Blank: all" style="width:200px"></span>
+    <input type="hidden" name="back" value="{{ back }}"><span class="grow" style="display:grid;gap:2px"><label class="l" for="unseal-key-{{ s.id }}">Master key</label><input type="password" id="unseal-key-{{ s.id }}" name="master" placeholder="AGE-SECRET-KEY-PQ-1..." autocomplete="off" required style="width:auto"></span><span style="display:grid;gap:2px"><label class="l" for="unseal-only-{{ s.id }}">Only these files</label><input id="unseal-only-{{ s.id }}" name="only" placeholder="Blank: all" style="width:200px"></span>
     <button class="quiet">Open the sealed files</button></form></details>{% endif %}</div>
 {% elif plain and master and not (r and r.purged_at) %}<div class="ui-factrow" id="readable-copies"><p class="ui-factrow-text">Readable copies for editing: encrypted and removed {{ nice(sdate.isoformat()) if sdate else 'a week after delivery' }}</p>
   <div class="ui-btnrow"><form method="post" action="{{ url_for('retention_seal', sid=s.id) }}" class="ui-action" data-confirm="Encrypt the readable copies now? Only your master key opens them afterwards (for a reprint)."><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">Encrypt them now</button></form></div></div>{% endif %}
@@ -288,6 +291,9 @@ def register(ctx):
                     return (f"Not sealed: the upload of {', '.join(left_[:3])}{' and more' if len(left_) > 3 else ''} is "
                             "unfinished. Finish it, or remove it on the session's Photos, then seal again.")
                 from vault import web as VW_
+                if kept_home(sid):
+                    return ("Not sealed: this session is kept out of off-site backups, and your vault is off-site, so "
+                            "its photos stay on your studio's server.")
                 if VW_.new_master_running():
                     return ("Not sealed yet: photo keys are still moving to the new master key. "
                             "Seal again once that finishes.")
@@ -310,7 +316,7 @@ def register(ctx):
             return redirect(back + ("&" if "?" in back else "?") + "unseal=slow")
         con = ctx.connect()
         try:
-            if str(VS.keys.parse_secret(secret).to_public()) != VS.keys.master_pub(con):
+            if VS.keys.parse_secret(secret).public() != VS.keys.master_pub(con):
                 raise ValueError("not this install's master key")
         except Exception:
             app.logger.warning("unseal %s refused", sid)
@@ -449,6 +455,9 @@ def register(ctx):
         if VW.new_master_running():
             app.logger.info("seal %s waits: photo keys are moving to the new master key", s["id"])
             return False
+        if kept_home(s["id"]):
+            app.logger.info("seal %s waits: kept out of off-site backups, and the vault is off-site", s["id"])
+            return False
         folders = plain_folders(s, r)
         sealed_rows = uploads(s["id"])
         if not folders and not sealed_rows:
@@ -497,6 +506,13 @@ def register(ctx):
         finally:
             locks.SEALING.discard(s["id"])
             lk.release()
+
+    def forget_arca_word(sid):
+
+        import arca_session
+        if (q("SELECT COALESCE(arca_word_ref, '') AS w FROM sessions WHERE id=?", (sid,), one=True) or {"w": ""})["w"]:
+            x("UPDATE sessions SET arca_word_ref='' WHERE id=?", (sid,))
+            ctx.audit(arca_session.PASSPHRASE_GONE, sid=sid, who="Lumen Aureum")
 
     def _sealed_go(con, rows):
 
@@ -553,6 +569,8 @@ def register(ctx):
             col = "orig_purged_at" if b_ == "originals" else "sel_purged_at"
             x(f"""INSERT INTO retention (session_id, {col}) VALUES (?,?)
                   ON CONFLICT(session_id) DO UPDATE SET {col}=excluded.{col}""", (s["id"], date.today().isoformat()))
+            if b_ == "originals":
+                forget_arca_word(s["id"])
             days_ = keep_days(s, r) if b_ == "originals" else sel_keep_days(s, r)
             said.append(f"{'Originals' if b_ == 'originals' else 'Selection'} deleted {ctx.C.days_words(days_)} after delivery: "
                         + (", ".join(what) or "nothing on disk"))
@@ -605,6 +623,7 @@ def register(ctx):
         if aside is not None:
             return gone
         today_ = date.today().isoformat()
+        forget_arca_word(s["id"])
         x("""INSERT INTO retention (session_id, purged_at, orig_purged_at, sel_purged_at) VALUES (?,?,?,?)
              ON CONFLICT(session_id) DO UPDATE SET purged_at=excluded.purged_at,
              orig_purged_at=COALESCE(retention.orig_purged_at, excluded.orig_purged_at),
@@ -781,6 +800,51 @@ def register(ctx):
             return th_.wait_text(ip_)
         return ""
 
+    def kept_home(sid):
+
+        try:
+            from vault import offsite, web as VW_
+            c_ = ctx.connect()
+            try:
+                ex = offsite.is_excluded(c_, sid)
+            finally:
+                c_.close()
+            return ex and offsite.is_offsite_cfg(VW_.config().get("primary"))
+        except Exception:
+            return False
+
+    def offsite_choice(s):
+
+        if "delivery" not in s.keys() or s["delivery"] != "arca":
+            return None
+        from vault import offsite
+        c_ = ctx.connect()
+        try:
+            on = offsite.is_excluded(c_, s["id"])
+        finally:
+            c_.close()
+        return dict(on=on, trade=offsite.TRADE, db_note=offsite.DB_NOTE)
+
+    def kept_home_note(sid):
+
+        try:
+            from vault import offsite
+            import photostore
+            c_ = ctx.connect()
+            try:
+                if not offsite.is_excluded(c_, sid):
+                    return ""
+                missing = [r_["id"] for r_ in c_.execute("SELECT id FROM photo_files WHERE session_id=? AND state='done'",
+                                                         (sid,)) if not photostore.path_of(r_["id"]).exists()]
+            finally:
+                c_.close()
+        except Exception:
+            return ""
+        if not missing:
+            return ""
+        return (f"{len(missing)} photo{'s' if len(missing) != 1 else ''} of this session: {offsite.KEPT_HOME} This "
+                "studio was restored from an off-site backup, and this session was kept out of off-site backups.")
+
     def lost_only(sid):
 
         try:
@@ -803,7 +867,8 @@ def register(ctx):
                                       nice=ctx.nice, back=back_of(s), plain=bool(plain_folders(s, r) or uploads(s["id"])), master=has_master(),
                                       reprint_days=REPRINT_DAYS, sdate=seal_date(s), folders=FOLDERS,
                                       failed=request.args.get("unseal") == "failed", slow=_slow_text(),
-                                      lost=lost_only(s["id"]) if r and r["sealed_at"] else "")
+                                      lost=lost_only(s["id"]) if r and r["sealed_at"] else "",
+                                      kept_note=kept_home_note(s["id"]), offsite=offsite_choice(s))
         return [("Photo storage", html)]
 
     ctx.hooks.stage_blocks.append(block)
@@ -858,3 +923,4 @@ def register(ctx):
         return out
 
     ctx.hooks.today.append(today)
+

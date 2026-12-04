@@ -1,5 +1,4 @@
 import json
-from datetime import date
 
 import pytest
 
@@ -62,7 +61,7 @@ def _paid_order(e, oid=OID):
     o = [r for r in _orders(e) if r["oid"] == oid][0]
     inv = _invoice(e, o["id"])
     e.c.post(f"/prints/order/{o['id']}/payment", data={"kind": "payment", "amount": f"{inv['total'] / 100:.2f}",
-                                                      "received": date.today().isoformat()}, environ_base=E)
+                                                      "received": ""}, environ_base=E)
     con = e.A.connect(); con.execute("UPDATE print_order_lines SET crop_confirmed=1"); con.commit(); con.close()
     return PE.q(e, "SELECT * FROM print_orders WHERE id=?", (o["id"],))[0]
 
@@ -157,4 +156,5 @@ def test_a_second_sessions_card_written_to_the_same_drive_keeps_the_first(env):
             pass
     assert opens_one, ("the first session's card was overwritten by the second session's: the engagement letter's code "
                        f"opens nothing on the drive any more (first card's files still there: {len(first & left)} of {len(first)})")
+
 

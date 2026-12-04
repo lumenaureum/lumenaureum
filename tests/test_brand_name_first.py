@@ -27,3 +27,4 @@ def test_print_orders_pickup_reads_the_brand_first():
     i = src.index("    def studio_name():")
     body = src[i:src.index("\n\n", i)]
     assert body.index('"studio_name"') < body.index('"business_name"')
+

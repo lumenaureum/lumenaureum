@@ -284,3 +284,4 @@ def test_clients_offers_the_import_and_settings_does_not(env):
     assert "Import clients from a file" in page
     assert "Import clients from a file" not in c.get("/settings", environ_base=E).get_data(as_text=True)
     assert c.get("/clients/import", environ_base=E).status_code == 200
+

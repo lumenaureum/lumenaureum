@@ -15,7 +15,7 @@
 
 {% set free_ = nothing_to_pay(s.id, t) if t else false %}
 {% set cur = wf.current %}
-{% set open_steps = cur.steps|rejectattr('done')|map(attribute='label')|list if cur else [] %}
+{% set open_steps = cur.steps|rejectattr('done')|map(attribute='label')|map('row_word')|list if cur else [] %}
 {% set intake_q = C.INTAKE.get(s.type) or [] %}
 {% set nq_ = namespace(n=0) %}{% for k, _l in intake_q %}{% if (intake.get(k) or '')|trim %}{% set nq_.n = nq_.n + 1 %}{% endif %}{% endfor %}{% set n_answered = nq_.n %}
 {% set others = sess|rejectattr('id', 'equalto', s.id)|list %}
@@ -432,7 +432,7 @@
   {% set qd_ = sent_quote_delivery_differs(s.id) %}{% if qd_ %}<p class="ui-mute" id="quote-delivery-old">The quote you sent says: {{ qd_ }} {{ ui.go('#billing', 'Send it again') }}</p>{% endif %}
   
   {% set ad_ = agreement_changed(s.id) if s.stage not in ('closed', 'lost') else none %}{% if ad_ %}<p class="ui-mute" id="agreement-changed">The agreement you sent {{ ad_.sent }} has changed since: {{ ad_.what }}. {{ ui.go(url_for('agreement', sid=s.id), 'Send it again', blank=true) }}</p>{% endif %}
-  {{ ui.fact('Booked', ((pkg_[:2]|join(', ')) ~ (' and ' ~ (pkg_|length - 2) ~ ' more' if pkg_|length > 2 else '') if pkg_ else ('No charge' if free_ else 'On the quote of ' ~ plan_head_label(s.id) if s.plan_of else 'No quote yet')) ~ ' ' ~ fact_edit_('#billing', 'See the quote')) }}
+  {{ ui.fact('Quote' if s.stage in ('inquiry', 'quoted') else 'Booked', ((pkg_[:2]|join(', ')) ~ (' and ' ~ (pkg_|length - 2) ~ ' more' if pkg_|length > 2 else '') if pkg_ else ('No charge' if free_ else 'On the quote of ' ~ plan_head_label(s.id) if s.plan_of else 'No quote yet')) ~ ' ' ~ fact_edit_('#billing', 'See the quote')) }}
   {% endif %}
   
   {% if s.stage not in ('lost', 'closed', 'inquiry', 'quoted') %}{% call ui.inline_form('cancel-booking', 'Cancel the booking') %}<form method="post" action="{{ url_for('session_stage', sid=s.id) }}" class="ui-form-row" data-ui-inplace data-confirm="Cancel this booking? It can be reopened.">

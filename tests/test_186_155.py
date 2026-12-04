@@ -86,3 +86,4 @@ def test_about_page_shows_spdx_ids(tmp_path, monkeypatch):
     assert "pyrage (MIT)" in page and "()" not in page.split("Includes:")[1].split("</p>")[0]
     assert "Apache Software" not in page and "GNU General Public" not in page
     assert signed_in_client(A).get("/about", environ_base=E).status_code == 200
+

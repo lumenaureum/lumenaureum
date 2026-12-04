@@ -73,8 +73,10 @@ def _fetch_missing_photos(old):
                            "rotate again.")
     return len(rows)
 
-def stage(old, new, password):
-    _fetch_missing_photos(old)
+def stage(old, new, password, photos=True):
+
+    if photos:
+        _fetch_missing_photos(old)
     db_new = Path(str(D.DB_PATH) + STAGED)
     D.remove_with_sidecars(db_new)
     con = D.connect(key=old)
@@ -117,7 +119,8 @@ def stage(old, new, password):
         raw = VW.CFG_PATH.read_bytes()
         plain = datakey.open_bytes(raw, "storage", label="storage", key=old) if raw.startswith(datakey.FILE_MAGIC) else raw
         datakey.write_sealed(Path(str(VW.CFG_PATH) + STAGED), plain, "storage", label="storage", key=new)
-    _stage_photos(db_new, new)
+    if photos:
+        _stage_photos(db_new, new)
     datakey.new_ring_for(new, password, datakey.master_pub(), path=Path(str(datakey.KEYRING) + STAGED),
                          owner_email=owner[0] if owner else None)
     MARK.write_text("1")
@@ -204,3 +207,4 @@ def rotate(old, password):
         stage(old, new, password)
         finish()
         datakey.lock()
+

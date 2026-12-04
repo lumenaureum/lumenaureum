@@ -151,3 +151,4 @@ raise SystemExit(cli.main(['restore', {name!r}, {str(new / 'restored')!r}, '--fr
     import datakey, db
     k = datakey.unwrap_master(secret, ring_path=str(new / "restored" / "keyring.json"))
     assert db.connect(new / "restored" / "crm.db", key=k).execute("SELECT name FROM households").fetchone()[0] == "The Harlows"
+

@@ -139,7 +139,7 @@ def test_upload_puts_the_contact_forms_twin_on_the_host_and_inquiries_arrive(env
     assert S.WIDGET_PAGE not in (web / "sitemap.xml").read_text()
 
     key = re.search(r'data-key="([^"]+)"', form).group(1)
-    assert key == S.inquiry_public(setting(A, "site_inquiry_key"))
+    assert key == S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(key, dict(GOOD, message="Seen on my other website")))
     assert A.app.config["studio_page_collect"]()["added"] == 1
 
@@ -173,3 +173,4 @@ def test_the_preview_never_builds_it(env):
     c.post("/settings/studio-page/preview", environ_base=E)
     assert (tmp / "site" / "preview" / "index.html").is_file()
     assert not (tmp / "site" / "preview" / S.WIDGET_PAGE).exists()
+

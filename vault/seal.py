@@ -4,7 +4,7 @@ import tarfile
 import threading
 from datetime import datetime
 
-import pyrage
+import agecrypt as AC
 
 from . import keys
 
@@ -80,7 +80,8 @@ def tar_reader(paths, members=()):
     return _pipe_thread(write)
 
 def encrypt_reader(reader, recipients):
-    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))
+    floor = not AC.allowance_active()
+    return _pipe_thread(lambda wf: AC.encrypt_io(reader, wf, recipients, floor=floor))
 
 def put_sealed(backends, name, make_reader, recipients):
 
@@ -176,7 +177,7 @@ def orphans(con, master_secret, backend):
             continue
         buf = io.BytesIO()
         backend.get_stream(kname, buf)
-        meta = json.loads(pyrage.decrypt(buf.getvalue(), [ident]))
+        meta = json.loads(AC.decrypt(buf.getvalue(), [ident]))
         out.append(meta)
     return out
 
@@ -188,12 +189,11 @@ def open_orphan(archive, master_secret, backend, dest_dir):
     ident = keys.parse_secret(master_secret)
     buf = io.BytesIO()
     backend.get_stream(archive + ".key", buf)
-    meta = json.loads(pyrage.decrypt(buf.getvalue(), [ident]))
-    from pyrage import x25519
-    sess = x25519.Identity.from_str(pyrage.decrypt(base64.b64decode(meta["wrapped"]), [ident]).decode())
+    meta = json.loads(AC.decrypt(buf.getvalue(), [ident]))
+    sess = AC.parse_identity(AC.decrypt(base64.b64decode(meta["wrapped"]), [ident]).decode())
     os.makedirs(dest_dir, exist_ok=True)
     enc, t1, b1 = _pipe_thread(lambda wf: backend.get_stream(archive, wf))
-    dec, t2, b2 = _pipe_thread(lambda wf: pyrage.decrypt_io(enc, wf, [sess]))
+    dec, t2, b2 = _pipe_thread(lambda wf: AC.decrypt_io(enc, wf, [sess]))
     try:
         with tarfile.open(fileobj=dec, mode="r|") as tf:
             tf.extractall(dest_dir, filter="data")
@@ -226,7 +226,14 @@ def _noop():
 
 def open_session(con, sid, master_secret, backend, dest_dir):
 
-    ident = keys.session_identity(con, sid, master_secret)
+    idents = keys.session_identities(con, sid, master_secret)
+    try:
+        import pqvault
+        nxt = pqvault.pending_identity(con, sid, keys.parse_secret(master_secret))
+        if nxt is not None:
+            idents = [nxt] + idents
+    except ImportError:
+        pass
     rows = con.execute("""SELECT DISTINCT name FROM vault_objects WHERE session_id=? AND kind='session' AND deleted IS NULL
                           AND backend=? ORDER BY id""", (sid, backend.kind)).fetchall()
     if not rows:
@@ -234,7 +241,7 @@ def open_session(con, sid, master_secret, backend, dest_dir):
     os.makedirs(dest_dir, exist_ok=True)
     for (name,) in rows:
         enc, t1, b1 = _pipe_thread(lambda wf, n=name: backend.get_stream(n, wf))
-        dec, t2, b2 = _pipe_thread(lambda wf: pyrage.decrypt_io(enc, wf, [ident]))
+        dec, t2, b2 = _pipe_thread(lambda wf: AC.decrypt_io(enc, wf, idents))
         try:
             with tarfile.open(fileobj=dec, mode="r|") as tf:
                 tf.extractall(dest_dir, filter="data")
@@ -265,7 +272,7 @@ def open_file(name, master_secret, backend, dest_path, expected_sha=None):
         if expected_sha and h.hexdigest() != expected_sha:
             raise Mismatch("this backup is not the one that was made (its fingerprint differs); it was not opened")
         with open(sealed, "rb") as src, open(dest_path, "wb") as out:
-            pyrage.decrypt_io(src, out, [ident])
+            AC.decrypt_io(src, out, [ident])
     except BaseException:
         if os.path.exists(dest_path):
             os.remove(dest_path)
@@ -317,17 +324,22 @@ def rewrap_key_files(con, old_secret, new_pub, backends):
         try:
             buf = io.BytesIO()
             bk.get_stream(name, buf)
-            plain = pyrage.decrypt(buf.getvalue(), [ident])
+            plain = AC.decrypt(buf.getvalue(), [ident])
             if kind == "session-key":
-                w = con.execute("SELECT wrapped FROM vault_keys WHERE session_id=?", (sid,)).fetchone()
+
                 m = json.loads(plain)
-                if w:
-                    m["wrapped"] = w[0]
+                m["wrapped"] = keys.matching_wrap(con, sid, m["wrapped"], ident, new_pub)
                 plain = json.dumps(m).encode()
-            ct = pyrage.encrypt(plain, [rcpt])
+            ct = AC.encrypt(plain, [rcpt])
             bk.put_stream(name, io.BytesIO(ct))
             sha = hashlib.sha256(ct).hexdigest()
-            if bk.stat(name) != len(ct):
+            back = io.BytesIO()
+            try:
+                bk.get_stream(name, back)
+            except Exception:
+                back = io.BytesIO()
+            if back.getvalue() != ct:
+                bk.put_stream(name, io.BytesIO(buf.getvalue()))
                 raise IOError(f"the new copy of {name} did not verify")
             con.execute("UPDATE vault_objects SET size=?, sha256=? WHERE id=?", (len(ct), sha, oid))
             con.commit()
@@ -335,3 +347,4 @@ def rewrap_key_files(con, old_secret, new_pub, backends):
         except Exception:
             left += 1
     return moved, left
+

@@ -108,3 +108,4 @@ def test_no_doc_says_append_and_links_resolve():
 
 def test_plain_style():
     assert "—" not in PROXY and "behaviour" not in PROXY
+

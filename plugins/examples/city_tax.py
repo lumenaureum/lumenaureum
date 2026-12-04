@@ -20,3 +20,4 @@ def rule(sale, taxes):
 
 def register(ctx):
     ctx.hooks.tax_rules.append(rule)
+

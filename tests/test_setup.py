@@ -351,3 +351,4 @@ def test_fresh_install_price_list_starts_at_one(env):
     con = A.connect()
     assert tuple(con.execute("SELECT COUNT(*), MAX(id) FROM fee_schedules").fetchone()) == (1, 1)
     con.close()
+

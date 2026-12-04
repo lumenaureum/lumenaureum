@@ -127,3 +127,4 @@ def test_a_hand_typed_engagement_line_covers_the_engagement(studio):
             A.x("INSERT INTO lines (session_id, label, amount) VALUES (?, ?, 350)", (s_wed, typed))
             assert A.plan_covers(s_wed, "engagement"), typed
         assert not A.plan_covers(s_wed, "headshot")
+

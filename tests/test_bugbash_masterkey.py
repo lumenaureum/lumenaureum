@@ -2,18 +2,28 @@ import html
 import json
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
+from helpers import confirm_data, fresh_modules, signed_in_client
 from test_167_155 import E, shown_key, start
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    return _studio(tmp_path, monkeypatch)
+
+@pytest.fixture
+def env_at_utc_noon(tmp_path, monkeypatch):
+
+    freeze_clock(monkeypatch, on=date(2026, 6, 17), at=time(12, 0), tz=timezone.utc)
+    return _studio(tmp_path, monkeypatch)
+
+def _studio(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
@@ -50,7 +60,7 @@ def ask(c):
     con.commit(); con.close()
     assert start(c).location.endswith("/security/new-master-key")
     new, _ = shown_key(c)
-    r = c.post("/security/new-master-key", data=dict(tail=new[-6:]), environ_base=E)
+    r = c.post("/security/new-master-key", data=confirm_data(c, "/security/new-master-key", new), environ_base=E)
     assert setting(A, "master_pending"), "the request should be waiting"
     return new, r
 
@@ -58,9 +68,9 @@ def set_tz(c, tz):
     r = c.post("/settings/timezone", data=dict(timezone=tz), environ_base=E)
     assert r.status_code == 302
 
-def test_changing_the_time_zone_cuts_the_48_hour_wait_to_a_day(env):
+def test_changing_the_time_zone_cuts_the_48_hour_wait_to_a_day(env_at_utc_noon):
 
-    A, c, _ = env
+    A, c, _ = env_at_utc_noon
     import datakey
     set_tz(c, "Pacific/Pago_Pago")
     real_asked = datetime.now(timezone.utc)
@@ -147,3 +157,4 @@ def test_the_kept_server_hears_of_a_new_master_key_for_30_days_only(env, monkeyp
         put(A, k, v)
     assert c.post("/security/notice", data=dict(act="remove"), environ_base=E).status_code == 302
     assert N.newmaster_also(A.connect)["topic"] == "later-k3j9x2q7"
+

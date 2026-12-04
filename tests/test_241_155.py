@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
@@ -21,6 +22,11 @@ def env(tmp_path, monkeypatch):
     import app as A
     c = signed_in_client(A)
     return A, c
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def sql(A, q_, args=()):
     con = A.connect()
@@ -116,3 +122,4 @@ def test_an_event_family_stands_by_its_event_session_on_clients_and_new_inquiry(
     sql(A, "DELETE FROM sessions WHERE event_id=1")
     with A.app.test_request_context():
         assert hid not in A.contact_standing()
+

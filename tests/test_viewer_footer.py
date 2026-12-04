@@ -68,3 +68,4 @@ def test_on_a_phone_each_item_is_its_own_line_and_never_cut(built, browser):
     for t, _, _, h, _ in items:
         if t != EMAIL:
             assert h < one_line * 1.5, (t, h)
+

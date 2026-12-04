@@ -95,3 +95,4 @@ def test_a_changed_invoice_after_sending_gets_a_new_number(tmp_path, monkeypatch
     page = c.get(f"/session/{sid}/invoice", environ_base=E).get_data(as_text=True)
     num2 = _q(A, "SELECT number FROM doc_numbers WHERE session_id=? AND kind='INV'", (sid,))
     assert num2 and num2[0][0] != num1[0][0] and "Replaces" in page and num1[0][0] in page
+

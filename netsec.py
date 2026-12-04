@@ -183,13 +183,14 @@ def ensure_cert():
     cert, key = cert_paths()
     extra_now = [h.strip() for h in os.environ.get("CRM_TLS_SAN", "").split(",") if h.strip()]
     if cert.exists() and key.exists():
-        if os.environ.get("CRM_TLS_CERT") or (not _expiring(cert) and _covers(cert, extra_now)):
+        if os.environ.get("CRM_TLS_CERT") or (not _expiring(cert) and _covers(cert, extra_now) and _p384(cert)):
             return cert, key
+
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import NameOID
-    k = ec.generate_private_key(ec.SECP256R1())
+    k = ec.generate_private_key(ec.SECP384R1())
     extra = [h.strip() for h in os.environ.get("CRM_TLS_SAN", "").split(",") if h.strip()]
     names = [x509.DNSName("localhost")] + [x509.DNSName(h) for h in sorted((HOSTNAMES | {e for e in extra if not _is_ip(e)}) - {"localhost"})]
     ips = [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))] + [x509.IPAddress(ipaddress.ip_address(e)) for e in extra if _is_ip(e)]
@@ -204,9 +205,10 @@ def ensure_cert():
          .not_valid_after(now + timedelta(days=730))
          .add_extension(x509.SubjectAlternativeName(names + ips), critical=False)
          .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-         .sign(k, hashes.SHA256()))
+         .sign(k, hashes.SHA384()))
     cert.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     cert.write_bytes(c.public_bytes(serialization.Encoding.PEM))
@@ -224,6 +226,19 @@ def _covers(cert, extra):
         return False
     have = {str(v) for v in san.get_values_for_type(x509.IPAddress)} | {v.lower() for v in san.get_values_for_type(x509.DNSName)}
     return all((str(ipaddress.ip_address(e)) if _is_ip(e) else e.lower()) in have for e in extra)
+
+def _p384(cert):
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    try:
+        c = x509.load_pem_x509_certificate(Path(cert).read_bytes())
+        k = c.public_key()
+    except (OSError, ValueError):
+        return False
+    return (isinstance(k, ec.EllipticCurvePublicKey) and isinstance(k.curve, ec.SECP384R1)
+            and isinstance(c.signature_hash_algorithm, hashes.SHA384))
 
 def _is_ip(v):
     try:
@@ -388,3 +403,4 @@ def only_here_words(url):
 ONLY_HERE_HELP = ("Addresses like localhost, 127.0.0.1, ::1 and 169.254.x.x reach only the machine that uses them, never a "
                   "client's phone or computer. The app's own checks of the web host also go to this machine instead. "
                   "Use the address clients open on the internet. It was saved anyway, in case this is a test setup.")
+

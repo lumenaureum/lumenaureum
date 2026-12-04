@@ -191,3 +191,4 @@ def test_reapplying_a_client_deletion_after_a_restore_keeps_their_money(install,
     assert A.reapply_deletions() == 1
     assert not _one(A, "SELECT 1 FROM households WHERE id=?", (hid,))
     assert [(r["amount"], r["received"]) for r in _one(A, "SELECT amount, received FROM books")] == [(250, "2026-03-01")]
+

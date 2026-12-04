@@ -16,7 +16,7 @@ def q(A, sql, args=()):
 def _review(A, c, S, web, *fields):
     switch_on(c)
     upload(c, S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     for f in fields:
         put_inquiry(web, S.seal_inquiry(pub, dict(GOOD, **f)))
     assert A.app.config["studio_page_collect"]()["added"] == len(fields)
@@ -140,3 +140,4 @@ def test_typing_in_the_search_box_never_moves_the_page(browser, env):
             assert p.evaluate("window.scrollY") == y, width
         finally:
             ctx.close()
+

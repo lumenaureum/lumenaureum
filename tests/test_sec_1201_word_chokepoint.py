@@ -65,3 +65,4 @@ def test_a_build_made_with_another_passphrase_is_refused(env, monkeypatch):
     con.close()
     with pytest.raises(RuntimeError, match="passphrase changed after the gallery was built"):
         G["upload_gallery"](GID, 30, "2099-01-01")
+

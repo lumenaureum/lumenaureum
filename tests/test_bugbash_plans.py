@@ -207,3 +207,4 @@ def test_quote_terms_do_not_name_a_bigger_deposit_than_the_quote_asks_for(env):
     t = _page(c.get("/session/1/quote/preview", environ_base=E).get_data(as_text=True))
     assert "Deposit to hold the date $30.00" in t
     assert "A $100.00 deposit holds your date" not in t, "the terms name a $100 deposit beside a $30 price"
+

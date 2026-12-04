@@ -1,5 +1,5 @@
 flask>=3.1            # BSD-3 (pulls Werkzeug, Jinja2, MarkupSafe, itsdangerous, click, blinker: BSD/MIT)
-cryptography>=44      # Apache-2.0 OR BSD-3   gallery encryption (AES-GCM, matches the browser's WebCrypto)
+cryptography>=50.0.2  # Apache-2.0 OR BSD-3   gallery encryption (AES-GCM), P-384 sealing, ML-DSA-87 plugin signatures
 pyrage>=1.2           # MIT                    vault encryption (age format)
 pillow>=11            # MIT-CMU                image resizing, metadata stripping, face photos
 weasyprint>=65        # BSD-3                  every PDF (needs the Pango system library; no browser)

@@ -64,3 +64,4 @@ I give [PHOTOGRAPHER] permission to photograph [PERSON] at [OCCASION].
 }
 
 OLD_TRANSFER_PORTFOLIO = 'You give me permanent permission to show [FAVORITES] in my portfolio and on my website. It continues after this transfer and cannot be withdrawn. If a serious reason arises later, you may ask me to take a photo down; I will consider each request individually and may grant an exception at my discretion. I show no other photo from your session anywhere.'
+

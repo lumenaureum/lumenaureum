@@ -7,6 +7,8 @@ from test_user_testing_fixes import _q
 
 def _env(tmp_path, monkeypatch):
     from test_fixes_141 import _served_env
+    from clockpin import freeze_clock
+    freeze_clock(monkeypatch)
     return _served_env(tmp_path, monkeypatch)
 
 def _block(e, PE):
@@ -69,3 +71,4 @@ def test_search_finds_adopt_and_closing_a_gallery(tmp_path, monkeypatch):
         close = e.A.settings_find("sunset")
     assert any(r["text"] == "Adopt a gallery already online" and r["link"].startswith("/sessions") for r in adopt)
     assert any(r["text"].startswith("Close a gallery now") and "Gallery" in r["sub"] for r in close)
+

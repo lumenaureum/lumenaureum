@@ -7,15 +7,28 @@ OLD = "galOldOrders"
 
 def _order_for_old_id(e, monkeypatch, oid):
 
+    import json as _json
     import printorders as P
-    import sealed
-    off = PE.offer(e)
-    spk = base64.urlsafe_b64decode(off["spk"] + "=" * (-len(off["spk"]) % 4))
-    with monkeypatch.context() as m:
-        m.setattr(sealed, "_gid_ok", lambda gid, mode: True)
-        m.setattr(sealed, "_kind_ok", lambda p, gid: None)
-        env = P.seal_order(PE.payload(e, oid), spk, OLD, e.G.key_bytes(e.key))
-    assert env[6] == len(OLD) and env[7:7 + len(OLD)] == OLD.encode()
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from helpers import las1_seal_studio
+    old = PE.q(e, "SELECT value FROM settings WHERE key='site_inquiry_key'")
+    if old:
+        k = serialization.load_pem_private_key(old[0]["value"].encode(), password=None)
+    else:
+        k = ec.generate_private_key(ec.SECP256R1())
+        con = e.A.connect()
+        con.execute("INSERT INTO settings (key, value) VALUES ('site_inquiry_key', ?)", (k.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode(),))
+        con.commit(); con.close()
+    spk = k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    body = dict(PE.payload(e, oid), pad="")
+    over = 80 + len(OLD) + 28
+    raw = _json.dumps(body, separators=(",", ":")).encode()
+    body["pad"] = " " * (P.pad_size(len(raw) + over) - over - len(raw))
+    env = las1_seal_studio(spk, 4, _json.dumps(body, separators=(",", ":")).encode(), gid=OLD,
+                           link_key=e.G.key_bytes(e.key))
+    assert env[6] == len(OLD) and env[7:7 + len(OLD)] == OLD.encode() and len(env) in P.PAD_SIZES
     return env
 
 def test_an_order_sealed_for_the_old_id_is_collected_for_the_gallery_once(tmp_path, monkeypatch):
@@ -57,3 +70,4 @@ def test_an_order_for_the_old_id_never_opens_as_the_new_ones(tmp_path, monkeypat
         assert x.code == "E_SCOPE"
     import upgrade_140
     assert json.loads(upgrade_140.open_order_before_links(kmap, env, OLD, e.G.key_bytes(e.key)))["oid"] == "2" * 32
+

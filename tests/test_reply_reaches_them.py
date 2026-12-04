@@ -2,9 +2,17 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_client_page_141 import E, _needs, _page, _session, env
 from test_walk_15 import _x
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _lead(needs):
     return re.findall(r'class="ui-btn ui-btn-primary" href="[^"]*">([^<]+)</a>', needs)
@@ -35,3 +43,4 @@ def test_written_with_only_a_phone_number_it_leads_with_a_text(env):
     _x(A, "UPDATE people SET email='', phone='555-201-0100' WHERE household_id=1")
     needs = _needs(_page(c))
     assert _lead(needs) == ["Reply by text"] and _starts_on(needs) == "text"
+

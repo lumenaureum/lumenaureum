@@ -4,8 +4,16 @@ import re
 import sys
 from datetime import date, timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_client_page_141 import E, _session, env
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def run(A, sql, args=()):
     con = A.connect()
@@ -258,3 +266,4 @@ def test_a_type_or_walkthrough_value_above_four_is_kept_only_when_unchanged(env)
 
 def _inst(A):
     return _ctx(A, A.q, "SELECT installments FROM sessions WHERE id=1", one=True)["installments"]
+

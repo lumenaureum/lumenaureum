@@ -187,3 +187,4 @@ def test_a_family_that_dropped_out_of_an_event_is_left_alone(env):
     assert priced == {2}
     assert mailed[2] and not mailed[3]
     assert done[900] and not done[901]
+

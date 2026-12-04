@@ -50,3 +50,4 @@ def test_a_sealed_blob_opens_only_under_its_own_context(env):
     for aad, label in (("face:2", "faces"), ("face:10", "faces"), ("face:1", "files")):
         with pytest.raises(ValueError):
             datakey.open_bytes(blob, aad, label=label)
+

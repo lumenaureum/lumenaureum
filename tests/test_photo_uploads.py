@@ -57,7 +57,9 @@ def upload(c, sid, name, data, kind="raw", piece=None):
         at = r.get_json()["received"]
     return at
 
+@pytest.mark.real_clock("compares the files' modification times with time.time(): elapsed time, not the calendar")
 def test_upload_is_sealed_resumes_and_downloads_back(env):
+
     A, c, sid, tmp = env
     since = time.time()
     data, mark = photo(3 * (1 << 20) + 12345)
@@ -123,6 +125,7 @@ def test_names_and_sizes_are_checked(env):
     import photostore
     assert photostore.clean_name("../../etc/passwd") == "passwd" and photostore.clean_name("C:\\x\\y.NEF") == "y.NEF"
 
+@pytest.mark.real_clock("compares the files' modification times with time.time(): elapsed time, not the calendar")
 def test_gallery_builds_from_uploaded_exports(env):
 
     A, c, sid, tmp = env
@@ -173,3 +176,4 @@ def test_upload_progress_is_announced_to_screen_readers():
     assert "'progressbar'" in js and "aria-valuenow" in js
     assert "setAttribute('role', k)" in js and "urgent ? 'alert' : 'status'" in js
     assert "say(file.name + ': sealed')" in js and "fail(" in js
+

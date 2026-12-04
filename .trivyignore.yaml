@@ -1,0 +1,17 @@
+vulnerabilities:
+  - id: CVE-2026-111943
+    paths: ["usr/local/bin/age", "usr/local/bin/age-keygen"]
+    statement: "crypto/x509 code not reachable from age or age-keygen (govulncheck -mode=binary)"
+    expired_at: 2026-12-15
+  - id: CVE-2026-78667
+    paths: ["usr/local/bin/age", "usr/local/bin/age-keygen"]
+    statement: "net/http server code not reachable from age or age-keygen (govulncheck -mode=binary)"
+    expired_at: 2026-12-15
+  - id: CVE-2026-78669
+    paths: ["usr/local/bin/age", "usr/local/bin/age-keygen"]
+    statement: "net/http HTTP/2 code not reachable from age or age-keygen (govulncheck -mode=binary)"
+    expired_at: 2026-12-15
+  - id: CVE-2026-97031
+    paths: ["usr/local/bin/age", "usr/local/bin/age-keygen"]
+    statement: "crypto/tls code not reachable from age or age-keygen (govulncheck -mode=binary)"
+    expired_at: 2026-12-15

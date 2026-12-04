@@ -189,3 +189,4 @@ def test_today_x_hides_the_update_note_in_place(browser, env):
         p.wait_for_selector("#update-note", state="hidden")
     finally:
         ctx.close()
+

@@ -207,3 +207,4 @@ def test_324_the_gallery_line_keeps_what_it_knew_while_a_check_reads_the_host(tm
     assert seen == [(None, None)], seen
     assert (g_["LAST_CHECK"].get("sid") or {}).get(sid)
     assert act().startswith("Not opened yet")
+

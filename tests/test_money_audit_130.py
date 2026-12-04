@@ -433,3 +433,4 @@ def test_mileage_rows_add_up_to_the_summary(env):
         post(c, "/session/1/money", what="expense", label="School run", miles="3.3", amount="0", date="2026-05-01")
     f = get_zip(c, 2026)
     assert abs(sum(float(m["amount"]) for m in f["mileage.csv"]) - float(f["summary.csv"][-1]["mileage"])) <= 0.01
+

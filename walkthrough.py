@@ -302,3 +302,4 @@ def _put_reschedule(t, f):
     _set_pol(t, "free_reschedule", bool(f.get("free_reschedule")))
     _set_pol(t, "notice_hours", _num(f.get("notice_hours"), 0, 2000) or 0)
     _set_pol(t, "late_minutes", _num(f.get("late_minutes"), 0, 2000) or 0)
+

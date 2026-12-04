@@ -11,6 +11,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_user_testing_fixes import _app, _q, _new, E
 
 def _line(c, sid, amount, label="Session"):
@@ -190,6 +191,7 @@ GID = "g-galFix111AAAAAAAAAAAAAA"
 def gal(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_GALLERY_ROOT", str(tmp_path / "galleries"))
     monkeypatch.setenv("CRM_PHOTOS_ROOT", str(tmp_path / "photos"))
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     from PIL import Image
     src = tmp_path / "photos" / "export" / "lane"
@@ -446,6 +448,8 @@ def _agreement(A, sid, signed):
     con.execute("UPDATE documents SET status='signed', signed=? WHERE session_id=? AND kind='agreement'", (signed, sid))
     con.commit(); con.close()
 
+@pytest.mark.real_clock("needs an app change: the booked day comes from SQLite's date('now') (stage_log.at's default), "
+                        "a clock freeze_clock cannot reach")
 def test_the_deposit_is_due_on_the_signing_day(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
     t0 = date.today()
@@ -472,6 +476,7 @@ def test_the_deposit_is_due_on_the_signing_day(tmp_path, monkeypatch):
     assert _deposit_due(A, sid) == (t0 - timedelta(days=4)).isoformat()
 
 def test_signed_before_booking_the_deposit_is_due_the_day_it_is_booked(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     t0 = date.today()
     sid = _new(A, c, "family", subject_name="Ava", shoot_date=(t0 + timedelta(days=30)).isoformat())
@@ -489,6 +494,7 @@ def test_signed_before_booking_the_deposit_is_due_the_day_it_is_booked(tmp_path,
 
 def test_the_deposit_is_never_due_before_there_is_a_price(tmp_path, monkeypatch):
 
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     t0 = date.today()
     sid = _new(A, c, "family", subject_name="Ava", shoot_date=(t0 + timedelta(days=30)).isoformat())
@@ -514,6 +520,8 @@ def test_the_deposit_is_never_due_before_there_is_a_price(tmp_path, monkeypatch)
     con.commit(); con.close()
     assert _deposit_due(A, sid) == (t0 - timedelta(days=2)).isoformat()
 
+@pytest.mark.real_clock("needs an app change: the booked day comes from SQLite's date('now') (stage_log.at's default), "
+                        "a clock freeze_clock cannot reach")
 def test_a_type_with_no_agreement_keeps_the_booking_rule(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
     t0 = date.today()
@@ -547,3 +555,4 @@ def test_the_qr_letter_says_family_only_for_family_sessions(tmp_path, monkeypatc
     home = _new(A, c, "realestate")
     letter = _page(c, f"/letters/{home}/qr-letter.pdf")
     assert "Thank you for letting me photograph the property" in letter and "your family" not in letter
+

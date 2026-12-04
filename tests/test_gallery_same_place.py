@@ -106,3 +106,4 @@ def test_a_move_never_writes_older_picks_over_newer_ones(env, tmp_path):
     c.post("/galleries/move", environ_base=E)
     assert host_bytes(new / GID, "picks.las") == newer
     assert host_bytes(new / GID, "draft.las") == draft_new
+

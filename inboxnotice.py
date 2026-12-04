@@ -365,3 +365,4 @@ def credential_fact(connect):
 def cred_tick(connect, cfg, now=None):
 
     return status_tick(connect, cfg, "cred", credential_fact(connect), now)
+

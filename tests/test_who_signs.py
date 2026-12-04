@@ -78,3 +78,4 @@ def test_at_least_one_signer(tmp_path, monkeypatch):
     c.post(f"/session/{sid}/signers", data={}, environ_base=E)
     rows, _ = _agreements(A, sid)
     assert len(rows) == 1
+

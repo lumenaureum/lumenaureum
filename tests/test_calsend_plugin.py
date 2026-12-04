@@ -81,7 +81,7 @@ def test_google_setup_sends_exactly_what_the_calendar_link_carries(google):
     r = _setup_google(c, g, key)
     assert r.status_code == 302, r.get_data(as_text=True)
     live = g.live()
-    label = A.C.doc_label("family")
+    label = "Session"
     assert sorted(e["summary"] for e in live.values()) == sorted([label, label + " (penciled)", label])
 
     c.post("/settings/calendar-link", data={"act": "on"}, environ_base=E)
@@ -394,3 +394,4 @@ def test_with_a_built_in_microsoft_app_no_registration_is_asked_for(env, tmp_pat
         assert "ABCD-EFGH" in _page(c)
     finally:
         g.close()
+

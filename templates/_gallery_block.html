@@ -147,8 +147,12 @@
        confirm="Save the gallery's full-size photos as this session's edited photos? They are the gallery's copies (camera details removed), under the names they had; your original exports are better if you still have them. They are backed up like any upload.") }}{% endcall %}{% endif %}
   
   {% if us == 'removed' %}
-    {% call ph.fact_row('Closed ' ~ nice(g.removed_at) ~ ', off the web', id='gal-phase') %}{% if can_restore %}{{ ui.opener('gal-back-' ~ s.id, 'Put back online') }}{% endif %}{% endcall %}
-    {% if can_restore %}{% call ui.inline_form('gal-back-' ~ s.id, 'Put back online') %}<div class="ui-btnrow">
+    
+    {% set by_client = g.client_closed_at if 'client_closed_at' in g.keys() else none %}
+    {% call ph.fact_row(('The client closed it ' ~ nice(by_client[:10]) if by_client else 'Closed ' ~ nice(g.removed_at)) ~ ', off the web', id='gal-phase') %}{% if can_restore and by_client %}{{ ui.action(url_for('gallery_reopen', sid=s.id), 'Reopen', {}, None, 'quiet', inplace=false,
+       confirm="Put this gallery back online? Do this only if the client asked: its link works again for everyone who has it, for the days it had left (at least a week).") }}{% endif %}{% if can_restore and not by_client %}{{ ui.opener('gal-back-' ~ s.id, 'Put back online') }}{% endif %}{% endcall %}
+    
+    {% if can_restore and not by_client %}{% call ui.inline_form('gal-back-' ~ s.id, 'Put back online') %}<div class="ui-btnrow">
       {% for n_ in ([7, 14, usual] | unique | sort) %}{{ ui.action(url_for('gallery_back_online', sid=s.id), 'For ' ~ n_ ~ ' days', dict(days=n_), None, 'quiet', inplace=false,
            confirm="Put this gallery back online for " ~ n_ ~ " days? The client's link works again until then, and the last days show the closing notice.") }}{% endfor %}
       {% if can_once %}{{ ui.action(url_for('gallery_back_online', sid=s.id), 'For one download', dict(mode='once'), None, 'quiet', inplace=false,
@@ -228,7 +232,8 @@
     dict(label='Change the closing day', open='gal-close-' ~ s.id) if up_ and not once_on and not redo else dict(label='Change the closing day', why='Give it a new passphrase first' if redo else 'One download, then it closes by itself' if up_ else 'Put it online first'),
     dict(label='Close it now', post=url_for('gallery_close_now', sid=s.id), inplace=false, confirm="Close this gallery now? The client's link stops working and says the gallery has closed. What the client sent is collected first. You can bring it back later.") if up_ and not once_on else
       dict(label='Close it now', why='One download, then it closes by itself' if up_ else 'Not online'),
-    dict(label='Put it back online', open='gal-back-' ~ s.id) if g and g.upload_state == 'removed' and can_restore else dict(label='Put it back online', why='Only a closed gallery comes back'),
+    none if g and g.upload_state == 'removed' and 'client_closed_at' in g.keys() and g.client_closed_at else
+      dict(label='Put it back online', open='gal-back-' ~ s.id) if g and g.upload_state == 'removed' and can_restore else dict(label='Put it back online', why='Only a closed gallery comes back'),
     dict(label='Check what the client did', href='#from-client') if up_ else dict(label='Check what the client did', why='Put it online first'),
     dict(label='Adopt a gallery already online', open='adopt-gallery') if gallery_adopt_offer is defined and gallery_adopt_offer(s) else none,
   ]) }}</div>

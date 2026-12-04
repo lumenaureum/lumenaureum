@@ -60,3 +60,4 @@ def test_a_current_format_gallery_from_another_install_is_not_called_an_earlier_
     page = c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
     assert "an earlier release:" not in page and "the old page" not in page
     assert "Made outside this app (on another install, or by an earlier release)" in page
+

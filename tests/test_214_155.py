@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 
 SERVER, TOPIC = "https://ntfy.example.net", "studio-k3j9x2q7"
 CFG = dict(server=SERVER, topic=TOPIC, token="")
@@ -171,6 +172,7 @@ def test_an_update_already_on_today_is_not_news_to_whoever_ticks_the_box(tmp_pat
     assert N.status_tick(e.A.connect, CFG, "update", fact) is None and not out
 
 def test_the_app_finds_each_fact_and_no_body_names_anyone(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     e, PE = _env(tmp_path, monkeypatch)
     import inboxnotice as N
     import shutil
@@ -222,3 +224,4 @@ def test_a_broken_check_in_the_app_never_breaks_the_loop(tmp_path, monkeypatch):
     monkeypatch.setattr(e.A, "gallery_expires", lambda s: (_ for _ in ()).throw(ValueError("bad row")))
     problems = {"closing": lambda: e.A._with_app(e.A.galleries_closing_tomorrow)}
     N.step(lambda: True, e.A.connect, lambda: CFG, T0, problems=problems)
+

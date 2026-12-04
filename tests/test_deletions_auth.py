@@ -214,3 +214,4 @@ def test_relink_refuses_a_forged_photo_and_key_pair(install, monkeypatch):
     con = A.connect()
     assert con.execute("SELECT fkey FROM photo_files WHERE id=?", (row["id"],)).fetchone()[0] == row["fkey"]
     con.close()
+

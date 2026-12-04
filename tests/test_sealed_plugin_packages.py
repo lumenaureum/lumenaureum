@@ -37,22 +37,36 @@ def code(fn):
 
 def a_studio_key():
     import plugin_install as P
-    k = ec.generate_private_key(ec.SECP256R1())
+    k = ec.generate_private_key(ec.SECP384R1())
     return {S.kid_of(P._public_raw(k)): k}, P._public_raw(k)
 
-def test_plugin_vectors(monkeypatch):
+def legacy_las1_seal(public_raw, plaintext):
+
+    import secrets as _s
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    eph = ec.generate_private_key(ec.SECP256R1())
+    epk = eph.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    z = eph.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), public_raw))
+    binding = b"LAS1" + bytes([2, 5, 0])
+    head = binding + hashlib.sha256(public_raw).digest()[:8] + epk
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=epk + public_raw, info=S.LABEL + binding).derive(z)
+    nonce = _s.token_bytes(12)
+    return head + nonce + AESGCM(key).encrypt(nonce, plaintext, head)
+
+def test_plugin_vectors_v1_still_open():
+
     assert hashlib.sha256(PFILE.read_bytes()).hexdigest() == PLUGIN_VECTORS_SHA256, \
         "sealed-v1-plugin.json changed: it is frozen with the release that ships it"
     p = S.PURPOSES["plugin"]
     assert PV["purposes"] == {"plugin": dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds)}
     assert p.code not in {q.code for n, q in S.PURPOSES.items() if n != "plugin"}
     (v,) = PV["valid"]
-    monkeypatch.setattr(S, "_nonce", lambda: bytes.fromhex(v["nonce_hex"]))
-    monkeypatch.setattr(S, "_ephemeral", lambda: priv("eph"))
     pt = bytes.fromhex(v["plaintext_hex"])
-    env = S.seal_studio("plugin", bytes.fromhex(K["recipient_public_hex"]), pt)
-    assert env.hex() == v["envelope_hex"]
+    env = bytes.fromhex(v["envelope_hex"])
     assert S.open_studio("plugin", keymap("recipient"), env) == pt
+    assert code(lambda: S.seal_studio("plugin", bytes.fromhex(K["recipient_public_hex"]), pt)) == "E_KEY"
     for x in PV["invalid"]:
         if "envelope_rule" in x:
             r = x["envelope_rule"]
@@ -75,7 +89,7 @@ def test_a_sealed_package_opens_with_this_studio_key_only(keyed):
     keys, pub = a_studio_key()
     _m, data = build()
     env = P.seal_package(pub, data)
-    assert P.is_sealed(env) and env[:6] == b"LAS1\x02\x05"
+    assert P.is_sealed(env) and env[:6] == b"LAS2\x02\x05"
     m, pkg, files = P.verify_any(env, keys)
     assert m["name"] == NAME and pkg == data and files[f"{NAME}.py"]
     m, pkg, files = P.verify_any(data, keys)
@@ -131,14 +145,21 @@ def test_padding_sets_the_size_and_is_never_read(keyed):
         assert e.value.words == P.NOT_PLUGIN
 
 def test_a_plugin_key_is_read_back_exactly():
+    import base64
     import plugin_install as P
     _keys, pub = a_studio_key()
-    import base64
     text = base64.urlsafe_b64encode(pub).rstrip(b"=").decode()
     assert P.public_from_text(f"  {text}\n") == pub
-    for bad in ("", text[:-1], text + "A", text.replace(text[0], "+", 1), "A" * 87):
+    assert len(text) == 130
+    for bad in ("", text[:-1], text + "A", text.replace(text[0], "+", 1), "A" * 130):
         with pytest.raises(ValueError):
             P.public_from_text(bad)
+    old = ec.generate_private_key(ec.SECP256R1())
+    with pytest.raises(ValueError) as e:
+        P.public_from_text(base64.urlsafe_b64encode(P._public_raw(old)).rstrip(b"=").decode())
+    assert str(e.value) == P.OLD_PLUGIN_KEY
+    with pytest.raises(sys.modules["sealed"].SealedError):
+        P.seal_package(P._public_raw(old), b"PK")
 
 def test_links_reach_private_network_hosts_never_this_machine():
 
@@ -192,6 +213,27 @@ def test_add_a_sealed_plugin_from_a_file(keyed, tmp_path, monkeypatch):
     finally:
         con.close()
 
+def test_a_package_sealed_las1_to_the_older_p256_key_still_opens(keyed, tmp_path, monkeypatch):
+
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    A, c = studio(tmp_path, monkeypatch)
+    old = ec.generate_private_key(ec.SECP256R1())
+    pem = old.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption()).decode()
+    con = A.connect()
+    con.execute("INSERT INTO settings (key, value) VALUES ('site_inquiry_key', ?)", (pem,))
+    con.commit()
+    con.close()
+    import plugin_install as P
+    _m, data = build()
+    body = json.dumps(dict(v=1, id="ab" * 16, package=base64.b64encode(data).decode(), pad="000")).encode()
+    env = legacy_las1_seal(P._public_raw(old), body)
+    assert env[:4] == b"LAS1"
+    add_file(A, c, env)
+    assert "Added sample_tool 1.0.0." in notice(c)
+    assert len(studio_public(A)) == 97
+
 def test_add_a_sealed_plugin_from_a_link_and_a_refused_one_keeps_the_code(keyed, tmp_path, monkeypatch):
     import calsend
     A, c = studio(tmp_path, monkeypatch)
@@ -243,9 +285,9 @@ def test_a_sealed_file_too_large_is_refused_before_it_is_opened(keyed, tmp_path,
     A, c = studio(tmp_path, monkeypatch)
     import plugin_install as P
     S_ = sys.modules["sealed"]
-    monkeypatch.setattr(S_, "PURPOSES", dict(S_.PURPOSES, plugin=S_.PURPOSES["plugin"]._replace(max_len=5000)))
-    _m, data = build()
-    add_file(A, c, P.seal_package(studio_public(A), data, size=4000) + b"\0" * 2000)
+    monkeypatch.setattr(S_, "PURPOSES", dict(S_.PURPOSES, plugin=S_.PURPOSES["plugin"]._replace(max_len=8000)))
+    _m, data = build(sign="ed")
+    add_file(A, c, P.seal_package(studio_public(A), data, size=7000) + b"\0" * 2000)
     assert "larger than a plugin can be" in notice(c) and recorded(A) == []
     add_file(A, c, io.BytesIO(b"x" * (P.MAX_PACKAGE + 10)).getvalue())
     assert "larger than a plugin can be" in notice(c) and recorded(A) == []
@@ -285,3 +327,4 @@ def test_adding_stays_shown_once_a_plugin_was_added(keyed, tmp_path, monkeypatch
     assert "Add from the link" in page and "plugin key" in page
     add_file(A, c, build(version="1.1.0")[1])
     assert "Updated sample_tool to 1.1.0." in notice(c)
+

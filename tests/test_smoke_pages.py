@@ -44,3 +44,4 @@ def test_every_page_opens(tmp_path, monkeypatch):
             if r.status_code >= 500:
                 failures.append(f"{url} -> {r.status_code}")
     assert opened > 200 and not failures, failures[:20]
+

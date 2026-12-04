@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -31,6 +32,11 @@ def env(tmp_path, monkeypatch):
     finally:
         con.close()
     return A, c
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _session(A, stage, days=10, start=None, msg=None):
     con = A.connect()
@@ -346,3 +352,4 @@ def test_a_tip_on_a_phone_never_covers_a_button(browser, env):
         assert not covered, covered
     finally:
         ctx.close()
+

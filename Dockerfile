@@ -1,3 +1,8 @@
+FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS age
+COPY agecrypt.py /build/agecrypt.py
+COPY tools/fetch_age.py /build/tools/fetch_age.py
+RUN python /build/tools/fetch_age.py /opt/age
+
 FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
 
 RUN apt-get update \
@@ -19,6 +24,8 @@ RUN pip install --require-hashes --no-deps -r requirements.lock \
  && pip uninstall -y pip \
  && rm -rf /usr/local/lib/python3.13/ensurepip /usr/local/lib/python3.13/site-packages/setuptools* /usr/local/bin/pip*
 
+COPY --from=age /opt/age/age /opt/age/age-keygen /usr/local/bin/
+COPY --from=age /opt/age/LICENSE /usr/local/share/doc/age/LICENSE
 COPY . .
 RUN python -m compileall -q /usr/local/lib/python3.13 /app \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin lumenaureum \

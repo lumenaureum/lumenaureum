@@ -278,3 +278,4 @@ def test_zz_print_the_table():
 
     for k, v in sorted(RESULTS.items()):
         print(k, v)
+

@@ -1,0 +1,119 @@
+{% extends "auth_base.html" %}{% import "_key_confirm.html" as kc %}{% block title %}Upgrading your master key - Lumen Aureum{% endblock %}{% block body %}
+<style>.auth { max-width: 640px; } .mkey { font: 600 16px/1.5 ui-monospace, Menlo, monospace; word-break: break-all; padding: 14px; margin: 12px 0; border: 1px dashed var(--ring); border-radius: 8px; background: var(--surface-2); }
+.mkey-qr { width: 200px; margin: 0 0 10px; } .mkey-qr svg { width: 100%; height: auto; display: block; }
+.steps { margin: 6px 0 0 18px; padding: 0; } .steps li { margin: 4px 0; } .bad { color: var(--crit); }
+@media print { form, button, .noprint { display: none !important; } body, .card { background: #fff !important; color: #000 !important; } .mkey { color: #000; border-color: #000; } }</style>
+{% if running %}<meta http-equiv="refresh" content="3">{% endif %}
+<h1>Upgrading your master key</h1>
+{% if running %}
+  {% set j_ = job if job and job.state == 'running' else check %}
+  <div class="card f" role="status">
+    <p><b>{{ j_.label }}</b></p>
+    {% if j_.message %}<p>{{ j_.message }}.</p>{% elif j_.total %}<p>{{ j_.done }} of {{ j_.total }} key records.</p>{% endif %}
+    <p class="mute">This page updates by itself. You can keep working in another tab; sealing sessions into the vault
+    waits until this is done. If the studio restarts part way, nothing is lost: sign in again and it carries on.</p>
+  </div>
+{% elif not needed and job and job.state == 'done' and not left and not half %}
+  <div class="card f" role="status">
+    <p><b>Done.</b> {{ done_line }}</p>
+    <p>Keep your new master key safe: it is the one that opens everything from now on.</p>
+    {% if n_old %}<p>Keep your <b>old</b> master key too, for now: {{ n_old }} backup{{ 's' if n_old != 1 }} made before
+    the upgrade {{ 'are' if n_old != 1 else 'is' }} still sealed to it. They leave the vault within 30 days; after that
+    you can destroy the old key.</p>
+    {% else %}<p>Every earlier backup here is sealed to the new key too, so the old master key opens nothing kept here
+    any more. Keep it only while copies may exist elsewhere (see below).</p>{% endif %}
+    <p><b>{{ snapshots }}</b></p>
+    <p class="mute">The same goes for copies the app doesn't control: a storage provider's saved versions of files (look
+    for a setting called versioning) and snapshots of your backup locations.</p>
+    <p><a class="ui-btn ui-btn-primary" href="{{ url_for('home') }}">Continue</a></p>
+  </div>
+{% else %}
+  {% if err %}<div class="err" role="alert">{{ err }}</div>{% endif %}
+  {% if job and job.state == 'error' and needed %}<div class="err" role="alert">The upgrade stopped: {{ job.message }}</div>{% endif %}
+  {% if blocked and not journal %}
+  <div class="card f" role="alert">
+    <p class="bad"><b>Your master key can't be upgraded yet.</b></p>
+    <p>{{ blocked }}</p>
+    <p>Nothing has changed. Before the upgrade, Lumen Aureum needs a backup it has checked, so that nothing can be lost.
+    Until the upgrade is done nothing new is sealed to the master key you have now, so uploads, backups and seals wait;
+    Backups and its backup location settings stay open. Check the backup location (Settings, Backups), then try again.</p>
+    <form method="post"><input type="hidden" name="act" value="retry"><button class="ui-btn ui-btn-primary">Try again</button>
+      <a class="ui-btn ui-btn-quiet" href="{{ url_for('vault_view') }}">Backups</a></form>
+  </div>
+  {% elif journal or followup %}
+  <div class="card f">
+    {% if followup %}
+    {% if banner_words %}<p>Some of what you had before is still sealed to your old master key ({{ banner_words }}). Type both keys to move
+    it to the new one.</p>{% endif %}
+    {% for sid_, names_ in half %}<p>Session {{ sid_ }} is only partly moved to its new vault key: {{ names_|length }} archive{{ 's' if names_|length != 1 }} on record. New seals use the new key; the archives the upgrade couldn't move stay on the earlier key, which is kept for them. Once each one it named is repaired (put back from a copy) or removed (python -m vault.cli remove-archive), carry on here with your master key to finish the move.</p>{% endfor %}
+    {% else %}
+    <p><b>The upgrade stopped part way, and carries on from where it stopped.</b> Nothing is lost: everything opens
+    with either your old master key or the new one. To check every record, it needs the new master key (the one shown
+    when the upgrade started), and the old one for whatever is still on it.</p>
+    {% endif %}
+    <form method="post" autocomplete="off">
+      <input type="hidden" name="act" value="resume">
+      <label class="l" for="up-pw2">Your password (to lock the new data key with it)</label>
+      <input type="password" id="up-pw2" name="password" autocomplete="current-password">
+      <label class="l" for="up-new">New master key (it starts AGE-SECRET-KEY-PQ-1)</label>
+      <input type="password" id="up-new" name="new" placeholder="AGE-SECRET-KEY-PQ-1..." spellcheck="false" required>
+      <label class="l" for="up-old">Old master key (it starts AGE-SECRET-KEY-1)</label>
+      <input type="password" id="up-old" name="old" placeholder="AGE-SECRET-KEY-1..." spellcheck="false">
+      {% if not followup %}<label style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" name="no_old" value="1" style="width:auto;margin:0"> I don't have the old key here</label>{% endif %}
+      {% if problem and not running %}
+      <div class="card" role="alert" style="margin:8px 0 10px">
+        <p class="bad"><b>{{ problem.photos|length + (problem.more or 0) }} photo{{ 's' if (problem.photos|length + (problem.more or 0)) != 1 }} didn't check out{{ ' in the vault' if problem.stage == 'vault' }}:</b></p>
+        <ul class="steps">{% for p_ in problem.photos[:50] %}<li>{{ p_[1] }}</li>{% endfor %}{% if problem.photos|length > 50 or problem.more %}<li>and {{ problem.photos|length - 50 + (problem.more or 0) if problem.photos|length > 50 else problem.more }} more</li>{% endif %}</ul>
+        <p>Carry on tries {{ 'them' if problem.photos|length != 1 else 'it' }} again. If it stops here again, {{ relink }}.
+        {% if problem.stage == 'final' %}Everything else is already done.{% else %}{{ 'They keep' if problem.photos|length != 1 else 'It keeps' }} the key {{ 'they have' if problem.photos|length != 1 else 'it has' }} now.{% endif %}</p>
+        {% set one_ = problem.photos|length == 1 and not problem.more %}<label style="display:flex;gap:6px;align-items:flex-start;margin:0"><input type="checkbox" name="ack" value="1" style="width:auto;margin:3px 0 0"> {% if problem.stage == 'final' %}I know {{ "this photo doesn't" if one_ else "these photos don't" }} open now. Finish the upgrade without {{ 'it' if one_ else 'them' }}, and keep naming {{ 'it' if one_ else 'them' }} on every page until {{ 'it opens' if one_ else 'they open' }}.{% else %}Finish the upgrade with {{ 'this photo' if one_ else 'these photos' }} left on {{ 'its' if one_ else 'their' }} current key ({{ 'it still opens' if one_ else 'they still open' }} with it). The summary names {{ 'it' if one_ else 'them' }}.{% endif %}</label>
+      </div>
+      {% endif %}
+      <button class="ui-btn ui-btn-primary">Carry on</button>
+    </form>
+  </div>
+  {% elif st %}
+  <div class="card f">
+    <p>Your backup checked out. This is your <b>new master key</b>. It replaces the one you have now and opens
+    everything if you forget your password. Lumen Aureum never stores it, and only the key shown on this page counts.</p>
+    {{ kc.shown(st.secret, qr) }}
+    <p class="mute">Save it in your password manager and print a copy, as you did with the old one. Keep the old key
+    too, for now: backups made before today still need it, for up to 30 days.</p>
+    <form method="post" style="margin-top:10px" autocomplete="off">
+      <input type="hidden" name="act" value="confirm">
+      {{ kc.fields() }}
+      <button class="ui-btn ui-btn-primary" style="margin-top:10px">Upgrade now</button></form>
+  </div>
+  {% else %}
+  <div class="card f">
+    <p>This version of Lumen Aureum protects your studio against computers that don't exist yet. In the coming
+    years, quantum computers may be able to open files sealed with today's kind of master key, including copies
+    someone saves now to open later. Your photos, backups, and the keys that open them are moved to a new kind of
+    master key that resists that.</p>
+    <p>It takes three steps, once:</p>
+    <ol class="steps">
+      <li>Type your current master key. Lumen Aureum checks a fresh backup with it first, so nothing can be lost.</li>
+      <li>Save your new master key (shown once, with a QR code for the printed copy), then paste or type it back
+      from where you saved it.</li>
+      <li>Lumen Aureum moves every key record to the new key and checks each one. Then the data key that locks your
+      database and photos is replaced too: each photo is written again under a new key, opened and compared before it
+      takes the old one's place. Last, every earlier backup is sealed again to the new master key. Large studios can
+      take hours; you can keep working meanwhile (saving pauses for a few seconds once).</li>
+    </ol>
+    <form method="post" autocomplete="off" style="margin-top:12px">
+      <input type="hidden" name="act" value="check">
+      <label class="l" for="up-pw1">Your password</label>
+      <input type="password" id="up-pw1" name="password" autocomplete="current-password" required>
+      <label class="l" for="up-old1">Your current master key (it starts AGE-SECRET-KEY-1)</label>
+      <input type="password" id="up-old1" name="old" placeholder="AGE-SECRET-KEY-1..." spellcheck="false">
+      <label style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" name="no_old" value="1" style="width:auto;margin:0"> I don't have it here</label>
+      <p class="mute">Without it, the upgrade still goes ahead. Sessions and photos already sealed in the vault stay on
+      the old key until you type it later, and a notice reminds you.</p>
+      <button class="ui-btn ui-btn-primary">Check my backup</button>
+    </form>
+  </div>
+  {% endif %}
+{% endif %}
+<form method="post" action="{{ url_for('logout') }}" class="noprint" style="margin-top:14px"><button class="ui-btn ui-btn-quiet">Sign out</button></form>
+{% endblock %}
+

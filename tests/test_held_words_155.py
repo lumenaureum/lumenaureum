@@ -56,3 +56,4 @@ def test_session_sheet_places_carry_a_time_and_a_note(site):
     finally:
         site.A.hooks.detail_locations.pop()
     assert "4:10 PM" in page and "Wide lawn<br>Soft light" in page and "Old Mill" not in page
+

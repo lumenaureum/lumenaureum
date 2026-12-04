@@ -200,3 +200,4 @@ def test_the_upgrade_finishes_on_a_release_fixture(tmp_path, monkeypatch, versio
     finally:
         srv.terminate()
         srv.wait(timeout=10)
+

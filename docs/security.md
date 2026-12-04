@@ -4,6 +4,10 @@ Lumen Aureum holds names, addresses, children's details, payments, and photos. I
 machine, a disk, or a copy of its data folder exposes no client records.
 
 ## What is encrypted
+Every kind of cryptography the app uses, where, and with which library, is listed in
+[crypto-inventory.md](crypto-inventory.md). What we do about quantum computers is in
+[Post-quantum readiness](#post-quantum-readiness).
+
 | Data | Where | How |
 |---|---|---|
 | The database (every client, session, payment, note, and your crew list) | the app's data folder | SQLCipher: every page, plus its journal |
@@ -12,6 +16,7 @@ machine, a disk, or a copy of its data folder exposes no client records.
 | Daily backups | the vault (and the second location) | `age`, to your master key |
 | Uploaded photos (RAWs and edited exports), and equipment receipts | the photos folder, and one mirror copy on the backup location | The STREAM construction with AES-256-GCM in 1 MiB records, a random key per file kept in the database and sealed beside the photo to your master key with `age`; encrypted as each piece arrives, before anything is written; the mirror holds the same ciphertext. Specified in [photo-format.md](photo-format.md), with test vectors |
 | Delivered sessions (RAWs and exports) | the vault | The same files, moved into the vault 7 days after the files are marked delivered (or when you seal it); the app then forgets their keys, so only the master key opens them |
+| A sealed file session kept out of off-site backups (its choice, off unless turned on) | the photos folder, and backup locations on the studio's own server only (a folder or a mounted NAS); never an SFTP or S3 location | The same encryption as every uploaded photo (AES-256-GCM, its key record sealed with `age` to the master key); the photo files and key records simply never leave for an off-site location. The database backup, sealed to the master key, still holds the session's records and its photos' file keys |
 | Client galleries | your web host | AES-256-GCM, each file bound to its name; decrypted in the browser. The key is in the link on the letter you mail, after the `#`, which browsers never send to a server (the app keeps a copy to rebuild the link) |
 
 **Links in a sealed folder.** A sealed archive holds the files themselves, never links: a link keeps only where a file
@@ -58,9 +63,20 @@ device out.
 **Choose a long password.** The keyring's password wrap uses `age`'s passphrase mode (scrypt), which sets how slow
 each guess is from the speed of the machine it runs on; on a slow NAS each guess is cheaper for an attacker who has a
 copy of the keyring. The library the app uses has no setting for a minimum, and the app does not build its own
-encryption to get one. A passphrase of several unrelated words (at least 12 characters; longer is better) is what
-protects it. Settings > Security shows the work factor your wrap has, and says when it is below 18, the setting the
-standard `age` tool uses on every machine.
+encryption to get one. A passphrase of several unrelated words is what protects it, so the app enforces a strong one
+wherever a password is set (first setup, Settings > Security, and the forgotten-password page): at least 16
+characters; not one of the 100,000 most used passwords (the UK NCSC's list, from Have I Been Pwned, bundled with the
+app and never looked up online), nor one with numbers or symbols added before or after it, nor one that repeats
+itself; and not containing your email name or your studio's name. Each form offers **Suggest a strong passphrase**:
+six words drawn at random from the app's word list (about 60 bits; add words of your own for more). On the
+forgotten-password page the recovery code and the master key are checked first, and a wrong one counts like a wrong
+sign-in; only then are these rules checked, so they never tell someone without both whether a guess holds your email
+name. At first setup the studio's name is usually not known yet (it is asked for next); the sign-in checks it instead.
+At sign-in the database stays closed until the two-factor code is accepted, so the studio-name rule is checked right
+after it (the password's letters wait in memory beside the data key until then, and go with it). An owner whose
+password was set before these rules, or whose password holds the studio's name, is asked to set a new one at that
+sign-in, before anything else. Settings > Security shows the work factor
+your wrap has, and says when it is below 18, the setting the standard `age` tool uses on every machine.
 
 To strengthen a wrap a slow machine made: stop the app, copy `keyring.json` to a faster computer with Lumen Aureum's
 code, run `python -m vault.cli rewrap-password <path to the copy>` there and enter your password, then put the copy
@@ -86,8 +102,8 @@ one. A lost key matters two ways. Without it, the next forgotten password or bro
 the master key is the one way back. And whoever finds it can open any backup made before the replacement, and with the
 keyring inside one, your data as it is today, until you also rotate the data key (see below). The page asks for your password and a two-factor
 code (or a recovery code), since the new key opens everything, then shows the new key the way first setup does: copy
-it, print it, and type its last six characters back. Nothing changes until you do, and the key is never stored, logged,
-or shown again. Then the new key waits 48 hours (see "The 48-hour wait" below). When it takes effect, the data key in
+it, print it, and paste or type the whole key back from your saved copy (one wrong character is refused). Nothing
+changes until you do, and the key is never stored, logged, or shown again. Then the new key waits 48 hours (see "The 48-hour wait" below). When it takes effect, the data key in
 `keyring.json` is wrapped to the new key (your password's wrap stays as it was),
 each sealed session's key is replaced by a fresh one wrapped to the new key, the key kept beside each photo in the
 photos folder is sealed again to the new key and copied over the one beside that photo's copy on the backup location
@@ -166,6 +182,81 @@ compromise" in [operations.md](operations.md#if-you-suspect-a-compromise)). Repl
 the rotation wraps the new data key to whichever master key is in use. Until a rotation runs, the alert bell and
 Settings > Security say so, with the steps; the rotation clears it. Backups made before the rotation still open with
 the old key, holding the data as it was then, until they age out.
+
+**Quantum computers, and the master key's kind.** Everything the master key protects (the keyring's wrap of the
+data key, the key beside each photo and its copies, the session keys, every backup) is sealed with standard `age` to
+the master *public* key. Before 1.8 that was an X25519 key: a large enough quantum computer could open such a file,
+including a copy someone saves today to open later. Since 1.8 every master key is the post-quantum kind: `age`'s
+hybrid ML-KEM-768 + X25519 recipient (`age1pq1...`, secret `AGE-SECRET-KEY-PQ-1...`), which stays closed unless both
+halves are broken. The photos themselves, the database, face photos and the password's wrap were already protected
+with keys and passphrases alone (AES-256, scrypt), which quantum computers don't open; their algorithms are unchanged,
+though the upgrade gives them new keys (below).
+
+- A new studio gets the new kind at setup.
+- An older studio **must** upgrade at its first sign-in after the update. The steps are in
+  [operations.md](operations.md#the-master-key-upgrade-18).
+  - The upgrade stands on a backup it has checked first; without one, nothing changes.
+  - Until it is done, nothing new is sealed to the pre-1.8 key either (below), and the studio's pages lead to the
+    upgrade. While it waits for a backup that checks out, only Backups, the backup location's settings, the upgrade
+    page and signing out open; an upload or anything else that would seal is refused with "Finish the master key
+    upgrade first". (Before 1.8.0's second review, a blocked upgrade left the studio running as before, sealing new
+    uploads and backups to the pre-1.8 key.)
+  - Free space is checked before it starts and before each heavy stage, on every folder and backup location it writes
+    a temporary copy to (S3 and SFTP servers that can't say are skipped): too little refuses up front, naming how much
+    is needed and where, rather than stopping part way through a stage.
+  - Each key record is opened with the new key before it replaces the old one, and everything is checked again at the end.
+  - A crash part way is carried on from where it stopped, and every record opens with one of the two keys meanwhile.
+  - Moving the key records rewrites no photo; replacing the data key (below) then encrypts each photo again, one at a
+    time, each new copy checked against the original before it takes its place.
+- **Nothing new is sealed to the old kind, before the upgrade or after.** The one module that seals (`agecrypt.py`)
+  refuses an X25519 key whenever the studio has a keyring: its master key post-quantum, or still classic with the 1.8
+  upgrade not done. A classic key can't replace a post-quantum one (Settings, the command line, an edited database).
+  The keyring's check value covers its kind, so a keyring edited back fails at the next sign-in. And one file is never sealed to both kinds (it would be only as strong as its classic half).
+- **A backup from before 1.8 restored after the upgrade** puts a classic keyring back. A mark beside the keyring
+  (`pq-floor`, written when the key first went post-quantum, and by any restore made in the app) stays, so from that
+  moment nothing new is sealed to the pre-1.8 key: uploads, backups, new session keys and key records are refused until
+  the upgrade runs again at the next sign-in. The one exception is the backup the upgrade stands on, a copy of data
+  whose only key is still the pre-1.8 one. No keyring ever holds a mix of the two kinds. Records already on the first
+  post-quantum key (the vault's key files) stay as they are, and the upgrade says so: keep that key too.
+- **Confirming the key was saved:** the key is shown once, with a QR code of it (high error correction, so a camera
+  reads it back even from a creased or faded print), and you paste or type the whole key back from the copy you saved,
+  not from the screen. It must match exactly: one wrong character is refused (only letter case and spaces around it
+  are forgiven). The app keeps only a SHA-256 of the key for this check, never the key. This applies to first setup, a
+  new master key, and the upgrade.
+- **Nothing in the clear after a crash.** The upgrade never writes a key unencrypted: secret keys reach the age
+  program through a pipe; key records are written encrypted, whole (temporary file, fsync, rename); a backup opened to
+  check it holds only encrypted files, and any scratch folder a kill leaves behind is removed at the next run.
+- **The data key is replaced as part of the upgrade**, and every earlier backup is sealed again to the new master key.
+  A copy of an old backup someone saved before the upgrade holds only the old data key: it opens nothing in the studio
+  as it is now (every photo has a new key, the database a new data key).
+- **The vault moves too.** Each plain-folder session archive (`CRM_PHOTO_FOLDERS=1`) is sealed again to a new
+  post-quantum session key, streamed, its new copy opened and compared with the original before it replaces it; when
+  all of a session's archives are moved, the old session key is deleted from the database and from the key file
+  beside each archive. Each photo sealed into the vault gets a new file key, rewritten, opened and compared, then
+  swapped in with its new key file, so a key file or database backup from before the upgrade opens none of the
+  current copies. Both happen on the vault and its second location, and carry on from where they stopped after a
+  crash. A session whose seal never finished before the update gets a post-quantum key pair and can be sealed again.
+- **A stop part way through replacing a file loses nothing.** A checked new copy (a backup, a session archive, a vault
+  photo or its key file) replaces its original only after its size and SHA-256 are recorded in the encrypted database.
+  On a local folder and on an SFTP server that offers it, the copy is renamed over the original in one step; on S3,
+  which has no rename, it is copied over. Either way the original is then read back whole from the storage location
+  itself (not from anything kept here) and compared, and the copy beside it is removed only after that. After a crash
+  or a kill, the next run reads each recorded file whole: one that doesn't match is put back from the copy beside it
+  and checked again. A file is never judged done by its first bytes.
+- **What stays on the old kind:**
+  - copies the app can't reach: old versions your storage provider keeps on its own (S3 versioning), snapshots (on
+    TrueNAS, ZFS snapshots keep every old block until they are deleted, and replication copies them on), old blocks an
+    SSD or a copy-on-write filesystem hasn't reused yet, and any copy taken before the upgrade. Once you are satisfied
+    with the upgrade, delete snapshots of your studio's data taken before it, here and anywhere they are replicated, so
+    old copies are gone too;
+  - backups, session archives and vault photos from before the upgrade when the old master key wasn't given (a
+    notice asks for it, and typing it later moves them);
+  - anything the upgrade named as missing, damaged, or sealed to an earlier post-quantum key: left exactly as it was;
+  - a photo you chose to leave on its key because it couldn't be given a new one (named in the summary).
+- The app uses the official `age` program (v1.3.2; recovery needs age 1.3.0 or later) for the new kind. It is
+  checked by SHA-256 at build and again before
+  first use, and it gets your key through a pipe, never on a command line or on disk. The password wrap and reading of
+  older files stay on the pyrage library.
 
 ## Notices while locked
 While the app is locked, backups and gallery checks wait, so a restart while you are away (a power cut, a NAS update)
@@ -284,6 +375,37 @@ from home, over a VPN for example, or notices arrive only at home.
   the public files of your website.
 - **A running, unlocked machine** that is taken while on is protected only by the network allow-list and sign-in.
 
+**What others can still see.** Encryption keeps the content private; some facts around it stay visible:
+- **Your working schedule, to an outside calendar service.** Sending sessions to Google, Outlook or another calendar
+  service shows each only as "Session", with its day, start time and length, but that service still sees when you
+  work. The calendar link, kept on your own network, doesn't involve any outside service.
+- **Ordinary traces on a client's computer.** Opening a gallery or a sealed file leaves what any web page or download
+  leaves: the browser's history, the computer's list of recent files, and the mark the system puts on a file
+  downloaded from the internet. Lumen Aureum can't remove those from someone else's computer.
+- **Which web host a client visits, to their network.** A network operator (a workplace, a hotel, an internet
+  provider) can see that a client connected to your web host's address, though not what they looked at: everything
+  on it is encrypted, and the connection is HTTPS.
+- **Visits, in your web host's own logs.** Like any web server, your web host's ordinary access logs record each
+  visitor's IP address, the time, and the files fetched (their names and sizes, never their content, which is
+  encrypted). That covers gallery visits and sealed file collects alike, and those logs are kept by the host, outside
+  Lumen Aureum's control.
+- **Photos a client has saved, to their own cloud.** Once a client saves their photos, their own phone or computer may
+  upload them automatically to iCloud Photos, Google Photos or OneDrive, outside the photographer's control.
+  Lumen Aureum's protection ends where the client's own copy begins. Every sealed file letter tells the client so in
+  one plain sentence.
+- **Camera details in your own JPEG files.** A download gallery normally delivers photos made again from their
+  pixels, with no location and no camera details. When you deliver your own JPEG files instead (Settings, Branding,
+  Delivered photos; a sealed card; a sealed file at Full size), the picture is untouched and the camera, lens, exposure
+  and date stay, but the camera's and lens's serial numbers, the owner's name and the maker's notes are taken out, and
+  so is the GPS position unless you tick **Keep photo location (GPS)** (off by default). Galleries online whose photos
+  still carry location or serial numbers (your own files, delivered before 1.8) are listed on Today with Rebuild.
+- **Your studio's name in delivered photos.** Each delivered photo names your studio as its creator (and carries your
+  copyright notice when you keep the copyright), so a photo that is passed around still says where it came from. That
+  is intended.
+
+**Running the studio safely.** Run Lumen Aureum on a computer or server set aside for it, and keep that system up to
+date. Only install plugins you trust: a plugin runs with the same full access to your studio as the app itself.
+
 Galleries on a web host that runs PHP expire by themselves: the gallery page fetches every encrypted file through a
 small gate script that refuses once the window is over (or if its window file is missing). The host keeps only a hash
 of the key proof, never the proof or the key. Galleries on a plain S3 bucket are removed by the app, which needs to be
@@ -291,6 +413,15 @@ unlocked to do it. The app also removes every gallery on its first check after t
 Outside the encrypted files, a gallery's host holds only its dates and your studio email: the gate gives the email to
 a visitor once the gallery has closed, and the page left at an expired gallery's link shows your studio name and email.
 The client's name and the photos are never on it.
+
+**A client closing their gallery** (1.8, on a web host that runs PHP) sends a request sealed in the browser under the
+gallery's key and bound to the gallery, like picks, 1024 bytes at most, through the same key proof and guess limit as
+picks. Someone without the link can't send one. The host closes the gallery at once on the key proof alone, but the app
+takes it down only when the sealed request opens with the gallery's key; one that doesn't is removed and the gallery
+opens again, with a History line. The request names the gallery's generation (a random value in its window file, which
+changes whenever the gallery goes back online), so a close sent before you reopened it, or sent again later, never
+closes it again. Closing only takes the copy on the web host down: the photos and the build in the app are kept. The
+closed state is kept in a file that begins with a PHP exit line, like the gallery's other state.
 
 **Adopting a gallery already online** reads it with the key in the link you paste, and writes nothing on the host. It
 is refused unless the gallery's folder is on the web host in your settings, the app can write there with its own
@@ -381,7 +512,7 @@ What a gallery link can and can't protect:
 
 ### What is sealed, and how
 Everything a gallery sends back to the app, and everything a visitor writes in the studio page's form, is sealed in
-the browser in one shared format, LAS1 ([Sealed formats](sealed-format.md)), before it leaves the device. The host
+the browser in one shared format, LAS2 from 1.8 (LAS1 before; [Sealed formats](sealed-format.md)), before it leaves the device. The host
 keeps it as a `.las` file it can't open, and checks only its shape. Each gallery is a link: its folder on the web host
 is named by its link ID (`g-` and 23 random characters), and its link key (the part of the client's link after "#")
 is its own, made at random for it alone.
@@ -392,7 +523,7 @@ is its own, made at random for it alone.
 | The picks still being made | the gallery page, a moment after each change | `<link ID>/draft-<device>.las` (`draft.las` from a page before 1.6) | the app, and the device that made them |
 | A studio page inquiry | the visitor's browser | `inquiries/<sender>-<content>.las` | only the app |
 
-Picks and drafts are sealed under a key derived (HKDF-SHA256) from the link key for that one purpose and that one
+Picks and drafts are sealed under a key derived (HKDF-SHA384; HKDF-SHA256 in LAS1) from the link key for that one purpose and that one
 link (its kind included), so a draft can't be passed off as sent picks, and one gallery's picks can't be passed off as
 another's. Every item carries its own item ID: the app takes each in once, and an older one a host hands back never
 replaces a newer one.
@@ -407,8 +538,8 @@ so far: it reads every device's file through the gate with the key proof, the sa
 the photos this gallery shows. It writes nothing of its own until the client changes or sends a pick; from then on its
 file names the item IDs it started from (`rp`), and the app sets those older files aside, so what the client took off
 stays off. Nothing marks which pick came from which device.
-Inquiries are sealed to the studio's public key with a one-time key (ECDH P-256, HKDF-SHA256, AES-256-GCM), and carry
-the studio key's ID, so the key can be changed later without losing an inquiry on its way. Every envelope's header is
+Inquiries are sealed to the studio's public key with a one-time key (ECDH P-384, HKDF-SHA384, AES-256-GCM; P-256 and
+HKDF-SHA256 before 1.8), and carry the studio key's ID, so the key can be changed later without losing an inquiry on its way. Every envelope's header is
 authenticated in full; the host's address is in none of them, so a gallery moved to another host keeps working.
 
 The link files (`manifest.bin`, and the photo and Download all files with random names) are not envelopes: each is a
@@ -439,8 +570,8 @@ ones running. What each does:
 | `seen-key.php` | The SHA-256 of the key proof (the proof is the first 32 hex characters of the SHA-256 of the link key). It starts with `<?php exit; ?>`, so fetching it shows nothing. |
 | `seen.php` | Records the first visit in `seen-at.php` (before 1.4, `seen.txt`), once, and only for a visitor who sends the key proof. A stamp left empty is replaced. |
 | `gate.php` | Serves the encrypted photo files, `manifest.bin`, `offer.bin` and the client's picks and drafts (each device's own, and `picks.las` and `draft.las` from before 1.6), and only while the window is open. A missing or unreadable `limits.php` counts as closed. It asks for the key proof for every file, and finds the sealed files by the names the proof gives. A one-time download's list and end go in `once.php` and `done.php`. It never serves anything else. |
-| `picks.php` | Saves the client's picks or the picks still being made, each device's under its own name (`picks-<device>.las`, `draft-<device>.las`; a page before 1.6 writes `picks.las` and `draft.las`). It takes one form field holding a sealed envelope (LAS1, purpose picks or draft, bound to this gallery's folder name, its link ID), up to 256 KB, that doesn't look like readable text, from a visitor who sends the key proof, and only while the window is open, under the name the proof gives. Wrong proofs count toward the same limit as the gate's. A gallery holds at most 64 picks and draft files: past that a new device is refused (a device already there still saves), so whoever holds the link can't fill your web host with a new 256 KB file for every made-up device; the app reads and keeps no more than 64 either, whatever the host holds. On a copy marked moved it saves nothing and answers with your email. |
-| `orders.php` | Keeps a print order sent from a gallery that offers prints, as `orders/<hash>.las`, for the app to collect. It takes one sealed envelope (LAS1, purpose print-order: sealed to your studio key with the link key mixed in, bound to this gallery's folder name and the studio key's ID, at most 64 KB and padded to one of five sizes), with the key proof, a proof of work, and only while the window is open, more than 24 hours before the gallery closes, and prints are on (`offer-kid.php` is there). 5 orders an hour and 10 waiting from one sender (behind a proxy or CDN, where every client seems to share an address, only the gallery's own limits), 100 files and 6.5 MB waiting in all. Past the hourly limit it answers with Retry-After (when the oldest of the five is an hour old), so the gallery page tells the client when to try again. It never reads, lists, or serves an order, and `orders/` holds an empty `index.html`, so a web server that lists folders shows nothing there. |
+| `picks.php` | Saves the client's picks or the picks still being made, each device's under its own name (`picks-<device>.las`, `draft-<device>.las`; a page before 1.6 writes `picks.las` and `draft.las`). It takes one form field holding a sealed envelope (LAS2 only from the 1.8.0 scripts: a LAS1 one is refused; purpose picks or draft, bound to this gallery's folder name, its link ID), up to 256 KB, that doesn't look like readable text, from a visitor who sends the key proof, and only while the window is open, under the name the proof gives. Wrong proofs count toward the same limit as the gate's. A gallery holds at most 64 picks and draft files: past that a new device is refused (a device already there still saves), so whoever holds the link can't fill your web host with a new 256 KB file for every made-up device; the app reads and keeps no more than 64 either, whatever the host holds. On a copy marked moved it saves nothing and answers with your email. |
+| `orders.php` | Keeps a print order sent from a gallery that offers prints, as `orders/<hash>.las`, for the app to collect. It takes one sealed envelope (LAS2 only from the 1.8.0 scripts: a LAS1 one is refused; purpose print-order: sealed to your studio key with the link key mixed in, bound to this gallery's folder name and the studio key's ID, at most 64 KB and padded to one of five sizes), with the key proof, a proof of work, and only while the window is open, more than 24 hours before the gallery closes, and prints are on (`offer-kid.php` is there). 5 orders an hour and 10 waiting from one sender (behind a proxy or CDN, where every client seems to share an address, only the gallery's own limits), 100 files and 6.5 MB waiting in all. Past the hourly limit it answers with Retry-After (when the oldest of the five is an hour old), so the gallery page tells the client when to try again. It never reads, lists, or serves an order, and `orders/` holds an empty `index.html`, so a web server that lists folders shows nothing there. |
 | `offer.bin` | The print offer: your price list (prices only, never your cost), the shipping lines, your email, and the studio's public key, sealed under the link key like `manifest.bin`, so the host can't swap the key the page seals to. Only on a gallery that offers prints. |
 | `offer-kid.php` | The studio key's ID `orders.php` checks. It starts with `<?php exit; ?>`, so fetching it shows nothing. |
 | `sealed.php` | The shape check `picks.php` and `inquiry.php` use (the sealed format's checks, steps 1 to 15). It holds no key and opens nothing; fetched on its own it prints nothing. |
@@ -501,7 +632,7 @@ yours to look after, under your lab's own terms.
   file would give away what it sells. Each full-size file is sealed under the gallery key in the gallery's folder on
   the NAS and is never uploaded; the app opens it, in memory, only to prepare an order for the lab.
 - **Who can open an order.** Only the app: it is sealed to your studio key (the same key as the studio page's
-  inquiries; the private half is only in the app's encrypted database). The link key is mixed in, so only someone
+  inquiries; the app keeps the private half only in its encrypted database, unless you write it out yourself). The link key is mixed in, so only someone
   holding the gallery link could have made it: the host, which knows the public key, can't invent an order. Nobody
   can read one back from the host, the client's own browser included; the client gets the details from you.
 - **How long a ship-to is kept in full.** Only two kinds of address are ever reduced: an address a client sent prints
@@ -532,11 +663,96 @@ there says which galleries the browser opened. So a gallery in a folder of your 
 site's other scripts (a plugin, an analytics script), and nothing readable about a client stays on their device.
 Older entries are sealed (and the readable copy removed) the first time the gallery is opened with this version.
 
+## Sealed file delivery
+A session set to Sealed file delivery (see [Getting started](getting-started.md#sealed-file-delivery)) gives the
+client one file that holds the photos, each sealed exactly as an online gallery's files are (AES-256-GCM), and the page
+that opens them. The key comes from a passphrase of 10 words by default (about 100 bits), or 12 or 14 if you choose
+(Settings, Branding, **Passphrase length**; never fewer than 10), drawn by the app at random and never typed by
+anyone, through PBKDF2-HMAC-SHA-512 with 600,000 rounds. There is no public-key cryptography in a sealed file at all,
+so nothing in it is exposed to a future quantum computer: AES-256 and the passphrase's 100 bits or more stay out of reach (see
+[Sealed files](sealed-format.md#sealed-files-laa) for the exact construction). The file opens on the client's own
+computer, without internet: the page's own policy forbids it to fetch or send anything at all. Nothing about the client
+is readable in the file without the passphrase: names, titles and dates are sealed with the photos. The passphrase
+reaches the client by letter and is never in a client export. With the collect route, that one letter carries the
+collect link, its QR code and the passphrase together: whoever holds the letter can collect the file and open it, and
+the one-time collect is the only signal that someone did. The USB drive route keeps them apart: the drive goes in one
+package and the letter with the passphrase in another. Each sealed file after a session's first gets a new passphrase,
+so a replacement is never opened by an earlier letter (a lost drive's, or one intercepted on its way); only the newest
+set's letter can be printed. The passphrase is kept (in the encrypted
+database) only while the session's originals are kept, so a new file can be made; it goes with the originals, and at
+once on Purge.
+
+**What the photos carry.** Delivery size photos are made again from their pixels and carry no metadata at all. Full
+size photos are your JPEGs with the picture itself untouched (its coded data bit for bit, not re-encoded). Of their
+metadata, exactly this is kept:
+- EXIF, rebuilt from a fixed list: camera make and model, lens make, model and specification, exposure (shutter,
+  aperture, ISO, program, bias, metering, flash, focal length, white balance and similar settings), the dates taken
+  and digitized with their time offsets, orientation, resolution, color space, pixel size, and your Artist and
+  Copyright. The GPS position stays only if you tick **Keep photo location (GPS)** for that sealed file (off by
+  default; History then says "location kept").
+- The color profile (ICC), bit for bit, once it checks out as one: its chunks numbered in order, its header's size
+  within what is there, the `acsp` signature, its tag table and every tag inside the profile. Anything after the size
+  its header declares is cut off. A profile that doesn't check out makes the whole photo go out made again with no
+  metadata at all, as any photo too odd to trim does.
+- The JFIF header without any thumbnail, and Adobe's color segment (needed to show CMYK files).
+
+Everything else is removed: the GPS position (unless kept), the camera body's and lens's serial numbers, the camera
+owner's name, the maker's own notes, the embedded EXIF thumbnail (it can show the uncropped original), free-text EXIF
+tags (description, user comment, Windows XP tags, host computer, software, image ID), XMP, IPTC, comments, makers' own
+segments, and anything after the picture (a second picture, a trailer). These go wherever they sit in the file,
+before the picture data or between the scans of a progressive JPEG. A photo whose EXIF can't be read and rebuilt
+safely loses all of it, and a JPEG with a part the app doesn't recognize is made again with no metadata at all. The
+same rule applies to your own JPEG files in a download gallery (Settings, Branding, Delivered photos).
+
+**What it protects.** Your web host, honest or not, only ever holds the sealed file and the collect's state: without
+the passphrase it can open nothing, and unlike an online gallery it never serves the page that does the opening, so it
+can't change that page to capture what the client types. Someone who obtains the file later (a lost drive, a copied
+download) has to guess a passphrase of at least ten words; at 600,000 rounds per guess that is far beyond any plausible attacker. Someone who
+intercepts a collect link can collect the file first, but then the client's own collect fails and they tell you: that
+is a signal, not a silent loss, and the passphrase still protects the file.
+
+**What it does not protect.**
+- **The fingerprint check is part of the instructions.** The letter prints the SHA-384 of each file and, as a step
+  before typing the passphrase, the commands that compute it on Windows (`Get-FileHash -Algorithm SHA384 ... |
+  Format-List`) and a Mac (`shasum -a 384`), both built in. A client who runs them knows the file is the one you
+  made; the app can't make anyone run them, and a client who doesn't is trusting the file. The one-time collect is a
+  second signal: a file someone else collected first makes the client's own collect fail. The file itself shows no fingerprint, since a forged file
+  could show any.
+- **A dishonest web host can keep a copy** of the sealed file, or serve it again. It still can't open it without the
+  passphrase.
+- **The one-time collect is a tripwire, not a lock, and only the client sees it.** If someone else collects first,
+  the client's own collect is refused, but nothing tells the photographer: History says "collected" either way. You
+  learn of it only if the client tells you, or if they say they never got the file while the app shows it as
+  collected. It can't stop the web host itself, and a forged file swapped in on the way could ask for the passphrase. The collect
+  is HTTPS only (as the web server reports it, never a header a client can send), so nobody on the network can take
+  it on the way. "Collected" means the host sent every byte once: behind a buffering proxy or CDN a client may not
+  have received it all, and can resume in the same browser while the collect lasts ([The collect on the web
+  host](sealed-format.md#the-collect-on-the-web-host)).
+- **Taken off the web host means checked, on the host it was put on.** A replaced, ended or purged set is deleted
+  parts first and `.htaccess` last, then the folder is listed and every name checked again. A listing that fails is
+  an error, never an empty folder. History says it was taken off only once it is proved gone; until then the app tries
+  again at every check, and Today says so if it keeps failing. Each set records the web host it went on, and removal
+  is tried and proved only there. After you move to another web host in Setup, a set still on the earlier one is
+  never called removed on the strength of the new host's listing: Setup warns when you change hosts, and Today says
+  the file is still on your previous host until you remove it there (and confirm it in the app, which History records
+  as your confirmation, not a check) or set that host up again so the app removes it. Its collect link keeps working
+  there meanwhile. Your web host or its backups may still keep copies the app can't see, which the passphrase still
+  protects.
+- **A USB drive has no tripwire at all.** If the package arrives opened or goes missing, treat the file as copied (the
+  passphrase still protects it) and make a new one. The passphrase never goes on the drive or in the same package.
+- **The letter is the key.** Whoever has the letter and the file has the photos; a client who loses the letter should
+  ask for a new sealed file. With the collect route the letter carries the link, the QR code and the passphrase
+  together, so before the file is collected, the letter alone is enough to collect and open it. The USB drive route
+  separates them: the drive and the letter travel apart.
+- **The client's computer.** Once opened, the photos are on the client's computer, and a compromised computer sees
+  whatever its owner sees.
+- **Your own originals** are outside the promise: they stay sealed in the app and the vault as for every session.
+
 ## The calendar link
 An optional, private address a phone's calendar app subscribes to (Settings, Calendar link). One-way and read-only:
 the calendar app asks, the studio answers with a standard calendar file, and nothing comes back.
 
-- **What it carries.** Each session as its type, day, start time, and length; a penciled date marked tentative; a
+- **What it carries.** Each session as "Session" with its day, start time, and length (never its type); a penciled date marked tentative; a
   group event as one entry a day. Never a client's name, contact details, a place, a note, a session title, an event's
   name, an amount, or a link, and nothing to choose here that would add them: the file is built from those four facts
   only. Entry ids are derived from the link's secret, so they carry no record number. Demo clients, lost sessions, and
@@ -562,10 +778,11 @@ the calendar app asks, the studio answers with a standard calendar file, and not
 ## Sending sessions to your calendar
 Optional, and off by default (Settings, Sessions, Send to your calendar; Settings, Plugins). With it on, the studio
 also connects to the calendar service you chose (Google Calendar, Microsoft Outlook, or a CalDAV service such as iCloud
-or Fastmail), sending only each session's type, day, start time, and length. Off, it connects to nothing.
+or Fastmail), sending only "Session" and each session's day, start time, and length. Off, it connects to nothing.
 
 - **What it carries.** Exactly what the calendar link carries, built by the same code from the same sessions: the
-  session type, the day, the start time, and the length, tentative for a penciled date, a group event as one entry a
+  title "Session" (never the kind of session: a wedding, a boudoir or a newborn session all read the same), the day, the
+  start time, and the length, tentative for a penciled date, a group event as one entry a
   day. Never a client's name, contact details, a place, a note, an amount, or a link. An inquiry appears only once its
   date is penciled. Each event is marked private and carries an id derived from a secret salt kept in the studio, so
   no record number leaves. The id starts with a mark of this studio's own, and the studio lists, changes, and removes
@@ -608,8 +825,9 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
 - **Its files on the host.** Only files it put there, and only while each still matches the SHA-256 recorded when it
   went up. Anything edited there since is left. A client's photo its client no longer allows stays on the list while
   it is on the host, edited or not: Today reminds (with the page switched off too), and Remove it anyway deletes it.
-- **Inquiries.** Sealed in the visitor's browser to the studio's key (the sealed format LAS1, purpose inquiry: ECDH
-  P-256, HKDF-SHA256, AES-256-GCM, with the studio key's ID in the header); the host keeps `.las` files it can't open,
+- **Inquiries.** Sealed in the visitor's browser to the studio's key (the sealed format LAS2, purpose inquiry: ECDH
+  P-384, HKDF-SHA384, AES-256-GCM, with the studio key's ID in the header; LAS1 and P-256 before 1.8, and a short-term
+  measure, see "Post-quantum readiness" below); the host keeps `.las` files it can't open,
   and `inquiry.php` (with `sealed.php` beside it) refuses anything not sealed to this studio's key ID.
   Because the public key reaches the visitor inside a page the host serves, a hostile host could hand out a key of its
   own and read what visitors type: that is true of any form on a host you don't run. `inquiry.php` needs a small proof
@@ -647,9 +865,23 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
   down collects what waits, then removes the folder's own files and the folder.
 
 ## On the network
-- HTTPS only, always: a certificate the app makes on first start (its SHA-256 fingerprint is printed in the container
-  log to check against the browser), or your own. Lumen Aureum never serves plain HTTP. Session
+- HTTPS only, always: a certificate the app makes on first start (ECDSA P-384, signed with SHA-384; its SHA-256
+  fingerprint is printed in the container log to check against the browser), or your own. A P-256 certificate an
+  earlier version made is replaced once, at the next start. Lumen Aureum never serves plain HTTP. Session
   cookies are marked Secure.
+- TLS 1.3 only. Key exchange: the post-quantum hybrids X25519MLKEM768 and SecP384r1MLKEM1024 first (the TLS hybrid
+  groups of RFC 10024), then ECDH P-384 for a browser that offers no hybrid; never P-256 or X25519 alone. **Require post-quantum connections** (Settings,
+  System, off by default) refuses every connection without a hybrid, so older browsers can't open the studio
+  ([which ones](where-it-runs.md#the-apps-https)). It can't be turned on from a browser whose own connection didn't
+  use a hybrid, so turning it on can't lock you out on the spot; it takes effect at once, and is kept beside the certificate
+  (`data/tls/require-pq`) so the listener can read it while the studio is locked. Python 3.13 can't set a TLS group list itself, so the app
+  hands the list to the same OpenSSL its `ssl` module uses (`gunicorn_tls.py`). That needs a pointer read at a known
+  place inside Python's own structures, so at every start a self-test in a separate process confirms the reading on a
+  real handshake first. With an OpenSSL older than 3.5, or when the self-test fails, it keeps OpenSSL's defaults and
+  says so in the log, Require post-quantum connections can't be turned on, and Settings says it can't be enforced. Where the app is the
+  client over HTTPS (the web host's checks, S3, calendar services), it offers X25519MLKEM768 first (OpenSSL 3.5's
+  default) and still accepts what the other side supports. Over SFTP it offers the post-quantum SSH key exchange
+  `mlkem768x25519-sha256` first, and likewise accepts what the server supports.
 - Requests must name the app by an IP address, `localhost` or a name in `CRM_HOSTNAMES` (DNS-rebinding defense).
 - Forwarded headers are believed only from `CRM_TRUSTED_PROXIES` and refused from anyone else; the Docker gateway is
   refused unless listed, so a proxy can never silently pass the allow-list. The proxy must replace those headers, never
@@ -687,6 +919,25 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
   guesses past the /64's ceiling, once. A browser that has not signed in for 30 days, or a new one, is still held to
   the /64's count until it signs in. IPv6 reaches the app only through a reverse proxy you set up. An IPv4 address
   written the IPv6 way (`::ffff:a.b.c.d`) is counted as the IPv4 address.
+- Two-factor codes are also counted for the account, wherever they come from (someone with the password and many
+  addresses): after 10 wrong codes in a day, each further try waits, 30 seconds after the last wrong one, then twice
+  as long with each further wrong code, never more than 15 minutes. It slows a guesser and never locks the owner out
+  for longer than that. A right code clears it. Every place a two-factor or recovery code is asked for shares this one
+  count: sign-in, a new master key, a restore, adding or removing a plugin, and the command line's `studio-key` and
+  `remove-archive`. While it waits, no code is checked anywhere (a recovery code is not used up), and each place says
+  how long to wait.
+- The count is kept in `code-ceiling.json` beside `keyring.json`, so restarting the app, or a crash, does not reset
+  it. It is readable while the studio is locked and holds only times (when each wrong code of the last day was typed,
+  at most 500 of them, when the owner was last told, and whether a new password is due); it is written whole and
+  flushed to disk before it replaces the old one, under a lock (`code-ceiling.lock`) that the app and the command
+  line share, so wrong codes typed in both at once are all counted. A file that can't be read counts as empty, and the per-address
+  limits still hold then.
+- From the 10th wrong code the owner is told, at most once an hour: on the phone when the locked-studio notice (ntfy)
+  is set up, and in History while the data is unlocked (or from the command line); the next sign-in also lists each
+  failed try as before. A code is only asked for after the right password, so the notice says plainly that the
+  password has likely been compromised and to change it. From then on, the next sign-in goes to Settings > Security
+  and asks for a new password before anything else (signing out still works); setting one, there or with the master
+  key, ends that.
 - A two-factor code works once. Signing out ends the session on the server; changing the password or recovery codes
   signs out every other device; Settings > Security can sign out every other device.
 - A sign-in turned away because both password checks are already running ("Busy checking other sign-ins") does
@@ -847,8 +1098,31 @@ leaked, stop the app and run `python -m vault.cli rotate`. Everything is
 re-encrypted under a new key, uploaded photos included (each gets a fresh key and is rewritten; their mirror
 copies are refreshed afterwards; a photo whose file here is missing is fetched back from its mirror copy first, and
 if one can't be fetched the rotation stops before anything is changed) - staged and checked first, swapped in last; an interrupted rotation is finished by
-running the command again, and the app will not start until it is. It refuses to run while the app is running.
+running the command again, or by the app itself at its next start (everything was staged and checked before the
+swap began, so finishing is only putting the staged files in place, the keyring last). It refuses to run while the app
+is running. The 1.8 upgrade replaces the data key the same way, inside the running app (see operations.md).
 Older backups keep their own keyring and still open with the master key.
+
+## Keeping a session out of off-site backups
+
+A sealed file session has one more choice, off unless you turn it on: **Keep this session out of off-site backups**
+(the session's Photo storage). With it on, the session's photos stay on your studio's own server. Off-site means a
+backup location on another machine reached over the network, SFTP or S3; a folder location (the studio's own disk,
+or a NAS mounted into it) is your own server.
+
+- Never copied off-site: the photo files, the key record beside each one, a sealed session archive, the copies the
+  daily pass sends to the second location. Every later copy pass leaves them out too.
+- Turning it on removes what was already sent, where the app can: the photo copies (and their key records) on the
+  backup location, and the second location's copies. A photo already **sealed into an off-site vault** is the only copy
+  there is, so it stays there, and the app says how many. While the choice is on, the session is never sealed into an
+  off-site vault: its photos stay here, and sealing it says why.
+- What still travels: the database backup, sealed to your master key, holds the session's details and its photos'
+  file keys, as it holds every session's. Without the photo files those keys open nothing. Leaving the session out of
+  the database backup would make that backup restore a studio with holes in it, so it isn't done.
+- The trade, said on the page: a fire, a theft or a failed disk at home could lose these photos for good.
+- A studio restored from an off-site backup has the session, and its Photo storage says "Kept only on your studio's
+  server, not in this backup." The nightly passes skip the missing photos instead of failing.
+- History records each change, with what was removed.
 
 ## Restoring a backup
 Follow **Restoring a backup** in [operations.md](operations.md#restoring-a-backup). It is the one place with the
@@ -904,9 +1178,13 @@ Photos rotated under 1.0.0 have no such tag, so relink refuses them too; that co
 A plugin runs inside Lumen Aureum with full access: once you sign in, it can read and change every record and see your
 keys. So adding one is held to these rules:
 - **The signature is the boundary.** Settings, Plugins adds a plugin only when it carries Lumen Aureum's signature: an
-  Ed25519 signature over its name, its version, the oldest app version it runs on, and the size and SHA-256 of every
-  file in it. The public key is part of the app. There is no setting to add another key or to skip the check. A plugin
-  that is unsigned, signed with any other key, or holds a file the signature doesn't cover is refused whole. A
+  ML-DSA-87 signature (FIPS 204, post-quantum) over its name, its version, the oldest app version it runs on, and the
+  size and SHA-256 of every file in it. A package may also carry the older Ed25519 signature over the same bytes (a
+  second, separate signature, so one package still installs on 1.7); when it does, that one must verify too. From 1.8
+  a package signed only with Ed25519 is refused, and a plugin added earlier with only that signature stops loading
+  until an updated package is added (Settings, Plugins says so). The public keys are part of the app. There is no
+  setting to add another key or to skip the check. A plugin that is unsigned, signed with any other key, has one bad
+  signature of two, or holds a file the signature doesn't cover is refused whole. A
   signature says who published a plugin; it can't make a plugin harmless.
 - **Owner only, and confirmed.** Adding or removing a plugin asks for your current password and a two-factor code, as
   a new master key does, and wrong ones count toward the sign-in limits.
@@ -934,6 +1212,110 @@ keys. So adding one is held to these rules:
 - `CRM_PLUGIN_DIRS` stays the developer's way in: plugins in those folders load unsigned, as before, because whoever
   can change the container's mounts and settings already controls the app.
 
+## Post-quantum readiness
+Quantum computers able to break today's public-key encryption do not exist yet, but encrypted data can be copied now
+and kept until they do. So Lumen Aureum protects anything long-lived with post-quantum encryption where a standard,
+well-tested option exists, and says plainly where one does not yet. Every algorithm, where it is used and which
+library does it is listed in [crypto-inventory.md](crypto-inventory.md).
+
+### What we do
+- Your photos, the database and both kinds of client delivery (online galleries and sealed files) use AES-256, which
+  quantum computers do not meaningfully weaken.
+- Your master key, each photo's key record, each session's key and your backups are sealed with ML-KEM-768 (NIST FIPS
+  203) combined with X25519, in the standard `age` format, by the official `age` program (v1.3.2).
+- Sealed files use no public-key cryptography at all: a passphrase of ten words or more, PBKDF2-SHA-512, AES-256-GCM,
+  and a SHA-384 fingerprint.
+- Picks, drafts and a client closing their gallery are sealed under the gallery's link key alone (symmetric).
+- Plugins are signed with ML-DSA-87 (NIST FIPS 204).
+- Connections to your studio use TLS 1.3 and prefer post-quantum key exchange (X25519MLKEM768, then
+  SecP384r1MLKEM1024). The app's SFTP connections offer post-quantum key exchange first too.
+
+### What we require
+- Every studio upgrades its master key at the first sign-in after updating to 1.8, standing on a backup the app has
+  checked first. The data key is replaced too, every earlier backup is sealed again to the new master key, every
+  plain-folder session archive in the vault is sealed again to a new post-quantum session key (the old session key
+  then deleted), and every photo sealed into the vault gets a new key, at home and on the second location. New studios
+  start with post-quantum keys. Copies outside the app's reach (a provider's saved versions, snapshots, copies made
+  elsewhere) keep the old seals: see operations.md.
+- Nothing new is sealed to the older X25519 kind of key, from the moment 1.8 starts: not while the upgrade waits, and
+  not after it. The one exception is the backup the upgrade stands on. Older keys are kept only to read what was
+  sealed to them.
+- Plugins must carry an ML-DSA-87 signature. A package signed only with Ed25519 is refused.
+- Every new message sealed to your studio key (inquiries, print orders, private plugins) uses P-384. Older P-256
+  messages can still be read but are never written.
+- Your studio's own certificate is ECDSA P-384 (a P-256 one an earlier version made is replaced once, at the first
+  start of 1.8).
+- Connections to your studio are TLS 1.3 only, and never use P-256 or X25519 key exchange on their own.
+
+### Where we give flexibility
+- **Require post-quantum connections** (Settings, System; off by default). When on, a browser without post-quantum key
+  exchange cannot connect to your studio. Current Chrome, Edge and Firefox can; older browsers, such as Safari on macOS
+  Monterey, would be refused. With it off, those browsers connect with ECDH P-384. It can't be turned on from a
+  browser that doesn't already connect with post-quantum key exchange; there is no server setting to get past it, since
+  another browser is the way back in.
+- **Sealed file delivery** is optional, per session. Choosing it gives up the online gallery for that session. Its
+  passphrase is ten words by default; you can choose 12 or 14 (Settings, Branding), never fewer.
+- **The old master key.** Without it at hand, the upgrade still runs; what only the old key opens (earlier backups,
+  sessions and photos already sealed into the vault) stays on it until you type it.
+- **A photo that doesn't check out** at the end of the upgrade is named; you may finish the upgrade after saying you
+  know it doesn't open, and every page names it until it does.
+- **Plugins** may carry an Ed25519 signature beside the required ML-DSA-87 one, so one package still installs on 1.7.
+
+### Where we stand (1.8)
+
+| Area | What we use | Best standard option available today | Status |
+|---|---|---|---|
+| Photos, database, galleries | AES-256 | AES-256 | Up to date |
+| Sealed files | AES-256, PBKDF2-SHA-512, SHA-384; no public keys | same | Up to date |
+| Master key, key records, backups | ML-KEM-768 + X25519 (`age`) | same | Up to date |
+| Picks, drafts, a client closing their gallery | the link key only (symmetric) | same | Up to date |
+| Plugin signatures | ML-DSA-87, Ed25519 optional beside it | ML-DSA-87 | Up to date |
+| Connections to your studio | TLS 1.3, post-quantum key exchange preferred; ECDSA P-384 certificate | same; browsers do not accept post-quantum certificates yet | Key exchange up to date; certificate waiting on browsers |
+| Messages sealed to your studio key (inquiries, print orders, private plugins) | ECDH P-384 (print orders also mix in the link key) | browsers offer no post-quantum encryption in WebCrypto yet | Interim: waiting on browsers |
+| SFTP to your web host | post-quantum key exchange offered first | same | Depends on your web host |
+| Your web host and storage provider | their own settings | varies | Outside our control; everything stored there is already encrypted |
+| Release image signatures | Sigstore (ECDSA) | not post-quantum yet | Waiting on Sigstore |
+
+### Keeping it current
+- Every release refreshes this table and the inventory; anything "interim" says what it is waiting on.
+- When a post-quantum option is standardized and offered by the standard libraries and browsers we rely on, we move
+  to it, and retire the older algorithm with notice in the release notes.
+- We aim to be well ahead of the industry's 2030-2031 targets.
+
+### Browser messages and plugins, in detail
+What each public-key step guards, what it uses from 1.8, and what is still to come. (The master key, photo key
+records and backups are covered under "Quantum computers, and the master key's kind" above.)
+
+| What | Guards | From 1.8 | Quantum computer | Next |
+|---|---|---|---|---|
+| Studio page inquiries (LAS2 mode 02) | a visitor's name, contact and message, while they wait on the web host and in its backups | ECDH **P-384**, HKDF-SHA384, AES-256-GCM | **broken**, as P-256 is: someone who keeps a copy today could read it once one exists | LAS3 on a standardized ML-KEM construction once every browser has ML-KEM in WebCrypto |
+| Print orders (LAS2 mode 03) | an order's details | P-384 **and** the gallery's 256-bit link key, mixed into one key | safe while the link stays private (the link key is symmetric) | LAS3 with inquiries |
+| Picks, drafts, a client closing their gallery (LAS2 mode 01) | the client's choices | the link key only, HKDF-SHA384 | safe (symmetric) | none needed |
+| Plugin packages sealed to one studio (LAS2 mode 02) | a private plugin's code, on whatever host carries it | P-384 | broken (code, not client data) | LAS3; the sealer is a Python tool, so it need not wait for browsers |
+| Plugin signatures | which code may run inside the studio | **ML-DSA-87** required; Ed25519 optional beside it | safe (ML-DSA-87, FIPS 204) | drop Ed25519 once no studio runs 1.7 |
+
+**P-384 is a short-term measure, not post-quantum protection.** Browsers offer no post-quantum key exchange in their
+built-in cryptography yet, and Lumen Aureum ships no homemade or script-library cryptography, so the inquiry form
+cannot use ML-KEM today. P-384 is the larger standard curve for the interim where post-quantum is not yet possible: it
+answers the concern about smaller curves such as P-256, and does nothing against a quantum computer (a larger curve is
+not a quantum fix). What it protects in practice: inquiries are small, are collected and removed from the host at the
+next check, and from then on are kept only in the encrypted database (AES-256, which a quantum computer does not
+break). The exposure is a copy someone takes from the host, or a host's backup, before collection.
+
+**No P-256 sealing left.** From 1.8 nothing in the app or its pages seals to a P-256 key. Messages sealed before
+(LAS1) still open: the app keeps the older P-256 studio key only for that, and a key opens only its own version, so a
+LAS1 message can't be passed off as LAS2. The studio page's form uses the P-384 key once the page is uploaded again
+(Settings, Studio page asks for it while the form on the host is an earlier one); the host then accepts only the new
+key's ID. Gallery pages get the new script at the release's refit, without anything to do. From the 1.8.0 host
+scripts the web host refuses any new LAS1 message, whatever its purpose (the refit puts the 1.8 pages and scripts up
+together); the app still opens the LAS1 messages it already kept.
+
+**Plugin signing is a parallel key, not a combined signature.** Two independent signatures over the same bytes, each
+checked on its own: ML-DSA-87 (required) and Ed25519 (optional, must hold when present). Not a composite: the new
+algorithm stands beside the old one, and the old one is retired later. Packages carry both through 1.8 so they still
+install on studios that have not updated; Ed25519 is dropped in a later release. A studio that has not updated to 1.8
+still accepts Ed25519-only packages, which is why staying current matters.
+
 ## One process
 The data key lives in the memory of one process. Run the app as a single process (threads are fine); several worker
 processes would each need their own sign-in.
@@ -948,6 +1330,18 @@ extra system package is one more set of security fixes to keep up with. From 1.6
 LDAP, Kerberos, SSH, and RTMP libraries it pulls in, carried every critical known vulnerability in the image. The health
 check is the app's own probe (`healthcheck.py`, standard library only), which asks `/healthz` on the container's own
 address and nothing else. Every image build takes the Debian security fixes published up to that day.
+
+**SQLCipher carries its own OpenSSL.** The database's encryption comes from the `sqlcipher3` package, which has its own
+copy of OpenSSL built in (3.6.0 in sqlcipher3 0.6.5), separate from the system's OpenSSL that HTTPS and everything else
+use. Debian's security updates never reach that copy, and the image scans, which read the system packages, don't see
+it. So it is tracked by hand: a test (`tests/test_sqlcipher_openssl.py`, run on every build) reads the OpenSSL
+version SQLCipher actually uses and fails if it is older than a pinned minimum, and every release checks sqlcipher3's
+releases and updates it when its OpenSSL has a security fix (then the minimum goes up with it).
+`cryptography` carries its own too (4.0.3 in 50.0.2), pinned the same way by `tests/test_cryptography_openssl.py`.
+
+**Release checks.** Every release image is scanned before it is published: Python packages with pip-audit, the image
+with Trivy, and its list of contents (the SBOM) with Grype. Grype's full report goes into the release's summary, and
+any critical vulnerability that already has a fix stops the release until the image is rebuilt with it.
 
 If your compose file or app catalog runs its own health check with curl, it fails from 1.6.0: use
 `python /app/healthcheck.py` instead (it works on 1.5.2 and later).

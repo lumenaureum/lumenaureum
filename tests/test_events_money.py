@@ -4,6 +4,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -54,6 +55,7 @@ def test_company_billing_job_address_search_and_statement(tmp_path, monkeypatch)
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     con = A.connect()
     con.execute("INSERT INTO households (name, company) VALUES ('Dana Whitfield', 'Hearthstone Realty')")
@@ -150,3 +152,4 @@ def test_own_agreement_wording(tmp_path, monkeypatch):
     assert "1. Who this is between" not in doc
     c.post("/settings/wording/agreement", data={"reset": "1"}, environ_base=E)
     assert "1. Who this is between" in c.get("/session/1/agreement", environ_base=E).get_data(as_text=True)
+

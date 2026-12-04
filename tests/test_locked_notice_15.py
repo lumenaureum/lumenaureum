@@ -11,6 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import HttpsClient, TEST_PASSWORD, fresh_modules, signed_in_client, unlock_new_install
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 SERVER, TOPIC, TOKEN = "https://ntfy.example.net", "studio-k7Qx2", "tk_secret_token_123"
@@ -20,6 +21,11 @@ MESSAGE = re.compile(r"^Your studio restarted and has been locked since (Mon|Tue
 REMOVED_SAY = ("Since 1.5 the studio always starts locked. You can delete the old unlock key file, and remove the "
                "<code>CRM_UNLOCK_KEY_FILE</code> and <code>/unlock</code> lines from compose.yaml (on TrueNAS, from the "
                "app's Edit screen).")
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
@@ -370,3 +376,4 @@ def test_a_test_notice_that_goes_through_saves_and_locks_and_one_that_fails_keep
     c.post("/security/notice", data=dict(act="test", server="http://192.168.50.14:30184", topic=TOPIC), environ_base=E)
     page = c.get("/settings?tab=notifications", environ_base=E).get_data(as_text=True)
     assert 'value="http://192.168.50.14:30184"' in page and locknotice.read_config() is None
+

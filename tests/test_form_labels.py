@@ -168,3 +168,4 @@ def test_back_office_forms_name_every_field(tmp_path, monkeypatch):
               "referred_by", "contact_gender", "subject_gender", "gender", "channel", "kind", "method", "gallery_font",
               "gallery_bg", "proof_mark", "bal_family", "rights_family", "new_tax_rate", "delivery_method"):
         assert n in names, n
+

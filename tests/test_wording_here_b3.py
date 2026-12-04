@@ -111,3 +111,4 @@ def test_edit_save_stays_on_the_same_document_with_send_available(browser, env):
         ctx.close()
     with A.app.test_request_context():
         assert A.doc_reviewed("agreement", "family")
+

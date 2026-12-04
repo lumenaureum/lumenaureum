@@ -129,3 +129,4 @@ def test_the_page_runs_under_its_own_policy_and_goes_nowhere_else(tmp_path, monk
     finally:
         srv.terminate()
         srv.wait(timeout=10)
+

@@ -64,3 +64,4 @@ def test_the_test_client_speaks_like_a_same_site_page_unless_told_otherwise(env)
     assert "Sec-Fetch-Site" not in kept and kept["Referer"] == "https://evil.example/"
     assert "Sec-Fetch-Site" not in _like_a_browser(NONE)
     assert "Sec-Fetch-Site" not in _like_a_browser(None, {"HTTP_ORIGIN": "https://localhost"})
+

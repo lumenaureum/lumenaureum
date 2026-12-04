@@ -155,7 +155,7 @@ def test_take_down_never_leaves_waiting_inquiries_open_to_the_web(env):
     A, c, S, tmp, web = env
     switch_on(c)
     upload(c, S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(pub, GOOD))
     (web / "inquiries" / ".rate").write_text("{}")
     c.post("/settings/studio-page/take-down", environ_base=E)
@@ -167,7 +167,7 @@ def test_collect_leaves_what_isnt_an_inquiry_and_survives_odd_entries(env):
     A, c, S, tmp, web = env
     switch_on(c)
     upload(c, S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     good = put_inquiry(web, S.seal_inquiry(pub, dict(GOOD, name="Zoë 山田", message="Café \U0001F4F7 日本 שלום")))
     oversize = put_inquiry(web, b"LAS1" + os.urandom(S.INQ_MAX + 10))
     (web / "inquiries" / ("ef" * 8 + "-" + "ef" * 16 + ".las")).mkdir()
@@ -279,3 +279,4 @@ def test_inquiry_php_counts_one_ipv6_network_as_one_sender(php_site):
     _, pub = FIXED_KEY
     codes = [post(_d(S, pub), addr=f"2001:db8::{i:x}") for i in range(8)]
     assert codes.count(204) <= 5
+

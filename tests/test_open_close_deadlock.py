@@ -33,3 +33,4 @@ def test_open_and_close_from_many_threads_never_freezes(tmp_path):
         seen.append(sum(n))
     stop.set()
     assert all(b > a for a, b in zip(seen, seen[1:])), seen
+

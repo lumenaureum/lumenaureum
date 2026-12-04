@@ -72,3 +72,4 @@ def test_about_and_log_name_loaded_plugins(tmp_path, monkeypatch):
     i = next(n for n, ln in enumerate(lines) if "WARNING" in ln)
     j = next(n for n, ln in enumerate(lines) if "client data." in ln)
     assert all(len(ln) <= 66 for ln in lines[i:j + 1])
+

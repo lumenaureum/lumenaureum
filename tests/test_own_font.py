@@ -115,3 +115,4 @@ def test_the_page_says_which_weights_are_uploaded(env):
     page = c.get("/settings?tab=branding", environ_base=E).get_data(as_text=True)
     have = page.split('id="own-font-have"', 1)[1].split("</p>", 1)[0]
     assert "regular and light" in have
+

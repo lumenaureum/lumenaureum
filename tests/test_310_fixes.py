@@ -124,6 +124,7 @@ def from_client(p):
     n = next((n for n in parse(p).iter() if n.get("id") == "from-client"), None)
     return n.words() if n is not None else ""
 
+@pytest.mark.real_clock("sets the last gallery check in real seconds; the app measures its age with time.time()")
 def test_310g_from_the_client_says_not_checked_before_the_app_has_looked(studio):
     A, c = studio
     sid, _w = closed_usb_gallery_online(A, c)
@@ -158,3 +159,4 @@ def test_310d_mark_sent_on_a_sample_agreement_asks_first(studio, browser):
             assert bool(sent()) is answer
         finally:
             ctx.close()
+

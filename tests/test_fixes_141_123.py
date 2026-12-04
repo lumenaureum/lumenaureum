@@ -7,6 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import CALM, freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
@@ -16,6 +17,7 @@ def _app(tmp_path, monkeypatch, presets=("portraits", "families", "events")):
     tmp_path.mkdir(parents=True, exist_ok=True)
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     c.post("/setup/shoot", data={f"preset_{k}": "1" for k in presets}, environ_base=E)
     return A, c
@@ -30,7 +32,7 @@ def _family(A, stages=(("portrait", "booked"),)):
     con.commit()
     con.close()
     sids = []
-    shoot = (date.today() + timedelta(days=30)).isoformat()
+    shoot = (CALM + timedelta(days=30)).isoformat()
     with A.app.test_request_context():
         A.db()
         for type_, stage in stages:
@@ -194,3 +196,4 @@ def test_avatar_initials_are_the_client_contacts(tmp_path, monkeypatch):
     with A.app.test_request_context():
         A.db()
         assert A._face(kids)["initials"] == "ML"
+

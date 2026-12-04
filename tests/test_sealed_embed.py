@@ -33,3 +33,4 @@ def test_the_page_uses_the_library_not_its_own_sealing():
     assert 'sentOn(mine("picks"))' in outside and 'mine("draft")' in outside
     assert "deriveBits" not in inquiry.replace(sync_sealed.embedded(inquiry), "")
     assert "LAS.sealStudio(\"inquiry\"" in inquiry
+

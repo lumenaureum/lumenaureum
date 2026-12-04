@@ -9,8 +9,14 @@ import threading
 import urllib.parse
 from xml.sax.saxutils import escape
 
+import pytest
+
 ACCESS, SECRET, REGION = "AKFAKE", "fake-secret-key", "us-east-1"
 
+_REAL_DATETIME = next(c for c in datetime.datetime.__mro__ if c.__module__ == "datetime")
+
+@pytest.mark.real_clock("a certificate's validity window is checked by the real TLS stack against the real clock, "
+                        "whatever day the calling test pinned")
 def make_cert(tmp_path, name="localhost", ip="127.0.0.1"):
 
     import ipaddress
@@ -20,7 +26,8 @@ def make_cert(tmp_path, name="localhost", ip="127.0.0.1"):
     from cryptography.x509.oid import NameOID
     key = ec.generate_private_key(ec.SECP256R1())
     subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = _REAL_DATETIME.now(datetime.timezone.utc)
+
     cert = (x509.CertificateBuilder().subject_name(subj).issuer_name(subj).public_key(key.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
             .not_valid_after(now + datetime.timedelta(days=30))
@@ -254,3 +261,4 @@ class FakeS3:
                 f"<KeyCount>{len(chunk)}</KeyCount><IsTruncated>{'true' if more else 'false'}</IsTruncated>{xs}{tail}"
                 "</ListBucketResult>").encode()
         return self._send(h, 200, body, {"Content-Type": "application/xml"})
+

@@ -5,11 +5,11 @@
 // page from 1.6: the device's own random ID) each device keeps its own (picks-<dev>.las, draft-<dev>.las, under their
 // hname too), so two people picking on two devices never overwrite each other; the app reads them all. Lumen Aureum fetches it on its regular
 // gallery check and opens it there; this host holds no key that opens it.
-// It accepts only a sealed envelope in the shared sealed format (LAS1, see sealed.php and docs/sealed-format.md): the
-// purpose picks or draft, bound to this gallery's ID (this folder's name), 256 KB at most, and not readable text. Only a
-// visitor holding the key can write it: the X-Proof header is sha256 of the key (32 hex), checked against its SHA-256 in
-// seen-key.php, the same proof seen.php checks.
-header('X-Host-Scripts: 1.6.7');
+// It accepts only a sealed envelope in the shared sealed format (LAS2; LAS1 is read only. See sealed.php and
+// docs/sealed-format.md): the purpose picks or draft, bound to this gallery's ID (this folder's name), 256 KB at most,
+// and not readable text. Only a visitor holding the key can write it: the X-Proof header is sha256 of the key (32 hex),
+// checked against its SHA-256 in seen-key.php, the same proof seen.php checks.
+header('X-Host-Scripts: 1.8.0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit; }
@@ -21,7 +21,8 @@ if ($dev !== '' && !preg_match('/^[0-9a-f]{16}$/', $dev)) { http_response_code(4
 $name = $purpose . ($dev !== '' ? '-' . $dev : '') . '.las';
 // A state file: its PHP form, after the exit line, or (a folder from before this layout) its plain one
 function st($n) {
-    $m = ['limits.txt' => 'limits.php', 'seen.txt' => 'seen-at.php', 'once.txt' => 'once.php', 'done.txt' => 'done.php'];
+    $m = ['limits.txt' => 'limits.php', 'seen.txt' => 'seen-at.php', 'once.txt' => 'once.php', 'done.txt' => 'done.php',
+          'closed.txt' => 'closed.php'];
     $raw = @file_get_contents(__DIR__ . '/' . $m[$n]);
     if ($raw !== false) { return strncmp($raw, "<?php exit; ?>\n", 15) === 0 ? (string)substr($raw, 15) : $raw; }
     return @file_get_contents(__DIR__ . '/' . $n);
@@ -46,6 +47,15 @@ $seen = st('seen.txt');
 $end = $seen ? strtotime(trim($seen)) + 86400 * (int)$lim['days'] : day_end($lim, 'unopened_ts', 'unopened_until');
 if (isset($lim['until']) || isset($lim['until_ts'])) { $end = day_end($lim, 'until_ts', 'until'); }   // put back online: a fixed last day
 if ($end === false || time() > $end) { http_response_code(410); exit; }
+// Closed by the client (close.php, 1.8): closed.php names this gallery's generation (limits.php gen). A gallery the
+// photographer reopened has a new one, so a close from before never closes it again.
+function closed_by_client($lim) {
+    $c = st('closed.txt');
+    if ($c === false || !isset($lim['gen'])) { return false; }
+    $c = @parse_ini_string($c);
+    return is_array($c) && isset($c['gen']) && hash_equals((string)$lim['gen'], (string)$c['gen']);
+}
+if (closed_by_client($lim)) { http_response_code(410); exit; }
 $raw = @file_get_contents(__DIR__ . '/seen-key.php');
 $want = $raw === false ? false : trim(substr($raw, strpos($raw, "\n") + 1));
 // The key proof, as gate.php (the same in gate.php, picks.php and orders.php). A right proof is never refused because of

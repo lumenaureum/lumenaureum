@@ -4,6 +4,8 @@ import os
 import sys
 from datetime import date, timedelta
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +24,8 @@ def photo(path, size, color):
 class Env:
     pass
 
+@pytest.mark.real_clock("seeds its dates from whatever clock the calling test set: the print tests pin the calm day "
+                        "before calling it, and a time zone test keeps its own")
 def make(tmp_path, monkeypatch, caps="ok", saved=True, on=True, plugin=True, proofs=False):
 
     for k, v in (("CRM_DB", "crm.db"), ("CRM_STORAGE_CFG", "storage.json"), ("CRM_PHOTOS_ROOT", "photos"),
@@ -167,3 +171,4 @@ def q(e, sql, args=()):
         return [dict(r) for r in con.execute(sql, args).fetchall()]
     finally:
         con.close()
+

@@ -7,7 +7,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import fresh_modules
+from helpers import confirm_data, fresh_modules
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 PW = "correct horse battery"
@@ -51,12 +51,12 @@ def claim(c, A, email="owner@example.com", pw=PW):
     r = c.post("/setup/owner/verify", data=dict(code=auth.totp(secret)), environ_base=E)
     assert r.location.endswith("/setup/owner/key")
     page = c.get("/setup/owner/key", environ_base=E).get_data(as_text=True)
-    master = re.search(r"AGE-SECRET-KEY-1[0-9A-Z]+", page).group(0)
+    master = re.search(r"AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]+", page).group(0)
     assert master in c.get("/setup/owner/key", environ_base=E).get_data(as_text=True)
     other = A.app.test_client()
     assert "AGE-SECRET-KEY" not in other.get("/setup/owner/key", environ_base=E).get_data(as_text=True)
-    assert master in c.post("/setup/owner/key", data=dict(tail="XXXXXX"), environ_base=E).get_data(as_text=True)
-    r = c.post("/setup/owner/key", data=dict(tail=master[-6:]), environ_base=E)
+    assert master in c.post("/setup/owner/key", data=dict(confirm_key=master[:-1]), environ_base=E).get_data(as_text=True)
+    r = c.post("/setup/owner/key", data=confirm_data(c, "/setup/owner/key", master), environ_base=E)
     assert not any(st.get("secret") for st in auth.SETUP.values())
     codes = re.findall(r"[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}", r.get_data(as_text=True))
     return secret, codes, master
@@ -236,9 +236,10 @@ def test_short_password_refused_and_off_network_blocked(client):
     A, c = client
     r = c.post("/setup/owner", data=dict(claim=sys.modules["netsec"].claim_code(), name="O", email="o@example.com",
                                          password="short", password2="short"), environ_base=E)
-    assert "Passwords must match" in r.get_data(as_text=True)
+    assert "Use at least 16 characters" in r.get_data(as_text=True)
     assert c.get("/setup/owner", environ_base={"REMOTE_ADDR": "8.8.8.8"}).status_code == 403
 
+@pytest.mark.real_clock("makes sign-in codes from the real time the app checks them against")
 def test_failed_unlock_work_leaves_the_app_locked(client):
     A, c = client
     secret, _, _ = claim(c, A)
@@ -291,3 +292,4 @@ def test_gateway_refusal_message_is_whole(monkeypatch):
     assert ("This connection arrived through Docker's port proxy, which hides where it came from, so it is refused. "
             "Connect from another device on your network, or list this address in CRM_ALLOW if you mean to allow it.").replace(" ", "") \
         in src.replace('"\n', "").replace('"', "").replace(" ", "").replace("\n", "")
+

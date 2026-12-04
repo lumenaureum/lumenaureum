@@ -104,3 +104,4 @@ def test_a_priced_session_is_unchanged(tmp_path, monkeypatch):
     assert "No charge" not in inv and "Balance due" in inv
     page = _get(c, f"/session/{sid}/edit")
     assert "Balance" in page.split('id="money"')[1].split("Quote lines")[0]
+

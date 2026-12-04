@@ -191,3 +191,4 @@ def test_replace_waits_for_the_approval_and_asks_the_host_again(env):
     for n, b in OLD.items():
         assert (web / n).read_bytes() == b
     assert not q(A, "SELECT 1 FROM studio_kept")
+

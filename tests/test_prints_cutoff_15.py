@@ -13,6 +13,7 @@ import test_orders_php as OP
 from test_orders_php import host
 import test_viewer_prints as VP
 
+@pytest.mark.real_clock("the gallery page runs in node, which reads the real clock")
 def iso(hours):
     return (datetime.now(timezone.utc) + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -55,6 +56,7 @@ def test_a_short_gallery_says_order_prints_by_before_ordering_closes():
     assert [G.sunset_days(d) for d in (1, 2, 3, 4, 5, 8, 14, 30)] == [1, 2, 2, 2, 2, 2, 4, 7]
     assert all(G.sunset_days(d) >= 2 for d in range(2, 61))
 
+@pytest.mark.real_clock("orders.php runs in its own PHP server process and reads the real clock")
 def test_orders_php_refuses_inside_the_last_24_hours(host):
     base, d, proof, G, key, spk = host
     u = base + "orders.php"
@@ -67,4 +69,5 @@ def test_orders_php_refuses_inside_the_last_24_hours(host):
     host_write(d, "limits.txt", f"days=30\nunopened_until=2099-01-01\nuntil_ts={end + 86400}\nproof=1\n")
     assert OP.call(u, good, proof)[0] == 204
     assert len(OP.kept(d)) == 1
+
 

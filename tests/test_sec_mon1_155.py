@@ -93,3 +93,4 @@ def test_update_promises_nothing_when_the_file_agrees_with_what_the_app_reads(en
 
     plan = _import(A, c, HEAD + b"Lane Family,Kit Lane,son,kit@example.com,,yes\n", picks="update")
     assert not plan["match"][0]["ops"]
+

@@ -6,11 +6,13 @@ from datetime import date
 import pytest
 
 import fake_lab
+from clockpin import freeze_clock
 import prints_env as PE
 from prints_env import E
 
 @pytest.fixture
 def e(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     e = PE.make(tmp_path, monkeypatch)
     lab, fake = fake_lab.make(e.A.app.config["prints_api"])
     e.A.hooks.labs.append(lab)
@@ -183,3 +185,4 @@ def test_the_host_area_stays_in_its_folder(e):
             mod.check_host_folder(bad)
     assert mod.check_host_folder("prints.d") == "prints.d"
     assert date.today()
+

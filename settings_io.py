@@ -7,7 +7,7 @@ import config as C
 FORMAT = 1
 SETTING_KEYS = ("business_name", "photographer_name", "studio_name", "business_email", "business_phone", "business_address", "timezone",
                 "home_zip", "home_lat", "home_lon", "mileage_rate", "quote_term_days", "tax_mode", "sales_tax_pct",
-                "local_tax_pct", "gallery_base_url", "backup_time", "governing_law", "credit_off", "deliver_originals", "agreement_text", "release_text", "transfer_text", "license_text",
+                "local_tax_pct", "gallery_base_url", "backup_time", "governing_law", "credit_off", "deliver_originals", "deliver_originals_gps", "arca_words", "agreement_text", "release_text", "transfer_text", "license_text",
                 "home_base", "business_tax_id", "bank_details", "pay_details", "age_majority", "logo_png",
                 "logo_dark_png", "gallery_font", "gallery_bg", "proof_mark", "proof_mark_text", "proof_mark_strength",
                 "business_website", "brand_font_400", "brand_font_300", "brand_font_name", "taxes", "deposit_word")
@@ -705,6 +705,8 @@ def parse(text, current_storage):
                 raise ImportProblem(f"settings.{k_}: a number, not {v_[:20]!r}")
             if n_ != n_ or n_ in (float("inf"), float("-inf")) or n_ < -360 or n_ > 100000:
                 raise ImportProblem(f"settings.{k_}: out of range")
+    if "arca_words" in settings and str(settings["arca_words"]).strip() not in ("", "10", "12", "14"):
+        raise ImportProblem("settings.arca_words: a sealed file passphrase has 10, 12 or 14 words")
     if "deposit_word" in settings:
         import config as _C
         settings["deposit_word"] = _C.clean_deposit_word(settings["deposit_word"])
@@ -753,3 +755,4 @@ def parse(text, current_storage):
     fees = _fees(data["fees"]) if data.get("fees") else None
     storage = _storage(data.get("storage") or {}, current_storage)
     return settings, rules, fees, storage
+

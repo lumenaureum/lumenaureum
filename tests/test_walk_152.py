@@ -79,3 +79,4 @@ def test_the_type_page_opens_after_the_walk_through_or_accepting_its_defaults(tm
     c.post("/settings/type/wedding/walk/0", data={"act": "finish"}, environ_base=E)
     c.get(c.post("/settings/type/wedding/walk/0", data={"act": "finish"}, environ_base=E).location, environ_base=E)
     assert c.get("/settings/type/wedding", environ_base=E).status_code == 200
+

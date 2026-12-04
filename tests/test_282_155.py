@@ -332,3 +332,4 @@ def test_browser_studio_words_are_saved_before_the_upload(browser, studio):
         assert "New town" in (web / "index.html").read_text()
     finally:
         ctx.close()
+

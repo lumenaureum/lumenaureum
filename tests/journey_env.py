@@ -1,10 +1,11 @@
 import os
 import sys
 import threading
-from datetime import date, timedelta
+from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import CALM, freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -15,6 +16,7 @@ def make_studio(tmp_path, monkeypatch):
         monkeypatch.setenv(k, str(tmp_path / v))
     monkeypatch.setenv("CRM_PHOTO_FOLDERS", "1")
     fresh_modules()
+    freeze_clock(monkeypatch)
     import app as A
     c = signed_in_client(A)
     c.post("/setup/shoot", data={"preset_families": "1"}, environ_base=E)
@@ -50,7 +52,8 @@ def one(A, query, args=()):
         con.close()
 
 def day(n):
-    return (date.today() + timedelta(days=n)).isoformat()
+
+    return (CALM + timedelta(days=n)).isoformat()
 
 def new_session(A, type_="family", stage="inquiry", **cols):
 
@@ -89,3 +92,4 @@ def jpeg(color="white"):
     b_ = io.BytesIO()
     Image.new("RGB", (200, 150), color).save(b_, "JPEG")
     return b_.getvalue()
+

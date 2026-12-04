@@ -8,7 +8,8 @@ GATED = {"manifest.bin": ".bin", "offer.bin": ".bin", "picks.las": ".las", "draf
 
 DEVICE = re.compile(r"(picks|draft)-[0-9a-f]{16}\.las")
 OWNED = ("manifest.bin", "offer.bin")
-STATE = {"limits.txt": "limits.php", "seen.txt": "seen-at.php", "once.txt": "once.php", "done.txt": "done.php"}
+STATE = {"limits.txt": "limits.php", "seen.txt": "seen-at.php", "once.txt": "once.php", "done.txt": "done.php",
+         "closed.txt": "closed.php"}
 STATE_BACK = {v: k for k, v in STATE.items()}
 PROOF_OK = re.compile(r"[0-9a-f]{32}")
 
@@ -234,3 +235,4 @@ def unlayout(host, folder):
             b.delete(new)
             done.append(plain)
     return done
+

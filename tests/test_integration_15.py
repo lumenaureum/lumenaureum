@@ -3,8 +3,16 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_stage_logic_150 import E, _acts, _day, _invoice_sent, _price, _session, _sql, env
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _today(c):
     r = c.get("/", environ_base=E)
@@ -103,3 +111,4 @@ def test_no_link_to_a_part_of_the_old_session_page(env):
                 text = open(os.path.join(root, d_, f_), encoding="utf-8").read()
                 bad += [f"{d_}/{f_}: {m}" for m in re.findall(r"session_view[^\n]{0,60}#\w+", text)]
     assert not bad, bad
+

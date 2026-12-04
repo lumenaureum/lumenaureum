@@ -166,3 +166,4 @@ def test_a_quote_is_never_good_for_zero_days(tmp_path, monkeypatch):
     with A.app.test_request_context():
         A.db()
         assert A.quote_term() == 10
+

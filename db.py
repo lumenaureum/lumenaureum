@@ -131,3 +131,4 @@ def remove_with_sidecars(path):
         except OSError:
             pass
         p.unlink()
+

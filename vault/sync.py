@@ -8,7 +8,7 @@ def second_backend():
     cfg = W.config().get("secondary")
     return B.from_config(cfg) if cfg else None
 
-def run(con, primary=None, second=None):
+def run(con, primary=None, second=None, read_back=False):
 
     second = second or second_backend()
     if not second:
@@ -18,6 +18,9 @@ def run(con, primary=None, second=None):
     now = datetime.now().isoformat(timespec="seconds")
     live = con.execute("""SELECT name, MAX(size), MAX(sha256) FROM vault_objects WHERE deleted IS NULL AND backend=?
                           GROUP BY name""", (primary.kind,)).fetchall()
+    from . import offsite
+    kept_home = offsite.names_of(con, offsite.excluded(con)) if offsite.is_offsite(second) else set()
+    live = [r for r in live if r[0] not in kept_home]
     any_live = {r[0] for r in con.execute("SELECT DISTINCT name FROM vault_objects WHERE deleted IS NULL")}
     have = {r[0]: (r[1], r[2]) for r in con.execute("SELECT name, size, sha256 FROM vault_secondary")}
     copied = removed = 0
@@ -31,16 +34,21 @@ def run(con, primary=None, second=None):
         finally:
             rd.close()
         t.join(timeout=60)
-        if "err" in box or s2 != size or (sha is not None and h2 != sha) or second.stat(name) != size:
+        bad = "err" in box or s2 != size or (sha is not None and h2 != sha) or second.stat(name) != size
+        if not bad and read_back:
+            import pqdatakey as DK
+            bad = not DK.whole(second, name, size, sha or h2)
+        if bad:
             second.delete(name)
             raise IOError(f"second-location copy of {name} did not verify")
         con.execute("INSERT OR REPLACE INTO vault_secondary (name, size, sha256, copied) VALUES (?,?,?,?)", (name, size, sha or h2, now))
         con.commit()
         copied += 1
     live_names = any_live
-    for name in [n for n in have if n not in live_names]:
+    for name in [n for n in have if n not in live_names or n in kept_home]:
         second.delete_verified(name)
         con.execute("DELETE FROM vault_secondary WHERE name=?", (name,))
         con.commit()
         removed += 1
     return copied, removed
+

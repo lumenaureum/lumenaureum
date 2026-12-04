@@ -10,6 +10,7 @@ from helpers_tools import need_tool
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -24,6 +25,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("CRM_KEYRING", raising=False)
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     return A, c, tmp_path
 
@@ -304,3 +306,4 @@ def test_a_session_being_deleted_shows_so_and_never_a_404(env):
     finally:
         jobs.JOBS.pop("session-delete:1", None)
     assert "being deleted" not in c.get("/session/1/edit", environ_base=E).get_data(as_text=True)
+

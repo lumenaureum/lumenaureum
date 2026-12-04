@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
@@ -20,6 +21,7 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(k, str(tmp_path / v))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     A.app.config["conn_mark"]("primary", True)
     monkeypatch.setattr(A, "STARTED_AT", time.monotonic())
@@ -204,3 +206,4 @@ def test_nothing_to_fix_says_so(env, monkeypatch):
     page = _page(c)
     assert "Nothing to fix." in page and 'id="alerts-fix"' not in page
     assert "Client work is on" in page
+

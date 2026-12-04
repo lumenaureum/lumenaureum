@@ -42,3 +42,4 @@ def test_every_progress_count_is_in_photos():
     assert G.by_photo("Updating the copy online", 9, 20, 7) == ("Updating the copy online: photo 3 of 7", 3, 7)
     assert G.by_photo("Updating the copy online", 2, 20, 7) == ("Updating the copy online: 10%", 10, 100)
     assert G.by_photo("Putting the gallery online", 8, 20, 0) == ("Putting the gallery online: 40%", 40, 100)
+

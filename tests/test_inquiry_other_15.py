@@ -15,7 +15,7 @@ def test_other_is_always_offered_and_arrives_marked(env):
     contact = (web / "contact" / "index.html").read_text()
     assert '<option value="other">Other (explain below)</option></select>' in contact
     assert 'id="inq-intro"' in contact
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(pub, dict(GOOD, type="other", message="A pet portrait?")))
     assert A.app.config["studio_page_collect"]()["added"] == 1
     con = A.connect()
@@ -32,3 +32,4 @@ def test_sent_hides_the_invitation_to_ask():
     js = open(ASSET).read()
     i = js.index("f.hidden = true;\n      var intro")
     assert 'getElementById("inq-intro")' in js[i:i + 200] and "intro.hidden = true" in js[i:i + 200]
+

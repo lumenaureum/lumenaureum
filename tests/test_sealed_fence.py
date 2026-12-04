@@ -57,3 +57,4 @@ def test_the_runtime_code_never_reads_or_writes_a_bin_sealed_item():
 
     lines = [l_ for l_ in g.splitlines() if re.search(r"(picks|draft)\.bin", l_) and not l_.lstrip().startswith("#")]
     assert all("HOST_KEEPS" in l_ or l_.strip().startswith('"picks.bin"') for l_ in lines), lines
+

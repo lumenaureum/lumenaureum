@@ -59,7 +59,7 @@ def _before_links(env, purpose, gid):
             or sealed.LINK_ID.fullmatch(gid):
         raise ValueError("not a sealed item of this gallery")
     g = gid.encode()
-    if env[:4] != sealed.MAGIC or len(env) < 7 or env[4] != p.mode or env[5] != p.code or env[6] != len(g) \
+    if env[:4] != sealed.MAGIC1 or len(env) < 7 or env[4] != p.mode or env[5] != p.code or env[6] != len(g) \
             or env[7:7 + len(g)] != g:
         raise ValueError("not a sealed item of this gallery")
     h = 7 + len(g) + (0 if p.mode == 1 else 73)
@@ -100,3 +100,4 @@ def open_order_before_links(private_keys, env, gid, key):
         return AESGCM(k).decrypt(env[h:h + 12], env[h + 12:], env[:h])
     except Exception as e:
         raise ValueError("does not open") from e
+

@@ -5,7 +5,13 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_user_testing_fixes import _app, _q, E
+from clockpin import CALM, freeze_clock
+from test_user_testing_fixes import _app as _open_app, _q, E
+
+def _app(tmp_path, monkeypatch):
+
+    freeze_clock(monkeypatch)
+    return _open_app(tmp_path, monkeypatch)
 
 def _x(A, sql, args=()):
     con = A.connect()
@@ -17,7 +23,7 @@ def _page(c, url):
     return c.get(url, environ_base=E).get_data(as_text=True)
 
 def _day(A, n):
-    return (A.today() + A.timedelta(days=n)).isoformat()
+    return (CALM + A.timedelta(days=n)).isoformat()
 
 def _studio(A):
 
@@ -80,7 +86,7 @@ def test_the_inquiry_hints_where_to_add_a_kind_of_shoot_and_ticks_the_contact(tm
     A, c = _app(tmp_path, monkeypatch)
     _studio(A)
     types = _page(c, "/inquiry?hid=2")
-    assert 'href="/setup/shoot#types">Add a kind of shoot in Settings, What you shoot</a>' in types
+    assert 'href="/setup/shoot?inquiry=2#types">Add a kind of shoot in Settings, What you shoot</a>' in types
     form = _page(c, "/inquiry?hid=2&type=family")
     pid = _q(A, "SELECT id FROM people WHERE name='Priya Garcia'")[0][0]
     assert re.search(rf'name="subjects" value="{pid}" checked', form)
@@ -105,3 +111,4 @@ def test_sessions_list_soonest_first_then_undated_then_the_most_recent_past(tmp_
     page = _page(c, "/sessions?view=all")
     order = [int(s_) for s_ in re.findall(r'href="/c/1\?s=(\d+)"', page)]
     assert order == [34, 33, 35, 32, 31], order
+

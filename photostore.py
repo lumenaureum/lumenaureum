@@ -129,18 +129,42 @@ def key_path(fid):
 
 def write_key(row, master_pub, label="", path=None):
 
-    import json
-    import pyrage
-    from vault import keys as VK
+    import agecrypt
     if not master_pub:
         return
-    body = json.dumps(dict(v=1, id=row["id"], session=row["session_id"], label=label, kind=row["kind"], name=row["name"],
-                           size=row["size"], fkey=row["fkey"], trail=key_trail(row))).encode()
+    body = key_body(row, label)
     p = Path(path) if path else key_path(row["id"])
+    write_key_bytes(p, agecrypt.encrypt(body, [master_pub]))
+
+def key_body(row, label=""):
+
+    import json
+    return json.dumps(dict(v=1, id=row["id"], session=row["session_id"], label=label, kind=row["kind"], name=row["name"],
+                           size=row["size"], fkey=row["fkey"], trail=key_trail(row))).encode()
+
+def write_key_bytes(p, data):
+
+    p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + f".{secrets.token_hex(4)}.tmp")
-    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))
-    os.replace(tmp, p)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    try:
+        dfd = os.open(p.parent, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
 
 def label_of(con, row):
 
@@ -177,8 +201,13 @@ def read_file_plain(path, fid, fkey, out, size=None):
         if not nxt:
             raise ValueError("a sealed photo with no records")
         while nxt:
-            ct = f.read(_rec_len(nxt))
+            n = _rec_len(nxt)
+            ct = f.read(n)
+            if len(ct) != n:
+                raise ValueError("a sealed photo is cut short")
             nxt = f.read(4)
+            if nxt and len(ct) != REC + 16:
+                raise ValueError("a sealed photo has a short record before its last")
             pt = aes.decrypt(_nonce(index), ct, _aad(fid, index, not nxt))
             total += len(pt)
             out.write(pt)
@@ -340,6 +369,8 @@ def iter_plain(row):
             raise ValueError("not a sealed photo")
         for index in range(row["records"]):
             n = _rec_len(f.read(4))
+            if n != REC + 16 and index < row["records"] - 1:
+                raise ValueError("a sealed photo has a short record before its last")
             ct = f.read(n)
             if len(ct) != n:
                 raise ValueError("a sealed photo is cut short")
@@ -652,7 +683,7 @@ def open_sealed(con, sid, master_secret, backend, dest_dir, only=(), lost=None):
 
     import io
     import json
-    import pyrage
+    import agecrypt
     from pathlib import Path as _P
     from vault import keys as VK
     ident = VK.parse_secret(master_secret)
@@ -667,7 +698,7 @@ def open_sealed(con, sid, master_secret, backend, dest_dir, only=(), lost=None):
             continue
         kb = io.BytesIO()
         backend.get_stream(name[:-4] + ".key", kb)
-        m = json.loads(pyrage.decrypt(kb.getvalue(), [ident]))
+        m = json.loads(agecrypt.decrypt(kb.getvalue(), [ident]))
         if m.get("id") != r["id"] or int(m.get("session") or 0) != int(sid) or int(m.get("size") or -1) != int(r["size"]):
             raise ValueError(f"the key record for {r['name']} belongs to another file")
         out = _P(dest_dir) / r["kind"] / clean_name(r["name"])
@@ -732,15 +763,27 @@ def config_mark(cfg):
 
 def mirror_pass(con, backend, audit=False):
 
+    import locks
+    with locks.MIRROR:
+        return _mirror_pass(con, backend, audit)
+
+def _mirror_pass(con, backend, audit=False):
     copied = fetched = removed = 0
     mark = location_mark(backend)
     rows = con.execute("SELECT * FROM photo_files WHERE state='done'").fetchall()
+    from vault import offsite
+    if offsite.is_offsite(backend):
+        skip = offsite.excluded(con)
+        rows = [r for r in rows if r["session_id"] not in skip]
     for r in rows:
         p, name = path_of(r["id"]), MIRROR + f"{r['id']}.lap"
         if not p.exists() and r["mirrored"]:
             fetch_back(r, backend)
             fetched += 1
             continue
+        if not p.exists():
+            continue
+
         if r["mirrored"] == mark and (not audit or backend.stat(name) == r["ct_len"]):
             continue
         if r["mirrored"] == backend.kind and backend.stat(name) == r["ct_len"] and _remote_sha(backend, name) == _file_sha(p):
@@ -789,7 +832,11 @@ def mirror_pass(con, backend, audit=False):
 def upload_mirror_keys(con, backend):
 
     copied = left = 0
-    for r in con.execute("SELECT id FROM photo_files WHERE state='done' AND mirrored IS NOT NULL").fetchall():
+    from vault import offsite
+    skip = offsite.excluded(con) if offsite.is_offsite(backend) else set()
+    for r in con.execute("SELECT id, session_id FROM photo_files WHERE state='done' AND mirrored IS NOT NULL").fetchall():
+        if r["session_id"] in skip:
+            continue
         kp = key_path(r["id"])
         if not kp.exists():
             continue
@@ -811,3 +858,4 @@ def fingerprint(row):
     for b in iter_plain(row):
         h.update(b)
     return h.hexdigest()
+

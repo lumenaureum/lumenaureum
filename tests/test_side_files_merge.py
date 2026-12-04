@@ -124,3 +124,4 @@ def test_number_marks_take_turns(install, monkeypatch):
     for t in ts:
         t.join()
     assert len(set(got)) == 2
+

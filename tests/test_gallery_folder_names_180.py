@@ -61,3 +61,4 @@ def test_move_galleries_refuses_a_folder_the_studio_page_uses(env, tmp_path):
     assert "can't be called photos/: the studio page uses that name for its own files" in page and "Put 1 gallery on the new host" not in page
     c.post("/galleries/move", environ_base=E)
     assert not (new / GID).exists()
+

@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 BASE = "https://app.test"
@@ -30,6 +31,11 @@ def env(tmp_path, monkeypatch):
     _sql(A, "INSERT INTO people (household_id, name, role, email, phone) VALUES (1, 'Dana Keystone', 'adult', "
             "'dana@keystone.example.com', '555-555-0199')")
     return A, c
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _sql(A, s, args=()):
     con = A.connect()
@@ -264,7 +270,8 @@ def gal(tmp_path, monkeypatch):
     for i, col in enumerate(((120, 90, 60), (60, 90, 120)), 1):
         Image.new("RGB", (400, 300), col).save(src / f"img{i}.jpg", "JPEG", quality=95)
     _sql(A, "INSERT INTO households (name) VALUES ('Lane')")
-    _sql(A, "INSERT INTO sessions (household_id, type, stage, shoot_date) VALUES (1, 'family', 'shot', '2026-10-01')")
+
+    _sql(A, "INSERT INTO sessions (household_id, type, stage, shoot_date) VALUES (1, 'family', 'shot', '2026-06-01')")
     from plugins import gallery as G
     return A, c, G
 
@@ -293,3 +300,4 @@ def test_a_gallery_built_before_the_proof_mark_says_so_and_rebuilds_with_it(gal)
     assert "Rebuild with the proof mark" not in page()
     _look(c, "")
     assert "Rebuild with the proof mark" not in page()
+

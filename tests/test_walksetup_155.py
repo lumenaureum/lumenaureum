@@ -216,3 +216,4 @@ def test_the_accent_chosen_on_the_studio_page_reaches_the_pasted_button_and_the_
 def test_the_studio_page_css_takes_the_accent():
     from plugins import studio_page as S
     assert "--gold: {accent};" in S.CSS
+

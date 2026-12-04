@@ -6,6 +6,12 @@ from datetime import date, timedelta
 
 from test_money_audit_130 import E, env, get_zip, household, line, one, pay, post, run, session, tot, year
 from test_285_155 import in_req, page, tax_lines, taxes, waiting_for_yes
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def text(h):
     h = re.sub(r"<script.*?</script>|<style.*?</style>", " ", h, flags=re.S)
@@ -112,3 +118,4 @@ def test_a_print_invoice_names_the_studios_own_tax(tmp_path, monkeypatch):
     TP.invoiced(e)
     inv = json.loads(TP.orders(e)[0]["invoice_data"])
     assert inv["tax_cents"] > 0 and inv["tax_line"] == "VAT (20%)", inv["tax_line"]
+

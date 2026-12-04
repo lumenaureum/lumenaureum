@@ -9,6 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 sync_api = pytest.importorskip("playwright.sync_api")
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -47,6 +48,11 @@ def app_(tmp_path, monkeypatch):
     finally:
         con.close()
     return A, c
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _page(browser, c, width=1280, hover=True):
     def handle(route, request):
@@ -188,3 +194,4 @@ def test_client_faces_keep_their_contrast_on_today(browser, app_):
         assert ratios and min(ratios) >= 4.5, ratios
     finally:
         ctx.close()
+

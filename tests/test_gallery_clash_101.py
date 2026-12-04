@@ -143,3 +143,4 @@ def test_client_clash_lists_fields_by_name(tmp_path, monkeypatch):
     for name, mine in (("name", "Lane family"), ("address", ""), ("notes", ""), ("source", "Fair")):
         assert f'<tr data-field="{name}" data-mine="{mine}">' in page
     assert '<a class="btn" href="/client/1">Reload and discard what I typed</a>' in page
+

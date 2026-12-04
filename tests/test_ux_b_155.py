@@ -4,6 +4,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -152,6 +154,7 @@ def test_nothing_online_the_gallery_update_runs_unseen(env):
     assert j and j["state"] == "done", j
     assert j["quiet"] and not [v for v in jobs.visible() if v["key"] == "upgrade-140"]
 
+@pytest.mark.real_clock("a background job's start time, read as elapsed time, not the calendar")
 def test_a_shown_job_is_docked_in_the_page_on_a_wide_screen(env):
     import jobs
     A, c = env
@@ -162,3 +165,4 @@ def test_a_shown_job_is_docked_in_the_page_on_a_wide_screen(env):
     assert main.index('<aside class="jobs"') < main.index("</main>")
     wide = re.search(r"@media \(min-width: 641px\) \{\s*\.jobs \{ position: static;", CSS)
     assert wide
+

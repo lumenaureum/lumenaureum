@@ -5,6 +5,9 @@
   {"page": "1.3.1", "scripts": "current", "result": "refuses",
    "why": "the open-tab case only: a 1.3.1 page left open while its gallery is refit to 1.4",
    "scenarios": {"send": "Couldn't send. Please tell your photographer.", "draft": "Saved on this device"}},
+  {"page": "1.4.0", "scripts": "current", "result": "refuses",
+   "why": "the open-tab case only: a page from 1.4 to 1.7 (it seals LAS1) left open while its gallery is refit to 1.8; the 1.8.0 scripts take no new LAS1 (security review, owner's decision 2026-12-03), and the refit puts the 1.8 page up with them",
+   "scenarios": {"send": "Couldn't send. Please tell your photographer.", "draft": "Saved on this device"}},
   {"page": "current", "scripts": "1.3.1", "result": "never",
    "why": "the page goes up last, after the scripts it needs; the refit replaces the scripts first and proves them running"}
  ]

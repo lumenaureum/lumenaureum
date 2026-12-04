@@ -104,7 +104,7 @@ def test_seal_open_shred(tmp_path, con, s3):
         assert bk.stat(name) is None
     with pytest.raises(KeyError):
         K.session_identity(con, 7, secret)
-    import pyrage
+    import agecrypt as pyrage
     with pytest.raises(Exception):
         pyrage.decrypt(keep.getvalue(), [K.parse_secret(secret)])
 
@@ -181,3 +181,4 @@ def test_daily_copy_to_second_location(tmp_path, con, s3):
     S.destroy_session(con, 1, [primary])
     assert SY.run(con, primary, s3) == (0, 2)
     assert len(s3.list()) == 1
+

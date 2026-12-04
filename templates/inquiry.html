@@ -15,7 +15,7 @@
   {% set types_ = C.SESSION_TYPES.items()|selectattr(0, 'in', C.NEW_SESSION_TYPES)|list %}{% set types_ = types_|selectattr(0, 'equalto', last_type)|list + types_|rejectattr(0, 'equalto', last_type)|list %}
   <div class="row" style="flex-wrap:wrap;gap:8px">{% for k, v in types_ %}<a class="btn quiet" href="{{ url_for('inquiry', hid=h.id, type=k, msg=msg.id if msg else None) }}"{% if loop.first %} autofocus{% endif %}>{{ v }}</a>{% endfor %}</div>
   
-  <p class="ui-mute" style="margin:8px 0 0">Not listed? <a class="ui-go" href="{{ url_for('setup_step', step='shoot') }}#types">Add a kind of shoot in Settings, What you shoot</a>.</p>
+  <p class="ui-mute" style="margin:8px 0 0">Not listed? <a class="ui-go" href="{{ url_for('setup_step', step='shoot', inquiry=h.id, msg=msg.id if msg else None) }}#types">Add a kind of shoot in Settings, What you shoot</a>.</p>
 </div>
 
 {% else %}

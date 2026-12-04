@@ -252,3 +252,4 @@ def test_a_gallery_online_keeps_its_status_while_it_is_rebuilt(env):
         assert "Not online yet" in page and "Building the gallery" in page
     finally:
         JOBS.pop(sid, None)
+

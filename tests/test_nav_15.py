@@ -151,3 +151,4 @@ def test_a_plugin_section_never_spills_the_desktop_bar(browser, env, width):
         _desktop_checks(p, "/equipment (back)", items)
     finally:
         ctx.close()
+

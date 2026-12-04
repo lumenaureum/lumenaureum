@@ -225,3 +225,4 @@ def test_a_refund_written_outside_the_app_gets_the_default(env):
     paid_in_full(A, c, freeze)
     run(A, "INSERT INTO payments (session_id, kind, amount, received, method, tax, taxable) VALUES (1, 'refund', -350, '2026-07-10', 'cash', 0, 0)")
     assert stored(A) is None and blocked(A) == 350
+

@@ -5,13 +5,14 @@ from datetime import datetime, timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 FETCH = {"X-Fetch": "1"}
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, request):
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
@@ -20,6 +21,8 @@ def env(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     fresh_modules()
     import app as A
+    if not request.node.get_closest_marker("real_clock"):
+        freeze_clock(monkeypatch)
     c = signed_in_client(A)
     con = A.connect()
     try:
@@ -30,6 +33,10 @@ def env(tmp_path, monkeypatch):
     finally:
         con.close()
     return A, c
+
+@pytest.fixture(autouse=True)
+def calm_day(env):
+    pass
 
 def _sql(A, sql, args=()):
     con = A.connect()
@@ -262,6 +269,7 @@ def test_shot_entry_closes_preshoot_steps_as_not_needed(env):
         assert t[1] and t[2] == "na", title
     assert "Not needed: Send the session sheet, Confirm time and place." in _history(A)[-1]
 
+@pytest.mark.real_clock("needs an app change: the stage log takes its date from SQLite's date('now'), which the clock pin cannot reach")
 def test_new_stage_steps_are_never_late_on_entry(env):
     A, c = env
     _session(A, "booked", days=-12, logged=[("booked", -40)])
@@ -514,3 +522,4 @@ def test_in_place_answers_without_reload(env):
     r = c.post("/session/1/quick", data={"act": "book", "back": "/c/1?s=1"}, environ_base=E)
     assert r.status_code == 302 and r.headers["Location"].endswith("/c/1?s=1")
     assert c.get(r.headers["Location"], environ_base=E).status_code == 200
+

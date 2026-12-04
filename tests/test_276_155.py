@@ -115,3 +115,4 @@ def test_s3_endpoint_on_loopback_gets_no_gallery_warning():
     rows = setup.conn_rows({"type": "s3", "bucket": "b", "endpoint": "https://127.0.0.1:9000", "access_key": "k"})
     assert not any(WARN in v for _, v in rows)
     assert setup.gallery_only_here("https://203.0.113.9/g/") is None
+

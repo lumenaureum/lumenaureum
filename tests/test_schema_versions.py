@@ -80,3 +80,4 @@ def test_an_install_from_before_1_0_upgrades_with_a_backup(tmp_path, monkeypatch
     con = A.connect()
     assert A._schema_version(con) == A.SCHEMA_VERSION >= 2 and taken == ["upgrade"]
     con.close()
+

@@ -269,3 +269,23 @@ def test_the_sweep_lists_any_kind_of_web_host_and_a_failure_offers_nothing(site,
     site.c.post("/galleries/strays/remove", environ_base=E)
     assert not (site.host / "oldid1234abcd").exists() and (site.host / gid).is_dir()
     assert "not known to this studio" not in _today(site)
+
+def test_a_sealed_file_folder_nobody_owns_is_offered_and_removed_when_asked(site):
+
+    import arcacollect
+    site.gallery("Still Here")
+    orphan, owned = arcacollect.new_set_id(), arcacollect.new_set_id()
+    for f in (orphan, owned):
+        (site.host / f).mkdir()
+        (site.host / f / "arca-1.bin").write_bytes(b"ciphertext")
+        (site.host / f / "collect.php").write_text("<?php")
+        (site.host / f / ".htaccess").write_text("Require all denied")
+    site.q("""INSERT INTO arca_files (session_id, part, parts, set_id, made_at, fingerprint, host_path)
+              VALUES (1, 1, 1, ?, '2026-12-03T00:00:00Z', ?, ?)""", ("s" * 22, "f" * 96, f"{owned}/arca-1.bin"))
+    _after_unlock(site)
+    page = site.c.get("/galleries/move", environ_base=E).get_data(as_text=True)
+    assert orphan in page and owned not in page
+    site.c.post("/galleries/strays/remove", environ_base=E)
+    assert not (site.host / orphan).exists()
+    assert (site.host / owned / "arca-1.bin").is_file()
+

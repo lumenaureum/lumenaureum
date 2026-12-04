@@ -19,6 +19,8 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
 
+pytestmark = pytest.mark.real_clock("the web host runs in a php subprocess and the viewer in a real browser, both on "
+                                    "the real clock; the app must agree with them")
 E = {"REMOTE_ADDR": "127.0.0.1"}
 DESK = dict(viewport={"width": 1280, "height": 860})
 PHONE = dict(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
@@ -421,3 +423,4 @@ def test_the_same_folder_with_a_trailing_slash_is_not_a_new_host(site):
     site.c.post("/galleries/move", environ_base=E)
     site.c.post("/galleries/clear-old", environ_base=E)
     assert host_has(site.host / gid, "manifest.bin")
+

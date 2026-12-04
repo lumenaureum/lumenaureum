@@ -116,3 +116,4 @@ def test_failed_job_message_is_scrubbed(monkeypatch):
         time.sleep(0.02)
     msg = jobs.JOBS["authlow-k"]["message"]
     assert "vault unreachable" in msg and "hunter2" not in msg and "abc123" not in msg
+

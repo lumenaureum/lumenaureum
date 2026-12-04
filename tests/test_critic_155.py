@@ -6,7 +6,14 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_client_page_141 import E, _page, _session, env
+
+@pytest.fixture(autouse=True)
+def calm_day(request, monkeypatch):
+
+    if "env" in request.fixturenames:
+        freeze_clock(monkeypatch)
 
 def q(A, sql, args=()):
     con = A.connect()
@@ -173,3 +180,4 @@ def test_finances_says_overdue_for_the_late_deposit_only_not_the_whole_balance(e
     due_["d"] = A.today().isoformat()
     row = _row(c, (A.today() + timedelta(days=40)).year)
     assert "Overdue" not in row and "Deposit " + dep_txt in row, row
+

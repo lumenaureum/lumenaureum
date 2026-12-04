@@ -40,3 +40,4 @@ def test_menus_close_on_a_click_away_and_only_one_is_open(browser, env):
         assert _open(p) == ["f1"]
     finally:
         ctx.close()
+

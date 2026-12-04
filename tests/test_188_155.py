@@ -21,3 +21,4 @@ def test_take_the_old_copies_down_reaches_the_folder_named_by_the_old_id(site):
     assert not (first / OLD).exists()
     assert not site.VW.config().get("gallery_hosts_prev")
     assert (site.tmp / "host2" / gid / "index.html").is_file() or any((site.tmp / "host2" / gid).iterdir())
+

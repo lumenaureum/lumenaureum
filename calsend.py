@@ -805,3 +805,4 @@ def test_event(now=None):
     now = now or datetime.now(timezone.utc)
     start = (now + timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
     return dict(summary=TEST_SUMMARY, start=start, end=start + timedelta(minutes=30), all_day=False, tentative=False)
+

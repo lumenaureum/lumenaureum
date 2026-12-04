@@ -14,3 +14,4 @@ def test_the_edit_form_posts_where_saving_happens(env):
     assert "/session/1" in actions
     for a in set(actions):
         assert c.post(a, data={}, environ_base=E).status_code != 405, a
+

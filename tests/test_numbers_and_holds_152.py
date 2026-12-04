@@ -3,8 +3,16 @@ import os
 import sys
 from datetime import timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_stage_logic_150 import E, _price, _session, _sql, env
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _found(c, term, what):
 
@@ -110,3 +118,4 @@ def test_sessions_the_update_moved_on_are_listed_once_with_the_usual_date(env):
     c.post("/today/raw-held/hide", data={"back": "/"}, environ_base=E)
     assert 'id="raw-held"' not in _page(c, "/")
     assert "Originals and selection: no deletion date set" in _page(c, "/c/1?s=2")
+

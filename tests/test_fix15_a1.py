@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -27,6 +28,11 @@ def env(tmp_path, monkeypatch):
     _sql(A, "INSERT INTO households (id, name) VALUES (1, 'Keystone Realty Group')")
     _sql(A, "INSERT INTO people (household_id, name, role, email) VALUES (1, 'Kim Ray', 'adult', 'kim@example.com')")
     return A, c
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _sql(A, sql, args=()):
     con = A.connect()
@@ -316,3 +322,4 @@ def test_the_maker_is_never_a_short_list_and_new_passphrase_replaces_it(env):
         c.post("/session/1/codeword", data={"back": "/c/1?s=1"}, environ_base=E)
         seen.add(_sql(A, "SELECT gallery_codeword FROM sessions WHERE id=1")[0][0])
     assert len(seen) == 4
+

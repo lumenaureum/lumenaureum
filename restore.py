@@ -9,6 +9,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import agecrypt as AC
 import datakey
 import db as D
 
@@ -351,6 +352,8 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                               "when it was made. It was not opened. Choose another backup.")
             except FileNotFoundError:
                 raise Refused("That backup file isn't in the backup folder any more. Choose another.")
+            except AC.DecryptError as e:
+                raise Refused(_key_words() if _wrong_key(e) else _damaged_words())
             except ValueError as e:
                 words = str(e)
                 if "unexpected entry" in words and "faces" in words:
@@ -460,7 +463,7 @@ def _no_master_waiting(connect):
 
 def _wrong_key(e):
 
-    return "no matching keys" in str(e).lower()
+    return bool(getattr(e, "wrong_key", False)) or "no matching keys" in str(e).lower()
 
 def _damaged_words():
     return ("That file is damaged or isn't a Lumen Aureum backup, so it can't be opened. Choose another backup file. "
@@ -699,6 +702,7 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
     def restart():
 
         end_sessions()
+        datakey.mark_floor()
         soft_restart()
         import sys
         if "gunicorn" in sys.modules and not os.environ.get("CRM_TESTING"):
@@ -764,8 +768,9 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
                 th.fail(ip_, "claim code")
             return choose(fresh, "Wrong setup code. A restart makes a new one.", 400)
         secret = (request.form.get("secret") or "").strip()
-        if not secret.startswith("AGE-SECRET-KEY-1") or len(secret) > 200:
-            return choose(fresh, "Paste the whole master key (it starts AGE-SECRET-KEY-1).", 400)
+        if not secret.startswith(("AGE-SECRET-KEY-PQ-1", "AGE-SECRET-KEY-1")) or len(secret) > 200:
+            return choose(fresh, "Paste the whole master key (it starts AGE-SECRET-KEY-PQ-1, or AGE-SECRET-KEY-1 for "
+                                 "a backup from before the upgrade).", 400)
         src = request.form.get("source") or ""
         stamp = ""
         if src.startswith("aside:") and not fresh:
@@ -820,6 +825,9 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
                 return review(fresh, "That isn't your password. Nothing was changed.", 400)
 
             second = app.config.get("second_factor_ok")
+            waits_ = (app.config.get("second_factor_wait") or (lambda: ""))()
+            if waits_:
+                return review(fresh, waits_ + " Nothing was changed.", 429)
             if not second or not second(session.get("uid"), (request.form.get("code") or "").strip()):
                 if th is not None:
                     th.fail(ip_, "two-factor code (restore)")
@@ -869,3 +877,4 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
 def _unchecked():
     from vault import cli
     return cli.UNCHECKED.format(what="backup")
+

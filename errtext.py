@@ -66,3 +66,4 @@ def plain(e, limit=LIMIT):
     else:
         own = _OWN_ERRNO.sub("", str(e))
     return scrub(own, limit) or kind
+

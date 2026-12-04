@@ -115,3 +115,4 @@ def test_no_script_decides_the_theme():
     base = open(os.path.join(ROOT, "templates", "base.html")).read()
     assert 'data-theme="{{ app_theme() }}"' in base
     assert "<script>" not in base and "data-theme" not in open(os.path.join(ROOT, "static", "ui.js")).read()
+

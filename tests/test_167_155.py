@@ -8,7 +8,8 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import TEST_PASSWORD, fresh_modules, signed_in_client
+from clockpin import freeze_clock
+from helpers import confirm_data, TEST_PASSWORD, fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 TOTP = "JBSWY3DPEHPK3PXP"
@@ -23,6 +24,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_PHOTOS_ROOT", str(tmp_path / "photos"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     return A, c, tmp_path
 
@@ -57,7 +59,7 @@ def take_effect(c=None):
 
 def shown_key(c):
     page = c.get("/security/new-master-key", environ_base=E).get_data(as_text=True)
-    return re.search(r"AGE-SECRET-KEY-1[0-9A-Z]+", page).group(0), page
+    return re.search(r"AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]+", page).group(0), page
 
 def test_old_key_stops_new_key_opens_password_still_does(env):
     A, c, _ = env
@@ -68,7 +70,7 @@ def test_old_key_stops_new_key_opens_password_still_does(env):
     new, page = shown_key(c)
     assert "data-print" in page and "data-copy" in page
     assert datakey.unwrap_master(old) == before
-    r = c.post("/security/new-master-key", data=dict(tail=new[-6:]), environ_base=E)
+    r = c.post("/security/new-master-key", data=confirm_data(c, "/security/new-master-key", new), environ_base=E)
     assert r.location.endswith("/security#master-pending")
     assert datakey.unwrap_master(old) == before
     take_effect()
@@ -119,14 +121,15 @@ def test_a_wrong_ending_or_walking_away_changes_nothing(env):
     import datakey
     start(c)
     new, _ = shown_key(c)
-    r = c.post("/security/new-master-key", data=dict(tail="XXXXXX"), environ_base=E)
+    r = c.post("/security/new-master-key", data=dict(confirm_key="XXXX"), environ_base=E)
     assert new in r.get_data(as_text=True)
     assert datakey.unwrap_master(c.master_secret)
     other = A.app.test_client()
     assert "AGE-SECRET-KEY" not in other.get("/security/new-master-key", environ_base=E).get_data(as_text=True)
+    picks = confirm_data(c, "/security/new-master-key", new)
     for st in auth.NEWKEY.values():
         st["at"] -= auth.NEWKEY_TTL + 1
-    assert c.post("/security/new-master-key", data=dict(tail=new[-6:]), environ_base=E).location.endswith("#master-key")
+    assert c.post("/security/new-master-key", data=picks, environ_base=E).location.endswith("#master-key")
     assert datakey.unwrap_master(c.master_secret)
     with pytest.raises(ValueError):
         datakey.unwrap_master(new)
@@ -146,7 +149,7 @@ def test_session_keys_move_and_old_archives_are_marked_closed(env):
         con.close()
     start(c)
     new, _ = shown_key(c)
-    c.post("/security/new-master-key", data=dict(tail=new[-6:]), environ_base=E)
+    c.post("/security/new-master-key", data=confirm_data(c, "/security/new-master-key", new), environ_base=E)
     take_effect()
     con = A.connect()
     try:
@@ -170,7 +173,7 @@ def test_session_keys_move_and_old_archives_are_marked_closed(env):
 def test_photo_keys_beside_each_photo_follow_the_new_key(env, monkeypatch):
     A, c, tmp = env
     import json
-    import pyrage
+    import agecrypt as pyrage
     import photostore
     monkeypatch.setattr(photostore, "ROOT", tmp / "photos" / "sealed")
     from vault import keys as K
@@ -188,7 +191,7 @@ def test_photo_keys_beside_each_photo_follow_the_new_key(env, monkeypatch):
         con.close()
     start(c)
     new, _ = shown_key(c)
-    c.post("/security/new-master-key", data=dict(tail=new[-6:]), environ_base=E)
+    c.post("/security/new-master-key", data=confirm_data(c, "/security/new-master-key", new), environ_base=E)
     take_effect()
     m = json.loads(pyrage.decrypt(photostore.key_path(fid).read_bytes(), [K.parse_secret(new)]))
     assert m["id"] == fid
@@ -203,6 +206,7 @@ def test_security_page_offers_it_folded(env):
 @pytest.fixture
 def venv(tmp_path, monkeypatch):
 
+    freeze_clock(monkeypatch)
     import io
     import json
     from datetime import date, timedelta
@@ -244,7 +248,7 @@ def replace(c, old="", pw=TEST_PASSWORD):
     jobs.JOBS.pop("new-master", None)
     os.environ["CRM_JOBS_ASYNC"] = "1"
     try:
-        r = c.post("/security/new-master-key", data=dict(tail=new[-6:]), environ_base=E)
+        r = c.post("/security/new-master-key", data=confirm_data(c, "/security/new-master-key", new), environ_base=E)
         if not old and r.location.endswith("#master-pending"):
             take_effect(c)
     finally:
@@ -340,7 +344,7 @@ def test_photo_copies_on_the_backup_location_follow_the_new_key(venv):
     A, c, tmp, store = venv
     import io
     import json
-    import pyrage
+    import agecrypt as pyrage
     import photostore
     from vault import backends as B, keys as K
     con = A.connect()
@@ -363,7 +367,9 @@ def test_the_sign_in_change_notice(env, monkeypatch):
     A, c, _ = env
     import json
     from datetime import datetime, timedelta
+    from datetime import time as dtime
     import inboxnotice as N
+
     sent = []
     monkeypatch.setattr(N.locknotice, "_post", lambda url, body, headers: sent.append((body.decode(), dict(headers))))
     con = A.connect()
@@ -389,7 +395,10 @@ def test_the_sign_in_change_notice(env, monkeypatch):
     c.post("/security/notice", data=dict(act="cred", cred_on="1"), environ_base=E)
     assert 'data-autosubmit checked>Your password, master key, or recovery codes changed' in \
         c.get("/settings?tab=notifications", environ_base=E).get_data(as_text=True)
-    for act in (dict(act="codes"), dict(act="password", password="another long pass 1", password2="another long pass 1")):
+    for n, act in enumerate((dict(act="codes"), dict(act="password", password="another long pass 1",
+                                                     password2="another long pass 1"))):
+
+        freeze_clock(monkeypatch, at=dtime(12, 1 + n))
         c.post("/security", data=dict(current=TEST_PASSWORD, **act), environ_base=E)
         assert pending()
         assert N.cred_tick(A.connect, cfg) == "sent"
@@ -399,6 +408,7 @@ def test_the_sign_in_change_notice(env, monkeypatch):
     assert headers["Title"] == "Studio sign-in changed" == N.CRED_TITLE
     assert body == N.CRED_TEXT and "password" not in body.lower() and "recovery" not in body.lower()
     monkeypatch.setattr(N.locknotice, "_post", lambda *a: (_ for _ in ()).throw(OSError("down")))
+    freeze_clock(monkeypatch, at=dtime(12, 3))
     assert replace(c, pw="another long pass 1")[0]
     t0 = datetime.now()
     assert N.cred_tick(A.connect, cfg, t0) == "failed"
@@ -407,3 +417,4 @@ def test_the_sign_in_change_notice(env, monkeypatch):
     assert N.cred_tick(A.connect, cfg, t0 + N.RETRY) == "sent"
     acts = " ".join(r_[0] for r_ in A.connect().execute("SELECT action FROM audit"))
     assert "Turned on the sign-in change notice" in acts
+

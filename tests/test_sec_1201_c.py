@@ -62,8 +62,8 @@ def test_a_link_to_this_machine_is_refused_at_connect(tmp_path, monkeypatch):
 
     import calsend
     import plugin_install as P
-    from test_300_plugin_install import PUB, _serve, build
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    from test_300_plugin_install import use_test_keys, _serve, build
+    use_test_keys(monkeypatch, P)
     monkeypatch.setattr(P, "LINK_PEER_OK", None)
     m, data = build(package="sample_tool.zip")
     srv = _serve(tmp_path, {"/m.json": json.dumps(m).encode(), "/sample_tool.zip": data})
@@ -78,8 +78,8 @@ def test_a_link_to_this_machine_is_refused_at_connect(tmp_path, monkeypatch):
 def test_a_server_error_is_not_named_by_its_status(tmp_path, monkeypatch):
     import calsend
     import plugin_install as P
-    from test_300_plugin_install import PUB, _serve
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    from test_300_plugin_install import use_test_keys, _serve
+    use_test_keys(monkeypatch, P)
     monkeypatch.setattr(P, "LINK_PEER_OK", lambda a: True)
     srv = _serve(tmp_path, {"/gone.json": (418, {}, b"")})
     monkeypatch.setattr(calsend, "CA_FILE", srv.cafile)
@@ -92,8 +92,8 @@ def test_a_server_error_is_not_named_by_its_status(tmp_path, monkeypatch):
 
 def test_nothing_is_downloaded_before_the_password_and_the_code_is_checked_after(tmp_path, monkeypatch):
     import plugin_install as P
-    from test_300_plugin_install import PUB, confirm
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    from test_300_plugin_install import use_test_keys, confirm
+    use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     fetched = []
 
@@ -117,8 +117,8 @@ def test_nothing_is_downloaded_before_the_password_and_the_code_is_checked_after
 
 def test_the_link_in_history_is_cut_to_scheme_host_and_path(tmp_path, monkeypatch):
     import plugin_install as P
-    from test_300_plugin_install import PUB, build, confirm
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    from test_300_plugin_install import use_test_keys, build, confirm
+    use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     m, data = build()
     def from_link(link, taken=(), keys=None):
@@ -136,8 +136,8 @@ def test_the_link_in_history_is_cut_to_scheme_host_and_path(tmp_path, monkeypatc
 
 def test_an_older_signed_version_put_back_in_the_folder_never_runs(tmp_path, monkeypatch):
     import plugin_install as P
-    from test_300_plugin_install import NAME, PUB, build, confirm, turn_on
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    from test_300_plugin_install import NAME, build, confirm, turn_on, use_test_keys
+    use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     c.post("/settings/plugins/add", data=dict(confirm(A), how="file", package=(io.BytesIO(build(version="1.1.0")[1]),
                                                                                 "p.zip")),
@@ -165,8 +165,8 @@ def test_an_older_signed_version_put_back_in_the_folder_never_runs(tmp_path, mon
 
 def test_a_removed_plugin_planted_back_never_runs(tmp_path, monkeypatch):
     import plugin_install as P
-    from test_300_plugin_install import NAME, PUB, build
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    from test_300_plugin_install import NAME, build, use_test_keys
+    use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     m, data = build()
     _m, files = P.verify_package(data)
@@ -267,4 +267,5 @@ def test_prepare_for_the_lab_writes_nothing_on_a_get(pe):
     pe.c.get(f"/prints/order/{o['id']}/prepare", environ_base=PE.E)
     assert PE.q(pe, "SELECT state FROM print_orders")[0]["state"] == "paid"
     assert len(PE.q(pe, "SELECT * FROM audit")) == n
+
 

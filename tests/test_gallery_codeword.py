@@ -16,3 +16,4 @@ def test_vectors_and_normalizing():
     assert a["key"] == b["key"]
     assert G.codeword_key(a["link_key"], a["gallery_id"], "") == a["link_key"]
     assert G.codeword_key(a["link_key"], "galOTHER0000", a["word"]) != a["key"]
+

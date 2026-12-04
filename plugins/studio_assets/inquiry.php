@@ -1,7 +1,7 @@
 <?php
 // Keeps one inquiry sent from the studio page's form, for Lumen Aureum to collect on its next check. The visitor's
-// browser sealed it to the studio's public key (the shared sealed format, LAS1, purpose inquiry: ECDH P-256 with a
-// one-time key, HKDF-SHA256, AES-256-GCM), so only the app, which holds the private key, can read it; nothing readable
+// browser sealed it to the studio's public key (the shared sealed format, LAS2, purpose inquiry: ECDH P-384 with a
+// one-time key, HKDF-SHA384, AES-256-GCM), so only the app, which holds the private key, can read it; nothing readable
 // ever reaches this host, its folders or its logs.
 // It accepts only that envelope, as one form field (d=, base64url without padding, which web firewalls accept), with
 // the studio key's ID ($KID) in its header, 16 KB at most, and not readable text (sealed.php checks its shape). With
@@ -20,7 +20,7 @@
 // holds an empty index.html, so a web server that lists folders shows nothing there either.
 // Each file is named <sender>-<content>.las: the sender as a keyed hash (never the address itself). Files of any other
 // name in the folder are never counted, listed, replaced or removed here.
-header('X-Host-Scripts: 1.6.7');
+header('X-Host-Scripts: 1.8.0');
 $SALT = 'unbuilt';   // random for each install, written in when the site is built (PHP source is never served)
 $WORK = 17;          // leading zero bits the proof of work needs (the form carries the same number)
 $KID = '';           // the studio key's ID (16 hex), written in when the site is built

@@ -44,6 +44,10 @@ class Backend:
     def list(self, prefix=""): raise NotImplementedError
     def delete(self, name): raise NotImplementedError
 
+    def replace(self, src, dst):
+
+        return False
+
     def remove_dir(self, prefix):
         pass
 
@@ -153,8 +157,22 @@ class LocalBackend(Backend):
             return None
 
     def list(self, prefix=""):
+
         out = []
-        for d, _, fs in os.walk(self.root):
+        start_rel = prefix.rsplit("/", 1)[0] if "/" in prefix else ""
+        start = os.path.join(self.root, *_check(start_rel).split("/")) if start_rel else self.root
+        if start_rel and (os.path.islink(start) or os.path.realpath(start) != os.path.join(
+                os.path.realpath(self.root), *start_rel.split("/"))):
+            return []
+        if start_rel and not os.path.isdir(start):
+            if os.path.lexists(start) or not os.path.isdir(self.root):
+                raise OSError(f"local: {start_rel}/ can't be listed")
+            return []
+
+        def failed(e):
+            if start_rel or os.path.normpath(getattr(e, "filename", "") or "") == os.path.normpath(start):
+                raise e
+        for d, _, fs in os.walk(start, onerror=failed):
             for fn in fs:
                 if fn.startswith("."):
                     continue
@@ -168,6 +186,21 @@ class LocalBackend(Backend):
             os.remove(self._p(name))
         except FileNotFoundError:
             pass
+
+    def replace(self, src, dst):
+        s_, d_ = self._p(src), self._p(dst)
+        if os.path.dirname(s_) != os.path.dirname(d_):
+            return False
+        os.replace(s_, d_)
+        try:
+            fd = os.open(os.path.dirname(d_), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+        return True
 
     def remove_dir(self, prefix):
         try:
@@ -300,7 +333,12 @@ class SFTPBackend(Backend):
 
     def put_stream(self, name, reader, content_type=None, cache_control=None):
         dst = self._p(name)
-        start = reader.tell() if hasattr(reader, "seek") and hasattr(reader, "tell") else None
+        start = None
+        try:
+            if getattr(reader, "seekable", lambda: hasattr(reader, "seek") and hasattr(reader, "tell"))():
+                start = reader.tell()
+        except (OSError, ValueError):
+            start = None
 
         def put(sf):
             if start is not None:
@@ -355,23 +393,31 @@ class SFTPBackend(Backend):
         return self._run(lambda sf: self._list(sf, prefix))
 
     def _list(self, sf, prefix):
-        out = []
 
-        def walk(d, rel):
+        out = []
+        import stat as st_
+        start_rel = prefix.rsplit("/", 1)[0] if "/" in prefix else ""
+        strict = bool(start_rel)
+
+        def walk(d, rel, top):
             try:
                 entries = sf.listdir_attr(d)
-            except IOError:
+            except IOError as e:
+                if isinstance(e, FileNotFoundError) or getattr(e, "errno", None) == 2:
+                    return
+                if top or strict:
+                    raise
                 return
-            import stat as st_
             for e in entries:
                 if e.filename.startswith("."):
                     continue
                 r = f"{rel}/{e.filename}" if rel else e.filename
                 if st_.S_ISDIR(e.st_mode):
-                    walk(posixpath.join(d, e.filename), r)
+                    if r.startswith(prefix) or prefix.startswith(r + "/"):
+                        walk(posixpath.join(d, e.filename), r, False)
                 elif r.startswith(prefix):
                     out.append(r)
-        walk(self.root, "")
+        walk(posixpath.join(self.root, start_rel) if start_rel else self.root, start_rel, True)
         return sorted(out)
 
     def delete(self, name):
@@ -384,6 +430,26 @@ class SFTPBackend(Backend):
                 if getattr(e, "errno", None) != 2:
                     raise
         return self._run(rm)
+
+    def replace(self, src, dst):
+
+        def mv(sf):
+            try:
+                sf.posix_rename(self._p(src), self._p(dst))
+                return True
+            except Exception as e:
+                if self._dropped(e):
+                    raise
+                if self.stat_in(sf, src) is None and self.stat_in(sf, dst) is not None:
+                    return True
+                return False
+        return self._run(mv)
+
+    def stat_in(self, sf, name):
+        try:
+            return sf.stat(self._p(name)).st_size
+        except IOError:
+            return None
 
     def remove_dir(self, prefix):
         def rmd(sf):
@@ -457,6 +523,10 @@ class S3Backend(Backend):
     def get_stream(self, name, writer):
         self.s3.download(self._k(name), writer)
 
+    def versioning(self):
+
+        return self.s3.versioning()
+
     def stat(self, name):
         return self.s3.head(self._k(name))
 
@@ -515,3 +585,4 @@ def from_config(cfg):
         return S3Backend(cfg["bucket"], cfg["access_key"], cfg["secret_key"], cfg.get("endpoint"), cfg.get("region"),
                          cfg.get("prefix", ""), cfg.get("addressing") or "auto")
     raise ValueError(f"unknown backend type {t!r}")
+

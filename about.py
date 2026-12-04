@@ -180,3 +180,4 @@ def register(app):
                                source=SOURCE, parts=components(), other=OTHER, signed_in=signed_in,
                                news=whats_new() if signed_in else [],
                                plugins=[p_ for p_ in __import__("app").PLUGINS_LOADED if not p_["built_in"]] if signed_in else [])
+

@@ -42,7 +42,8 @@ def test_311a_the_usual_delivery_is_still_saved_again(env):
     for leak in (b"SERIAL-123456", b"Nikon"):
         assert leak not in full
 
-def test_311a_originals_on_deliver_the_file_byte_for_byte(env):
+def test_311a_originals_on_deliver_the_picture_byte_for_byte_without_location_or_serials(env):
+
     A, c, G, tmp, src, host = env
     d = tmp / "adobe"
     d.mkdir()
@@ -56,9 +57,21 @@ def test_311a_originals_on_deliver_the_file_byte_for_byte(env):
     by_name = {it["n"]: it for it in m["items"]}
     it = by_name["final.jpg"]
     full = opened(G, key, (out / it["o"]).read_bytes(), it["o"])
-    assert full == orig and it["os"] == len(orig) and (it["ow"], it["oh"]) == (640, 480)
+    import arca
+    from PIL import Image as _I
+    assert full == arca.full_size_photo(orig) and it["os"] == len(full) and (it["ow"], it["oh"]) == (640, 480)
+    assert arca._jpeg_split(full)[1] == arca._jpeg_split(orig)[1]
+    ex = _I.open(io.BytesIO(full)).getexif()
+    assert ex.get(0x010F) == "Nikon" and 0x8825 not in ex and b"SERIAL-123456" not in full
+    assert _I.open(io.BytesIO(full)).info.get("icc_profile") == _I.open(io.BytesIO(orig)).info.get("icc_profile")
     zf = zipfile.ZipFile(io.BytesIO(reassemble(G, out, key, m["zips"][0])))
-    assert zf.read(it["on"]) == orig
+    assert zf.read(it["on"]) == full
+    out3, _n, _ = G.build("gal_gps", d, key, download=True, originals=True, keep_gps=True,
+                          brand=dict(client="The Sample Family"))
+    it3 = {i_["n"]: i_ for i_ in manifest(G, "gal_gps", key)["items"]}["final.jpg"]
+    full3 = opened(G, key, (out3 / it3["o"]).read_bytes(), it3["o"])
+    ex3 = _I.open(io.BytesIO(full3)).getexif()
+    assert ex3.get_ifd(0x8825).get(1) == "N" and b"SERIAL-123456" not in full3
     png = by_name["logo.png"]
     assert png["on"] == "logo.jpg" and opened(G, key, (out / png["o"]).read_bytes(), png["o"])[:3] == b"\xff\xd8\xff"
 
@@ -71,15 +84,23 @@ def test_311a_the_switch_is_off_until_turned_on_and_says_what_goes_along(env):
     sw = next(n for n in parse(p).iter() if n.get("id") == "f-originals")
     assert sw.get("name") == "originals" and not sw.has("checked")
     t = parse(p).words()
-    for w in ("Deliver my own JPEG files, exactly as I exported them", "where each photo was taken (GPS location)",
-              "your camera and lens", "Adobe RGB stays Adobe RGB"):
+    for w in ("Deliver my own JPEG files, exactly as I exported them", "Serial numbers",
+              "your camera, lens, exposure and date", "Adobe RGB stays Adobe RGB", "Keep photo location (GPS)",
+              "Anyone you share these photos with can see where they were taken."):
         assert w in t, w
+    gps = next(n for n in parse(p).iter() if n.get("id") == "f-originals_gps")
+    assert gps.get("name") == "originals_gps" and not gps.has("checked")
     c.post("/settings?tab=branding", data={"originals_posted": "1", "originals": "1", "form_id": "originals"}, environ_base=E)
     assert one(A, "SELECT value FROM settings WHERE key='deliver_originals'")[0] == "1"
     c.post("/settings?tab=branding", data={"credit_posted": "1", "credit": "1", "form_id": "credit"}, environ_base=E)
     assert one(A, "SELECT value FROM settings WHERE key='deliver_originals'")[0] == "1"
     c.post("/settings?tab=branding", data={"originals_posted": "1", "form_id": "originals"}, environ_base=E)
     assert one(A, "SELECT value FROM settings WHERE key='deliver_originals'")[0] == ""
+    c.post("/settings?tab=branding", data={"originals_posted": "1", "originals": "1", "originals_gps": "1",
+                                            "form_id": "originals"}, environ_base=E)
+    assert one(A, "SELECT value FROM settings WHERE key='deliver_originals_gps'")[0] == "1"
+    c.post("/settings?tab=branding", data={"originals_posted": "1", "originals": "1", "form_id": "originals"}, environ_base=E)
+    assert one(A, "SELECT value FROM settings WHERE key='deliver_originals_gps'")[0] == ""
 
 def test_311a_a_download_gallery_built_in_the_app_follows_the_switch(env):
     A, c, G, tmp, src, host = env
@@ -94,7 +115,10 @@ def test_311a_a_download_gallery_built_in_the_app_follows_the_switch(env):
     key, gid = g[1] or g[0], g[2]
     m = manifest(G, gid, key)
     it = m["items"][0]
-    assert m["dl"] == 1 and opened(G, key, (G.OUT_ROOT / gid / it["o"]).read_bytes(), it["o"]) == orig
+    import arca
+    got = opened(G, key, (G.OUT_ROOT / gid / it["o"]).read_bytes(), it["o"])
+    assert m["dl"] == 1 and got == arca.full_size_photo(orig) and arca._jpeg_split(got)[1] == arca._jpeg_split(orig)[1]
+    assert b"SERIAL-123456" not in got
 
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
@@ -148,3 +172,4 @@ def test_311b_a_payment_already_on_the_issued_invoice_is_never_named_again(studi
     when = run(A, lambda: A.long_date(day(0)))
     assert f"Since invoice {num} was issued, I have received $75.00 (check, {when}). Thank you." in body, body
     assert "$100.00 (cash" not in body
+

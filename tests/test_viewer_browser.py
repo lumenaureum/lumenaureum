@@ -254,3 +254,4 @@ def test_a_stale_proofs_page_never_claims_to_send_picks(gallery, browser):
     page.wait_for_timeout(300)
     assert "picks.las" not in host.files
     ctx.close()
+

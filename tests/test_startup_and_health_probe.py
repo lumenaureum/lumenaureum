@@ -245,3 +245,4 @@ def test_the_probe_uses_no_app_code():
     src = open(HEALTHCHECK).read()
     imports = {l_.split()[1] for l_ in src.splitlines() if l_.strip().startswith(("import ", "from "))}
     assert imports <= {"os", "socket", "sys", "ssl"}
+

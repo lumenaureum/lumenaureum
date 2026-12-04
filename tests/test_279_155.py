@@ -60,3 +60,4 @@ def test_busy_between_wrong_passwords_adds_nothing(owner, monkeypatch):
     for _ in range(3):
         post(c)
     assert not th.ip_blocked(E["REMOTE_ADDR"])
+

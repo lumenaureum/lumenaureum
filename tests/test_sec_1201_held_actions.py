@@ -62,3 +62,4 @@ def test_take_the_old_copies_down_asks_with_a_removal_card(env, tmp_path):
     assert held and held[0]["kind"] == "remove-from-host" and held[0]["n"] == 0 and held[0]["gid"] is None
     assert "Remove the old gallery copies" in held[0]["summary"] and GID not in held[0]["summary"]
     assert (host / GID / "manifest.bin").exists()
+

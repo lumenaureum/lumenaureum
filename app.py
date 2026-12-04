@@ -1237,6 +1237,38 @@ def _audit_before():
         app.logger.exception("audit describe failed")
         g.audit = (request.endpoint, None, None, None, "")
 
+import arca_session
+
+def _arca_session_of(va):
+
+    if va.get("sid") is not None:
+        return va["sid"]
+    if va.get("gid"):
+        r_ = q("SELECT id FROM sessions WHERE gallery_id=?", (va["gid"],), one=True)
+        if not r_ and q("SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True):
+            r_ = q("SELECT session_id AS id FROM galleries WHERE link_was=?", (va["gid"],), one=True)
+        return r_["id"] if r_ else None
+    if va.get("oid_") is not None and q("SELECT 1 FROM sqlite_master WHERE name='print_orders'", one=True):
+        r_ = q("SELECT session_id FROM print_orders WHERE id=?", (va["oid_"],), one=True)
+        return r_["session_id"] if r_ else None
+    return None
+
+@app.before_request
+def _arca_route_guard():
+
+    what = arca_session.ROUTES.get(request.endpoint or "")
+    if not what or not datakey.is_unlocked():
+        return None
+    sid = _arca_session_of(request.view_args or {})
+    why = arca_session.arca_blocks(db(), sid, what)
+    if not why:
+        return None
+    g.refused = True
+    if request.method == "GET" and what in ("preview",):
+        abort(404)
+    session["notice"] = why
+    return redirect(safe_back(request.form.get("back")) or stage_url(sid))
+
 @app.after_request
 def _mark_refused_notice(resp):
 
@@ -3238,6 +3270,8 @@ GALLERY_ONLY_STEPS = {("auto", "gallery_built"), ("auto", "letter_mailed"), ("au
 
 def gallery_unasked(s, flow):
 
+    if "delivery" in s.keys() and s["delivery"]:
+        return True
     if s["event_id"] or not any((st[0], st[1]) in GALLERY_ONLY_STEPS for v_ in flow.values() for st in v_):
         return False
     if any(st[:2] == ("auto", "favorites") for v_ in flow.values() for st in v_):
@@ -4307,6 +4341,12 @@ def step_says(label):
     return C.dw(STEP_SAYS.get(label, label))
 
 app.jinja_env.globals["step_says"] = step_says
+
+def row_word(label):
+
+    return C.dw(THEIR_WORDS.get(label, label)) if label in THEIR_STEPS else todo_word(label)
+
+app.jinja_env.filters["row_word"] = row_word
 LINK_VERBS = {"logged": ("Log contact", "log"), "intake_done": ("Fill in their answers", "intake"),
               "quote_built": ("Build quote", "money"), "deposit_paid": ("Record deposit", "money"),
               "date_set": ("Set date", "shoot"), "favorites": ("Record picks", "delivery")}
@@ -5635,9 +5675,16 @@ def start_time_in(v, keep="", day=None):
         session["notice_refused"] = "warn"
     return v
 
+def event_venue(s):
+
+    eid_ = s["event_id"] if "event_id" in s.keys() else None
+    r_ = q("SELECT venue FROM events WHERE id=?", (eid_,), one=True) if eid_ else None
+    return ((r_["venue"] if r_ else "") or "").strip()
+
 def has_place(s):
     intake_ = json.loads(s["intake"] or "{}")
-    return bool((s["stops"] or "").strip() or (intake_.get("venue") or "").strip() or (intake_.get("address") or "").strip())
+    return bool((s["stops"] or "").strip() or (intake_.get("venue") or "").strip() or (intake_.get("address") or "").strip()
+                or event_venue(s))
 
 def pending_docs(sid, kind):
 
@@ -6032,6 +6079,16 @@ def today_board(acts):
             rows, contact = mine, None
         else:
             rows = focus_rows(mine, s, totals(s["id"]))
+
+            for r_ in [r_ for r_ in rows if r_.get("own_line") and not r_.get("theirs")]:
+                rows.remove(r_)
+                r_ = dict(r_, also=r_.get("also") or r_.get("alt"))
+                out["work"].append(dict(key=f"c{s['id']}", event=False, sid=s["id"], hid=s["household_id"],
+                                        eid=None, name=s["household"],
+                                        href=url_for("client_stage", hid=s["household_id"], s=s["id"]),
+                                        kind=C.SESSION_TYPES.get(s["type"], s["type"]), stage=s["stage"], s=s,
+                                        do=dict(what=r_.get("what") or "", a=r_, late=r_.get("group") == "overdue",
+                                                when=r_.get("when"), detail="", help=r_.get("help") or "")))
             if s["household_id"] not in contacts:
                 contacts[s["household_id"]] = household_contact(q(
                     "SELECT * FROM people WHERE household_id=? ORDER BY role='parent' DESC, id", (s["household_id"],)))
@@ -6363,7 +6420,8 @@ HISTORY_AREAS = [
     (("deleted", "removed"), "delete"),
     (("letter",), "mail"),
     (("payment", "deposit", "refund", "void", "recorded ", "balance", "check #", "paid"), "payments"),
-    (("quote", "fee", "discount", "line", "sales tax", "tax ", "price", "invoice", "receipt"), "request_quote"),
+
+    (("quote", "fee", "discount", " line", "sales tax", "tax ", "price", "invoice", "receipt"), "request_quote"),
     (("agreement", "release", "signed", "wording", "document", "sample", "reviewed", "session details", "session sheet", "statement"), "description"),
     (("upload", "photo", "gallery", "sealed", "raw", "export", "originals", "selection", "retouch", "newer version", "letter", "download"), "photo_library"),
     (("shoot date", "start time", "time and place", "stops", "tentative", "reschedul"), "event"),
@@ -6373,8 +6431,21 @@ HISTORY_AREAS = [
     (("step", "marked", "done"), "task_alt"),
 ]
 
-def history_icon(text):
-    t_ = (text or "").lower()
+def history_names():
+
+    names_ = {(r_["name"] or "").strip() for t_ in ("households", "people", "events")
+              for r_ in q(f"SELECT name FROM {t_}")}
+    names_ = sorted((n_ for n_ in names_ if n_), key=len, reverse=True)
+    if not names_:
+        return None
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n_) for n_ in names_) + r")(?!\w)")
+
+def history_icon(text, names=None):
+
+    t_ = text or ""
+    if names is not None:
+        t_ = names.sub(" ", t_)
+    t_ = t_.lower()
     return next((sym_ for words, sym_ in HISTORY_AREAS if any(w in t_ for w in words)), "history")
 
 SECURITY_LINES = ("Security:", "Exported everything held about this client", "Exported the settings", "Exported accounts for",
@@ -6390,7 +6461,7 @@ def is_security_line(action):
 def account_activity(limit=300):
 
     names_ = {r["id"]: r["name"] for r in q("SELECT id, name FROM households")}
-    rows = []
+    rows, nm_ = [], history_names()
     for r in q("SELECT * FROM audit WHERE " + " OR ".join("action LIKE ?" for _ in SECURITY_LINES)
                + " ORDER BY at DESC, id DESC LIMIT ?", tuple(p_.replace("%", "") + "%" for p_ in SECURITY_LINES) + (limit,)):
         text = r["action"]
@@ -6401,7 +6472,7 @@ def account_activity(limit=300):
         elif text.startswith("Security: "):
             text = text[len("Security: "):][:1].upper() + text[len("Security: ") + 1:]
         at_ = audit_local(r["id"], r["at"], r["action"])
-        rows.append(dict(at=at_, kind="audit", who=r["who"], text=text, note=r["note"], sid=None, seq=r["id"], icon=history_icon(text),
+        rows.append(dict(at=at_, kind="audit", who=r["who"], text=text, note=r["note"], sid=None, seq=r["id"], icon=history_icon(text, nm_),
                          day=at_[:10], time=clock(at_[11:16])))
     rows.sort(key=lambda r_: (r_["at"], r_["seq"]), reverse=True)
     return history_collapse(rows)
@@ -6409,7 +6480,8 @@ def account_activity(limit=300):
 app.jinja_env.globals["account_activity"] = account_activity
 
 def client_history(hid):
-    rows = [dict(at=r["at"], kind="audit", who=r["who"], text=r["action"], note=r["note"], sid=r["session_id"], icon=history_icon(r["action"]), seq=r["id"])
+    nm_ = history_names()
+    rows = [dict(at=r["at"], kind="audit", who=r["who"], text=r["action"], note=r["note"], sid=r["session_id"], icon=history_icon(r["action"], nm_), seq=r["id"])
             for r in q("SELECT * FROM audit WHERE household_id=?", (hid,)) if not is_security_line(r["action"])]
     rows += [dict(at=r["at"] if len(r["at"]) > 10 else r["at"] + " 00:00:00", kind=r["channel"], who=setting("photographer_name") or "You", text=r["summary"],
                   note="", sid=r["session_id"], lid=r["id"], written=r["written_at"])
@@ -6461,12 +6533,13 @@ HISTORY_CHIP_ORDER = ["Payments", "Paperwork", "Quotes and bills", "Photos and g
                       "Notes and contact", "Dates", "Stages", "Steps", "Client details", "Inquiries", "Print orders",
                       "Studio page", "Imports", "Exports", "Deletions", "Restores", "Checks", "Other"]
 
-def history_kind(text, kind="audit"):
+def history_kind(text, kind="audit", names=None):
+
     if kind != "audit":
         return "Notes and contact"
-    t_ = (text or "").lower()
+    t_ = ((names.sub(" ", text or "") if names is not None else text) or "").lower()
     return next((k_ for words, k_ in HISTORY_KINDS if any(w in t_ for w in words)),
-                HISTORY_KIND_OF_ICON.get(history_icon(text), "Other"))
+                HISTORY_KIND_OF_ICON.get(history_icon(text, names), "Other"))
 
 def studio_history(hid=None, start="", end="", term="", page=1):
 
@@ -6506,7 +6579,7 @@ def studio_history(hid=None, start="", end="", term="", page=1):
     sess_ = {r_["id"]: r_ for r_ in q("SELECT id, household_id, type, shoot_date FROM sessions")}
     events_ = {r_["id"]: r_["name"] for r_ in q("SELECT id, name FROM events")}
     me_ = setting("photographer_name") or "You"
-    rows = []
+    rows, nm_ = [], history_names()
     for r_ in got[:STUDIO_HISTORY_PAGE]:
         audit_ = r_["src"] == "audit"
         hid_, sid_ = r_["hid"], r_["sid"]
@@ -6518,13 +6591,13 @@ def studio_history(hid=None, start="", end="", term="", page=1):
                  url_for("event_view", eid=r_["eid"]) if r_["eid"] in events_ else "")
         s_ = sess_.get(sid_)
         rows.append(dict(at=r_["at"], kind="audit" if audit_ else r_["src"], who=r_["who"] if audit_ else me_, text=r_["text"],
-                         note=r_["note"] or "", sid=sid_, seq=r_["id"], icon=history_icon(r_["text"]),
+                         note=r_["note"] or "", sid=sid_, seq=r_["id"], icon=history_icon(r_["text"], nm_),
                          written=r_["written"], client=who_ or "", link=link_, hid=hid_,
                          session=(f"{C.SESSION_TYPES.get(s_['type'], s_['type'])}" + (f", {nice(s_['shoot_date'])}" if s_["shoot_date"] else ""))
                          if s_ else "",
                          gone=bool(sid_) and sid_ not in sess_, day=r_["at"][:10],
                          time=clock(r_["at"][11:16]) if r_["at"][11:16] != "00:00" else "",
-                         what=history_kind(r_["text"], "audit" if audit_ else r_["src"])))
+                         what=history_kind(r_["text"], "audit" if audit_ else r_["src"], nm_)))
     return history_collapse(rows), more
 
 @app.get("/history")
@@ -6713,7 +6786,8 @@ def focus_extra(sr, full, t):
 
     first = q("""SELECT summary, at, channel FROM log WHERE session_id=? ORDER BY at, id LIMIT 1""", (sr["id"],), one=True)
     intake_ = json.loads(sr["intake"] or "{}")
-    place = next((p_.strip() for p_ in ((full["stops"] or "").splitlines() + [intake_.get("venue") or "", intake_.get("address") or ""])
+    place = next((p_.strip() for p_ in ((full["stops"] or "").splitlines() + [intake_.get("venue") or "", intake_.get("address") or "",
+                                                                          event_venue(full)])
                   if p_.strip()), "")
     now_ = datetime.now(TZ)
     passed = False
@@ -6980,9 +7054,14 @@ def needs_you_shoots():
 
 SESSION_FILTERS = None
 
+SESSION_WORDS = (" AND (h.name LIKE ? OR s.title LIKE ? OR e.name LIKE ?"
+                 " OR EXISTS (SELECT 1 FROM people p_ WHERE p_.household_id=h.id AND p_.name LIKE ?)"
+                 " OR s.stops LIKE ? OR json_extract(CASE WHEN json_valid(s.intake) THEN s.intake END, '$.address') LIKE ?"
+                 " OR json_extract(CASE WHEN json_valid(s.intake) THEN s.intake END, '$.venue') LIKE ?)")
+
 def _check_filter(where):
 
-    allowed = sorted({w for _l, w in VIEWS.values()} | {"1=1", " AND s.type=?", " AND (h.name LIKE ? OR s.title LIKE ? OR e.name LIKE ?)"},
+    allowed = sorted({w for _l, w in VIEWS.values()} | {"1=1", " AND s.type=?", SESSION_WORDS},
                      key=len, reverse=True)
     rest = where
     for frag in allowed:
@@ -7040,7 +7119,7 @@ def sessions():
     label_q = [w_[6:].lower() for w_ in q_words if w_.lower().startswith("label:")]
     text_q = " ".join(w_ for w_ in q_words if not w_.lower().startswith("label:"))
     if text_q:
-        where += " AND (h.name LIKE ? OR s.title LIKE ? OR e.name LIKE ?)"; args += [f"%{text_q}%"] * 3
+        where += SESSION_WORDS; args += [f"%{text_q}%"] * SESSION_WORDS.count("?")
     rows = session_rows(where, args)
     if request.args.get("owing"):
         rows = [r for r in rows if owed_billed(r["s"], r["t"])]
@@ -8470,7 +8549,490 @@ def session_edit(sid):
         quote_len=length_from_quote(sid), q_locked=quote_locked(sid),
 
         gal_block=bool((app.config.get("gallery_for") or (lambda s_: False))(s)),
-        gal_next=(app.config.get("gallery_next") or (lambda s_: None))(s))
+        gal_next=(app.config.get("gallery_next") or (lambda s_: None))(s),
+        arca_why=[] if s["delivery"] else arca_session.shown_elsewhere(db(), sid), arca_trade=arca_session.TRADE,
+        offsite_on=_offsite.is_excluded(db(), sid), offsite_trade=_offsite.TRADE, offsite_db_note=_offsite.DB_NOTE)
+
+@app.post("/session/<int:sid>/sealed-file")
+def session_arca(sid):
+
+    s_ = q("SELECT id, delivery FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    back = safe_back(request.form.get("back")) or (url_for("session_edit", sid=sid) + "#sealed-file")
+    if s_["delivery"]:
+        g.refused = True
+        return redirect(back)
+    why = arca_session.shown_elsewhere(db(), sid)
+    if why:
+        return _refuse("Sealed file delivery isn't available for this session: " + "; ".join(why) + ".", back)
+    if not request.form.get("sure"):
+        g.refused = True
+        return render_template("confirm_post.html", question="Deliver this session only by sealed file?",
+                               detail=arca_session.TRADE + " This can't be turned off later.",
+                               action=url_for("session_arca", sid=sid), fields=list(request.form.items(multi=True)),
+                               confirm_name="sure", yes="Use Sealed file delivery", cancel=back)
+    arca_session.set_arca(db(), sid)
+    _commit()
+    audit(arca_session.HISTORY_SET, sid=sid)
+    session["notice"] = "Sealed file delivery is set. The passphrase for the letter is under Sealed file delivery."
+    return redirect(back)
+
+app.config.setdefault("quiet_endpoints", set()).add("session_arca")
+
+from vault import offsite as _offsite
+
+@app.post("/session/<int:sid>/offsite-backups")
+def session_offsite(sid):
+
+    s_ = q("SELECT id, delivery FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    back = safe_back(request.form.get("back")) or (url_for("session_edit", sid=sid) + "#sealed-file")
+    if s_["delivery"] != arca_session.DELIVERY:
+        return _refuse("Keeping a session out of off-site backups is for sealed file sessions only.", back)
+    on = request.form.get("keep_home") == "1"
+    if on == _offsite.is_excluded(db(), sid):
+        g.refused = True
+        return redirect(back)
+    mirror = second = primary = None
+    try:
+        from vault import sync as _sy, web as _vw
+        second = _sy.second_backend()
+        primary = _vw.store_backends()[0]
+        mirror = second or primary
+    except Exception:
+        app.logger.warning("off-site backups: a location could not be opened", exc_info=True)
+    words = _offsite.set_excluded(db(), sid, on, mirror=mirror, second=second, primary=primary)
+    audit((_offsite.HISTORY_ON if on else _offsite.HISTORY_OFF) + ": " + words, sid=sid)
+    _commit()
+    session["notice"] = words
+    return redirect(back)
+
+app.config.setdefault("quiet_endpoints", set()).add("session_offsite")
+
+def _arca_host():
+
+    if not plugin_on("gallery"):
+        return None
+    return app.config.get("gallery_arca")
+
+def _arca_on(h_):
+
+    try:
+        fp_ = (h_.get("fp") or (lambda: ""))() if h_ else ""
+        name_ = (h_.get("label") or (lambda: ""))() if h_ else ""
+        return str(fp_ or ""), str(name_ or "")
+    except Exception:
+        return "", ""
+
+def arca_collect_ok():
+
+    import arcacollect
+    h_ = _arca_host()
+    if not h_:
+        return False, "Online galleries are off, so there is no web host for a collect link."
+    if not h_["has_host"]():
+        return False, "Set up a web host first (Setup, Online galleries)."
+    import hostcheck
+    if h_["static"]():
+        return False, hostcheck.ARCA_NO_PHP
+    return arcacollect.host_supports_arca(h_["caps"]())
+
+def _arca_sid(sid):
+    s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    if s_["delivery"] != arca_session.DELIVERY:
+        abort(404)
+    return s_
+
+def _arca_job_key(sid):
+    return arca_session.job_key(sid)
+
+@app.get("/session/<int:sid>/sealed-file")
+def sealed_file_page(sid):
+
+    import jobs
+    s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    if s_["delivery"] != arca_session.DELIVERY:
+        return redirect(url_for("session_edit", sid=sid) + "#sealed-file")
+    import photostore
+    files_ = photostore.current_rows(db(), sid)
+    ok_, why_ = arca_collect_ok()
+    h_ = q("SELECT name FROM households WHERE id=?", (s_["household_id"],), one=True)
+    import arcacollect
+    return render_template("sealed_file.html", s=s_, client=h_["name"] if h_ else "", files=files_,
+                           held=set(arcacollect.held(db(), sid)), away=_arca_elsewhere(),
+                           sets=arca_session.sets(db(), sid), collect_ok=ok_, collect_why=why_,
+                           running=jobs.running(_arca_job_key(sid)), job_key=_arca_job_key(sid), A=arca_session,
+                           back=url_for("sealed_file_page", sid=sid), hid=s_["household_id"])
+
+@app.post("/session/<int:sid>/sealed-file/make")
+def sealed_file_make(sid):
+
+    import jobs
+    s_ = _arca_sid(sid)
+    back = url_for("sealed_file_page", sid=sid)
+    f_ = request.form
+    route = f_.get("route", "")
+    if route not in (arca_session.COLLECT, arca_session.DRIVE):
+        return _refuse("Choose how the sealed file goes to the client: a collect link, or on a USB drive.", back)
+    if not s_["arca_word_ref"]:
+        return _refuse("The sealed file passphrase was removed with the original photos, so no new sealed file can be "
+                       "made.", back)
+    import photostore
+    have = [r_["id"] for r_ in photostore.current_rows(db(), sid)]
+    picked = have if f_.get("which") == "all" else [i_ for i_ in have if i_ in set(f_.getlist("pick"))]
+    if not picked:
+        return _refuse("Choose at least one photo for the sealed file." if have else
+                       "There are no photos in the selection yet. Upload the finished photos first.", back)
+    if route == arca_session.COLLECT:
+        ok_, why_ = arca_collect_ok()
+        if not ok_:
+            return _refuse(f"A collect link isn't possible: {why_} Deliver on a USB drive works with any web host, or "
+                           "none.", back)
+    if jobs.running(_arca_job_key(sid)):
+        g.refused = True
+        return redirect(back)
+
+    was_ = arca_session.live_sets(db(), sid)
+    live_ = {hf_ for _set, hf_ in was_ if hf_}
+    ended_now = []
+    if live_:
+        seen_ = _arca_sync_sets(live_)
+        if any(seen_.get(f_, 0) is None for f_ in live_):
+            return _refuse(ARCA_UNCHECKED, back)
+        end_ = max(filter(None, (_arca_mid_collect(seen_, f_) for f_ in live_)), default=None)
+        if end_:
+            return _refuse(ARCA_MID_COLLECT.format(end=_arca_when(end_)), back)
+        ended_now = [hf_ for set_, hf_ in was_ if hf_ and q(
+            "SELECT 1 FROM arca_files WHERE session_id=? AND set_id=? AND collect_state IN ('unfinished', 'expired')",
+            (sid, set_), one=True)]
+    full = f_.get("size") == "full"
+    keep_gps = full and f_.get("keep_gps") == "1"
+
+    separate_ = route == arca_session.COLLECT and f_.get("separate_letter") == "1"
+    studio_, contact_ = setting("studio_name") or "", setting("business_email") or ""
+    days_ = C.gallery_days(s_["type"])
+
+    def work(job):
+        import time as time_
+        import arcacollect
+        con = connect()
+        folder = None
+        host_set, made_ok = None, False
+        on_fp = on_name = None
+        said_, kept_, ended_ = [], [], list(ended_now)
+        try:
+
+            word_ = arca_session.next_passphrase(con, sid)
+            folder, parts = arca_session.make_parts(
+                con, sid, picked, full, progress=lambda d_, t_: job.update(done=d_, total=t_), keep_gps=keep_gps,
+                word=word_)
+            paths = None
+            if route == arca_session.COLLECT:
+                h_ = _arca_host()
+                on_fp, on_name = _arca_on(h_)
+                host_set = arcacollect.new_set_id()
+                arcacollect.hold(con, host_set, sid=sid, parts=len(parts), making=True, host_fp=on_fp,
+                                 host_name=on_name)
+                con.commit()
+                up = arcacollect.upload_set([p_ for _, p_ in parts], time_.time() + days_ * 86400, h_["base_url"](),
+                                            studio=studio_, contact=contact_, host=h_["host"](), set_id=host_set)
+                paths = up.host_paths
+                arca_session.drop_local(folder)
+
+            live_ = arca_session.live_sets(con, sid)
+            con.commit()
+            seen_ = _arca_sync_sets({hf_ for _s, hf_ in live_ if hf_}, said_)
+            keep_ = {hf_ for _s, hf_ in live_ if hf_ and (seen_.get(hf_, 0) is None or _arca_mid_collect(seen_, hf_))}
+            was_ = live_
+            live_ = arca_session.live_sets(con, sid)
+            replaced = [(set_, hf_) for set_, hf_ in live_ if not hf_ or hf_ not in keep_]
+            kept_ = [(set_, hf_) for set_, hf_ in live_ if hf_ and hf_ in keep_]
+
+            ended_ += [hf_ for set_, hf_ in was_ if hf_ and (set_, hf_) not in live_ and not con.execute(
+                "SELECT 1 FROM arca_files WHERE session_id=? AND set_id=? AND collect_state='collected'",
+                (sid, set_)).fetchone()]
+            made = datetime.now(TZ).isoformat(timespec="seconds")
+            lines = arca_session.record_set(con, sid, parts, route, made, paths, host_fp=on_fp, host_name=on_name)
+            if route == arca_session.COLLECT:
+                arca_session.set_letters(con, parts[0][0].set_id, separate_)
+            new_word = arca_session.use_passphrase(con, sid, word_)
+            if host_set:
+                arcacollect.release(con, host_set)
+            for set_id_, hf_ in replaced:
+                con.execute("UPDATE arca_files SET collect_state='replaced' WHERE session_id=? AND set_id=? AND "
+                            "collect_state IN ('waiting', 'claimed', 'drive')", (sid, set_id_))
+            con.commit()
+            made_ok = True
+        except BaseException:
+            if folder is not None:
+                arca_session.drop_local(folder)
+            raise
+        finally:
+            con.close()
+            if host_set and not made_ok:
+                _arca_remove_folder(host_set, sid=sid, parts=len(parts), making=False)
+        for text_, sid_ in said_:
+            audit(text_, sid=sid_, who="Lumen Aureum")
+        parts_of, folder_parts = {}, {}
+        for r_ in q("SELECT set_id, parts, host_path FROM arca_files WHERE session_id=?", (sid,)):
+            parts_of[r_["set_id"]] = r_["parts"]
+            folder_parts[str(r_["host_path"] or "").split("/", 1)[0]] = r_["parts"]
+        held_, away_ = 0, []
+        for set_id_, hf_ in replaced:
+            arca_session.drop_local(arca_session.local_folder(sid, set_id_) or "/nonexistent")
+            why_ = {}
+            if not hf_:
+                audit("Sealed file replaced by a newer one: its copies for the USB drive deleted here", sid=sid)
+            elif not _arca_remove_folder(hf_, sid=sid, parts=parts_of.get(set_id_),
+                                         history="Sealed file replaced by a newer one: taken off the web host", why=why_):
+                if why_.get("elsewhere"):
+                    away_.append(why_["host"])
+                    audit("Sealed file replaced by a newer one: it " + ARCA_ELSEWHERE_WORDS.format(host=why_["host"]),
+                          sid=sid)
+                else:
+                    held_ += 1
+                    audit("Sealed file replaced by a newer one: it " + ARCA_HELD_WORDS, sid=sid)
+        for hf_ in ended_:
+            _arca_remove_folder(hf_, sid=sid, parts=folder_parts.get(hf_))
+        if new_word:
+            audit("Sealed file passphrase replaced: the newer sealed file has its own, and an earlier letter's "
+                  "passphrase does not open it", sid=sid)
+        for _set, hf_ in kept_:
+            audit("Sealed file not replaced: the client was downloading it (or the web host could not be checked) "
+                  "while the newer one was made, so it stays until its download ends", sid=sid)
+        size_ = arca_session.SIZE_WORDS[full] + (", " + arca_session.GPS_KEPT_WORDS if keep_gps else "")
+        for ln_ in lines:
+            audit(ln_, sid=sid, note=size_)
+        if route == arca_session.COLLECT:
+            audit(arca_session.HISTORY_SEPARATE if separate_ else arca_session.HISTORY_ONE, sid=sid)
+        return ("Sealed file made: " + (("its collect link is ready; print its two letters and mail them on different "
+                                         "days." if separate_ else "its collect link is ready; print the letter.")
+                                        if route == arca_session.COLLECT else "download its files for the USB drive.")
+                + (" It has a new passphrase: print its new letter. An earlier letter's passphrase does not open it."
+                   if new_word else "")
+                + (" The sealed file it replaced " + ARCA_HELD_WORDS + "." if held_ else "")
+                + (" The sealed file it replaced " + ARCA_ELSEWHERE_WORDS.format(host=away_[0]) + "." if away_ else ""))
+    jobs.start(app, _arca_job_key(sid), "Making a sealed file", work, link=back)
+    session["notice"] = "Making the sealed file. Its progress shows at the bottom of the page."
+    return redirect(back)
+
+def _arca_sync_sets(folders, said=None):
+
+    import arcacollect
+    folders = {f_ for f_ in folders if f_}
+    h_ = _arca_host()
+    if not folders:
+        return {}
+    if not h_ or not h_["has_host"]() or h_["static"]():
+        return {f_: None for f_ in folders}
+    seen, write_ = {}, said is None
+    said = [] if said is None else said
+    con_ = connect()
+    try:
+
+        if arcacollect.sync_rows(con_, lambda text, sid=None: said.append((text, sid)), h_["host"](), None,
+                                 folders=folders, seen=seen, host_fp=_arca_on(h_)[0]):
+            con_.commit()
+    finally:
+        con_.close()
+    for text, sid_ in (said if write_ else ()):
+        audit(text, sid=sid_, who="Lumen Aureum")
+    return seen
+
+def _arca_when(ts):
+
+    dt_ = datetime.fromtimestamp(ts, TZ)
+    return f"{nice(dt_.date().isoformat())}, {clock(dt_.strftime('%H:%M'))}"
+
+def _arca_mid_collect(seen, folder):
+
+    import arcacollect
+    st_ = seen.get(folder) or {}
+    ends_ = [p_.claimed_at + arcacollect.HOLD_CLAIMED for p_ in st_.values() if p_.state == "claimed" and p_.claimed_at]
+    return max(ends_) if ends_ else None
+
+ARCA_MID_COLLECT = ("The client is downloading the sealed file already sent, so it can't be replaced now: replacing it "
+                    "would delete the file they are downloading. Make the new one once their download finishes, or "
+                    "after {end}, when an unfinished download ends.")
+ARCA_UNCHECKED = ("The web host can't be reached to check the sealed file already sent (the client may be downloading "
+                  "it), so it isn't replaced. Try again in a few minutes.")
+
+def _arca_remove_folder(folder, sid=None, parts=None, history="", why=None, making=None):
+
+    import arcacollect
+    try:
+        con_ = connect()
+        try:
+            h_ = _arca_host()
+            on_fp, on_name = _arca_on(h_)
+            r_ = con_.execute("SELECT host_fp, host_name FROM arca_files WHERE substr(host_path, 1, ?)=? AND "
+                              "COALESCE(host_fp, '') != '' LIMIT 1", (len(folder) + 1, folder + "/")).fetchone()
+            arcacollect.hold(con_, folder, sid=sid, parts=parts, history=history, making=making,
+                             host_fp=r_[0] if r_ else on_fp, host_name=(r_[1] if r_ else on_name) or "")
+            con_.commit()
+            v_ = arcacollect.held(con_).get(folder) or {}
+            if arcacollect.elsewhere_of(v_, on_fp):
+                if why is not None:
+                    why.update(elsewhere=True, host=_arca_host_words(v_))
+                return False
+            if not h_ or not h_["has_host"]():
+                return False
+            ok_, v_ = arcacollect.take_off(con_, folder, h_["host"](), host_fp=on_fp)
+        finally:
+            con_.close()
+    except Exception:
+        app.logger.exception("sealed file set %s not removed", folder)
+        return False
+    if ok_ and v_.get("history"):
+        audit(v_["history"], sid=v_.get("sid"), who="Lumen Aureum")
+    return ok_
+
+ARCA_HELD_WORDS = ("could not be taken off the web host yet. Lumen Aureum tries again at every check, and History says "
+                   "when it is gone")
+
+ARCA_ELSEWHERE_WORDS = ("is still on your previous web host {host}. Remove it there, or set that host up again so "
+                        "Lumen Aureum can remove it")
+
+def _arca_host_words(v):
+
+    name_ = str((v or {}).get("host") or "").strip()
+    if not name_ and (v or {}).get("fp"):
+        try:
+            from plugins import gallery as G_
+            cfg_ = G_.host_cfg_for(v["fp"])
+            name_ = G_.host_label(cfg_) if cfg_ else ""
+        except Exception:
+            name_ = ""
+    return name_ or "(no longer set up here)"
+
+ARCA_MAKING_DELETE = ("A sealed file is being made for {what} right now, so nothing was deleted. Delete again once it is "
+                      "made: its progress shows on the session's Sealed file page.")
+
+def _arca_making(sids):
+
+    import jobs
+    return [s_ for s_ in sids if jobs.running(_arca_job_key(s_))]
+
+def _arca_down(sid):
+
+    try:
+        folders = arca_session.host_folders(db(), sid)
+        sets_ = [r_["set_id"] for r_ in q("SELECT DISTINCT set_id FROM arca_files WHERE session_id=?", (sid,))]
+    except Exception:
+        return
+    import arcacollect
+    parts_ = {str(r_["host_path"]).split("/", 1)[0]: r_["parts"] for r_ in q(
+        "SELECT host_path, parts FROM arca_files WHERE session_id=? AND COALESCE(host_path, '') != ''", (sid,))}
+
+    import jobs
+    making_ = jobs.running(_arca_job_key(sid))
+    for f_, v_ in sorted(arcacollect.held(db(), sid).items()):
+        if v_.get("making") and making_:
+            continue
+        folders = sorted(set(folders) | {f_})
+    for f_ in folders:
+        _arca_remove_folder(f_, parts=parts_.get(f_))
+    for set_id_ in sets_:
+        lf_ = arca_session.local_folder(sid, set_id_)
+        if lf_:
+            arca_session.drop_local(lf_)
+
+def _arca_elsewhere():
+
+    import arcacollect
+    fp_, _name = _arca_on(_arca_host())
+    out = {}
+    for f_, v_ in sorted(arcacollect.elsewhere(db(), fp_).items()):
+        r_ = q("SELECT h.name FROM sessions s JOIN households h ON h.id=s.household_id WHERE s.id=?",
+               (v_.get("sid") or 0,), one=True) if v_.get("sid") else None
+        out[f_] = dict(v_, host_words=_arca_host_words(v_), client=r_["name"] if r_ else "")
+    return out
+
+@app.get("/sealed-files/earlier-host")
+def sealed_file_elsewhere():
+
+    return render_template("sealed_elsewhere.html", rows=_arca_elsewhere())
+
+@app.post("/sealed-files/earlier-host/<folder>/removed")
+def sealed_file_elsewhere_removed(folder):
+
+    import arcacollect
+    back = url_for("sealed_file_elsewhere")
+    if not arcacollect.SET_OK.fullmatch(folder or ""):
+        abort(404)
+    if request.form.get("removed") != "1":
+        return _refuse(f"Tick that you removed the folder {folder} from that web host, then confirm.", back)
+    rows_ = _arca_elsewhere()
+    if folder not in rows_:
+        g.refused = True
+        session["notice"] = "That sealed file is no longer waiting on an earlier web host."
+        return redirect(back)
+    con_ = connect()
+    try:
+        v_ = arcacollect.confirm_removed(con_, folder, _arca_on(_arca_host())[0])
+        con_.commit()
+    finally:
+        con_.close()
+    if not v_:
+        g.refused = True
+        return redirect(back)
+    sid_ = v_.get("sid") if v_.get("sid") and q("SELECT 1 FROM sessions WHERE id=?", (v_["sid"],), one=True) else None
+    audit(f"Sealed file taken off the previous web host {rows_[folder]['host_words']} by hand: confirmed by the owner, "
+          "not checked by Lumen Aureum", sid=sid_, note=folder)
+    session["notice"] = "Recorded: you removed it by hand. History says so, as your confirmation, not a check by the app."
+    return redirect(back)
+
+@app.post("/session/<int:sid>/sealed-file/<set_id>/download")
+def sealed_file_download(sid, set_id):
+
+    from flask import send_file
+    _arca_sid(sid)
+    back = url_for("sealed_file_page", sid=sid) + f"#set-{set_id}"
+    rows = q("SELECT part, parts, collect_state FROM arca_files WHERE session_id=? AND set_id=? ORDER BY part",
+             (sid, set_id))
+    folder = arca_session.local_folder(sid, set_id)
+    if not rows or not folder or rows[0]["collect_state"] != "drive":
+        abort(404)
+    if request.form.get("separate") != "1":
+        return _refuse("Tick that the passphrase will reach the client separately, never with the drive, then download.",
+                       back)
+    g.refused = True
+    what = request.form.get("part", "")
+    if what == "how":
+        r_ = app.response_class(arca_session.HOW_TO_OPEN, mimetype="text/plain")
+        r_.headers["Content-Disposition"] = 'attachment; filename="How to open.txt"'
+        return r_
+    if not is_id(what) or not any(r_["part"] == int(what) for r_ in rows):
+        abort(404)
+    p_ = folder / f"part-{int(what)}.html"
+    if not p_.is_file():
+        return _refuse("That file is no longer here. Make a new sealed file.", back)
+    return send_file(p_, mimetype="application/octet-stream", as_attachment=True,
+                     download_name=arca_session.part_file_name(int(what), rows[0]["parts"]), max_age=0)
+
+@app.post("/session/<int:sid>/sealed-file/<set_id>/mark")
+def sealed_file_mark(sid, set_id):
+
+    _arca_sid(sid)
+    back = url_for("sealed_file_page", sid=sid) + f"#set-{set_id}"
+    what = request.form.get("what")
+    if what not in ("delivered", "lost"):
+        abort(400)
+    rows = q("SELECT part FROM arca_files WHERE session_id=? AND set_id=? AND collect_state='drive'", (sid, set_id))
+    if not rows:
+        g.refused = True
+        return redirect(back)
+    note_ = " ".join((request.form.get("note") or "").split())[:200]
+    at_ = datetime.now(TZ).isoformat(timespec="seconds")
+    x("UPDATE arca_files SET collect_state=?, collected_at=? WHERE session_id=? AND set_id=? AND collect_state='drive'",
+      (what, at_, sid, set_id))
+    lf_ = arca_session.local_folder(sid, set_id)
+    if lf_:
+        arca_session.drop_local(lf_)
+    audit("Sealed file on a USB drive: " + ("delivered" if what == "delivered" else "lost or canceled"), sid=sid,
+          note=note_)
+    return redirect(back)
+
+app.config.setdefault("quiet_endpoints", set()).update({"sealed_file_make", "sealed_file_download", "sealed_file_mark",
+                                                        "sealed_file_elsewhere_removed"})
 
 SESSION_FORM_FIELDS = (("title", "Title"), ("type", "Type"), ("shoot_date", "Date"), ("start_time", "Start"),
                        ("duration_min", "Minutes"), ("po_number", "PO / reference"), ("lic_term", "License term"),
@@ -8598,6 +9160,9 @@ def session_files_go(sid):
 
 app.config.setdefault("quiet_endpoints", set()).add("session_files_go")
 
+ARCA_NO_EVENT = ("A session with Sealed file delivery can't join a group event: an event's galleries show photos across "
+                 "its sessions, and this session delivers only by sealed file. Nothing was saved.")
+
 @app.post("/session/<int:sid>")
 def session_save(sid):
     f = request.form
@@ -8607,10 +9172,14 @@ def session_save(sid):
         g.edit_clash_reload = url_for("session_edit", sid=sid) + "#shoot"
         return session_edit(sid), 409
     old_date, old_tentative = s["shoot_date"], s["date_tentative"]
+    eid_ = int(f["event_id"]) if f.get("event_id") else None
+    if eid_ and eid_ != s["event_id"] and arca_session.is_arca(db(), sid):
+
+        return _refuse(ARCA_NO_EVENT, url_for("session_edit", sid=sid) + "#shoot")
     x("""UPDATE sessions SET title=?, type=?, shoot_date=?, start_time=?, stops=?, notes=?, event_id=?
          WHERE id=?""",
       (f.get("title", ""), f.get("type", s["type"]), f.get("shoot_date") or None, start_time_in(f.get("start_time", ""), day=f.get("shoot_date")),
-       f.get("stops", ""), f.get("notes", ""), int(f["event_id"]) if f.get("event_id") else None, sid))
+       f.get("stops", ""), f.get("notes", ""), eid_, sid))
     if "duration_min" in f and not length_from_quote(sid):
         x("UPDATE sessions SET duration_min=? WHERE id=?", (int(f["duration_min"]) if f["duration_min"].isdigit() else None, sid))
     if "po_number" in f:
@@ -8881,6 +9450,8 @@ def session_delete(sid):
 
     s = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
     hid = s["household_id"]
+    if _arca_making([sid]):
+        return _refuse(ARCA_MAKING_DELETE.format(what="this session"), url_for("sealed_file_page", sid=sid))
     off_ = official_records(sid)
     if off_:
         if not s["archived"]:
@@ -9094,6 +9665,8 @@ def _delete_sessions_job(hid, sids, label, line):
 
     def work(job):
         down, skipped = [], []
+        if _arca_making(sids):
+            raise RuntimeError(ARCA_MAKING_DELETE.format(what="this session" if len(sids) == 1 else "one of these sessions"))
         for sid in sids:
             if not q("SELECT 1 FROM sessions WHERE id=?", (sid,), one=True):
                 continue
@@ -9108,6 +9681,7 @@ def _delete_sessions_job(hid, sids, label, line):
                     raise RuntimeError("Could not take a gallery down, so " + (
                         "that session and the rest were kept" if down else "nothing was deleted") + ". Check the web host, "
                         "then delete again." + (f" {len(down)} gallery(ies) already came down; their sessions are kept." if down else ""))
+            _arca_down(sid)
             down.append(sid)
         _gallery_down_again(down)
         done, words_, on_, eids, nums = [], [], None, set(), []
@@ -9413,12 +9987,25 @@ def household_rows(hid):
             out[t_] = [dict(r) for r in rows]
     return out
 
+def _aside_without(data, cols):
+
+    try:
+        d_ = json.loads(data or "{}")
+        for t_ in (d_.get("rows") or {}).values():
+            idx = [i_ for i_, c_ in enumerate(t_.get("cols") or []) if c_ in cols]
+            for row_ in t_.get("rows") or []:
+                for i_ in idx:
+                    row_[i_] = ""
+        return json.dumps(d_, default=str)
+    except (ValueError, TypeError, AttributeError, IndexError):
+        return data
+
 @app.get("/client/<int:hid>/export.json")
 def client_export(hid):
 
     h = q("SELECT name FROM households WHERE id=?", (hid,), one=True) or abort(404)
     data = household_rows(hid)
-    secret_ = {"key", "ekey", "fkey", "key_trail", "gallery_codeword", "picks_hash"}
+    secret_ = {"key", "ekey", "fkey", "key_trail", "gallery_codeword", "arca_word_ref", "picks_hash"}
     def _strip(v):
         if isinstance(v, dict):
             return {k_: _strip(x_) for k_, x_ in v.items() if k_ not in secret_}
@@ -9426,6 +10013,8 @@ def client_export(hid):
             return [_strip(x_) for x_ in v]
         return v
     data = _strip(data)
+    for r_ in data.get("deleted_sessions") or []:
+        r_["data"] = _aside_without(r_.get("data"), secret_)
     r = app.response_class(json.dumps(data, indent=1, default=str), mimetype="application/json")
     r.headers["Content-Disposition"] = f'attachment; filename="client-{hid}.json"'
     audit("Exported everything held about this client", hid=hid)
@@ -9572,6 +10161,7 @@ def reapply_deletions():
                         con.execute("DELETE FROM " + tbl_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref IN (" + marks + ")) OR (kind='release' AND ref IN "
                                     "(SELECT id FROM documents WHERE session_id IN (" + marks + ")))", (*sids, *sids))
                     con.execute("DELETE FROM vault_keys WHERE session_id IN (" + marks + ")", tuple(sids))
+                    vault_keys.forget_next(con, sids)
                     import photostore as _ps
                     if con.execute("SELECT 1 FROM sqlite_master WHERE name='photo_files'").fetchone():
                         for s_ in sids:
@@ -9635,6 +10225,7 @@ def _redelete_sessions(entries):
                 import photostore as _ps
                 gone_ = []
                 x("DELETE FROM vault_keys WHERE session_id=?", (s_["id"],))
+                vault_keys.forget_next(db(), [s_["id"]])
                 if q("SELECT 1 FROM sqlite_master WHERE name='photo_files'", one=True):
                     for pr_ in q("SELECT * FROM photo_files WHERE session_id=?", (s_["id"],)):
                         gone_ += _ps.delete(db(), pr_, commit=False)
@@ -9655,6 +10246,13 @@ def client_delete(hid):
     if request.form.get("confirm", "").strip().upper() not in ("PURGE", "DELETE"):
         return redirect(url_for("client_view", hid=hid) + "?delete=nope")
     h_ = q("SELECT id, name, created FROM households WHERE id=?", (hid,), one=True) or abort(404)
+    if _arca_making([r_["id"] for r_ in q("SELECT id FROM sessions WHERE household_id=?", (hid,))]):
+        return _refuse(ARCA_MAKING_DELETE.format(what="a session of this client"),
+                       url_for("client_view", hid=hid))
+
+    x("UPDATE sessions SET arca_word_ref='' WHERE household_id=? AND COALESCE(arca_word_ref, '') != ''", (hid,))
+    for r_ in q("SELECT session_id, data FROM deleted_sessions WHERE household_id=?", (hid,)):
+        x("UPDATE deleted_sessions SET data=? WHERE session_id=?", (_aside_without(r_["data"], {"arca_word_ref"}), r_["session_id"]))
     _start_client_delete(h_)
     session["notice"] = f"Purging {h_['name']}: galleries come down and photos are destroyed first. The progress shows at the bottom of the page."
     return redirect(url_for("home"))
@@ -9737,6 +10335,8 @@ def _delete_client(hid, created):
     if not q("SELECT 1 FROM households WHERE id=?", (hid,), one=True):
         return
     sids = [r["id"] for r in q("SELECT id FROM sessions WHERE household_id=?", (hid,))]
+    if _arca_making(sids):
+        raise RuntimeError(ARCA_MAKING_DELETE.format(what="a session of this client"))
     n_orders = app.config.get("print_orders_of") or (lambda s_: 0)
     orders_before = sum(n_orders(sid) for sid in sids)
     for sid in sids:
@@ -9746,6 +10346,7 @@ def _delete_client(hid, created):
             except Exception:
                 app.logger.exception("take-down on client delete %s", sid)
                 raise RuntimeError("Could not take a gallery down; no photos or records were deleted. Check the web host.")
+        _arca_down(sid)
     if sum(n_orders(sid) for sid in sids) > orders_before:
         raise RuntimeError("A print order the client sent was collected as a gallery came down, so the client and their "
                            "photos were kept (their galleries are down). Look at the order, then delete the client again.")
@@ -9790,6 +10391,7 @@ def _delete_client_rows(hid, created, sids):
     marks = ",".join("?" * len(sids)) or "NULL"
     if sids:
         x("DELETE FROM vault_keys WHERE session_id IN (" + marks + ")", tuple(sids))
+        vault_keys.forget_next(db(), sids)
         x("DELETE FROM vault_objects WHERE session_id IN (" + marks + ") AND deleted IS NOT NULL", tuple(sids))
     if sids:
         for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
@@ -11136,8 +11738,8 @@ def _send_ctx(sid, kind, subject, lines, to=None):
     sent = q("""SELECT done FROM tasks WHERE session_id=? AND title=? AND done IS NOT NULL
                 AND COALESCE(outcome, 'done') = 'done' ORDER BY done DESC""", (sid, step_), one=True) if step_ else None
     sms_body = lines[0] if lines else subject
-    words_ = [r_["gallery_codeword"] for r_ in q("SELECT gallery_codeword FROM sessions WHERE household_id=?",
-                                                 (s_["household_id"],))] if s_ else []
+    words_ = [w_ for r_ in q("SELECT gallery_codeword, arca_word_ref FROM sessions WHERE household_id=?",
+                             (s_["household_id"],)) for w_ in (r_["gallery_codeword"], r_["arca_word_ref"])] if s_ else []
     subject, body, sms_body = (drop_codewords(t_, words_) for t_ in (subject, body, sms_body))
     return dict(mailto=f"mailto:{_qu(who['email'] if who else '', safe='@,')}?subject={_qu(subject)}&body={_qu(body)}",
                 to=(who["email"] or "").replace(",", ", ") if who else "", sid=sid, phone=(reach["phone"] if reach else ""),
@@ -12035,6 +12637,7 @@ def previewable(name):
     return (name or "").rsplit(".", 1)[-1].lower() in PREVIEW_EXTS if "." in (name or "") else False
 
 app.jinja_env.globals["previewable"] = previewable
+app.jinja_env.globals["arca_host_verdict"] = lambda caps_: __import__("hostcheck").arca_verdict(caps_)
 
 def photo_thumb(row, size):
 
@@ -12754,6 +13357,9 @@ def _seal_missing_photo_keys():
     pub = VK.master_pub(db()) if hasattr(VK, "master_pub") else None
     if not pub:
         return
+    import agecrypt as _ac
+    if not _ac.is_pq_public(pub) and _ac.classical_refused():
+        return
     con = connect()
     try:
         n = 0
@@ -13439,7 +14045,7 @@ def _added_page():
             pkey = P_.plugin_key(db(), create=True)
         except Exception:
             app.logger.exception("plugin key")
-    return dict(added=added, can_add=bool(P_.PLUGIN_SIGNING_KEY), changed=bool(PLUGIN_CHANGES), can_restart=P_.can_restart(),
+    return dict(added=added, can_add=bool(P_.PLUGIN_SIGNING_KEY_MLDSA87), changed=bool(PLUGIN_CHANGES), can_restart=P_.can_restart(),
                 keep_link=__import__("sidestore").take("plugin_link", ""), plugin_key=pkey, adding_shown=shown)
 
 @app.get("/settings/plugins/plugin-key.txt")
@@ -13478,6 +14084,9 @@ def _owner_code(f, what):
     th = app.config.get("auth_throttle")
     ip_ = request.remote_addr or ""
     second = app.config.get("second_factor_ok")
+    waits_ = (app.config.get("second_factor_wait") or (lambda: ""))()
+    if waits_:
+        return waits_ + " Nothing was changed."
     if not second or not second(session.get("uid"), (f.get("code") or "").strip()):
         if th is not None:
             th.fail(ip_, f"two-factor code on {what}")
@@ -14767,7 +15376,7 @@ def money_view():
         elif owed_now(s["stage"], tt, s["shoot_date"], row_type(s)):
             ov_ = overdue(s, tt)
             outstanding.append(dict(s=s, t=tt, due_on=ov_["since"] or balance_when(s, tt), late=ov_["amount"] > 0.005,
-                                    late_amt=ov_["amount"]))
+                                    late_amt=ov_["amount"], rem=payment_reminder(s, tt)))
         elif s["stage"] == "booked" and tt["due"] > 0.005:
 
             rem_ = payment_reminder(s, tt)
@@ -15091,9 +15700,40 @@ def settings_view():
         if main_ or request.form.get("credit_posted"):
             x("INSERT INTO settings (key, value) VALUES ('credit_off',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               ("" if request.form.get("credit") else "1",))
+        if request.form.get("tlspq_posted"):
+            import gunicorn_tls as _gt
+            on_ = bool(request.form.get("tls_require_pq"))
+            if on_ != _gt.setting_on():
+                pq_now_ = _gt.connection_is_pq(request.environ) if on_ else None
+                if on_ and not _gt.groups_supported():
+                    session["notice"] = ("Require post-quantum connections wasn't turned on: this installation can't "
+                                         "limit connections to post-quantum ones, so it could not be enforced here.")
+                    session["notice_refused"] = True
+                elif on_ and pq_now_ is not True:
+
+                    session["notice"] = ("Your current browser does not use post-quantum connections, so it would "
+                                         "be refused. Switch to a browser that does, then turn this on."
+                                         if pq_now_ is False else "Require post-quantum connections wasn't turned on: the app can't tell "
+                                         "whether your current connection uses post-quantum key exchange, so it might "
+                                         "be refused. Open the studio directly at its own HTTPS address in a current "
+                                         "Chrome, Edge or Firefox, then turn this on.")
+                    session["notice_refused"] = True
+                else:
+                    _gt.set_setting(on_)
+                    audit("Require post-quantum connections turned " + ("on" if on_ else "off"))
+        if request.form.get("arca_words_posted"):
+            aw_ = request.form.get("arca_words", "").strip()
+            if aw_ in ("10", "12", "14"):
+                x("INSERT INTO settings (key, value) VALUES ('arca_words',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                  (aw_,))
+            else:
+                session["notice"] = "Passphrase length wasn't saved: choose 10, 12 or 14 words."
+                session["notice_refused"] = True
         if request.form.get("originals_posted"):
             x("INSERT INTO settings (key, value) VALUES ('deliver_originals',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               ("1" if request.form.get("originals") else "",))
+            x("INSERT INTO settings (key, value) VALUES ('deliver_originals_gps',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+              ("1" if request.form.get("originals_gps") else "",))
         nums_ = ((("check_in_snooze_months", 1, 36),) if main_ or request.form.get("clients_posted") else ()) + \
                 ((("idle_signout_hours", 1, 72),) if main_ or request.form.get("idle_posted") else ())
         for k_, lo_, hi_ in nums_:
@@ -15179,8 +15819,11 @@ def settings_view():
     labels_ = q("SELECT label, COUNT(*) n FROM client_labels GROUP BY label ORDER BY lower(label)") if tab_ == "clients" else []
     ron_ = app.config.get("gallery_reset_online")
     reset_online_ = ron_() if tab_ == "system" and callable(ron_) else 0
+    import gunicorn_tls as _gt
+    tls_pq_ = dict(on=_gt.setting_on(), proxy=netsec.tls_mode() != "on",
+                   held=_gt.groups_supported()) if tab_ == "system" else None
     return render_template("settings.html", plugin_errors=PLUGIN_ERRORS, look=look, look_logos=look_logos, own_font=own_font_,
-                           where_home_form=where_home_, labels=labels_, reset_online=reset_online_,
+                           where_home_form=where_home_, labels=labels_, reset_online=reset_online_, tls_pq=tls_pq_,
                            ntfy={r_["key"]: r_["value"] for r_ in q("SELECT key, value FROM settings WHERE key IN ('ntfy_server','ntfy_topic','ntfy_token')")}
                            if tab_ == "notifications" else None,
                            look_pal=settings_io.palette(look["gallery_bg"]), palettes=settings_io.PALETTES, rate=setting("mileage_rate"), home_base=setting("home_base"),
@@ -16442,7 +17085,7 @@ def _wipe_after_backup(saved):
     con.execute("VACUUM")
     return saved
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 MIGRATIONS = {}
 
 def _migrate_2(con):
@@ -16597,6 +17240,30 @@ def _migrate_11(con):
 
 MIGRATIONS[11] = _migrate_11
 
+def _schema_12_arca(con, commit=True):
+
+    for col, decl in (("delivery", "TEXT"), ("arca_since", "TEXT"), ("arca_word_ref", "TEXT DEFAULT ''")):
+        if col not in dbmod.columns(con, "sessions"):
+            dbmod.add_column(con, "sessions", col, decl)
+    con.execute("""CREATE TABLE IF NOT EXISTS arca_files (id INTEGER PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, part INTEGER NOT NULL DEFAULT 1,
+  parts INTEGER NOT NULL DEFAULT 1, set_id TEXT NOT NULL, made_at TEXT NOT NULL, photo_count INTEGER NOT NULL DEFAULT 0,
+  bytes INTEGER NOT NULL DEFAULT 0, fingerprint TEXT NOT NULL, host_path TEXT DEFAULT '',
+  collect_state TEXT NOT NULL DEFAULT 'waiting', collected_at TEXT)""")
+
+    for col, decl in (("host_fp", "TEXT"), ("host_name", "TEXT"), ("host_gone", "TEXT")):
+        if col not in dbmod.columns(con, "arca_files"):
+            dbmod.add_column(con, "arca_files", col, decl)
+    con.execute("CREATE INDEX IF NOT EXISTS arca_files_sid ON arca_files(session_id)")
+    if commit:
+        con.commit()
+
+def _migrate_12(con):
+
+    _schema_12_arca(con, commit=False)
+
+MIGRATIONS[12] = _migrate_12
+
 class SchemaTooNew(RuntimeError):
     pass
 
@@ -16620,7 +17287,9 @@ def _upgrade_backup(con, was=""):
         from vault import backup as vault_backup
         _tz_from_settings(con)
         try:
-            names_ = vault_backup.sealed_backup(str(DB_PATH), str(FACES) if FACES.exists() else None, kind="upgrade")
+            import agecrypt as _ac
+            with _ac.classic_allowed():
+                names_ = vault_backup.sealed_backup(str(DB_PATH), str(FACES) if FACES.exists() else None, kind="upgrade")
         except Exception as e:
             import errtext
             raise UpgradeBlocked(errtext.named(e)) from e
@@ -17025,6 +17694,7 @@ CREATE INDEX IF NOT EXISTS audit_sid ON audit(session_id);""")
     _migrate(con, have, backed_up=backed_up)
     _schema_11_delete(con)
     _schema_11_passphrases(con)
+    _schema_12_arca(con)
     con.commit()
     _write_schema_mark(_schema_version(con))
     con.close()
@@ -17348,6 +18018,8 @@ FEED_THROTTLE = owner_auth.Throttle()
 
 app.config["feed_throttle"] = FEED_THROTTLE
 
+OUTSIDE_SUMMARY = "Session"
+
 def calendar_feed_entries():
 
     since = (today() - timedelta(days=calfeed.PAST_DAYS)).isoformat()
@@ -17361,8 +18033,8 @@ def calendar_feed_entries():
         if lead_ and not penciled(s):
             continue
         tentative_ = lead_ or bool(s["date_tentative"])
-        label_ = C.doc_label(s["type"]) + (" (penciled)" if lead_ else
-                                                               " (date not final)" if s["date_tentative"] else "")
+        label_ = OUTSIDE_SUMMARY + (" (penciled)" if lead_ else
+                                    " (date not final)" if s["date_tentative"] else "")
         e_ = calfeed.entry(("s", s["id"]), label_, s["shoot_date"], s["start_time"], session_minutes(s["id"], s["type"]),
                            TZ, tentative=tentative_)
         if not s["event_id"]:
@@ -17449,6 +18121,27 @@ def _after_locked_start():
         g.db.commit()
 
 owner_auth.register(app, connect, _allowed, lambda what: audit(what, who="Owner"), on_unlock)
+import keyconfirm as _keyconfirm
+app.jinja_env.globals["key_confirm_words"] = _keyconfirm.WORDS
+import pqupgrade as _pqupgrade
+_pqupgrade.register(app, connect, lambda what: audit(what, who="Owner"))
+
+def _vault_half_moved():
+
+    import pqvault
+    out = []
+    for sid_, names_ in pqvault.half_moved(db()):
+        r_ = q("SELECT s.type, h.name FROM sessions s LEFT JOIN households h ON h.id=s.household_id WHERE s.id=?",
+               (sid_,), one=True)
+        who_ = f"{r_['name']}, {r_['type']}" if r_ and r_["name"] else f"session {sid_}"
+        out.append(dict(text=f"Sealed session {sid_} ({who_}) is only partly moved to its new vault key: an archive "
+                             "the upgrade couldn't move (missing or damaged) keeps the earlier key. Repair it (put it back "
+                             "from a copy) or remove it (python -m vault.cli remove-archive), then carry on the move on "
+                             "Settings, Security, Upgrading your master key.",
+                        link=url_for("master_upgrade")))
+    return out
+
+hooks.today.append(_vault_half_moved)
 app.config["idle_seconds"] = lambda: idle_hours() * 3600
 
 def _restart_after_restore():
@@ -17535,7 +18228,9 @@ def _no_store(resp):
 
 import rotate as _rotate
 if _rotate.pending():
-    raise SystemExit("A data key rotation was interrupted. Finish it first: python -m vault.cli rotate")
+
+    _rotate.finish()
+    print("A data key change that was cut short has been finished.", flush=True)
 _run_lock = _rotate.hold_running()
 __import__("atexit").register(_run_lock.close)
 import about as _about
@@ -17607,3 +18302,4 @@ if not os.environ.get("CRM_TESTING"):
 
 if __name__ == "__main__":
     raise SystemExit("Start Lumen Aureum with: python serve.py")
+

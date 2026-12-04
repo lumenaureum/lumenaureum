@@ -283,3 +283,4 @@ def stamp(i):
     keep = ("spki", "spki_fp", "sha256", "fp", "subject", "issuer", "cn", "san", "names", "not_before", "not_after",
             "self_signed")
     return dict({k: i.get(k) for k in keep if k in i}, at=time.strftime("%Y-%m-%d %H:%M"))
+

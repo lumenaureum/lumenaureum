@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_macros.html" import avatar, seg, help with context %}{% import "_ui.html" as ui with context %}{% import "_client_labels.html" as cl with context %}
+{% extends "base.html" %}{% from "_macros.html" import avatar, seg, help, sym with context %}{% import "_ui.html" as ui with context %}{% import "_client_labels.html" as cl with context %}
 {% block title %}{{ h.name }} - Edit client details - Lumen Aureum{% endblock %}
 
 {% block body %}
@@ -153,6 +153,7 @@
   ]) %}
 {% call ui.section('History', id='history', more=history_more_) %}
   {% if history %}<div class="hlist" id="client-history">{% for r in history[:5] %}<div class="hrow k-{{ r.kind|replace(' ', '-') }}"><span class="htime">{{ nice(r.day) }}{{ ', ' ~ r.time if r.time }}</span>
+    {{ sym((r.icon or 'history') if r.kind == 'audit' else {'note':'edit_note','call':'call','text':'sms','email':'mail','in person':'groups'}.get(r.kind, 'edit_note'), 'next', 18) }}
     <div class="htext"><span>{{ r.text }}</span>{% if r.note %} <em>{{ r.note }}</em>{% endif %}{% if r.gone %} <small class="ui-mute">From a deleted session</small>{% endif %}</div></div>{% endfor %}</div>
   {% else %}<p class="ui-mute">Nothing yet.</p>{% endif %}
   <p class="ui-shortlist-more">{{ ui.go(url_for('studio_history_view', client=h.id), 'All history (' ~ history|length ~ ')') }}</p>

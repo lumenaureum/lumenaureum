@@ -135,3 +135,4 @@ def test_move_galleries_puts_a_made_passphrase_gallery_on_s3(env, monkeypatch):
     c.post("/galleries/move", environ_base=E)
     assert ran and uploaded and ran[0].startswith("Moved 1 gallery")
     assert "Left on the earlier host" not in ran[0]
+

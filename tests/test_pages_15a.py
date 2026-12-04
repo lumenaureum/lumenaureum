@@ -250,3 +250,4 @@ def test_phone_width_never_scrolls_sideways(browser, env, path):
             assert d.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().width >= 110")
     finally:
         ctx.close()
+

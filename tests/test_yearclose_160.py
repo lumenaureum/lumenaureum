@@ -223,8 +223,12 @@ def test_today_says_last_year_closes_in_its_last_week(env):
 def test_a_print_order_payment_follows_the_same_rule(tmp_path, monkeypatch):
     import prints_env as PE
     import test_print_orders as TP
+    from clockpin import freeze_clock
+    freeze_clock(monkeypatch)
     from datetime import date
+
     e = PE.make(tmp_path, monkeypatch)
+
     oid, _total = TP.invoiced(e)
     this = date.today().year
     monkeypatch.setattr(e.A, "books_open_from", lambda: f"{this}-01-01")
@@ -272,3 +276,4 @@ def test_a_correction_gives_back_each_named_tax_in_the_open_year(env):
     assert dict(year(A, 2027)["tax_names"]) == {"State tax": -15.0, "City tax": -5.0}
     assert sorted((r["tax"], r["tax amount"]) for r in get_zip(c, 2027)["sales-tax.csv"]) == [("City tax", "-5.00"),
                                                                                                ("State tax", "-15.00")]
+

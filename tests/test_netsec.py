@@ -9,7 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import fresh_modules, signed_in_client
+from helpers import confirm_data, fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "192.168.1.20"}
 OTHER = {"REMOTE_ADDR": "192.168.1.66"}
@@ -31,8 +31,8 @@ def claim(c):
         st = auth.SETUP[s["setup_tok"]]
     c.post("/setup/owner/verify", data=dict(code=auth.totp(st["totp"])), environ_base=E)
     page = c.get("/setup/owner/key", environ_base=E).get_data(as_text=True)
-    master = re.search(r"AGE-SECRET-KEY-1[0-9A-Z]+", page).group(0)
-    c.post("/setup/owner/key", data=dict(tail=master[-6:]), environ_base=E)
+    master = re.search(r"AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]+", page).group(0)
+    c.post("/setup/owner/key", data=confirm_data(c, "/setup/owner/key", master), environ_base=E)
     return st["totp"]
 
 def test_plain_http_always_refused(env):
@@ -105,6 +105,7 @@ def test_claim_code_required(env):
     with c.session_transaction() as s:
         assert "setup_tok" not in s
 
+@pytest.mark.real_clock("makes sign-in codes from the real time the app checks them against")
 def test_lockout_is_per_address_and_reported(env):
     A, _ = env
     c = A.app.test_client()
@@ -133,6 +134,7 @@ def test_logout_ends_the_session_everywhere(env):
     thief.set_cookie("session", cookie)
     assert "/login" in thief.get("/", environ_base=E).location
 
+@pytest.mark.real_clock("makes sign-in codes from the real time the app checks them against")
 def test_totp_code_works_once():
     import auth
     secret = auth.new_totp_secret()
@@ -289,3 +291,4 @@ def test_health_probe_ignores_forwarded_loopback(tmp_path, monkeypatch):
     c = A.app.test_client()
     r = c.get("/healthz", environ_base={"REMOTE_ADDR": "10.9.9.9"}, headers={"X-Forwarded-For": "127.0.0.1", "X-Forwarded-Proto": "https"})
     assert r.status_code == 403
+

@@ -16,9 +16,10 @@
 
 
 {% if outstanding %}{% call ui.needs('Owed to you', id='owed') %}
-  {% for o in outstanding %}{{ ui.list_row(url_for('client_stage', hid=o.s.household_id, s=o.s.id, bill=1) ~ '#billing', o.s.household,
+  {% for o in outstanding %}{% set r_ = o.rem %}<div class="ui-remind-row">{{ ui.list_row(url_for('client_stage', hid=o.s.household_id, s=o.s.id, bill=1) ~ '#billing', o.s.household,
       type_label[o.s.type] ~ ' - shot ' ~ nice(o.s.shoot_date) ~ ', ' ~ ('was due' if o.late else 'due') ~ ' ' ~ nice(o.due_on),
-      ui.chip(money(o.t.due) ~ ((', ' ~ money(o.late_amt) ~ ' overdue') if o.late and o.late_amt < o.t.due - 0.005 else ''), 'late' if o.late else 'neutral')) }}{% endfor %}
+      ui.chip(money(o.t.due) ~ ((', ' ~ money(o.late_amt) ~ ' overdue') if o.late and o.late_amt < o.t.due - 0.005 else ''), 'late' if o.late else 'neutral')) }}
+    {% if r_ and r_.ways %}<div class="ui-btnrow">{% for w_ in r_.ways %}{{ uim.mail_action(url_for('session_remind', sid=o.s.id), w_.href, w_.verb, url_for('money_view', year=year) ~ '#owed', 'quiet', fields=dict(kind=r_.kind, how=w_.how)) }}{% endfor %}</div>{% endif %}</div>{% endfor %}
 {% endcall %}{% endif %}
 
 {% if to_invoice %}{% call ui.section('To invoice', id='to-invoice') %}

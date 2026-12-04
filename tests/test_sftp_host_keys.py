@@ -150,3 +150,4 @@ def test_app_key_and_pinned_host_key():
     assert "private_key" not in out["storage"]["primary"]
     assert "host_key" not in out["storage"]["primary"]
 
+

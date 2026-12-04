@@ -115,7 +115,7 @@ def test_the_review_link_on_today_leads_to_the_list(env):
     A, c, S, tmp, web = env
     switch_on(c)
     upload(c, S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(pub, GOOD))
     assert A.app.config["studio_page_collect"]()["added"] == 1
     c.post("/settings/studio-page/switch", data={}, environ_base=E)
@@ -205,7 +205,7 @@ def test_the_app_collects_files_named_by_sender(env):
     A, c, S, tmp, web = env
     switch_on(c)
     upload(c, S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(pub, GOOD), name="0123456789abcdef-" + "ab" * 16 + ".las")
     assert A.app.config["studio_page_collect"]()["added"] == 1
     assert not list((web / "inquiries").glob("*.las"))
@@ -257,7 +257,7 @@ def test_switched_off_the_page_still_collects_and_offers_take_down(env):
     A, c, S, tmp, web = env
     switch_on(c)
     upload(c, S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     c.post("/settings/studio-page/switch", data={}, environ_base=E)
     put_inquiry(web, S.seal_inquiry(pub, GOOD))
     assert A.app.config["studio_page_collect"]()["added"] == 1
@@ -275,7 +275,7 @@ def test_switched_off_the_page_still_collects_and_offers_take_down(env):
 def _review(A, c, S, web, *fields):
     switch_on(c)
     upload(c, S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     for f in fields:
         put_inquiry(web, S.seal_inquiry(pub, dict(GOOD, **f)))
     assert A.app.config["studio_page_collect"]()["added"] == len(fields)
@@ -315,7 +315,7 @@ def test_spam_all_takes_only_what_was_shown_and_writes_one_line(env):
     a0 = q(A, "SELECT COALESCE(MAX(id), 0) FROM audit")[0][0]
     c.post("/settings/studio-page/inquiries/review", data={"do": "spam", "id": ids["Spam A"]}, environ_base=E)
     assert [r[0] for r in q(A, "SELECT action FROM audit WHERE id>?", (a0,))] == ["Website inquiry marked as spam and removed"]
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(pub, dict(GOOD, name="Real Visitor")))
     A.app.config["studio_page_collect"]()
     a0 = q(A, "SELECT COALESCE(MAX(id), 0) FROM audit")[0][0]
@@ -391,3 +391,4 @@ def test_a_variable_own_font_declares_its_weight_range(tmp_path):
     assert "font-weight: 300; font-display: swap; src: url(own-300.woff2)" in css
     page = (G.ASSETS / "viewer.html").read_text()
     assert "weight: W(T.wr, \"400\")" in page and "weight: W(T.wl, \"300\")" in page
+

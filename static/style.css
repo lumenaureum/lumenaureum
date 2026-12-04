@@ -1959,6 +1959,7 @@ a.ui-thumb-file .ms { font-size: 36px; }
 .sui-logo { max-height: 70px; max-width: 280px; background: #fff; padding: 6px; border-radius: 6px; display: block; }
 .sui-switch-row { display: flex; gap: 8px; align-items: center; font-size: 15px; cursor: pointer; }
 .sui-switch-row input { width: auto; flex: none; margin: 0; }
+.sui-switch-head { display: flex; gap: 6px; align-items: center; }   
 .sui-switch .sui-hint { margin-left: 26px; }
 .sui-off { max-width: 640px; border-left: 3px solid var(--line); padding-left: 14px; }
 .sui-off-state { font-size: 15px; }
@@ -1993,6 +1994,7 @@ nav.top .ui-nav-search.on { color: var(--gold); }
 .sui-cw .sui-hint { font-size: 13px; }
 .sui-steps { margin: 6px 0; padding-left: 22px; font-size: 13px; }
 .sui-steps .mono { font-size: 11px; word-break: break-all; }
+.mono.pw-words { word-break: normal; overflow-wrap: normal; }   
 .sui-conn-facts { margin: 8px 0; display: grid; gap: 2px; font-size: 13px; }
 .sui-conn-facts > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; }
 .sui-conn-facts dt { color: var(--mute); }

@@ -27,3 +27,4 @@ def test_relinked_on_the_earlier_host_it_may_be_either(site):
     gid = _moved_on_13(site, was_on_new_host=False)
     page = site.c.get("/galleries/move", environ_base=E).get_data(as_text=True)
     assert f"the old copy, folder {OLD} or {gid})" in page
+

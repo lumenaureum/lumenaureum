@@ -19,13 +19,14 @@ from helpers import fresh_modules, hosted, signed_in_client
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from make_fixture import doc_text, doc_text_any, page_text
+from clockpin import freeze_clock
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "db-1.5.1"
 EXPECTED = json.loads((FIXTURE / "expected.json").read_text())
 SIDE_FILES = ("keyring.json", "deletions.json", "doc-numbers.json", "ntfy.json")
 E = {"REMOTE_ADDR": "127.0.0.1"}
 V150_SCHEMA = 9
-NOW = 11
+NOW = 12
 DIRS = ("galleries", "galleries-kept", "host", "web", "photos", "faces")
 HOST, EARLIER = EXPECTED["hosts"]["current"], EXPECTED["hosts"]["earlier"][0]
 BY = EXPECTED["sessions_by_name"]
@@ -35,6 +36,11 @@ ADDR = EXPECTED["web_cert"]["address"]
 
 S3 = EXPECTED["s3"]
 LICENSE_LINE = "Your license to use the photos is set out in your agreement"
+
+@pytest.fixture
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _place(tmp_path):
 
@@ -513,24 +519,24 @@ def test_the_1_2_galleries_picks_and_download_galleries_survive(upgraded):
         assert _in_request(A, lambda: steps(int(s_)))["Files delivered"] is want_["files_delivered"]
     assert EXPECTED["link_clause"] in doc_text_any(_page(c, f"/session/{BY['reyes']}/agreement"))
 
-def _web_host_as_it_was(monkeypatch, A):
+def _web_host_as_it_was(monkeypatch, A, now):
 
     import hostcheck
-    import time
     caps = json.loads(_q(A, "SELECT value FROM settings WHERE key='gallery_host_caps'")[0][0])
     monkeypatch.setattr(hostcheck, "capabilities", lambda *a, **kw: caps["now"])
     con = A.connect()
     try:
-        con.execute("UPDATE settings SET value=? WHERE key LIKE 'gallery_unreachable:%'", (str(time.time()),))
+        con.execute("UPDATE settings SET value=? WHERE key LIKE 'gallery_unreachable:%'", (str(now),))
         con.commit()
     finally:
         con.close()
 
-def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
+def test_a_gallery_check_changes_nothing(calm_day, upgraded, monkeypatch):
 
     A, c, taken, tmp_path = upgraded
     monkeypatch.setitem(A.app.config, "clock_ok", lambda: False)
-    _web_host_as_it_was(monkeypatch, A)
+    import time
+    _web_host_as_it_was(monkeypatch, A, time.time())
     before = _on_host(A, tmp_path)
     assert before == EXPECTED["on_host"]
     assert c.post("/gallery/sync", environ_base=E).status_code in (302, 303)
@@ -541,7 +547,8 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
         {s: {k: v[k] for k in keep} for s, v in EXPECTED["galleries_130"].items()}
     assert _on_host(A, tmp_path) == before
     assert [list(r) for r in _q(A, "SELECT gallery_id, host_fp, added FROM gallery_leftovers")] == EXPECTED["leftovers"]
-    assert {t: _table(A, t, o) for t, o in PRINT_TABLES} == EXPECTED["prints_tables"]
+    from helpers import prints_after_the_p384_offer
+    prints_after_the_p384_offer({t: _table(A, t, o) for t, o in PRINT_TABLES}, EXPECTED["prints_tables"])
     diaz = BY["diaz"]
     gid = EXPECTED["download_galleries"][str(diaz)]["gallery_id"]
     key = _q(A, "SELECT key FROM galleries WHERE session_id=?", (diaz,))[0][0]
@@ -551,6 +558,7 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
     sd, fv = _q(A, "SELECT sd_shipped, first_visit FROM sessions WHERE id=?", (diaz,))[0]
     assert sd and fv and abs((date.fromisoformat(sd) - date.today()).days) <= 1
 
+@pytest.mark.real_clock("measures elapsed time since the last try, not the calendar")
 def test_the_unreachable_host_memory_is_kept_and_read_by_its_age(upgraded):
     import time
     A, c, taken, tmp_path = upgraded
@@ -568,7 +576,10 @@ def test_the_password_wrap_and_its_work_factor_are_kept(upgraded):
     import datakey
     n = EXPECTED["password_work"]
     assert n and datakey.password_work() == n
-    assert json.loads((tmp_path / "keyring.json").read_text()) == json.loads((FIXTURE / "keyring.json").read_text())
+    ring, was = json.loads((tmp_path / "keyring.json").read_text()), json.loads((FIXTURE / "keyring.json").read_text())
+
+    assert ring["password"] == was["password"] and ring["v"] == was["v"]
+    assert ring["master_kind"] == "pq" and ring["master_pub"].startswith("age1pq1") and ring["master"] != was["master"]
     page = _page(c, "/security")
     assert 'id="pw-strength"' in page and f"scrypt work factor {n}" in page
 
@@ -982,3 +993,4 @@ def test_each_session_type_shows_its_icon(upgraded):
         stype = _q(A, "SELECT type FROM sessions WHERE id=?", (sid,))[0][0]
         page = _page(c, f"/session/{sid}/edit")
         assert re.search(r'class="ms ui-type ui-type-kick"[^>]*>' + re.escape(C.type_icon(stype)) + "<", page), name
+

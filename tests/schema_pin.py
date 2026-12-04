@@ -28,3 +28,4 @@ def fresh_install_schema():
         return A.SCHEMA_VERSION, normalized(con)
     finally:
         con.close()
+

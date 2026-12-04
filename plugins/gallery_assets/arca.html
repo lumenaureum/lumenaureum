@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en"@HTMLCLASS@>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Sealed photos</title>
+<style>
+@VIEWERCSS@
+#part { margin: 10px 0 0; color: var(--mute); font-size: 13px; }
+#part[hidden] { display: none; }
+#safari { margin: 8px 0 0; color: var(--mute); font-size: 13px; }
+#safari[hidden] { display: none; }
+#lb #pickbar #dl { display: inline-block; }
+@FONTFACE@</style>
+</head>
+<body>
+<header hidden><hr class="rule"><h1 id="title">Your photos</h1><p id="meta"></p><p id="part" hidden></p><div id="dlall" hidden><button id="dlallb" type="button">Save all</button><p id="safari" hidden>If Safari asks whether to allow downloads, choose Allow.</p></div></header>
+<main id="grid"></main>
+<div id="msg"><div><div id="msgsay" role="status" aria-live="polite" aria-atomic="true">Opening your sealed file...</div><div id="msgerr" role="alert" aria-atomic="true"></div><div id="msgact"></div></div></div>
+<div id="lb" role="dialog" aria-modal="true" aria-label="Photo">
+  <img id="big" alt="">
+  <div id="lbload" role="status" aria-live="polite" hidden>Opening photo...</div>
+  <div id="lberr" role="alert" hidden><div id="lbsay">This photo can't be opened. The file may be damaged.</div><button id="lbagain" type="button">Try again</button></div>
+  <button id="prev" type="button" aria-label="Previous">&lsaquo;</button>
+  <button id="next" type="button" aria-label="Next">&rsaquo;</button>
+  <button id="close" type="button" aria-label="Close">&times;</button>
+  <div id="count"></div>
+  <div id="pickbar"><button id="dl" type="button">Save this photo</button></div>
+</div>
+<footer><div>This file opens on your computer without internet. It sends nothing anywhere.</div></footer>
+<script>
+@VIEWERJS@</script>

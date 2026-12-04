@@ -54,7 +54,7 @@ PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with context %}{% 
       {{ ui.action(url_for('calendar_send_now'), 'Send now', inplace=false) }}
     </div>
   </div>
-  <p class="sui-hint">Each session shows as its type, day, start time, and length, and nothing else. A penciled date shows as tentative. An inquiry shows only once you pencil its date.{{ help("Never a client's name, a place, a note, an amount, or an email. Entries show the session type's name, so keep type names free of client names. Sessions from 90 days ago on are sent; older ones already in your calendar stay as they are. Changes go out within a few minutes.") }}</p>
+  <p class="sui-hint">Each session shows only as "Session", with its day, start time, and length. A penciled date shows as tentative. An inquiry shows only once you pencil its date.{{ help("Never the kind of session, a client's name, a place, a note, an amount, or an email. Sessions from 90 days ago on are sent; older ones already in your calendar stay as they are. Changes go out within a few minutes.") }}</p>
 {% endcall %}
 {% call sui.danger_zone('Stop sending', id='calsend-off') %}
   <p class="sui-tip">Stopping deletes the saved sign-in from your studio. You choose whether the events it sent stay in your calendar.</p>
@@ -91,7 +91,7 @@ PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with context %}{% 
 {% else %}
 {% call sui.section('Your sessions in your own calendar', id='calsend') %}
   <p class="sui-tip">Your studio can add each session to a calendar you already use, and keep it up to date when a session moves or is canceled. Pick where your calendar is.</p>
-  <p class="sui-hint">Each session shows as its type, day, start time, and length, and nothing else. With this on, your studio connects to the calendar service you choose. To keep your sessions at home instead, use the <a href="{{ url_for('settings_view', tab='calendar') }}">calendar link</a>.</p>
+  <p class="sui-hint">Each session shows only as "Session", with its day, start time, and length. With this on, your studio connects to the calendar service you choose. To keep your sessions at home instead, use the <a href="{{ url_for('settings_view', tab='calendar') }}">calendar link</a>.</p>
   <div class="ui-btnrow" role="group" aria-label="Where your calendar is">
     {% for k_, w_ in [('google', 'Google Calendar'), ('outlook', 'Outlook or Microsoft 365'), ('caldav', 'iCloud and others')] %}
     {{ ui.button_link(url_for('calendar_send_settings', with=k_) ~ '#calsend-setup', w_, kind='primary' if v.pick == k_ else 'quiet') }}{% endfor %}
@@ -184,8 +184,8 @@ def register(ctx):
 
     ctx.switchable(default=False, label="Send sessions to your calendar",
                    about="Adds each session to a calendar you use, at Google, Outlook, iCloud, or another calendar "
-                         "service, and keeps it up to date. Each shows as its type, day, start time, and length, and "
-                         "nothing else. Off: nothing is sent.",
+                         "service, and keeps it up to date. Each shows only as \"Session\", with its day, start time, and "
+                         "length. Off: nothing is sent.",
                    before_off=before_off, when_on=when_on, links=[("Send to your calendar", "calendar_send_settings")],
                    on_off=lambda: leave())
     app.jinja_env.globals["SETTINGS_ENDPOINTS"].add("calendar_send_settings")
@@ -781,3 +781,4 @@ def register(ctx):
     words["calendar_send_cancel"] = "Canceled setting up Send to your calendar"
     words["calendar_send_test"] = "Sent a test event to your calendar"
     words["calendar_send_now"] = "Sent sessions to your calendar now"
+

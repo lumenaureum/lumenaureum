@@ -6,6 +6,7 @@ from datetime import date, timedelta
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -27,6 +28,7 @@ def test_year_link_on_today_and_plain_log_line(tmp_path, monkeypatch):
     assert "step was closed" not in open(os.path.join(ROOT, "app.py")).read()
 
 def test_future_signing_date_refused(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     con = A.connect()
     did, sid = con.execute("SELECT id, session_id FROM documents WHERE status != 'signed' LIMIT 1").fetchone()
@@ -58,3 +60,4 @@ def test_same_name_notice(tmp_path, monkeypatch):
     con.close()
     r = c.post(f"/client/{other}/person", data={"name": name}, environ_base=E, follow_redirects=True)
     assert b"isn&#39;t the same person twice" in r.data or b"isn't the same person twice" in r.data
+

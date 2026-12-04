@@ -175,3 +175,4 @@ def restore(name, master_secret, dest_dir, backend=None, settings_only=False, ex
     except BaseException:
         shutil.rmtree(dest_dir, ignore_errors=True)
         raise
+

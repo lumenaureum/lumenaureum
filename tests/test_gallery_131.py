@@ -3,10 +3,14 @@ import shutil
 import sys
 import time
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_gallery_lifecycle_e2e import E, _expire, site
 from test_gallery_round_three import _back_to, _remove, _wait_state
 from test_gallery_round_two import _files, _job, _new_folder, _setup_host
+
+pytestmark = pytest.mark.real_clock("every test here drives a web host in its own PHP server process, which reads the real clock; the app must read the same one")
 
 def _G(site):
     return site.A.app.view_functions["build_gallery"].__globals__
@@ -191,3 +195,4 @@ def test_the_unreachable_host_memory_is_in_the_database(site):
     site.sync()
     assert not site.q("SELECT 1 FROM settings WHERE key LIKE 'gallery_unreachable:%'")
     assert _job("gallery-move")["state"] == "done"
+

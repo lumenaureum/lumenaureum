@@ -23,3 +23,4 @@ def test_m3_a_refused_adoption_keeps_the_other_clients_name_out_of_history_and_e
     assert any(r.startswith("Adopting a gallery refused: that gallery already belongs to another session") for r in rows)
     assert not [r for r in rows if owner in r]
     assert owner not in c.get("/client/2/export.json", environ_base=E).get_data(as_text=True)
+

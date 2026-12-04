@@ -156,3 +156,4 @@ def test_the_filing_columns_are_added_once_and_older_filings_change_nothing(env)
         con.close()
     assert "Filed under the wrong client?" not in _page(c, 91, 9101)
     assert json.loads(q(A, "SELECT COALESCE(sender, '{}') FROM studio_inquiries WHERE sha256='x'")[0][0]) == {}
+

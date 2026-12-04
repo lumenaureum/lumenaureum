@@ -245,3 +245,4 @@ def start_loop(is_unlocked, log):
                 log.exception("locked-studio notice")
             time.sleep(TICK)
     threading.Thread(target=loop, name="locked-notice", daemon=True).start()
+

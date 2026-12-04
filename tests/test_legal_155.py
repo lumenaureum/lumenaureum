@@ -1,17 +1,18 @@
 import os
 import re
 import sys
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import CALM, freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
-SHOOT = (date.today() + timedelta(days=30)).isoformat()
+SHOOT = (CALM + timedelta(days=30)).isoformat()
 BASE = ("The photographer shows no other photo from the session, and does not publish names or location with the photos"
         " the photographer shows.")
 PROOFS = "Proofs, unedited files and photos I do not deliver are not included."
@@ -23,6 +24,8 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(k, str(tmp_path / v))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
+
     c = signed_in_client(A)
     c.post("/setup/shoot", data={f"preset_{p}": "1" for p in ("families", "headshots", "realestate", "products")},
            environ_base=E)
@@ -287,3 +290,4 @@ def test_the_deposit_can_be_called_something_else(env):
         assert C.dw("A deposit holds your date. Deposits.") == "An advance holds your date. Advances."
     import settings_io
     assert "deposit_word" in settings_io.SETTING_KEYS
+

@@ -282,3 +282,4 @@ def test_a_1_5_3_database_reads_every_figure_as_before(tmp_path, monkeypatch):
     assert "Sales tax to remit" in page(c, f"/money?year={y}")
     reconcile(A, c, y)
 
+

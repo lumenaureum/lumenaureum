@@ -100,6 +100,7 @@ def get(url, proof=None):
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), e.read()
 
+@pytest.mark.real_clock("the web host runs in its own PHP server process and reads the real clock")
 def test_gate_says_when_it_sunsets_only_in_the_last_days_and_only_to_the_key_holder(php_host):
     base, d, proof, G, key = php_host
     host_write(d, "limits.txt", "days=30\nunopened_until=2099-01-01\nproof=1\nwarn_days=7\n")
@@ -160,6 +161,7 @@ def test_only_a_gallery_that_came_down_can_be_put_back(env):
     c.post("/session/1/gallery/back-online", data={"days": "7"}, environ_base=E)
     assert one(A, "SELECT restored_at FROM galleries WHERE session_id=1")[0] is None
 
+@pytest.mark.real_clock("the web host runs in its own PHP server process and reads the real clock")
 def test_gate_keeps_a_fixed_last_day_for_a_gallery_put_back(php_host):
     base, d, proof, G, key = php_host
     host_write(d, "seen.txt", "2026-01-01T12:00:00Z")                 # fixed date: long past on purpose; its first visit is long past
@@ -221,6 +223,7 @@ def test_a_one_time_download_goes_dark_once_it_has_been_made(env, tmp_path):
     assert [p.name for p in (host / GID).iterdir()] == ["index.html"]
     assert "the one-time download was made" in one(A, "SELECT GROUP_CONCAT(action, ' | ') FROM audit")[0]
 
+@pytest.mark.real_clock("the web host runs in its own PHP server process and reads the real clock")
 def test_gate_closes_a_one_time_download_an_hour_after_its_last_piece(php_host):
     base, d, proof, G, key = php_host
     names = sorted(p.name for p in d.iterdir() if re.fullmatch(r"[0-9a-f]{24}\.bin", p.name))[:2]
@@ -356,3 +359,4 @@ def test_a_gallery_taken_down_early_reads_closed_not_its_old_days_left(env):
     con.commit(); con.close()
     today = c.get("/", environ_base=E).get_data(as_text=True)
     assert not re.search(r"Gallery (closes|deletes)", today), "Today still counts down a gallery already off the web"
+

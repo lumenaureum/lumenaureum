@@ -5,6 +5,7 @@ import re
 import pytest
 
 import prints_env as PE
+from clockpin import freeze_clock
 import test_photos_b2 as B2
 from prints_env import E
 from test_photos_b2 import env
@@ -14,6 +15,12 @@ OID = "c" * 32
 @pytest.fixture
 def e(tmp_path, monkeypatch):
     return PE.make(tmp_path, monkeypatch)
+
+@pytest.fixture(autouse=True)
+def calm_day(request, monkeypatch):
+
+    if "e" in request.fixturenames:
+        freeze_clock(monkeypatch)
 
 def check(e, hid=1):
     r = e.c.post(f"/client/{hid}/check", data={"back": f"/c/{hid}?s=1"}, environ_base=E)
@@ -164,3 +171,4 @@ def test_the_check_shows_its_result_in_place(env):
     p = c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
     assert '<div class="toast ui-said" role="status">Checking now.' in p
     assert re.search(r'id="from-client"><p class="ui-factrow-text">From the client, checked just now: ', p)
+

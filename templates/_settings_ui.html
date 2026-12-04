@@ -74,9 +74,10 @@
 
 
 
-{% macro switch(name, label, on, consequence, id=none, autosave=false) -%}
+
+{% macro switch(name, label, on, consequence, id=none, autosave=false, tip=none) -%}
 {%- set id_ = id or ('f-' ~ name) -%}
-<div class="sui-switch"><label class="sui-switch-row" for="{{ id_ }}"><input type="checkbox" id="{{ id_ }}" name="{{ name }}" value="1"{{ ' checked' if on }}{{ ' data-no-keep' if autosave }}><span>{{ label }}</span></label>
+<div class="sui-switch">{% if tip %}<div class="sui-switch-head">{% endif %}<label class="sui-switch-row" for="{{ id_ }}"><input type="checkbox" id="{{ id_ }}" name="{{ name }}" value="1"{{ ' checked' if on }}{{ ' data-no-keep' if autosave }}><span>{{ label }}</span></label>{% if tip %}{{ _help(tip) }}</div>{% endif %}
   <p class="sui-hint">{{ consequence }}</p></div>
 {%- endmacro %}
 

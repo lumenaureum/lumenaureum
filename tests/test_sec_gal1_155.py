@@ -42,7 +42,7 @@ def studio(tmp_path, monkeypatch):
     jobs.JOBS.clear()
 
 def _opens_with(blob, secret):
-    import pyrage
+    import agecrypt as pyrage
     from vault import keys as K
     try:
         return json.loads(pyrage.decrypt(blob, [K.parse_secret(secret)]))
@@ -79,6 +79,7 @@ def test_a_seal_after_a_replacement_seals_the_key_to_the_new_master(studio):
     c.post("/session/1/unseal", data={"master": new, "back": "/"}, environ_base=E)
     assert jobs.JOBS["unseal:1"]["state"] == "done", jobs.JOBS["unseal:1"]
 
+@pytest.mark.real_clock("a background job's start time and a unique job name, not the calendar")
 def test_a_seal_waits_while_photo_keys_move(studio):
     A, c, tmp, store = studio
     import time
@@ -153,6 +154,7 @@ def test_one_bad_photo_does_not_stop_the_reseal(studio, monkeypatch):
     con.close()
     assert _opens_with(photostore.key_path(fid_b).read_bytes(), new)["id"] == fid_b
 
+@pytest.mark.real_clock("a background job's start time and a unique job name, not the calendar")
 def test_a_second_replacement_is_not_dropped_and_a_changed_key_runs_again(studio, monkeypatch):
     A, c, tmp, store = studio
     import time
@@ -208,3 +210,4 @@ def test_a_replacement_in_progress_leaves_memory_at_lock_and_after_ten_minutes(s
             pass
     assert "t" not in auth.NEWKEY
     auth.NEWKEY.clear()
+

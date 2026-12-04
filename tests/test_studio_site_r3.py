@@ -236,3 +236,4 @@ def test_a_dont_show_sent_while_the_upload_waits_counts_at_approval(env):
     wait(S)
     assert setting(A, "site_state") == "up", setting(A, "site_error")
     assert not q(A, "SELECT 1 FROM studio_files WHERE session_id=1")
+

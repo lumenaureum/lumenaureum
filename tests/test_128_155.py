@@ -96,3 +96,4 @@ def test_a_price_must_be_positive(env):
     assert "positive amount" in text(r.get_data(as_text=True))
     assert sql(A, "SELECT org_price FROM events WHERE id=1") == [(None,)]
 
+

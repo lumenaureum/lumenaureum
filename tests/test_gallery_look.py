@@ -316,3 +316,4 @@ def test_the_device_keeps_nothing_readable(viewer_runs):
             assert k.startswith("la:") and len(k) == 35, (name, k)
             for word in ("/g/x/", "picks:", "look:", "b.jpg", "soften", "#262422"):
                 assert word not in k and word not in v, (name, word)
+

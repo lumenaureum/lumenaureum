@@ -10,7 +10,7 @@ def test_added_inquiry_is_dated_when_it_arrived(env):
     switch_on(c)
     c.post("/settings/studio-page/upload", environ_base=E)
     wait(S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(pub, dict(GOOD, message="Family photos in the spring?")))
     assert A.app.config["studio_page_collect"]()["added"] == 1
     con = A.connect()
@@ -22,3 +22,4 @@ def test_added_inquiry_is_dated_when_it_arrived(env):
     at = con.execute("SELECT at FROM log WHERE summary LIKE 'Inquiry from your website%' ORDER BY id DESC").fetchone()[0]
     con.close()
     assert at == "2026-11-28 11:07:41"
+

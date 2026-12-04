@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
@@ -19,6 +20,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     return A, c
 
@@ -126,3 +128,4 @@ def test_an_event_move_says_what_it_did_or_why_not(env):
     assert "Nothing moved: every family is already at Shot or further along." in html.unescape(r.get_data(as_text=True))
     r = c.post("/event/1/stage", data={"stage": "shot"}, environ_base=E, headers={"X-Fetch": "1"})
     assert r.status_code == 409 and "Nothing moved" in r.get_data(as_text=True)
+

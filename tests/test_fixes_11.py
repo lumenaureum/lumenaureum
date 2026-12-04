@@ -190,3 +190,4 @@ def test_today_card_keeps_the_name_and_puts_the_hint_on_its_own_line(env):
 
     assert re.search(r"<b>The Sample Family</b><small>[^<]*, Booked", page) or "The Sample Family</a>" in page
     assert "Portraits, Booked" in page and 't-stage' not in page
+

@@ -145,3 +145,4 @@ with A.app.app_context():
     x("INSERT INTO settings (key, value) VALUES ('theme', 'dark') ON CONFLICT(key) DO NOTHING")
     print("demo loaded")
 
+

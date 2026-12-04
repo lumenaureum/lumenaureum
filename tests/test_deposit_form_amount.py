@@ -17,3 +17,4 @@ def test_the_deposit_box_holds_the_deposit_its_button_names(env):
     amounts = [(re.search(r'name="kind" value="(\w+)"', f).group(1), re.search(r'name="amount"[^>]*value="([\d.]+)"', f).group(1))
                for f in pay if re.search(r'name="amount"[^>]*value="([\d.]+)"', f)]
     assert amounts and all(a == "100.00" for _k, a in amounts), amounts
+

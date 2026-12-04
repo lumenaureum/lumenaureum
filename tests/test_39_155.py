@@ -2,8 +2,16 @@ import os
 import sys
 from datetime import timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_client_page_141 import E, _page, _session, env
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def q(A, sql, args=()):
     con = A.connect()
@@ -349,3 +357,4 @@ def test_a_deposit_kept_in_a_closed_year_used_as_credit_now_leaves_that_year_as_
     did = q(A, "SELECT id FROM payments WHERE received=?", (last,))[0][0]
     c.post(f"/money/payment/{did}/delete", data=dict(set="void", back="/c/1?s=1"), environ_base=E)
     assert q(A, "SELECT voided FROM payments WHERE id=?", (did,))[0][0] is None
+

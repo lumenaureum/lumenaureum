@@ -7,6 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import CALM, freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 PROMPT = "Check you still have your master key."
@@ -16,6 +17,7 @@ def _install(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     assert c.master_secret
     return A, c
@@ -40,7 +42,7 @@ def _prompted(c):
     return PROMPT in r.get_data(as_text=True)
 
 def _days_ago(A, n):
-    return (A.today() - timedelta(days=n)).isoformat()
+    return (CALM - timedelta(days=n)).isoformat()
 
 def _wrong_key():
     from vault import keys as K
@@ -143,3 +145,4 @@ def test_the_key_is_never_kept(tmp_path, monkeypatch, caplog, capsys):
     out = capsys.readouterr()
     logs = caplog.text + out.out + out.err
     assert secret not in logs and wrong not in logs and secret[-12:] not in logs
+

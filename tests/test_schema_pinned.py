@@ -15,3 +15,4 @@ def test_fresh_install_matches_the_pinned_schema(tmp_path, monkeypatch):
     if have != want:
         diff = "\n".join(difflib.unified_diff(have.splitlines(), want.splitlines(), path.name, "fresh install", lineterm=""))
         raise AssertionError(f"{how}\n{diff}")
+

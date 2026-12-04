@@ -49,3 +49,4 @@ def test_city_clients_pay_the_city_tax_too(tmp_path, monkeypatch):
         empty = rule(dict(address=""), taxes)[city["key"]]
         assert not empty["on"] and empty["note"]
         assert A.tax_pct_at("12 Main St, Riverton") == pytest.approx(7.5) and A.tax_pct_at("4 Oak Ln, Lakeside") == 6
+

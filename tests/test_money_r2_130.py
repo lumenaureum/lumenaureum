@@ -219,3 +219,4 @@ def test_odd_statement_months_and_close_ids_are_refused_not_errors(env):
     for m in ("9999-12", "0001-01"):
         assert c.get(f"/client/1/statement?m={m}", environ_base=E).status_code == 400
     assert c.post("/close", data=dict(sid="abc", step="balance_paid", outcome="waived"), environ_base=E).status_code == 400
+

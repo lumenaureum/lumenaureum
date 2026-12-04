@@ -35,3 +35,4 @@ def pdf_fetcher():
             return super().fetch(url, headers)
 
     return LocalOnly()
+

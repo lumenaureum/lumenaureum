@@ -8,6 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -30,6 +31,11 @@ def env(tmp_path, monkeypatch):
     con.commit()
     con.close()
     return A, c, tmp_path
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _session(A, stage, days=-3, **cols):
     con = A.connect()
@@ -610,3 +616,4 @@ def test_a_pre_15_gallery_counts_an_upload_by_its_local_day_not_utc(env):
     _sql(A, "UPDATE photo_files SET done_at='2026-11-17 15:00:00'")
     b = _block(_page(c))
     assert "1 new photo since the gallery was made" in b and "Add them" in b
+

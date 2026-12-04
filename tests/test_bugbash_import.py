@@ -165,3 +165,4 @@ def test_rows_that_differ_are_not_called_the_same_row():
     gr = CC.groups(CC.records(header, rows, CC.guess(header)))[0][0]
     assert len(gr["people"]) == 1
     assert gr["notes"] == [(3, "Ana Rivera is also on row 2: added once"), (4, "Same as row 3: left out")], gr["notes"]
+

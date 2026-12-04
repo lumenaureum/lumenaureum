@@ -9,6 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -241,6 +242,12 @@ def genv(tmp_path, monkeypatch):
     sql(A, "INSERT INTO settings (key, value) VALUES ('gallery_base_url', 'https://photos.example/g/')")
     return A, c
 
+@pytest.fixture(autouse=True)
+def calm_day(request, monkeypatch):
+
+    if any(n in request.fixturenames for n in ("env", "genv")):
+        freeze_clock(monkeypatch)
+
 def test_c12_the_two_delivery_rows_have_different_titles(genv):
 
     A, c = genv
@@ -419,3 +426,4 @@ def test_c1_a_tax_change_that_moves_a_sent_quote_marks_it_changed(env):
         A.db().commit()
         assert A.quote_changed(sid) == dict(sent=A.today().isoformat(), total=108.0)
     assert "changed since you sent $108.00" in page_of(c, back)
+

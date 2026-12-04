@@ -9,6 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import NEW_YORK, freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -37,6 +38,7 @@ def fresh(tmp_path, monkeypatch):
 @pytest.fixture
 def done(tmp_path, monkeypatch):
 
+    freeze_clock(monkeypatch)
     A = _env(tmp_path, monkeypatch)
     return A, signed_in_client(A), tmp_path
 
@@ -283,9 +285,12 @@ def _clock(A, last=None):
 @pytest.mark.parametrize("where", ["setup", "settings"])
 def test_choosing_the_time_zone_is_not_a_clock_jump(tmp_path, monkeypatch, where):
 
-    from datetime import timedelta
+    from datetime import date, time, timedelta
+
+    freeze_clock(monkeypatch, on=date(2026, 11, 16), at=time(20, 30), tz=NEW_YORK)
     A = _env(tmp_path, monkeypatch)
     import setup
+
     monkeypatch.setattr(setup, "same_disk", lambda a, b: False)
     c = signed_in_client(A, setup_done=where == "settings")
     tomorrow = (A.datetime.now(A.ZoneInfo("America/New_York")).date() + timedelta(days=1)).isoformat()
@@ -310,3 +315,4 @@ def test_choosing_the_time_zone_still_catches_a_real_jump(done):
     with A.app.app_context():
         assert not A.app.config["clock_ok"]()
     assert _clock(A).get("clock_paused")
+

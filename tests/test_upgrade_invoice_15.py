@@ -34,3 +34,4 @@ def test_an_invoice_issued_after_the_update_still_waits_for_mark_sent(tmp_path, 
     finally:
         con.close()
     assert _in_request(A, lambda: A.invoice_went(ELLIS)) is None
+

@@ -216,7 +216,7 @@ def test_edit_details_sits_in_the_header_and_the_facts_near_the_top(env):
         assert f'<a class="ui-kick-edit ui-go" href="/session/{sid}/edit" id="edit-details">Edit details &rsaquo;</a>' in head, stage
         facts = p.split('id="session-facts"', 1)[1].split("</section>", 1)[0]
 
-        for k_ in ("Date", "Place", "Files go", "Booked"):
+        for k_ in ("Date", "Place", "Files go", "Quote" if stage == "inquiry" else "Booked"):
             assert f'<span class="ui-fact-k">{k_}</span>' in facts, (stage, k_)
         assert "USB drive" in facts and "Riverside Park" in facts
         assert f'href="/session/{sid}/edit?from=details#f-shoot_date" aria-label="Change the date"' in facts
@@ -445,3 +445,4 @@ def test_without_retouching_the_editing_terms_say_nothing_about_it(env):
     A, c, G, tmp, src, host = env
     retouch(c, False)
     assert "retouch" not in str(A.C.EDITING_POLICY).lower() and "retouch" not in str(A.C.build_editing("family")).lower()
+

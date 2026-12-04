@@ -286,3 +286,4 @@ def test_307c_offer_retouching_off_reaches_sessions_with_no_picks_and_says_who_k
     assert not one(A, "SELECT 1 FROM tasks WHERE session_id=? AND title='Send retouched photos' AND done IS NULL", (fresh,))
     assert one(A, "SELECT 1 FROM tasks WHERE session_id=? AND title='Send retouched photos' AND done IS NULL", (owed,))
     assert "retouch" not in page(c, fresh).split('id="needs"', 1)[1].split("</section>", 1)[0].lower()
+

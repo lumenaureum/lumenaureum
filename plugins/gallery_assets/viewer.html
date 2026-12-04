@@ -63,12 +63,15 @@ html.gonedark #msg b { font-size: 30px; }
 #welcome ul { margin: 0 0 12px; padding-left: 20px; } #welcome li { margin: 6px 0; }
 #wgo { display: block; margin: 16px 0 0 auto; font: 600 15px/1 -apple-system, sans-serif; padding: 11px 26px; border: 0; border-radius: 20px; background: #e3aa48; color: #1a1308; cursor: pointer; }
 body.welcomeopen { overflow: hidden; }
-#ask { position: fixed; inset: 0; z-index: 20; background: rgba(20,16,12,.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
-#ask[hidden] { display: none; }
-#ask .box { background: var(--bg); color: var(--ink); max-width: 360px; width: 100%; border-radius: 10px; padding: 22px 24px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.25); font-size: 15px; line-height: 1.5; }
-#ask p { margin: 0 0 16px; } #ask .row { display: flex; justify-content: flex-end; gap: 10px; }
-#ask button { font: 600 14px/1 -apple-system, sans-serif; padding: 10px 20px; border-radius: 20px; cursor: pointer; border: 1px solid var(--edge); background: none; color: var(--ink); }
-#ask #askgo { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+#ask, #closeask { position: fixed; inset: 0; z-index: 20; background: rgba(20,16,12,.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
+#ask[hidden], #closeask[hidden] { display: none; }
+#ask .box, #closeask .box { background: var(--bg); color: var(--ink); max-width: 360px; width: 100%; border-radius: 10px; padding: 22px 24px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.25); font-size: 15px; line-height: 1.5; }
+#ask p, #closeask p { margin: 0 0 16px; } #ask .row, #closeask .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+#ask button, #closeask button { font: 600 14px/1 -apple-system, sans-serif; padding: 10px 20px; border-radius: 20px; cursor: pointer; border: 1px solid var(--edge); background: none; color: var(--ink); }
+#ask #askgo, #closeask #closego { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+#closeask h2 { font-size: 19px; margin: 0 0 12px; } #closeask p[hidden] { display: none; } #closeask #closesay:empty { display: none; }
+#closeg { margin: 0 0 18px; } #closeg[hidden] { display: none; }
+#closeg button { font: 600 13px/1 -apple-system, sans-serif; padding: 9px 18px; border: 1px solid rgba(236,229,216,.35); border-radius: 18px; background: none; color: #d9cdb8; cursor: pointer; }
 .cell .tag i[data-k] { cursor: pointer; }
 .nw { white-space: nowrap; }
 #grid img, #lb img { -webkit-user-drag: none; user-select: none; -webkit-touch-callout: none; }   /* no drag-out or long-press save */
@@ -251,6 +254,14 @@ header.two #prline { grid-column: 3; }
   <p id="asktext"></p>
   <div class="row"><button id="askkeep" type="button">Keep</button><button id="askgo" type="button">Remove</button></div>
 </div></div>
+<div id="closeask" role="dialog" aria-modal="true" aria-labelledby="closet" hidden><div class="box">
+  <h2 id="closet">Close your gallery?</h2>
+  <p id="closedl">Download everything you want to keep first.</p>
+  <p>Closing ends the link for everyone who has it. Only your photographer can open it again.</p>
+  <p id="closewarn" hidden></p>
+  <p id="closesay" role="alert"></p>
+  <div class="row"><button id="closekeep" type="button">Keep it open</button><button id="closego" type="button">Close my gallery</button></div>
+</div></div>
 <div id="prd" role="dialog" aria-modal="true" aria-labelledby="prdt" hidden><div class="box" id="prdbox" tabindex="-1"></div></div>
 <div id="lb" role="dialog" aria-modal="true">
   <img id="big" alt="">
@@ -267,9 +278,11 @@ header.two #prline { grid-column: 3; }
 "use strict";
 (() => {
 // sealed.js begin
-// The shared sealed format, LAS1 (docs/sealed-format.md): the one source; tools/sync_sealed.py copies it, byte for byte,
-// into the gallery page and the studio page's inquiry script. Seals in the browser with WebCrypto only; opens mode 1
-// (gallery) envelopes; checks any envelope's shape exactly as sealed.py and sealed.php do. Errors carry .code (E_...).
+// The shared sealed format (docs/sealed-format.md): the one source; tools/sync_sealed.py copies it, byte for byte, into
+// the gallery page and the studio page's inquiry script. Seals in the browser with WebCrypto only, always LAS2 (ECDH
+// P-384, HKDF-SHA384: a short-term step, not post-quantum); a P-256 studio key is refused. Opens mode 1 (gallery)
+// envelopes of either version (LAS1 is read only); checks any envelope's shape exactly as sealed.py and sealed.php do.
+// Errors carry .code (E_...).
 const LAS = (() => {
   "use strict";
   const PURPOSES = Object.freeze({
@@ -277,11 +290,21 @@ const LAS = (() => {
     draft: Object.freeze({ code: 2, mode: 1, max: 262144, kinds: "g" }),
     inquiry: Object.freeze({ code: 3, mode: 2, max: 16384, kinds: "" }),
     "print-order": Object.freeze({ code: 4, mode: 3, max: 65536, kinds: "g" }),
+    close: Object.freeze({ code: 6, mode: 1, max: 1024, kinds: "g" }),   // 1.8: the client closes their gallery
   });
   const LINK_LEN = 25;                                // kind letter, "-", 23 characters
   const te = new TextEncoder();
   const LABEL = te.encode("lumen-aureum sealed\0");
-  const MAGIC = Uint8Array.of(0x4c, 0x41, 0x53, 0x31);
+  // per version: its magic, the studio key's curve, its public key's length, HKDF's hash, ECDH's bits. LAS1 is read only.
+  const VERSIONS = Object.freeze({
+    1: Object.freeze({ magic: Uint8Array.of(0x4c, 0x41, 0x53, 0x31), modes: [1, 2, 3], curve: "P-256", point: 65,
+      hash: "SHA-256", bits: 256 }),
+    2: Object.freeze({ magic: Uint8Array.of(0x4c, 0x41, 0x53, 0x32), modes: [1, 2, 3], curve: "P-384", point: 97,
+      hash: "SHA-384", bits: 384 }),
+  });
+  const SEALS = VERSIONS[2];
+  const headLen = (v, mode, n) => 7 + n + (mode === 1 ? 0 : 8 + VERSIONS[v].point);
+  const keyVersion = k => k.length && k[0] === 4 ? (k.length === 65 ? 1 : k.length === 97 ? 2 : 0) : 0;
   const C = () => globalThis.crypto;
   const fail = c => { const e = new Error(c); e.code = c; return e; };
   const u8 = x => x instanceof Uint8Array ? x : new Uint8Array(x);
@@ -291,15 +314,16 @@ const LAS = (() => {
   const gidByte = b => (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === 45 || b === 95;
   const purpose = name => { const p = Object.prototype.hasOwnProperty.call(PURPOSES, name) ? PURPOSES[name] : null;
     if (!p) throw fail("E_PURPOSE"); return p; };
-  function parse(env, name, gid, kid) {              // steps 1 to 15 of the check, in order: { mode, n, h }
+  function parse(env, name, gid, kid) {              // steps 1 to 15 of the check, in order: { v, mode, n, h }
     const p = purpose(name), e = u8(env), len = e.length;
     if (len < 4) throw fail("E_SHORT");
     if (e[0] !== 0x4c || e[1] !== 0x41 || e[2] !== 0x53) throw fail("E_MAGIC");
-    if (e[3] !== 0x31) throw fail("E_VERSION");
+    if (e[3] !== 0x31 && e[3] !== 0x32) throw fail("E_VERSION");
+    const v = e[3] - 0x30;
     if (len > p.max) throw fail("E_LONG");
     if (len < 7) throw fail("E_SHORT");
     const mode = e[4], n = e[6];
-    if (mode < 1 || mode > 3) throw fail("E_MODE");
+    if (VERSIONS[v].modes.indexOf(mode) < 0) throw fail("E_MODE");
     if (e[5] !== p.code) throw fail("E_PURPOSE");
     if (mode !== p.mode) throw fail("E_MODE");
     if (mode === 2 ? n !== 0 : n !== LINK_LEN) throw fail("E_SCOPE");
@@ -307,35 +331,37 @@ const LAS = (() => {
     const got = e.subarray(7, 7 + n);
     if (!got.every(gidByte) || (n && got[1] !== 45) || !same(got, te.encode(gid || ""))) throw fail("E_SCOPE");
     if (n && p.kinds.indexOf(String.fromCharCode(got[0])) < 0) throw fail("E_KIND");
-    const h = mode === 1 ? 7 + n : 80 + n;
+    const h = headLen(v, mode, n);
     if (len < h + 12 + 17) throw fail("E_SHORT");
     if (mode !== 1) {
       if (e[15 + n] !== 0x04) throw fail("E_POINT");
       if (kid && !same(e.subarray(7 + n, 15 + n), u8(kid))) throw fail("E_KID");
     }
-    return { mode, n, h };
+    return { v, mode, n, h };
   }
   const gidOk = (gid, mode) => typeof gid === "string" && (mode === 2 ? gid === "" :
     /^[gsect]-[A-Za-z0-9_-]{23}$/.test(gid));
   const kindOk = (p, gid) => { if (gid && p.kinds.indexOf(gid[0]) < 0) throw fail("E_KIND"); };
-  async function aesKey(ikm, salt, binding) {
+  async function aesKey(ikm, salt, binding, hash) {
     const s = C().subtle;
     const base = await s.importKey("raw", ikm, "HKDF", false, ["deriveKey"]);
-    return s.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: cat(LABEL, binding) }, base,
+    return s.deriveKey({ name: "HKDF", hash, salt, info: cat(LABEL, binding) }, base,
       { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   }
-  const binding = (p, gid) => { const g = te.encode(gid); return cat(MAGIC, Uint8Array.of(p.mode, p.code, g.length), g); };
-  async function kidOf(pub) { return new Uint8Array(await C().subtle.digest("SHA-256", u8(pub))).slice(0, 8); }
+  const binding = (p, gid) => { const g = te.encode(gid); return cat(SEALS.magic, Uint8Array.of(p.mode, p.code, g.length), g); };
+  // the key ID: the first 8 bytes of SHA-384 of a P-384 key (LAS2), of SHA-256 of any other (the P-256 key of LAS1)
+  async function kidOf(pub) { const k = u8(pub);
+    return new Uint8Array(await C().subtle.digest(keyVersion(k) === 2 ? "SHA-384" : "SHA-256", k)).slice(0, 8); }
   async function sealLink(name, gid, linkKey, plaintext) {
     const p = purpose(name);
     if (p.mode !== 1) throw fail("E_MODE");
     if (!gidOk(gid, 1)) throw fail("E_SCOPE");
     kindOk(p, gid);
     const pt = u8(plaintext);
-    if (!pt.length || 7 + gid.length + 12 + pt.length + 16 > p.max) throw fail("E_LONG");
+    if (!pt.length || headLen(2, 1, gid.length) + 12 + pt.length + 16 > p.max) throw fail("E_LONG");
     if (!linkKey || u8(linkKey).length !== 32) throw fail("E_KEY");
     const b = binding(p, gid), nonce = C().getRandomValues(new Uint8Array(12));
-    const key = await aesKey(u8(linkKey), new Uint8Array(0), b);
+    const key = await aesKey(u8(linkKey), new Uint8Array(0), b, SEALS.hash);
     const ct = new Uint8Array(await C().subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: b }, key, pt));
     return cat(b, nonce, ct);
   }
@@ -343,9 +369,9 @@ const LAS = (() => {
     const p = purpose(name);
     if (p.mode !== 1) throw fail("E_MODE");
     if (!linkKey || u8(linkKey).length !== 32) throw fail("E_KEY");
-    const e = u8(envelope), { h } = parse(e, name, gid, null), head = e.slice(0, h);
+    const e = u8(envelope), { v, h } = parse(e, name, gid, null), head = e.slice(0, h);
     try {
-      const key = await aesKey(u8(linkKey), new Uint8Array(0), head);
+      const key = await aesKey(u8(linkKey), new Uint8Array(0), head, VERSIONS[v].hash);
       return new Uint8Array(await C().subtle.decrypt({ name: "AES-GCM", iv: e.slice(h, h + 12), additionalData: head },
         key, e.slice(h + 12)));
     } catch (x) { throw fail("E_AUTH"); }
@@ -357,21 +383,21 @@ const LAS = (() => {
     if (p.mode === 2 ? gid || gk != null : !gid || gk == null) throw fail("E_KEY");
     if (!gidOk(gid, p.mode)) throw fail("E_SCOPE");
     kindOk(p, gid);
-    const pt = u8(plaintext);
-    if (!pt.length || 80 + gid.length + 12 + pt.length + 16 > p.max) throw fail("E_LONG");
-    if (p.mode === 3 && u8(gk).length !== 32) throw fail("E_KEY");
     const rpk = recipientPublic ? u8(recipientPublic) : new Uint8Array(0);
-    if (rpk.length !== 65 || rpk[0] !== 4) throw fail("E_KEY");
-    const s = C().subtle, alg = { name: "ECDH", namedCurve: "P-256" };
+    if (keyVersion(rpk) !== 2) throw fail("E_KEY");            // P-384 only: nothing seals LAS1 any more
+    const V = SEALS, pt = u8(plaintext);
+    if (!pt.length || headLen(2, p.mode, gid.length) + 12 + pt.length + 16 > p.max) throw fail("E_LONG");
+    if (p.mode === 3 && u8(gk).length !== 32) throw fail("E_KEY");
+    const s = C().subtle, alg = { name: "ECDH", namedCurve: V.curve };
     let point;
     try { point = await s.importKey("raw", rpk, alg, false, []); } catch (x) { throw fail("E_KEY"); }
     const eph = await s.generateKey(alg, false, ["deriveBits"]);
     const epk = new Uint8Array(await s.exportKey("raw", eph.publicKey));
-    let z = new Uint8Array(await s.deriveBits({ name: "ECDH", public: point }, eph.privateKey, 256));
+    let z = new Uint8Array(await s.deriveBits({ name: "ECDH", public: point }, eph.privateKey, V.bits));
     if (p.mode === 3) z = cat(z, u8(gk));
     const b = binding(p, gid), head = cat(b, await kidOf(rpk), epk);
     const nonce = C().getRandomValues(new Uint8Array(12));
-    const key = await aesKey(z, cat(epk, rpk), b);
+    const key = await aesKey(z, cat(epk, rpk), b, V.hash);
     const ct = new Uint8Array(await s.encrypt({ name: "AES-GCM", iv: nonce, additionalData: head }, key, pt));
     return cat(head, nonce, ct);
   }
@@ -393,7 +419,9 @@ const LAS = (() => {
     if (encode(out) !== d) throw fail("E_ENCODING");
     return out;
   }
-  return Object.freeze({ PURPOSES, sealLink, openLink, sealStudio, check, kidOf, encode, decode });
+  // the bytes a studio seal adds to its plaintext (header, nonce, tag)
+  const studioOverhead = gidLen => headLen(2, 2, gidLen || 0) + 28;
+  return Object.freeze({ PURPOSES, sealLink, openLink, sealStudio, check, kidOf, encode, decode, studioOverhead });
 })();
 // sealed.js end
 // prints.js begin
@@ -449,9 +477,9 @@ const PRINTS = (() => {
   const ZIP = { US: /^\d{5}(-\d{4})?$/, CA: /^[A-Za-z]\d[A-Za-z] ?\d[A-Za-z]\d$/ };
   const EMAIL = /^[^\s"'<>\\=;&?#%]{1,64}@[^\s"'<>\\=;&?#%@]+\.[^\s"'<>\\=;&?#%@]+$/;
   function padTo(n) { for (const s of PAD) if (n <= s) return s; return 0; }
-  // the payload as JSON bytes, padded so the envelope is exactly one of the sizes (0 length: too large)
-  function padded(payload, gidLen) {
-    const over = 80 + gidLen + 12 + 16;
+  // the payload as JSON bytes, padded so the envelope is exactly one of the sizes (null: too large). over: what the
+  // seal adds (header, nonce, tag: LAS.studioOverhead)
+  function padded(payload, over) {
     const body = Object.assign({}, payload, { pad: "" });
     const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
     const size = padTo(bytes + over);
@@ -622,6 +650,7 @@ async function fingerprint(lines) {
 }
 const GATE = document.documentElement.dataset.gate === "1";   // a PHP host: fetch through gate.php, which enforces expiry
 let proofFor = null, proofHex = "", sunset = "", once = "", onceDone = false, darkContact = "";
+let gen = "", closedByClient = false;          // the gallery's generation (X-Gen, 1.8); the client closed it (gate: closed)
 let saved = null;                               // what the gate says the host keeps of the client's (X-Saved), or null: unknown
 let others = null;                              // the web host names of every device's picks and drafts (X-Picks), or null
 const EMAIL = /^[^\s"'<>\\=;&?#%]{1,64}@[^\s"'<>\\=;&?#%@]+\.[^\s"'<>\\=;&?#%@]+$/;
@@ -630,7 +659,8 @@ function mailLink(e) { const a = document.createElement("a"); a.href = "mailto:"
 // them, so the page offers their email (the one contact a closed gallery knows) when the gate sent it.
 function goneDark() {
   document.documentElement.classList.add("gonedark");
-  fail("This gallery has gone dark.", "Your photographer may still be able to help.");
+  if (closedByClient) fail("This gallery has been closed.", "If you need it again, ask your photographer.");
+  else fail("This gallery has gone dark.", "Your photographer may still be able to help.");
   $("darkmark").hidden = false;
   if (EMAIL.test(darkContact)) { const p = document.createElement("div"); p.className = "dark"; p.append(mailLink(darkContact)); $("msgact").append(p); }
 }
@@ -705,7 +735,8 @@ async function fetchBin(name, fresh, signal) { // the encrypted bytes of one fil
   if (r && r.ok && (r.headers.get("content-type") || "").includes("php")) r = null;
   if (!r) { r = await reach(await hostName(name), opts); direct = true; }
   if (!r.ok) {                                  // gone dark: the gate may name the photographer's email
-    if (r.status === 410) try { const j = await r.json(); if (j && typeof j.contact === "string") darkContact = j.contact; } catch (e) {}
+    if (r.status === 410) try { const j = await r.json(); if (j && typeof j.contact === "string") darkContact = j.contact;
+      if (j && j.closed === 1) closedByClient = true; } catch (e) {}
     // where no gate runs, a sealed file not found by its name may be a wrong passphrase (the name comes from the key)
     throw Object.assign(new Error("http"), { status: r.status, direct: direct && SEALED_NAME.test(name) });
   }
@@ -714,7 +745,9 @@ async function fetchBin(name, fresh, signal) { // the encrypted bytes of one fil
     const sv = r.headers.get("X-Saved");        // a gate from before 1.3 doesn't say: then the page asks for each file
     if (/^(none|draft|picks|draft,picks)$/.test(sv || "")) saved = sv.split(",");
     const xp = r.headers.get("X-Picks") || "";  // every device's picks and draft by web host name (1.6); a gate before says nothing
-    if (/^(none|[0-9a-f]{24}\.las(,[0-9a-f]{24}\.las){0,63})$/.test(xp)) others = xp === "none" ? [] : xp.split(","); }
+    if (/^(none|[0-9a-f]{24}\.las(,[0-9a-f]{24}\.las){0,63})$/.test(xp)) others = xp === "none" ? [] : xp.split(",");
+    const xg = r.headers.get("X-Gen") || "";    // the gallery's generation (1.8): a page with it can offer to close the gallery
+    if (/^[0-9a-f]{16}$/.test(xg)) gen = xg; }
   try { return await r.arrayBuffer(); }
   catch (e) { if (e && e.name === "AbortError") throw e;
     throw Object.assign(new Error("network"), { network: true }); }   // the connection dropped mid-file
@@ -855,9 +888,15 @@ const fail = (head, line) => say(head, line, true);
 // same as codeword_key() in the app. The word is normalized the same way (NFKC, trimmed, lowercase, single spaces).
 // The ID is data-cws when the page has one (a gallery that moved to its link ID in 1.4 keeps the ID its key was made
 // with), else the link ID.
+// passphrase.js begin
+// How a passphrase is compared, exactly as norm_codeword() in the app: Unicode NFKC, zero-width characters and soft
+// hyphens dropped, any run of spaces made one space, trimmed, lowercase. The sealed file's page carries this same block
+// (arca.py copies it from here at build time), so a passphrase opens a sealed file exactly as it opens a gallery.
+const normWord = word => String(word || "").normalize("NFKC").replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, "")
+  .replace(/[\x00-\x1f\x7f-\x9f\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g, " ").trim().toLowerCase();
+// passphrase.js end
 async function wordKey(word) {
-  const w = word.normalize("NFKC").replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, "")
-    .replace(/[\x00-\x1f\x7f-\x9f\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g, " ").trim().toLowerCase();
+  const w = normWord(word);
   const gid = new TextEncoder().encode(document.documentElement.dataset.cws || document.documentElement.dataset.gid || "");
   const salt = new Uint8Array(raw.length + gid.length); salt.set(raw); salt.set(gid, raw.length);
   const base = await subtle.importKey("raw", new TextEncoder().encode(w), "PBKDF2", false, ["deriveBits"]);
@@ -902,6 +941,11 @@ async function main() {
     await Promise.all(["font.woff2", "font-light.woff2"].map(async n => {
       if (CARDF.has(n)) try { CARDFONT[n] = await cardBin(n); } catch (e) {} }));
   } else if (!raw) { fail("This gallery is locked", "Open it from the code in your letter."); return; }
+  // Closed from this tab a moment ago (I'm done, close my gallery, then the reload that clears the photos): say so at
+  // once. Without this a passphrase gallery asked for its passphrase again, as if nothing had happened. Read once and
+  // removed whatever it says, so it never outlives that reload; it holds the page's path only, never a key.
+  if (!CARD) try { const was = sessionStorage.getItem("la:closed"); if (was !== null) { sessionStorage.removeItem("la:closed");
+    if (was === location.pathname) { closedByClient = true; goneDark(); return; } } } catch (e) {}
   // manifest.bin is fetched once: its bytes are kept and decrypted again with each word tried
   const manifest = async () => { if (!mbuf) mbuf = await fetchBin("manifest.bin"); return open(mbuf, "manifest.bin"); };
   let first = null;                             // what the first try met, said below as any try's would be
@@ -1160,7 +1204,7 @@ async function main() {
   const unsent = () => sig() !== "[]" && !isSent() && !quietLegacy();
   const setSent = s => { sentSig = s; LS.set(KEY + ":sent", sentSig); };
   const markSent = () => { setSent(sig()); paint(); };
-  window.addEventListener("beforeunload", e => { if (unsent()) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", e => { if (unsent() && !closedByClient) { e.preventDefault(); e.returnValue = ""; } });
   function marks(tag, p) {                      // the same badges on a grid photo and on the big photo
     const mark = (t, cls) => { const i = document.createElement("i"); i.textContent = t; if (cls) i.className = cls; return i; };
     const tip = (el, t) => { el.dataset.tip = t; el.setAttribute("aria-label", t); return el; };   // hover says what it means
@@ -1252,7 +1296,7 @@ async function main() {
   // The picks as sent: one entry per photo with a pick, by file name (k: the key this page keeps it under)
   const listOf = () => m.items.map((it, i) => [i, it, picks[pk(i)]]).filter(([, , p]) => p).map(([i, it, p]) => ({ i, name: it.n || "",
     k: pk(i), r: !!p.r, note: p.n || "", m: !!p.m, v: !!p.v })).filter(p => p.r || p.m || p.v);
-  // Sealed in the shared format (LAS1, purpose picks or draft): a key derived from the link key for that purpose and
+  // Sealed in the shared format (LAS2, purpose picks or draft): a key derived from the link key for that purpose and
   // this gallery's link ID, so a draft can never pass for sent picks, nor one gallery's picks for another's. Each sealing
   // carries its own item ID (128 random bits), so the app takes it in once and never takes an older one back.
   const GID = document.documentElement.dataset.gid || "";
@@ -1496,6 +1540,7 @@ async function main() {
   // sizes, quantities, crops; no names, no address, no prices); on Send it is sealed here to the studio's key with the
   // gallery key mixed in, so only the studio's app can open it, and nobody can read it back from the host, this page
   // included. The sent screen shows it from this page's memory, to print or save; then only a small marker stays.
+  let cartCount = () => 0;                      // prints in the order not sent yet (startPrints sets it)
   async function startPrints() {
     if (!(DL || m.pr === 1) || PREVIEW) return;
     let offer = null;
@@ -1506,7 +1551,7 @@ async function main() {
       const p = $("prline"); p.textContent = "For prints, email "; p.append(mailLink(offer.contact)); p.hidden = false;
       return;
     }
-    if (!GATE || !subtle || !Array.isArray(offer.items) || !offer.items.length || !/^[A-Za-z0-9_-]{87}$/.test(offer.spk || "")) return;
+    if (!GATE || !subtle || !Array.isArray(offer.items) || !offer.items.length || !/^[A-Za-z0-9_-]{130}$/.test(offer.spk || "")) return;
     const studio = offer.studio || B.studio || "the studio", contact = EMAIL.test(offer.contact || "") ? offer.contact : (B.email || "");
     const S = offer.ship || {}, PR = PRINTS;
     // Ordering prints closes 24 hours before the gallery does (1.5): from then the order button is gone and this line
@@ -1544,6 +1589,7 @@ async function main() {
     const close = () => { if (closeD) closeD(); };
     const btn = (text, fn, cls) => h("button", { type: "button", cls: cls || "", text, onclick: fn });
     const prints = () => good().reduce((n, l) => n + l.qty, 0);
+    cartCount = prints;
     const total = () => good().reduce((t, l) => t + itemOf(l.item).each * l.qty, 0);
     function count() { const n = prints(); $("prcartn").textContent = n ? " (" + n + ")" : ""; $("prcart").hidden = !n && !load(ORD, []).length; }
     // the bar: the cart, and on each photo Order prints
@@ -1778,7 +1824,7 @@ async function main() {
         const payload = { v: 1, oid, at: new Date().toISOString(), plv: offer.plv, cur: offer.cur || "USD",
           who: { name: det.name, email: det.email, phone: det.phone }, ship: sh, lines, sub: lines.reduce((t, l) => t + l.each * l.qty, 0),
           ack: true, rel, note: det.note };
-        const pt = PR.padded(payload, new TextEncoder().encode(GID).length);
+        const pt = PR.padded(payload, LAS.studioOverhead(new TextEncoder().encode(GID).length));
         if (!pt) { failed("This order is too large to send at once; please split it."); return; }
         let env;
         try { env = await LAS.sealStudio("print-order", unb64u(offer.spk), pt, { gid: GID, linkKey: raw }); }
@@ -1826,6 +1872,48 @@ async function main() {
   }
   startPrints().catch(() => {});
   paint();
+  // I'm done, close my gallery (1.8, backlog 338). Only where the gallery's scripts run and the gate gave this page the
+  // gallery's generation (X-Gen): never on a web host without PHP, in the app's preview or from a card. The request is
+  // sealed here under the gallery key (purpose close, bound to this gallery, with the generation inside), so only
+  // someone holding the link can send it. The host closes the gallery for everyone at once; the photographer's app
+  // takes it down at its next check, and only the photographer can open it again.
+  if (GATE && gen && subtle && !PREVIEW && !CARD) {
+    $("closeg").hidden = false;
+    $("closegb").onclick = () => {
+      const A = $("closeask"), back = document.activeElement, go = $("closego");
+      const warn = [];
+      if (P.post && unsent()) warn.push("Your picks are not sent yet. Send them first if you want your photographer to have them.");
+      if (cartCount() > 0) warn.push("Your print order is not sent yet. Send it first if you want it.");
+      $("closedl").textContent = DL ? "Download everything you want to keep first." : "Once it is closed, nobody can see these photos here.";
+      $("closewarn").textContent = warn.join(" "); $("closewarn").hidden = !warn.length;
+      $("closesay").textContent = "";
+      const close = modal(A, $("closekeep"), () => { if (back && back.focus) back.focus(); });
+      $("closekeep").onclick = close;
+      A.onclick = e => { if (e.target === A) close(); };
+      A.onkeydown = e => { if (e.key === "Tab") { e.preventDefault();          // Keep it open and Close my gallery only
+        (document.activeElement === $("closekeep") ? go : $("closekeep")).focus(); } };
+      const said = t => { $("closesay").textContent = t; go.disabled = false; go.textContent = "Close my gallery"; };
+      go.onclick = async () => {
+        go.disabled = true; go.textContent = "Closing...";
+        try {
+          const body = await LAS.sealLink("close", GID, raw, new TextEncoder().encode(JSON.stringify(
+            { v: 1, id: itemId(), at: new Date().toISOString(), gen })));
+          const r = await proved("close.php", { method: "POST", credentials: "omit", cache: "no-store",
+            body: new URLSearchParams([["d", b64u(body)], ["g", gen]]) });
+          if (r.status === 204 || r.status === 410) { closedByClient = true;
+            try { sessionStorage.setItem("la:closed", location.pathname); } catch (e2) {}
+            location.reload(); return; }
+          if (r.status === 503) { said("This gallery is being updated. Please try again in a minute."); return; }
+          if (r.status === 409) {
+            let j = null; try { j = await r.json(); } catch (e2) {}
+            said(j && j.moved ? "This gallery has moved to a new address, so it can't be closed from this page. Please ask your photographer."
+              : "This gallery changed since you opened it. Reload the page, then try again.");
+            return; }
+          said("Couldn't close the gallery. Please try again, or ask your photographer.");
+        } catch (err) { said("Couldn't close the gallery. Check your connection and try again."); }
+      };
+    };
+  }
   if (DRAFTS) pullDraft().then(verifySent);
   $("pr").onclick = e => { e.stopPropagation(); const p = picks[pk(cur)] = picks[pk(cur)] || {};
     if (p.r && p.n) { askRemove(cur, "r", bar); return; }
@@ -2029,7 +2117,7 @@ async function main() {
     const again = $("lbagain");
     let text = "This photo can't load right now.", label = "Try again", reload = false;
     if (e && e.network) text += " Check your connection.";
-    else if (e && e.status === 410) { text = "This gallery has gone dark."; label = ""; }
+    else if (e && e.status === 410) { text = closedByClient ? "This gallery has been closed." : "This gallery has gone dark."; label = ""; }
     else if (e && e.status === 404 && await updated()) { text = "These photos were just updated. Reload to see the new version.";
       label = "Reload"; reload = true; }
     if (want !== cur) return;
@@ -2071,6 +2159,6 @@ async function main() {
 main();
 })();
 </script>
-<footer><div id="contact"></div><div id="rights" hidden></div><span hidden data-credit></span></footer>
+<footer><div id="closeg" hidden><button id="closegb" type="button">I'm done, close my gallery</button></div><div id="contact"></div><div id="rights" hidden></div><span hidden data-credit></span></footer>
 </body>
 </html>

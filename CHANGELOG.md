@@ -2,6 +2,44 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.8.0 (2026-12-03)
+
+### New
+- Sealed file delivery: the client gets their photos as one file that opens offline on their own Windows or Mac computer, with the passphrase from your letter. No online gallery or previews.
+- Deliver it with a link the client can collect once, or on a USB drive. Large sets are split into parts.
+- The letter carries the passphrase, each file's fingerprint and plain instructions. For a collect link, the passphrase goes in a second letter by default.
+- You can keep a sealed file session out of off-site backups.
+- Require post-quantum connections: refuses browsers without post-quantum encryption. Off by default, and can't be turned on from a browser it would refuse.
+- Clients can close their own gallery when done; you can reopen it (not on S3 galleries).
+
+### Changed
+- Your master key, each photo's key and your backups use post-quantum encryption (ML-KEM, NIST FIPS 203, combined with X25519). The upgrade runs once, at your first sign-in after updating, after a fresh backup, and re-encrypts every photo and earlier backup.
+- Plugins must be signed with ML-DSA (NIST FIPS 204); plugins signed only the older way are refused.
+- Inquiries from your studio page and print orders from your galleries are sealed with P-384.
+- Connections to your studio use TLS 1.3, prefer post-quantum key exchange, and use a P-384 certificate.
+- Sealed file passphrases are ten words by default (12 or 14 in Settings, Branding). Each new sealed file gets a new passphrase and letter.
+- Today lists online galleries whose photos still carry location or camera serial numbers, with Rebuild.
+- The security documentation lists every kind of encryption used, with a post-quantum readiness statement.
+
+### Fixed
+- Since 1.1.1, backups to an SFTP location failed (on a second location, almost unnoticed). The first nightly run after updating copies everything missing.
+- Smaller fixes: download gallery handover records, Email the link, Remind them on Owed to you, the Sessions filter, group event venues.
+
+### Security
+- A client export could include passphrases and keys stored with that client's recently deleted sessions. They are left out.
+- The forgotten-password page checks your recovery code and master key first, and counts wrong tries as a wrong sign-in does.
+- Your own JPEG files lose comments, XMP and the embedded preview wherever they sit in the file. Camera details, Artist and Copyright stay.
+
+### Before you update
+- Have your current master key at hand: the upgrade runs at your first sign-in after updating, makes a backup first, and asks for the key. Make sure your backup location has room.
+- Save or print your new master key when the upgrade shows it; you type it back before it goes on. Keep your old master key until the upgrade page says nothing needs it.
+- Once the upgrade is done, delete storage snapshots and old S3 versions from before it: they still hold copies under the old key.
+- Your studio's certificate is replaced once: browsers ask you to accept it again, and a phone subscribed to your calendar link needs it installed again.
+- Press Upload once in Settings, Studio page, so your inquiry form uses the new key.
+- Plugins must be added again from their updated packages; if you seal your own, save your studio plugin key file again from Settings, Plugins.
+- Leave Require post-quantum connections off if you use an older browser (such as Safari on macOS Monterey).
+- A password under 16 characters, commonly used, or containing your email name must be changed at your first sign-in.
+
 ## 1.7.0 (2026-12-02)
 
 ### New

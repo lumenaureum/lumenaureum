@@ -288,3 +288,4 @@ I keep your contact details, session notes and photos to run your session and my
 This agreement and the quote are our whole agreement. Changes are made in writing. The law of [LAW] applies.
 """
 assert AGREEMENT_1_3 != STANDARD["agreement"]
+

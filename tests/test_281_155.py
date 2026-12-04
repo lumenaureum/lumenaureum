@@ -51,3 +51,4 @@ def test_the_docs_tell_catalog_users_to_switch_their_health_check():
     image = sec[sec.index("## What is in the image"):]
     image = image.split("\n## ", 1)[0]
     assert "python /app/healthcheck.py" in image and "no curl" in image
+

@@ -17,6 +17,7 @@ from test_upgrade_140 import GID, new_id, q, run, site, state
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
+@pytest.mark.real_clock("a certificate's validity window is checked by the real TLS stack against the real clock")
 def make_cert(d, name, names=("127.0.0.1",), ca=None, is_ca=False, days=(-1, 365), key=None, cn=None):
 
     from cryptography import x509
@@ -758,3 +759,4 @@ def test_setup_and_today_follow_a_renewal_with_the_same_key(app_, certs, tmp_pat
         assert "certificate" not in c.get("/", environ_base=E).get_data(as_text=True)
     finally:
         f.close()
+

@@ -1,0 +1,71 @@
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}
+{% block title %}{{ client }} - Sealed file - Lumen Aureum{% endblock %}
+
+{% block body %}
+{% set client_page = url_for('client_stage', hid=hid, s=s.id) %}
+<div class="ui-page" data-ui-layout="sealed-file">
+{{ ui.page_head(client ~ (' - ' ~ s.title if s.title else ''), kicker='Sealed file delivery', sub=ui.go(client_page, 'Back to ' ~ client)) }}
+
+{% call ui.section('Make a sealed file', id='make') %}
+  <p class="ui-mute">One file the client opens on a Windows or Mac computer, offline, with the passphrase that reaches
+    them separately. Each new sealed file after the first gets a new passphrase, so print its new letter: an earlier
+    letter's passphrase doesn't open it.</p>
+  {% if running %}{{ ui.job_watch(job_key) }}<p id="sealed-making">Making the sealed file now. This page shows it when it is ready.</p>
+  {% elif not s.arca_word_ref %}<p id="sealed-no-word">The sealed file passphrase was removed with the original photos, so no new sealed file can be made.</p>
+  {% elif not files %}<p id="sealed-no-photos">There are no photos in the selection yet. Upload the finished photos on the client page first.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('sealed_file_make', sid=s.id) }}" id="sealed-make">
+    <fieldset class="ui-form-row"><legend class="ui-label">Photos</legend>
+      <label class="ui-check"><input type="radio" name="which" value="all" checked> Every photo in the selection ({{ files|length }})</label>
+      <label class="ui-check"><input type="radio" name="which" value="picked"> Only the photos ticked below</label></fieldset>
+    <ul class="ui-thumbs" aria-label="Photos for the sealed file">
+    {%- for r_ in files %}<li class="ui-thumb"><label class="ui-check ui-thumb-pick"><input type="checkbox" name="pick" value="{{ r_.id }}" aria-label="Put {{ r_.name }} in the sealed file"></label>{% if previewable(r_.name) %}<img src="{{ url_for('photo_thumb_view', fid=r_.id) }}" alt="{{ r_.name }}" loading="lazy" width="120" height="120">{% endif %}<span class="ui-thumb-name" title="{{ r_.name }}">{{ r_.name }}</span></li>
+    {%- endfor %}</ul>
+    <fieldset class="ui-form-row"><legend class="ui-label">Photo size</legend>
+      <label class="ui-check"><input type="radio" name="size" value="delivery" checked> Delivery size (sharp on any screen, prints to about 10 inches)</label>
+      <label class="ui-check"><input type="radio" name="size" value="full"> Full size (larger files; a big set comes in several parts; camera details kept, never serial numbers)</label>
+      <label class="ui-check"><input type="checkbox" name="keep_gps" value="1"> Keep photo location (GPS)</label>
+      <p class="ui-mute">Anyone you share these photos with can see where they were taken. Full size only: Delivery size never carries it.</p></fieldset>
+    <fieldset class="ui-form-row"><legend class="ui-label">How it reaches the client</legend>
+      <p class="ui-mute">For the highest protection, deliver on a USB drive: then no web host is involved at all.</p>
+      <label class="ui-check"><input type="radio" name="route" value="collect"{{ ' checked' if collect_ok }}{{ ' disabled' if not collect_ok }}> Collect link: the client collects it once from your web host, by the letter's link or QR code</label>
+      {% if not collect_ok %}<p class="ui-mute" id="sealed-collect-why">A collect link isn't possible now: {{ collect_why }} Deliver on a USB drive works with any web host, or none.</p>{% endif %}
+      {% if collect_ok %}<label class="ui-check" id="sealed-separate"><input type="checkbox" name="separate_letter" value="1" checked> {{ A.SEPARATE_LABEL }}</label>
+      <p class="ui-mute">Collect link only. {{ A.SEPARATE_TRADE }}</p>{% endif %}
+      <label class="ui-check"><input type="radio" name="route" value="drive"{{ ' checked' if not collect_ok }}> Deliver on a USB drive: you download the file here and copy it to a drive</label></fieldset>
+    {% if sets|selectattr('live')|list %}<p class="ui-mute">Making a new sealed file replaces the one still on its way below: it is taken off the web host, or its files for the drive are deleted here. The new one has a new passphrase, so the earlier letter no longer applies.</p>{% endif %}
+    <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Make a sealed file</button></div>
+  </form>
+  {% endif %}
+{% endcall %}
+
+{% call ui.section('Sealed files made', id='sets') %}
+  {% if not sets %}<p class="ui-mute">None yet.</p>{% endif %}
+  {% for st in sets %}<div class="ui-factrow" id="set-{{ st.set_id }}">
+    <p class="ui-factrow-text"><b>{{ A.ROUTE_WORDS[st.route] }}</b>, made {{ nice(st.made_at[:10]) }}: {{ st.photos }} photo{{ '' if st.photos == 1 else 's' }}, {{ A.mb(st.bytes) }}{% if st.parts|length > 1 %}, in {{ st.parts|length }} parts{% endif %}.</p>
+    <ul>{% for p in st.parts %}<li>{% if st.parts|length > 1 %}Part {{ p.part }} of {{ p.parts }}: {% endif %}fingerprint <b class="sealed-fp" title="{{ p.fingerprint }}">{{ p.short }}</b> &middot; {{ p.state_words }}{% if p.at and p.state in ('collected', 'delivered', 'lost') %} {{ nice(p.at[:10]) }}{% endif %}</li>{% endfor %}</ul>
+    {% if st.folder and st.folder in away %}<p class="ui-mute sealed-held">Still on your previous web host {{ away[st.folder].host_words }}: Lumen Aureum can't remove it from the web host set up now. Remove it there, or reconnect that host. <a href="{{ url_for('sealed_file_elsewhere') }}">Confirm you removed it by hand</a>.</p>
+    {% elif st.folder and st.folder in held %}<p class="ui-mute sealed-held">Still being taken off the web host: it could not be removed yet. Lumen Aureum tries again at every check, and History says when it is gone.</p>{% endif %}
+    {% if loop.first and st.state not in ('replaced',) and st.separate %}<div class="ui-btnrow"><a class="ui-btn ui-btn-quiet" href="{{ url_for('letter_sealed', sid=s.id, set=st.set_id, letter=1) }}" target="_blank">Letter 1: the link and fingerprints</a>
+      <a class="ui-btn ui-btn-quiet" href="{{ url_for('letter_sealed', sid=s.id, set=st.set_id, letter=2) }}" target="_blank">Letter 2: the passphrase</a></div>
+    <p class="ui-mute sealed-two-letters">Mail the two letters on different days, never in one envelope.</p>
+    {% elif loop.first and st.state not in ('replaced',) %}<div class="ui-btnrow"><a class="ui-btn ui-btn-quiet" href="{{ url_for('letter_sealed', sid=s.id, set=st.set_id) }}" target="_blank">{{ 'Letter with the link and passphrase' if st.route == 'collect' else 'Letter with the passphrase' }}</a></div>
+    {% elif not loop.first %}<p class="ui-mute sealed-old-letter">Its letter's passphrase no longer applies: a newer sealed file was made with a new passphrase.</p>{% endif %}
+    {% if st.state == 'drive' %}
+    <form method="post" action="{{ url_for('sealed_file_download', sid=s.id, set_id=st.set_id) }}" class="sealed-drive">
+      <p class="ui-mute">{{ A.DRIVE_GUIDANCE }}</p>
+      <label class="ui-check"><input type="checkbox" name="separate" value="1" required> {{ A.DRIVE_CONFIRM }}</label>
+      <div class="ui-btnrow">{% for p in st.parts %}<button class="ui-btn ui-btn-quiet" name="part" value="{{ p.part }}">Download {{ A.part_file_name(p.part, p.parts) }}</button>{% endfor %}
+        <button class="ui-btn ui-btn-quiet" name="part" value="how">Download How to open.txt</button></div>
+      <p class="ui-mute">Put the {{ 'file' if st.parts|length == 1 else 'files' }} and How to open.txt at the top of the drive, nothing else. {{ A.DRIVE_NO_TRIPWIRE }}</p>
+    </form>
+    <form method="post" action="{{ url_for('sealed_file_mark', sid=s.id, set_id=st.set_id) }}" class="ui-form-row">
+      <label class="ui-grow"><span class="ui-label">Note (optional)</span><input name="note" maxlength="200" placeholder="handed over in person, mailed"></label>
+      <button class="ui-btn ui-btn-primary" name="what" value="delivered">Mark delivered</button>
+      <button class="ui-btn ui-btn-quiet" name="what" value="lost">Lost or canceled</button>
+    </form>{% endif %}
+  </div>{% endfor %}
+{% endcall %}
+</div>
+{% endblock %}
+

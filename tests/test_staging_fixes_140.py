@@ -150,7 +150,13 @@ def test_the_upgraded_studio_page_has_every_file_a_fresh_1_4_one_has(tmp_path, m
         assert (web / "assets" / "inquiry.js").read_bytes() == js
         v_ = hashlib.sha256(js).hexdigest()[:8]
         page = (web / "contact" / "index.html").read_text()
-        assert page == as_uploaded.replace('"../assets/inquiry.js"', f'"../assets/inquiry.js?v={v_}"')
+
+        from plugins import studio_page as S_
+        new_key = S_.inquiry_public(_q(A, "SELECT value FROM settings WHERE key='studio_key_p384'")[0][0])
+        old_key = re.search(r'<form id="inq"[^>]*?\sdata-key="([^"]+)"', as_uploaded).group(1)
+        assert len(old_key) == 87 and len(new_key) == 130
+        assert page == as_uploaded.replace('"../assets/inquiry.js"', f'"../assets/inquiry.js?v={v_}"').replace(
+            f'data-key="{old_key}"', f'data-key="{new_key}"')
 
         for p_ in web.rglob("*"):
             if p_.is_file() and not str(p_.relative_to(web)).startswith("g/"):
@@ -239,3 +245,4 @@ def test_the_rate_limit_reads_as_a_limit_not_an_outage():
     w = r["waiting"]["said"][-1]
     assert "You've sent several orders in a short time. Please try again later." in w
     assert "could not take your order" not in w
+

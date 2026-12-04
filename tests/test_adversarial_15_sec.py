@@ -2,6 +2,8 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import TEST_PASSWORD
 from test_client_page_141 import E, env
@@ -16,6 +18,7 @@ def _actions(A):
     finally:
         con.close()
 
+@pytest.mark.real_clock("a sign-in code is made from the real time in seconds")
 def test_m4_every_sign_in_is_in_account_activity_and_the_unlocking_one_says_so(env):
     A, c = env
     import time
@@ -73,3 +76,4 @@ def test_m5_a_numbered_quote_offers_no_approve(env):
     page = c.get(f"/quote/{vid}", environ_base=E).get_data(as_text=True)
     assert ">Approve this wording<" not in page and "wording-here-text" not in page
     assert re.search(r"SAMPLE", page)
+

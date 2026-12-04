@@ -157,3 +157,4 @@ def test_the_phone_add_button_is_named_and_leaves_room_under_the_list(browser, e
         assert p.evaluate("document.documentElement.scrollWidth") <= 390
     finally:
         ctx.close()
+

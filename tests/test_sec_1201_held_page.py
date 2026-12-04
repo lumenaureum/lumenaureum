@@ -20,3 +20,4 @@ def test_the_studio_page_asks_as_a_page_publish_and_a_take_down(env):
         assert held[0][1]["action_id"] != held[-1][1]["action_id"]
     finally:
         A.hooks.guards["gallery_upload"].pop()
+

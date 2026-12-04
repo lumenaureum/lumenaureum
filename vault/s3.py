@@ -568,6 +568,17 @@ class Client:
             if e.status != 404:
                 raise
 
+    def versioning(self):
+
+        try:
+            _, _, body = self._open("GET", "", query=[("versioning", "")])
+        except Exception:
+            return None
+        root = _xml(body)
+        if root is None:
+            return None
+        return _text(root, "Status")
+
     def list(self, prefix=""):
 
         out, token = [], None
@@ -601,3 +612,4 @@ def _read_full(reader, n):
             break
         buf += b
     return bytes(buf)
+

@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import host_bytes, host_has, host_text, host_write
 from test_gallery_lifecycle_e2e import (DESK, E, PHONE, _expect, _expire, _open, _php, browser, site)
 
+pytestmark = pytest.mark.real_clock("the tests here drive a web host in its own PHP server process, which reads the real clock; the app must read the same one")
+
 def _keys(site, sid):
     key, ekey = site.q("SELECT key, ekey FROM galleries WHERE session_id=?", (sid,))[0]
     return ekey or key
@@ -290,3 +292,4 @@ def test_a_proofing_visit_asks_for_no_saved_picks_that_are_not_there(site, brows
     page.wait_for_timeout(500)
     assert missing == [] and host_has(site.host / site.gid(sid), "draft.las")
     ctx.close()
+

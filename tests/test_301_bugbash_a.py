@@ -47,8 +47,8 @@ def test_a_recovery_code_works_without_its_hyphens_and_in_capitals(tmp_path, mon
 @pytest.fixture
 def keyed(monkeypatch):
     import plugin_install as P
-    from test_300_plugin_install import PUB
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    from test_300_plugin_install import use_test_keys
+    use_test_keys(monkeypatch, P)
     monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     return P
 
@@ -441,3 +441,4 @@ def test_the_one_disk_check_follows_the_data_folder(tmp_path, monkeypatch):
     (tmp_path / "vault").mkdir()
     monkeypatch.setattr(W, "CFG_PATH", tmp_path / "storage.json")
     assert setup.backups_share_disk({"primary": {"type": "local", "path": str(tmp_path / "vault")}}) is True
+

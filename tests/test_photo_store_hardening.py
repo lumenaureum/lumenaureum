@@ -160,3 +160,4 @@ def test_a_rotation_fetches_back_a_photo_only_on_the_backup_location(install, tm
     with pytest.raises(Exception):
         P2.plain_bytes(old)
     con.close()
+

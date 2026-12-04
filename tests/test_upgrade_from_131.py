@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
+from helpers import after_the_first_18_check, fresh_modules, limits_on_host, signed_in_client
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from make_fixture import doc_text, doc_text_any
@@ -31,6 +32,8 @@ PICKS_IN_AT_SHOT = {str(EXPECTED["sessions_by_name"]["reyes"])}
 
 def _stage_15(sid, stage):
     return "delivered" if str(sid) in PICKS_IN_AT_SHOT and stage == "shot" else stage
+
+AFTER_FIXTURE = date(2026, 12, 9)
 
 def _place(tmp_path):
 
@@ -135,6 +138,7 @@ def _on_host(A, tmp_path):
 
 @pytest.fixture
 def upgraded(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch, on=AFTER_FIXTURE)
     _place(tmp_path)
     return _open(tmp_path, monkeypatch) + (tmp_path,)
 
@@ -445,6 +449,7 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
     A, c, taken, tmp_path = upgraded
     monkeypatch.setitem(A.app.config, "clock_ok", lambda: False)
     before = _on_host(A, tmp_path)
+    limits_before = {s: limits_on_host(tmp_path / HOST / _folder(A, int(s))) for s in before}
     assert c.post("/gallery/sync", environ_base=E).status_code in (302, 303)
     rows = _gallery_rows(A)
     keep = ("upload_state", "removed_at", "dark_at", "restored_at", "restore_days", "restore_once", "host_fp",
@@ -455,7 +460,13 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
     assert before == EXPECTED["on_host"]
 
     nash = str(BY["nash"])
-    assert after == dict(before, **{nash: dict(before[nash], **{HOST: None})})
+
+    assert after == after_the_first_18_check(dict(before, **{nash: dict(before[nash], **{HOST: None})}), HOST)
+    for s, was in limits_before.items():
+        if s != nash and was is not None:
+            now = limits_on_host(tmp_path / HOST / _folder(A, int(s)))
+            keys = [k for k in ("days", "until", "unopened_until") if k in was]
+            assert {k: now.get(k) for k in keys} == {k: was[k] for k in keys} and now.get("gen"), s
     assert not _q(A, "SELECT 1 FROM gallery_leftovers")
     diaz = BY["diaz"]
     gid = EXPECTED["download_galleries"][str(diaz)]["gallery_id"]
@@ -486,7 +497,10 @@ def test_the_password_wrap_and_its_work_factor_are_kept(upgraded):
     import datakey
     n = EXPECTED["password_work"]
     assert n and datakey.password_work() == n
-    assert json.loads((tmp_path / "keyring.json").read_text()) == json.loads((FIXTURE / "keyring.json").read_text())
+    ring, was = json.loads((tmp_path / "keyring.json").read_text()), json.loads((FIXTURE / "keyring.json").read_text())
+
+    assert ring["password"] == was["password"] and ring["v"] == was["v"]
+    assert ring["master_kind"] == "pq" and ring["master_pub"].startswith("age1pq1") and ring["master"] != was["master"]
     page = _page(c, "/security")
     assert 'id="pw-strength"' in page and f"scrypt work factor {n}" in page
 
@@ -570,3 +584,4 @@ def test_a_full_refund_made_before_the_question_stays_held(upgraded):
         BY["lane"]: "release", BY["grant"]: "release", moss: "hold"}
     assert _blocked(A, moss) == _inferred(A, moss) == 150
     assert _blocked(A, BY["lane"]) == _inferred(A, BY["lane"]) == 0
+

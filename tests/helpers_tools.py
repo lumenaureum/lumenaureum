@@ -12,3 +12,4 @@ def need_tool(name):
     if os.environ.get("CI") or os.environ.get("LA_REQUIRE_TOOLS"):
         pytest.fail(msg + ": CI and the release check require it", pytrace=False)
     pytest.skip(msg)
+

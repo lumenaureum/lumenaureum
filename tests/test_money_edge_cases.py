@@ -104,3 +104,4 @@ def test_numbers_from_forms(env):
     A, c = env
     assert A.num("nan") == 0 and A.num("inf", 5) == 5 and A.num("abc", 2) == 2 and A.num("$1,250.50") == 1250.5
     assert A.num("-3", lo=0) == 0 and A.num("") == 0 and A.num(None, 1.0) == 1.0
+

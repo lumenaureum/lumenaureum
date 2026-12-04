@@ -8,6 +8,7 @@ import os
 import shutil
 import socket
 import sys
+import time
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from fake_s3 import SECRET, FakeS3, make_cert
+from clockpin import freeze_clock
 from helpers import fresh_modules, hosted, signed_in_client
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -25,7 +27,7 @@ EXPECTED = json.loads((FIXTURE / "expected.json").read_text())
 SIDE_FILES = ("keyring.json", "deletions.json", "doc-numbers.json", "ntfy.json")
 E = {"REMOTE_ADDR": "127.0.0.1"}
 SCHEMA = 10
-NOW = 11
+NOW = 12
 DIRS = ("galleries", "galleries-kept", "host", "web", "photos", "faces")
 HOST, EARLIER = EXPECTED["hosts"]["current"], EXPECTED["hosts"]["earlier"][0]
 BY = EXPECTED["sessions_by_name"]
@@ -38,6 +40,8 @@ EARLIER_ID = {"host_id": _mark} if _mark else {}
 
 S3 = EXPECTED["s3"]
 LICENSE_LINE = "Your license to use the photos is set out in your agreement"
+
+AFTER_FIXTURE = date(2026, 12, 9)
 
 def _place(tmp_path):
 
@@ -184,6 +188,7 @@ def _links(A):
 
 @pytest.fixture
 def upgraded(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch, on=AFTER_FIXTURE)
     _place(tmp_path)
     return _open(tmp_path, monkeypatch) + (tmp_path,)
 
@@ -217,7 +222,7 @@ def test_the_schema_stays_10_after_one_upgrade_backup(tmp_path, monkeypatch):
 
     _place(tmp_path)
     A, c, taken = _open(tmp_path, monkeypatch, version=_next_version())
-    assert A.SCHEMA_VERSION == NOW == SCHEMA + 1
+    assert A.SCHEMA_VERSION == NOW == SCHEMA + 2
     assert _q(A, "PRAGMA user_version")[0][0] == NOW
     assert taken == ["upgrade"] and SCHEMA_AT_BACKUP == [SCHEMA]
 
@@ -505,15 +510,14 @@ def test_the_1_2_galleries_picks_and_download_galleries_survive(upgraded):
         assert _in_request(A, lambda: steps(int(s_)))["Files delivered"] is want_["files_delivered"]
     assert EXPECTED["link_clause"] in doc_text_any(_page(c, f"/session/{BY['reyes']}/agreement"))
 
-def _web_host_as_it_was(monkeypatch, A):
+def _web_host_as_it_was(monkeypatch, A, now):
 
     import hostcheck
-    import time
     caps = json.loads(_q(A, "SELECT value FROM settings WHERE key='gallery_host_caps'")[0][0])
     monkeypatch.setattr(hostcheck, "capabilities", lambda *a, **kw: caps["now"])
     con = A.connect()
     try:
-        con.execute("UPDATE settings SET value=? WHERE key LIKE 'gallery_unreachable:%'", (str(time.time()),))
+        con.execute("UPDATE settings SET value=? WHERE key LIKE 'gallery_unreachable:%'", (str(now),))
         con.commit()
     finally:
         con.close()
@@ -522,7 +526,7 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
 
     A, c, taken, tmp_path = upgraded
     monkeypatch.setitem(A.app.config, "clock_ok", lambda: False)
-    _web_host_as_it_was(monkeypatch, A)
+    _web_host_as_it_was(monkeypatch, A, time.time())
     before = _on_host(A, tmp_path)
     assert before == EXPECTED["on_host"]
     assert c.post("/gallery/sync", environ_base=E).status_code in (302, 303)
@@ -533,7 +537,8 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
         {s: {k: v[k] for k in keep} for s, v in EXPECTED["galleries_130"].items()}
     assert _on_host(A, tmp_path) == before
     assert [list(r) for r in _q(A, "SELECT gallery_id, host_fp, added FROM gallery_leftovers")] == EXPECTED["leftovers"]
-    assert {t: _table(A, t, o) for t, o in PRINT_TABLES} == EXPECTED["prints_tables"]
+    from helpers import prints_after_the_p384_offer
+    prints_after_the_p384_offer({t: _table(A, t, o) for t, o in PRINT_TABLES}, EXPECTED["prints_tables"])
     diaz = BY["diaz"]
     gid = EXPECTED["download_galleries"][str(diaz)]["gallery_id"]
     key = _q(A, "SELECT key FROM galleries WHERE session_id=?", (diaz,))[0][0]
@@ -560,7 +565,10 @@ def test_the_password_wrap_and_its_work_factor_are_kept(upgraded):
     import datakey
     n = EXPECTED["password_work"]
     assert n and datakey.password_work() == n
-    assert json.loads((tmp_path / "keyring.json").read_text()) == json.loads((FIXTURE / "keyring.json").read_text())
+    ring, was = json.loads((tmp_path / "keyring.json").read_text()), json.loads((FIXTURE / "keyring.json").read_text())
+
+    assert ring["password"] == was["password"] and ring["v"] == was["v"]
+    assert ring["master_kind"] == "pq" and ring["master_pub"].startswith("age1pq1") and ring["master"] != was["master"]
     page = _page(c, "/security")
     assert 'id="pw-strength"' in page and f"scrypt work factor {n}" in page
 
@@ -1214,3 +1222,4 @@ def test_studio_history_reads_every_client_s_older_lines(upgraded):
     assert own <= texts
     assert len(lines) > 0
     assert _page(c, "/history") and _page(c, f"/history?client={hid}")
+

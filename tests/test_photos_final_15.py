@@ -117,3 +117,4 @@ def test_a_task_row_says_its_due_date_right_after_its_title(env):
     assert '<span class="ui-todo-when ui-late">&middot; Was due Mon Nov 9</span>' in html
     today_src = open(os.path.join(os.path.dirname(__file__), "..", "templates", "_today.html")).read()
     assert "ui.due_words(" in today_src
+

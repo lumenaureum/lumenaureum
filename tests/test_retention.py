@@ -7,6 +7,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -20,6 +21,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_PHOTO_FOLDERS", "1")
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     assert "retention" in A.LOADED
     shoot = (date.today() - timedelta(days=400)).isoformat()
@@ -156,3 +158,4 @@ def test_a_folder_another_session_uses_is_kept_when_one_session_goes(env):
     assert any("another session uses the same folder" in n_ for n_ in notes)
     c.post("/session/3/raw/early", data={"asked_on": "2026-01-02", "asked_by": "letter"}, environ_base=E)
     assert not raw.exists()
+

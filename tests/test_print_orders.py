@@ -7,12 +7,14 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import prints_env as PE
+from clockpin import CALM, freeze_clock
 from prints_env import E, GID
 
 OID1, OID2, OID3 = "a" * 32, "b" * 32, "c" * 32
 
 @pytest.fixture
 def e(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     return PE.make(tmp_path, monkeypatch)
 
 def orders(e):
@@ -139,7 +141,7 @@ def test_the_invoice_waits_for_shipping_then_takes_the_inv_run(e):
     assert n == f"INV-{date.today().year}-0002"
 
 def pay(e, oid, amount):
-    return e.c.post(f"/prints/order/{oid}/payment", data={"kind": "payment", "amount": amount, "received": date.today().isoformat()},
+    return e.c.post(f"/prints/order/{oid}/payment", data={"kind": "payment", "amount": amount, "received": CALM.isoformat()},
                     environ_base=E)
 
 def invoiced(e):
@@ -448,3 +450,4 @@ def test_the_offer_goes_up_with_the_gallery_before_its_page(e, monkeypatch):
     e.G.upload_gallery(GID, 30, "2099-01-01")
     assert on in put and put.index(on) < put.index("index.html")
     assert put.index("orders.php") < put.index(on)
+

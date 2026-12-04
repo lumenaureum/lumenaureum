@@ -9,6 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -19,6 +20,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     return A, c
 
@@ -107,3 +109,4 @@ def test_the_organizer_moves_with_the_families(env):
     sql(A, "UPDATE sessions SET stage='booked' WHERE payer_event IS NULL")
     c.post("/event/1/stage", data={"stage": "shot"}, environ_base=E)
     assert sql(A, "SELECT stage FROM sessions WHERE id=?", (ps,)) == [("delivered",)]
+

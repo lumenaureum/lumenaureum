@@ -2,6 +2,8 @@ import os
 import sys
 import time
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_auth import E, PW, claim, client, finish_setup
 
@@ -13,7 +15,9 @@ def _pending(A, email="owner@example.com", pw=PW):
     assert len(datakey._state["pending"]) == 1
     return other
 
+@pytest.mark.real_clock("a two-factor code is made for the time.time() the app checks it against: seconds, not the calendar")
 def _second_factor_fails(other, secret):
+
     import auth
     import datakey
     assert not datakey._state["pending"]
@@ -63,3 +67,4 @@ def test_a_new_master_key_drops_pending_sign_ins(client):
     _pending(A)
     datakey.replace_master(datakey.master_pub())
     assert not datakey._state["pending"]
+

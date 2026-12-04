@@ -94,3 +94,4 @@ def test_a_13_tab_left_open_fails_loudly_then_sends_after_a_reload(tmp_path, mon
     finally:
         srv.terminate()
         srv.wait(timeout=10)
+

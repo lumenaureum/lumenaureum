@@ -5,12 +5,14 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import prints_env as PE
+from clockpin import freeze_clock
 from prints_env import E
 
 OID1 = "a" * 32
 
 @pytest.fixture
 def e(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     return PE.make(tmp_path, monkeypatch)
 
 def orders(e):
@@ -114,3 +116,4 @@ def test_a_session_kept_for_print_orders_shows_no_delete_date(e):
     e.c.post("/session/1/prints/switch", data={}, environ_base=E)
     PE.refresh(e)
     assert "The selection is deleted at home" in e.c.get("/", environ_base=E).data.decode()
+

@@ -1,9 +1,9 @@
 <?php
 // Keeps one print order sent from this gallery, for Lumen Aureum to collect on its next check. The client's browser
-// sealed it to the studio's public key with the gallery key mixed in (the shared sealed format, LAS1, purpose
+// sealed it to the studio's public key with the gallery key mixed in (the shared sealed format, LAS2, purpose
 // print-order, mode 03: see sealed.php and docs/sealed-format.md), so only the app can open it and only someone
 // holding the gallery link could have made it. This host never holds a key that opens it.
-// In order: POST only; the gallery's window (as gate.php: a closed gallery takes no order); the key proof (as
+// In order: POST only; the gallery's window (as gate.php: a closed gallery takes no order, nor one the client closed); the key proof (as
 // gate.php, sharing its wrong-proof count);  a gallery moved to another host refuses (409, with the studio's email);
 // exactly the form fields d (the envelope, base64url) and w (8 bytes of proof of work, hex); the envelope's shape,
 // bound to this gallery (this folder's name) and the studio key's ID (offer-kid.php, written beside the offer when
@@ -11,13 +11,14 @@
 // limits: 5 orders an hour and 10 waiting from one sender (not behind a proxy: shared=1), 100 files and 6.5 MB waiting
 // in all. Each order is kept as orders/<first 32 hex of its SHA-256>.las, so the same envelope sent again is kept once.
 // There is no read path: no order is ever listed or served from here (orders/ holds an empty index.html).
-header('X-Host-Scripts: 1.6.7');
+header('X-Host-Scripts: 1.8.0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); exit; }
 // A state file: its PHP form, after the exit line, or (a folder from before this layout) its plain one
 function st($n) {
-    $m = ['limits.txt' => 'limits.php', 'seen.txt' => 'seen-at.php', 'once.txt' => 'once.php', 'done.txt' => 'done.php'];
+    $m = ['limits.txt' => 'limits.php', 'seen.txt' => 'seen-at.php', 'once.txt' => 'once.php', 'done.txt' => 'done.php',
+          'closed.txt' => 'closed.php'];
     $raw = @file_get_contents(__DIR__ . '/' . $m[$n]);
     if ($raw !== false) { return strncmp($raw, "<?php exit; ?>\n", 15) === 0 ? (string)substr($raw, 15) : $raw; }
     return @file_get_contents(__DIR__ . '/' . $n);
@@ -35,6 +36,15 @@ if (isset($lim['until']) || isset($lim['until_ts'])) { $end = day_end($lim, 'unt
 $done = st('done.txt');
 if ($done !== false && ctype_digit(trim($done)) && (int)trim($done) < $end) { $end = (int)trim($done); }
 if ($end === false || time() > $end) { http_response_code(410); exit; }
+// Closed by the client (close.php, 1.8): closed.php names this gallery's generation (limits.php gen). A gallery the
+// photographer reopened has a new one, so a close from before never closes it again.
+function closed_by_client($lim) {
+    $c = st('closed.txt');
+    if ($c === false || !isset($lim['gen'])) { return false; }
+    $c = @parse_ini_string($c);
+    return is_array($c) && isset($c['gen']) && hash_equals((string)$lim['gen'], (string)$c['gen']);
+}
+if (closed_by_client($lim)) { http_response_code(410); exit; }
 $raw = @file_get_contents(__DIR__ . '/seen-key.php');
 $want = $raw === false ? false : trim(substr($raw, strpos($raw, "\n") + 1));
 function sender($want) {                        // an IPv4 address, or an IPv6 /56, as a hash keyed by this gallery's proof

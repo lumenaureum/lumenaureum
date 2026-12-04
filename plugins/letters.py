@@ -15,6 +15,13 @@ BLOCK = """<div id="letters" class="letters">
   {% if s.address %}<div class="mute" style="font-size:13px;margin-top:6px;white-space:pre-line"{% if printed %} data-tip="Letter printed {{ nice(printed) }}"{% endif %}>{{ s.address }}</div>{% endif %}
 </div>"""
 
+def word_lines(word):
+
+    w_ = word.split()
+    n_ = max(1, -(-len(w_) // 5))
+    per = -(-len(w_) // n_)
+    return [" ".join(w_[i:i + per]) for i in range(0, len(w_), per)]
+
 def register(ctx):
     app, q, x = ctx.app, ctx.q, ctx.x
     from flask import render_template_string
@@ -150,6 +157,46 @@ def register(ctx):
                    today=date.today().strftime("%B %-d, %Y"), greeting=greeting(s, adults), who=who_shot(s, subjects, adults),
                    when=when, license=ctx.licensed(sid), event_family=bool(s["event_id"]),
                    credit="" if setting("credit_off") == "1" else ctx.C.CREDIT, logo=__import__("app").logo_src())
+
+    @app.get("/letters/<int:sid>/sealed-file-letter.pdf", endpoint="letter_sealed")
+    def letter_sealed(sid):
+
+        import arca_session
+        s, subjects, adults = load(sid)
+        if s["delivery"] != arca_session.DELIVERY:
+            abort(404)
+        from flask import request as rq
+        set_id = rq.args.get("set", "")
+        all_ = arca_session.sets(__import__("app").db(), sid)
+        st = next((d for d in all_ if d["set_id"] == set_id), None) if set_id else None
+
+        if not st or st is not all_[0]:
+            abort(404)
+        link = None
+        if st["route"] == arca_session.COLLECT:
+            h_ = current_app.config.get("gallery_arca")
+            if h_:
+                import arcacollect
+                link = arcacollect.link_of(h_["base_url"](), st["folder"])
+
+        which = "one"
+        if st["route"] == arca_session.COLLECT and arca_session.separate_letters(__import__("app").db(), set_id):
+            which = "pass" if rq.args.get("letter") == "2" else "link"
+        word = s["arca_word_ref"] or ""
+        lines = [s["household"]] + [ln.strip() for ln in (s["address"] or "").splitlines() if ln.strip()]
+        when = f" on {long_date(s['shoot_date'])}" if s["shoot_date"] else ""
+        name_ = {"one": "sealed-file-letter", "link": "sealed-file-letter-1-link",
+                 "pass": "sealed-file-letter-2-passphrase"}[which]
+        return pdf(SEALED_LETTER, f"{name_}-{slug(s)}.pdf", studio=studio(), which=which, CLOUD=SEALED_CLOUD,
+                   made=long_date(st["made_at"]) if st.get("made_at") else "",
+                   photographer=setting("photographer_name"), draft=not word or not (s["address"] or "").strip(),
+                   word=word, word_lines=word_lines(word or " ".join(["xxxx"] * arca_session.arca.ARCA_WORDS)), lines=lines, today=date.today().strftime("%B %-d, %Y"), greeting=greeting(s, adults),
+                   who=who_shot(s, subjects, adults), when=when, drive=st["route"] != arca_session.COLLECT, link=link,
+                   qr=qr_svg(link) if link else None, parts=[dict(p, file=arca_session.part_file_name(p["part"], p["parts"]),
+                   groups=arca_session.arca.fp_groups(p["fingerprint"]), short=arca_session.arca.fp_short(p["fingerprint"]))
+                                                            for p in st["parts"]],
+                   contact=setting("business_email") or "", logo=__import__("app").logo_src(),
+                   credit="" if setting("credit_off") == "1" else ctx.C.CREDIT)
 
     @app.get("/letters/<int:sid>/print-release.pdf", endpoint="letter_release")
     def letter_release(sid):
@@ -407,3 +454,97 @@ body { margin: 0; } .grid { display: grid; grid-template-columns: repeat(7, 0.85
 .h { font: bold 5.5pt Helvetica, Arial, sans-serif; border-bottom: 0.4pt solid #000; width: 100%; padding-bottom: 2pt; }
 .f { font: bold 8pt "Times New Roman", Times, serif; } .f.s { font-size: 6.5pt; } .w { font: 5.5pt Helvetica, Arial, sans-serif; }
 </style></head><body><div class="grid">{% for i in range(n) %}<div class="l"><div class="h">{{ head }}</div><div class="f {{ 's' if small }}">{{ fam }}</div><div class="w">{{ when }}</div></div>{% endfor %}</div></body></html>"""
+
+SEALED_CLOUD = ("Once you save your photos, your own phone or computer may upload them automatically to iCloud Photos, "
+                "Google Photos or OneDrive, outside our control.")
+SEALED_LETTER = """<!doctype html><html><head><meta charset="utf-8"><style>
+@page { size: Letter; margin: 0.6in 0 0.4in; } @page :first { margin-top: 0; }
+body { margin: 0; font: 11.5pt/15pt "Times New Roman", Times, serif; color: #000; }
+.abs { position: absolute; } .sans { font-family: Helvetica, Arial, sans-serif; }
+.ret { left: 0.875in; top: 0.5in; } .ret b { font: bold 10pt Helvetica, Arial, sans-serif; display: block; }
+.ret span { font: 9.5pt Helvetica, Arial, sans-serif; color: #4d4d4d; }
+.draft { right: 1in; top: 0.5in; font: bold 10pt Helvetica, Arial, sans-serif; color: #737373; }
+.to { left: 0.875in; top: 2.0in; font: 11.5pt/15pt Helvetica, Arial, sans-serif; }
+.to i { color: #737373; font-size: 10pt; }
+.date { right: 1in; top: 2.0in; font-size: 12pt; }
+.logo { left: 0; right: 0; top: 0.45in; text-align: center; } .logo img { max-height: 0.6in; max-width: 2.4in; }
+.body { margin: 3.3in 1in 0 0.875in; }   /* in the flow: a long set of parts continues on a second page, never cut off */
+.body p { margin: 0 0 8pt; } ol { margin: 0 0 6pt; padding-left: 18pt; } li { margin-bottom: 2pt; }
+.qr { width: 1.25in; height: 1.25in; margin: 2pt auto; display: block; } .qr svg { width: 100%; height: 100%; }
+.link { text-align: center; font: 10pt "Courier New", Courier, monospace; word-break: break-all; margin-bottom: 8pt; }
+.word { font: bold 15pt/20pt "Courier New", Courier, monospace; text-align: center; border: 1pt solid #000;
+  padding: 6pt; margin: 4pt 0 8pt; }
+.check { break-inside: avoid; } .check p { margin: 0 0 5pt; } .check .h { font-weight: bold; margin-bottom: 3pt; }
+.why { break-inside: avoid; margin: 0 0 6pt; } .why p { margin: 0 0 5pt; } .why .h { font-weight: bold; margin-bottom: 3pt; }
+.cmd { font: 9pt/12pt "Courier New", Courier, monospace; margin: 1pt 0 5pt 12pt; white-space: nowrap; }   /* typed as is: never broken */
+.fp { break-inside: avoid; font: 10pt/13pt Helvetica, Arial, sans-serif; margin: 0 0 6pt; }
+.fp .hex { font: bold 10.5pt/14pt "Courier New", Courier, monospace; margin: 1pt 0 0 18pt; white-space: pre; }
+.sig { margin-top: 12pt; border-top: 0.6pt solid #000; width: 3.4in; padding-top: 3pt; font-size: 12pt; }
+.sig i { display: block; font-size: 11.5pt; }
+.close { break-inside: avoid; }
+.credit { left: 0; right: 0; top: 10.65in; text-align: center; font-size: 8pt; color: #8a8478; }   /* in the bottom margin of page 1 */
+</style></head><body>
+{% if logo %}<div class="abs logo"><img src="{{ logo }}" alt=""></div>{% endif %}
+<div class="abs ret"><b>{{ (studio or photographer)|upper }}</b>{% if photographer and studio %}<span>{{ photographer }}</span>{% endif %}</div>
+{% if draft %}<div class="abs draft">DRAFT{% if not word %}: no passphrase{% endif %}</div>{% elif which in ('link', 'pass') %}<div class="abs draft">LETTER {{ '1 OF 2' if which == 'link' else '2 OF 2' }}</div>{% endif %}
+<div class="abs to">{% for ln in lines %}{{ ln }}<br>{% endfor %}{% if lines|length == 1 %}<i>No mailing address on file</i>{% endif %}</div>
+<div class="abs date">{{ today }}</div>
+{% if credit %}<div class="abs sans credit">{{ credit }}</div>{% endif %}
+<div class="body">
+  <p>{{ greeting }}</p>
+  {% if which == 'pass' %}
+  <p>This is the passphrase for the sealed file of your photos of {{ who }}{{ when }}{% if made %}, made on {{ made }}{% endif %}. The link to collect the file comes in a separate letter.</p>
+  <div class="word">{% for ln in word_lines %}{{ ln }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+  <p>Type it when the sealed file asks for its passphrase. Don't keep this letter with the one that has the link: kept apart, either one alone is useless to anyone else.</p>
+  {% else %}
+  <p>Thank you for letting me photograph {{ who }}{{ when }}. Your photos are ready, sealed in {{ 'a file' if parts|length == 1 else parts|length ~ ' files' }} that only {{ "your passphrase" if which == 'link' else "this letter's passphrase" }} opens. You need a Windows or Mac computer: a phone or tablet can't open {{ 'it' if parts|length == 1 else 'them' }}.</p>
+  {% if which == 'link' %}<p>Your passphrase arrives separately, in its own letter.</p>{% endif %}
+  {% if drive %}
+  <ol>
+    <li>Open the drive on a computer.</li>
+    <li>Check the file's fingerprint, as shown under <b>Check your file</b> below.</li>
+    <li>Double-click the file, then type this passphrase:</li>
+  </ol>
+  <div class="word">{% for ln in word_lines %}{{ ln }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+  <p>The file opens in your web browser without internet. Save your photos to your computer once open: a USB drive is not a safe long-term home for them. If Safari asks whether to allow downloads, choose Allow.</p>
+  <p>{{ CLOUD }}</p>
+  {% else %}
+  <ol>
+    <li>Open this link on a computer (scan the QR code, or type the link):</li>
+  </ol>
+  {% if qr %}<div class="qr">{{ qr|safe }}</div>{% endif %}
+  <div class="link">{{ link or '(link not available)' }}</div>
+  <ol start="2" style="counter-reset: list-item 1">
+    <li>Press Collect{% if parts|length > 1 %} for each part{% endif %}, and save the file it gives you. You can collect each file once.</li>
+    <li>Check the file's fingerprint, as shown under <b>Check your file</b> below.</li>
+    <li>Double-click the file. It opens in your web browser, without internet.</li>
+    <li>{{ 'Type the passphrase from your other letter.' if which == 'link' else 'Type the passphrase below.' }}</li>
+    <li>Save your photos to your computer once open. If Safari asks whether to allow downloads, choose Allow.</li>
+  </ol>
+  {% if which != 'link' %}<div class="word">{% for ln in word_lines %}{{ ln }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>{% endif %}
+  <p>Keep this letter, and keep the file. If collecting fails, or the page says it was already collected and it wasn't you, contact me{% if contact %} at {{ contact }}{% endif %}: I can make you a new one.</p>
+  <p>{{ CLOUD }}</p>
+  {% endif %}
+  <div class="why">
+  <p class="h">Why your photos come this way</p>
+  <p>Your photos never sit on a website. They travel as one sealed file that only {{ "your passphrase" if which == 'link' else "this letter's passphrase" }} can open, and it opens only on your own computer. Not even the company that hosts our website can see them.</p>
+  <p>The letter and the file reach you separately, so either one alone is useless to anyone else. The fingerprint below lets you confirm the file came from us, unchanged. {% if drive %}The drive came to you directly, so there was nothing online to intercept.{% else %}And because the file can be collected only once, you would know if anyone else ever tried.{% endif %}</p>
+  <p>It takes a few extra minutes. In return, you can be confident your memories are protected, and yours alone. We deliver them with Lumen Aureum, software built on the idea that keeping photos private should be the normal way of doing things, not an extra.</p>
+  </div>
+  <div class="check">
+  <p class="h">Check your file</p>
+  <p>This fingerprint proves the file is exactly the one we made. If it doesn't match, the file may have been replaced on the way to you. <b>STOP:</b> do not type your passphrase. Contact us for a replacement.</p>
+  <p>On Windows, open the folder with the file, right-click an empty spot, choose Open in Terminal (on Windows 10: hold Shift, right-click, Open PowerShell window here), and type:</p>
+  <div class="cmd">Get-FileHash -Algorithm SHA384 "{{ parts[0].file }}" | Format-List</div>
+  <p>On a Mac, open Terminal (in Applications, then Utilities), type <span class="sans">cd</span> and a space, drag the folder with the file onto the window, press Return, and type:</p>
+  <div class="cmd">shasum -a 384 "{{ parts[0].file }}"</div>
+  <p>{% if parts|length > 1 %}Do this for each part, with its own name. {% endif %}If your computer saved the file under another name, use that name. Compare the fingerprint the command prints with the one in this letter: it must match exactly (capital or small letters don't matter).</p>
+  </div>
+  {% for p in parts %}<div class="fp">{{ p.file }}:<div class="hex">{{ p.groups[:6]|join(' ') }}
+{{ p.groups[6:]|join(' ') }}</div></div>{% endfor %}
+  {% endif %}
+  <div class="close"><p>With thanks,</p>
+  <div class="sig">{% if photographer %}{{ photographer }}{% endif %}{% if studio %}<i>{{ studio }}</i>{% endif %}</div></div>
+</div>
+</body></html>"""
+

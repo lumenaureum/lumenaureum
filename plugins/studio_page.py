@@ -913,26 +913,21 @@ def kid_hex(public_b64):
 
 def inquiry_keys(pem):
 
-    from cryptography.hazmat.primitives import serialization
     import sealed
-    k = serialization.load_pem_private_key(pem.encode(), password=None)
-    raw = k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-    return {sealed.kid_of(raw): k}
+    import studiokey
+    k = studiokey.load(pem)
+    return {sealed.kid_of(studiokey.public_raw(k)): k}
 
 def new_inquiry_key():
 
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    k = ec.generate_private_key(ec.SECP256R1())
-    pem = k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    import studiokey
+    pem = studiokey.new_pem()
     return pem, inquiry_public(pem)
 
 def inquiry_public(pem):
 
-    from cryptography.hazmat.primitives import serialization
-    k = serialization.load_pem_private_key(pem.encode(), password=None)
-    raw = k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    import studiokey
+    return studiokey.public_b64(pem)
 
 def seal_inquiry(public_b64, fields):
 
@@ -945,13 +940,14 @@ def seal_inquiry(public_b64, fields):
         del fields["id"]
     return sealed.seal_studio("inquiry", site_raw, json.dumps(fields).encode())
 
-def open_inquiry(pem, blob):
+def open_inquiry(keys, blob):
 
     import sealed
     if not isinstance(blob, (bytes, bytearray)) or len(blob) > INQ_MAX:
         raise ValueError("not an inquiry")
     try:
-        data = json.loads(sealed.open_studio("inquiry", inquiry_keys(pem), bytes(blob)))
+        km = inquiry_keys(keys) if isinstance(keys, str) else keys
+        data = json.loads(sealed.open_studio("inquiry", km, bytes(blob)))
     except Exception as e:
         raise ValueError("not an inquiry") from e
     if not isinstance(data, dict) or data.get("v") != 1:
@@ -1365,6 +1361,7 @@ SETTINGS_PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with cont
   {% if no_alt %}<p style="font-size:13px;margin:0;color:var(--amber, #b07a12)">{{ no_alt }} photo{{ '' if no_alt == 1 else 's' }} on the page {{ 'has' if no_alt == 1 else 'have' }} no description. Add a few words saying what each shows ({{ ui.go('#photos', 'Photos') }}), for people who can't see them.</p>{% endif %}
   {% if problem %}<p style="font-size:13px;margin:0;color:var(--amber, #b07a12)">{{ problem }}</p>
   {% else %}<p style="font-size:13px;margin:0">Your site: <b>{{ site_url }}</b>, with your galleries at {{ site_url }}{{ folder }}/.</p>{% endif %}
+  {% if inq_old %}<p id="inq-old" style="font-size:13px;color:var(--amber, #b07a12)">The inquiry form on your web host is from an earlier version of Lumen Aureum and seals with the studio's older key. Press Upload to put up the current form, which uses the newer key. What the earlier form already sent still opens.</p>{% endif %}
   <div class="ui-btnrow">
     <form method="post" action="{{ url_for('studio_page_preview_build') }}" target="_blank" class="ui-action" data-ui-save-first="#words, #photos form[data-sp-desc], #sp-widget-sites" data-ui-save-first-ask><button class="ui-btn ui-btn-quiet">Preview the site</button></form>
     {% if not problem %}<form method="post" action="{{ url_for('studio_page_upload') }}" class="ui-action" data-confirm="Put the studio page online at {{ site_url }}? It is built fresh first. Your galleries aren't touched."><button class="ui-btn ui-btn-primary"{{ ' disabled' if busy }} data-ui-dirty-label="Save and put online">Upload</button></form>{% endif %}
@@ -1548,6 +1545,8 @@ def register(ctx):
             return "the session was deleted"
         if s["portfolio_no"]:
             return "the client declined portfolio use"
+        if s["delivery"]:
+            return "the session is delivered only by sealed file"
         if not f:
             return "the photo is no longer here"
         v = session_veto(s)
@@ -1580,7 +1579,7 @@ def register(ctx):
 
     def eligible_sessions():
         return q("""SELECT s.*, h.name AS hname FROM sessions s JOIN households h ON h.id=s.household_id
-                    WHERE COALESCE(s.portfolio_no, 0)=0 AND EXISTS (SELECT 1 FROM photo_files f WHERE f.session_id=s.id
+                    WHERE COALESCE(s.portfolio_no, 0)=0 AND s.delivery IS NULL AND EXISTS (SELECT 1 FROM photo_files f WHERE f.session_id=s.id
                     AND f.kind IN ('export', 'version') AND f.state='done')
                     ORDER BY COALESCE(s.shoot_date, s.created) DESC LIMIT 300""")
 
@@ -1597,13 +1596,21 @@ def register(ctx):
             raise ValueError("photo not found")
         return photostore.plain_bytes(f)
 
+    def _key_get(k):
+        return setting(k) or ""
+
+    def _key_add(k, v):
+        x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING", (k, v))
+
     def inquiry_key():
 
-        pem = setting("site_inquiry_key")
-        if not pem:
-            pem, _ = new_inquiry_key()
-            put_setting("site_inquiry_key", pem)
-        return pem
+        import studiokey
+        return studiokey.current_pem(_key_get, _key_add)
+
+    def opening_keys():
+
+        import studiokey
+        return studiokey.opening_keys(_key_get)
 
     def host_shared():
 
@@ -1751,7 +1758,7 @@ def register(ctx):
         sid_ = request.args.get("from", "")
         if sid_.isdigit():
             s = q("""SELECT s.*, h.name AS hname FROM sessions s JOIN households h ON h.id=s.household_id
-                     WHERE s.id=? AND COALESCE(s.portfolio_no, 0)=0""", (int(sid_),), one=True)
+                     WHERE s.id=? AND COALESCE(s.portfolio_no, 0)=0 AND s.delivery IS NULL""", (int(sid_),), one=True)
             if s:
                 import photostore
                 con = ctx.connect()
@@ -1797,7 +1804,7 @@ def register(ctx):
                                       earlier=earlier, theirs=theirs_shown(fp) if fp else [],
                                       kept=kept_rows(fp) if fp else [],
                                       note=setting("site_note"), inq_on=setting("site_inquiries") != "0",
-                                      inq_live=form_online(), inq_cut=INQ_CUT, types=form_types(),
+                                      inq_live=form_online(), inq_old=form_outdated(), inq_cut=INQ_CUT, types=form_types(),
                                       inq_at=setting("site_inq_at"), inq_note=inq_note_now(), inq_min=INQ_CHECK_MIN)
 
     back = lambda anchor="": url_for("studio_page") + anchor
@@ -2031,7 +2038,7 @@ def register(ctx):
             s = session_row(r["session_id"])
             ph = q("SELECT file_id FROM studio_photos WHERE id=?", (r["photo_id"],), one=True) if r["photo_id"] else None
             f = q("SELECT name FROM photo_files WHERE id=?", (ph["file_id"],), one=True) if ph else None
-            if not s or s["portfolio_no"] or not ph or not f or session_veto(s).hides(f["name"]):
+            if not s or s["portfolio_no"] or s["delivery"] or not ph or not f or session_veto(s).hides(f["name"]):
                 out.append(dict(r, edited=(marks.get(r["host_fp"]) or {}).get(r["name"]) == "kept"))
         return out
 
@@ -2988,18 +2995,31 @@ def register(ctx):
             return False
         return bool(q("SELECT 1 FROM studio_files WHERE host_fp=? AND name='inquiry.php'", (fp,), one=True))
 
+    def form_outdated():
+
+        try:
+            fp = host_fingerprint(target()[0])
+        except SiteProblem:
+            return False
+        r_ = q("SELECT sha256 FROM studio_files WHERE host_fp=? AND name='inquiry.php'", (fp,), one=True)
+        if not r_ or not on() or setting("site_inquiries") == "0":
+            return False
+        want = inquiry_php_source(inquiry_salt(), INQ_WORK, kid_hex(inquiry_public(inquiry_key())), host_shared())
+        return r_["sha256"] != hashlib.sha256(want.encode()).hexdigest()
+
     def collect_inquiries(limit=None, force=False):
 
         import time as _time
         with app.app_context():
-            if not setting("site_inquiry_key") or not force and not form_online() and (
+            keys = opening_keys()
+            if not keys or not force and not form_online() and (
                     not on() or setting("site_inquiries") == "0"):
                 return None
             try:
                 site_cfg, _, _ = target()
             except SiteProblem:
                 return None
-            pem, gcfg, types = setting("site_inquiry_key"), gallery_cfg(), form_types()
+            gcfg, types = gallery_cfg(), form_types()
             room = INQ_PER_CHECK if limit is None else limit
 
             room = max(0, min(room, INQ_WAITING_MAX - q("SELECT COUNT(*) n FROM studio_inquiry_review", one=True)["n"]))
@@ -3026,7 +3046,7 @@ def register(ctx):
                     host.delete(n)
                     continue
                 try:
-                    data_ = open_inquiry(pem, blob)
+                    data_ = open_inquiry(keys, blob)
                     item_ = items.item_of(data_)
                     if item_ is None:
                         raise ValueError("no item id")
@@ -3203,6 +3223,10 @@ def register(ctx):
             if page is None or hashlib.sha256(page).hexdigest() != have["contact/index.html"][1]:
                 return
             new_page, n = UP_JS_TAG.subn(lambda m_: m_.group(1) + "assets/inquiry.js?v=" + js_v + '"', page.decode("utf-8"))
+
+            new_page, k_ = re.subn(r'(<form id="inq"[^>]*?\sdata-key=")[A-Za-z0-9_-]+(")',
+                                   lambda m_: m_.group(1) + inquiry_public(inquiry_key()) + m_.group(2), new_page, count=1)
+            n += k_
             size, sha = host.put_stream("assets/inquiry.js", io.BytesIO(js), content_type=MIME.get(".js"), cache_control="no-cache")
             _record_put(fp, "assets/inquiry.js", size, sha)
             if n:
@@ -3616,3 +3640,4 @@ def register(ctx):
         "studio_page_inquiries": "Checked for inquiries from the website",
         "studio_page_review": "Reviewed inquiries from the website"})
     app.config.setdefault("quiet_endpoints", set()).add("inquiry_refile")
+

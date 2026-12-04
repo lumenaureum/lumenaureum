@@ -113,3 +113,4 @@ def entry(key, summary, day, hm, minutes, tz, tentative=False):
         return dict(key=key, summary=summary, start=d_, end=d_ + timedelta(days=1), tentative=tentative)
     end = (start.astimezone(timezone.utc) + timedelta(minutes=max(int(minutes or 0), 15))).astimezone(tz)
     return dict(key=key, summary=summary, start=start, end=end, tentative=tentative)
+

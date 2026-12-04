@@ -15,7 +15,9 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 
+PLUGIN_SIGNING_KEY_MLDSA87 = "f7fCXJflAUHlQ0YGeRvhycu6jDG13lE9x9vJDOQ3zBJiG6rXqkMh5wc+cAN6YmGZmHgdIQcjZOexwVhzUncLToynuTzH3xWGX43n2c3PgaTIqCMqdct+5tsbvv8PHFBNoPh4B8slTI88YN/UFfBaU+HCRBmUN/zKivzGUZEtPAWM9rE/fwgzRNH+GWjZIZtfc/qlMquoHV2MLsvQJcJ8Ruiaq3nZVxdKa2/7YGLo+RHamFwHODYKyDBTg2GX3wkVjDei4e19vWgbehJ8nrZCHqc5WyowXdZpXOsNAFXi5kK0pv8LcaEtfpsWPVetxUJeTWL/bRN8p/lN+l2sNech5p+670FDvENrvVMVgWQPJ38JSPV3ZoQEbhBjUgC55WgJcvkjmCgqU4691aQZyBKadCh54W7uZ3NP5e5tnPgVJeYpXuVqbt5XcGkcnb6ZKg3+wz/pdt+ngbabS090UWZwYzwIp+qXmFoa2L3N0Hhre/fWruqUWA7oZJ7sR3Zts5kj1vUAlBOFM0yqkQZUWBTey7qWvCz4OBv5ZWQkO9Le3+5mslEpAXbmVzmAqYzvWaaAMuLuqX8Qk4Yi/6678ix/V3IW59iYU1w+5/Yalrv+HT78ElDsKowT0Eeka1d1x3toHyscrn7hqZe7pi4k3Qys2iIsSBaS72FX9NK1+899bgbwdTUajCVGTMInrkiMWH/ELy/csTr4xZv3ZaqfRat29mzIn7mTkxCyv1K0muEHddHQiXpWVcwqp5TowUk0CRL5LnMi0v8oxQRm/oqB8sHsozvEgL3iM94fNQmNBsupI3FlUAod6xAj8jS3s005gqBrZxQY/PvZXkvp/oWNFTGfkZb2xr129kjDqXG8fxU6hg5FUoUCVuhXG8ot1CmbxTf7SqAt48tRkbhDPsSoAR9I4qutRixGoFncsGCEU2Z/N8Lqt7dJSGX4lzMYGDVNj4S5deM+zdjFNZx4RXWyWPjLptEDk46BSdPDsOVFHK6ZmQ/Bgt35QvMo4V1tCWZm8icSB8ClMMfHlSo+R99ZI9Julw+4ODp3oRiHFs7gzJsaM2rEkDtbJArAsyN1o4PGn1fHJXcs1y9NbQVoVxfQ6PoTW4+rEpLMiABaTROzfiPBem7l/HYFT10GbivrDfnzH5frm05PKlTHCH2Z68pRXgl5Fxqyf0rqbGxlPkk/JRXDj3zza23bswHQg7/oaAbnTgU1oOC0Xq27PNS/CC4yV7FdhbW19A+o677wpFHT+ZFm/XE7s+GKdIBdCFDC3P8/s5TyhE6NnX7WOpDv+xf3LD81cYUBHIuYilBhHY+qpIPIgjdZXGP9r7JurDJlJG5qAsB0dHk5+bc5K4HHfPNaNgmiMJJMxOc96WVTF6uGapZVya8pvlkhLXlDqtVWaNfZ9nmBL46lz1UroLdAMymLYXb1oFDM2507XhGGRcFo0pE9eAxGTd3HcFsu2fuNZq+tFpftHX9n8arXbt8AuUGtjLuGATBIzEWgilycz61SpIDOrj+fKMKzYMWrFJTMhFMfstunrwPk7BHxJmFCmW6hH1YJHobVtEvbeCn/vCr4jMGxSVlQwSeihykxf2oJgY0l265dYfAeaCwe1iK7lOl4AAzWd/0Bjo/Am+JCw3FT+KUBXdqFO3PRH5lqxLHQNdTstkoeDL1FwaJ+NWwyeKBJt4lj855WcHiD8LqoTjWhV+JhPWwizFuARHg9/gITzmKtLAacF1j5GzryOKapp5M4m22+T4QyDzRO7+pX3j50B1r6N9BBsawZMXZXzdPc3KqHxINYz/xqaDBia+clXpP5PhwQWJM57t/3eE2fcQkJKKHMuTEK8znnoogBEigVRM5cDOs72wKUiJbXRQBsY4PlXpHZlU7gT45mEc4wVDz9ii3jvbZcu7i1l1uUCmbqs6K5x0GGwTR+wEMPltDRpgdfzgQN/TnlmMGL2DV3s1pnwpH86FZ6sIzK3KFlz/cZNd2OP4+IVvov4lutswHkgDqPGwzMhVD82PHhU7qRPbO+rh/Lz8sn7GJEQNJlChoemhAJyQS0KbZRshYKm9jIFj5sP6KTD08WQiDkIqrFhDF5u00Xh1Jr9/mtd2ANsjWxs5yltd5ajykRh64yokgHiphUdsDcdRh7DDcUPALiK41h3MbdGPG/4CkcjMzihf1U6bC92fgMSbYVq9hP6Zety/YW/dW5hkvgDuY/D66cctt0tp/Fix8ghsvj6phFtB2XwrmJ3+ZGlDHRYKEg3vHEp8iaLPAJr8EhPyRi0NpNtnj6Pa3/Fzkj4g0QxcNH2r9BXUZgoxSqaIf6Ex9CbMZHU6XG1CHGlUMPBiV7F2YYN6C6wHxcZEZdgNwjIwgK2AqgNsk2/rW7pHUr1rhBcUmmFcDWwXC2c2c5s3c32CwjVEOEGPJhvQxDMpy47bMf2u+lM5cP8r3S0P0BWKEy72plTqtLDlOsYYHjt3HtIqvtIKO8sWuF9NeGkyrcYfeNPnD6vW8Hs2faeVDjmUZqmj+v21xxv5nCrIPseg4b9Ps+HBdXQYLf8HweZjyuODUA6f/JL9HFZgbiruIL6AWOHWb+CEn3JKYZgnF4eDyybOS02P575s4/C0YnubuDyuSTlg0gggJVrhJIAMrpgfW9as1ZZOQvvmo3i2/ilZsNoB+SxPxvdJ9UZX5xLKjjuek14x4jkaTUQkRMHO0ooiX4Aa6zIAg4yVM2rRhYiSxC2n6adVGW2B4z0S/n/WUTGDIoemBzc5p3fjUIv9FLNiGFH1GkadzqOGtm28E4Ohh+Am7899Rs9GL9wGeQ80zH9GcxJ5r8NQJGwg/yak6z3ZpvY5883daSpjjRDTg2CCFSfnDvKDZsjuQZTw9JWJx9EBXRrBlC0Ff3mctNUPx5zvtlfafgthdwKPUhAkFuR1ndcmnnVlJoa48TlNx3Wlq7s+I1kEsgWCPI8uZ8lEivI3AEd50ScBFuXPUCZVJPTFrQDndbCz+MIzaEHfy41z92JaADQGjibfSAw14z+U5M0eEq7D+21gaR35/LHavqbX2/hGFqOBvBjJl6CaYPOzb0PAXiSwEXo9jqw7t6OfWpVP4x1rE+yTD7L2Ww2ZbMX2vsIsNapC7h4GOmJiqMJArlxIRqPgNRgYgMeOaR+xRVjk0OczeqCDKbSF4l0NV5XZva/sz/UVyGbD7Z5iAXfQ6J5dATsYTtrCi+INA1BfRqH5135VdxeMpad7f0RhtB2Qf2z0w/hukV/js7OfUd8RlVyLQ9EIx5ewWlxWF8INoluas6OZqFTa/FnRJa5UCrhguSejLy2FDfAf7uB5exbn9RwI3UFTVBfk/bGGdj49NNDoMZ+tX4ypewJ+WThhoPe6ePAGiRuiWr1RtQQ+ExUSYE4UCnkK78mIsrXxYEGoCBVV5h7xmGRKtQQTUtcqcKB0ulMdCaYvrFheclqosfCpNRfi3zfYk5WRdIdoO1"
 PLUGIN_SIGNING_KEY = "uT2STQ03ZoKPNb3Tdb4V5IDffJuTvYtTsCB30rFnpvU="
+MLDSA_CONTEXT = b"lumenaureum-plugin"
 
 FORMAT = "lumenaureum-plugin/1"
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
@@ -39,6 +41,8 @@ MARK = ".on"
 NOT_PLUGIN = "That isn't a Lumen Aureum plugin, so nothing was added."
 NO_KEY = "Plugins can't be added yet: this version of Lumen Aureum has no key to check them with."
 UNSIGNED = "That plugin isn't signed, so it wasn't added. Only plugins signed by Lumen Aureum can be added."
+OLD_SIGNATURE = ("That plugin is signed only with Lumen Aureum's older key, which this version no longer accepts, so it "
+                 "wasn't added. Ask whoever made it for an updated package.")
 BAD_SIG = "That plugin's signature doesn't match Lumen Aureum's key, so it wasn't added."
 MISMATCH = "That plugin's files don't match what its signature covers, so it wasn't added."
 NOT_SAFE = ("That plugin holds something a plugin never may (a link, or a file outside its own folder), so it wasn't "
@@ -114,11 +118,14 @@ def parse_manifest(raw):
         raise Refused(TOO_BIG)
     if f"{name}.py" not in {e["path"] for e in out}:
         raise Refused(NOT_PLUGIN)
-    sig, pkg = m.get("signature", ""), m.get("package", "")
-    if not isinstance(sig, str) or not isinstance(pkg, str) or len(pkg) > MAX_LINK or len(sig) > 200:
+    sig, pkg, sig_ml = m.get("signature", ""), m.get("package", ""), m.get("signature_mldsa87", "")
+    if not isinstance(sig, str) or not isinstance(pkg, str) or not isinstance(sig_ml, str) or len(pkg) > MAX_LINK \
+            or len(sig) > 200 or len(sig_ml) > 8000:
         raise Refused(NOT_PLUGIN)
     clean = dict(format=FORMAT, name=name, version=version, min_app=min_app,
                  files=sorted(out, key=lambda e: e["path"]), signature=sig)
+    if sig_ml:
+        clean["signature_mldsa87"] = sig_ml
     if pkg:
         clean["package"] = pkg
     return clean
@@ -133,24 +140,50 @@ def signed_bytes(m):
     return (f"{FORMAT}\nname {m['name']}\nversion {m['version']}\nmin_app {m['min_app']}\n"
             f"files {files_digest(m['files'])}\n").encode("ascii")
 
+def _b64(text):
+    return base64.b64decode(text, validate=True)
+
 def verify_signature(m):
 
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    key = PLUGIN_SIGNING_KEY
-    if not key:
-        raise Refused(NO_KEY, "this version has no key to check plugins with")
+    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PublicKey
+    no_key = Refused(NO_KEY, "this version has no key to check plugins with")
+    bad = Refused(BAD_SIG, "its signature doesn't match Lumen Aureum's key")
     try:
-        pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(key, validate=True))
+        pub_ml = MLDSA87PublicKey.from_public_bytes(_b64(PLUGIN_SIGNING_KEY_MLDSA87)) if PLUGIN_SIGNING_KEY_MLDSA87 else None
     except (ValueError, TypeError):
-        raise Refused(NO_KEY, "this version has no key to check plugins with") from None
-    if not m.get("signature"):
+        pub_ml = None
+    if pub_ml is None:
+        raise no_key
+    if not m.get("signature_mldsa87"):
+        if m.get("signature"):
+            raise Refused(OLD_SIGNATURE, "it is signed only with the older key: it needs an updated package")
         raise Refused(UNSIGNED, "it isn't signed")
+    data = signed_bytes(m)
     try:
-        sig = base64.b64decode(m["signature"], validate=True)
-        pub.verify(sig, signed_bytes(m))
+        pub_ml.verify(_b64(m["signature_mldsa87"]), data, MLDSA_CONTEXT)
     except (ValueError, TypeError, InvalidSignature):
-        raise Refused(BAD_SIG, "its signature doesn't match Lumen Aureum's key") from None
+        raise bad from None
+    if m.get("signature"):
+        try:
+            pub_ed = Ed25519PublicKey.from_public_bytes(_b64(PLUGIN_SIGNING_KEY))
+            pub_ed.verify(_b64(m["signature"]), data)
+        except (ValueError, TypeError, InvalidSignature):
+            raise bad from None
+
+def sign_manifest(m, mldsa_key, ed25519_key=None):
+
+    m = dict(m)
+    m.pop("signature", None)
+    m.pop("signature_mldsa87", None)
+    data = signed_bytes(m)
+    m["signature_mldsa87"] = base64.b64encode(mldsa_key.sign(data, MLDSA_CONTEXT)).decode("ascii")
+    mldsa_key.public_key().verify(_b64(m["signature_mldsa87"]), data, MLDSA_CONTEXT)
+    if ed25519_key is not None:
+        m["signature"] = base64.b64encode(ed25519_key.sign(data)).decode("ascii")
+        ed25519_key.public_key().verify(_b64(m["signature"]), data)
+    return m
 
 def check_fits(m, taken):
 
@@ -229,8 +262,6 @@ def verify_package(data, manifest=None, taken=()):
     return manifest, files
 
 SEALED_PURPOSE = "plugin"
-STUDIO_KEY = "site_inquiry_key"
-OLD_KEYS = "prints_old_keys"
 SEALED_ELSEWHERE = ("That plugin file was sealed for another studio, so it wasn't added. It has to be sealed with this "
                     "studio's plugin key, shown under Add a plugin.")
 SEALED_BAD = "That plugin file is damaged or was changed after it was sealed, so it wasn't added."
@@ -244,60 +275,37 @@ def is_sealed(data):
     return bytes(data[:3]) == b"LAS"
 
 def _public_raw(k):
-    from cryptography.hazmat.primitives import serialization
-    return k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    import studiokey
+    return studiokey.public_raw(k)
 
 def studio_pem(con, create=False):
 
-    r = con.execute("SELECT value FROM settings WHERE key=?", (STUDIO_KEY,)).fetchone()
-    if r and r[0]:
-        return r[0]
-    if not create:
-        return ""
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
-    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING", (STUDIO_KEY, pem))
-    con.commit()
-    return studio_pem(con)
+    import studiokey
+    return studiokey.current_pem(*studiokey.db_access(con), create=create)
 
 def studio_keys(con):
 
-    import sealed
-    from cryptography.hazmat.primitives import serialization
-    pems = [studio_pem(con)]
-    try:
-        r = con.execute("SELECT value FROM settings WHERE key=?", (OLD_KEYS,)).fetchone()
-        old = json.loads(r[0]) if r and r[0] else []
-        pems += [p for p in old if isinstance(p, str)] if isinstance(old, list) else []
-    except ValueError:
-        pass
-    out = {}
-    for pem in pems:
-        try:
-            k = serialization.load_pem_private_key(pem.encode(), password=None)
-            out[sealed.kid_of(_public_raw(k))] = k
-        except Exception:
-            continue
-    return out
+    import studiokey
+    return studiokey.opening_keys(studiokey.db_access(con)[0])
 
 def plugin_key(con, create=True):
 
-    from cryptography.hazmat.primitives import serialization
+    import studiokey
     pem = studio_pem(con, create=create)
-    if not pem:
-        return ""
-    raw = _public_raw(serialization.load_pem_private_key(pem.encode(), password=None))
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+    return studiokey.public_b64(pem) if pem else ""
+
+OLD_PLUGIN_KEY = ("That is a studio's plugin key from before Lumen Aureum 1.8, which nothing seals to any more. Copy the "
+                  "studio's current plugin key from Settings, Plugins.")
 
 def public_from_text(text):
 
     t = (text or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_-]{87}", t):
+    if re.fullmatch(r"[A-Za-z0-9_-]{87}", t):
+        raise ValueError(OLD_PLUGIN_KEY)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{130}", t):
         raise ValueError("not a plugin key")
-    raw = base64.urlsafe_b64decode(t + "=")
-    if len(raw) != 65 or raw[0] != 0x04:
+    raw = base64.urlsafe_b64decode(t + "==")
+    if len(raw) != 97 or raw[0] != 0x04:
         raise ValueError("not a plugin key")
     return raw
 
@@ -310,7 +318,7 @@ def seal_package(public_raw, package, size=0):
     head = json.dumps(dict(v=1, id=secrets.token_hex(16), package=base64.b64encode(package).decode("ascii")),
                       separators=(",", ":"))[:-1] + ',"pad":"'
     tail = '"}'
-    over = 80 + 12 + 16
+    over = sealed.studio_overhead()
     pad = max(0, min(int(size or 0), max_sealed()) - over - len(head) - len(tail))
     return sealed.seal_studio(SEALED_PURPOSE, bytes(public_raw), (head + "0" * pad + tail).encode("ascii"))
 
@@ -661,3 +669,4 @@ def restart_soon():
             pass
     threading.Thread(target=later, name="plugin-restart", daemon=True).start()
     return True
+

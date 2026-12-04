@@ -189,3 +189,4 @@ def test_the_zip_streams_one_file_at_a_time():
     data = first + b"".join(gen)
     z = zipfile.ZipFile(io.BytesIO(data))
     assert z.namelist() == ["f0.jpg", "f1.jpg", "f2.jpg"] and z.read("f2.jpg") == b"\x02" * 1000
+

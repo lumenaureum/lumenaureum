@@ -137,6 +137,7 @@ def test_two_sftp_accounts_with_a_relative_root_are_two_places():
     b = dict(a, user="bob")
     assert host_identity(a) != host_identity(b)
 
+@pytest.mark.real_clock("the gallery is served by PHP in a subprocess and opened in Chromium, both on the real clock")
 def test_the_download_gallery_after_a_restored_proofing_gallery_has_its_own_days(site):
 
     sid = site.gallery("Rowan")
@@ -180,3 +181,4 @@ def test_a_one_download_already_made_stays_made_after_a_move(site, browser):
     site.c.post("/galleries/move", environ_base=E)
     assert host_has(new / gid, "manifest.bin")
     assert host_has(new / gid, "done.txt")
+

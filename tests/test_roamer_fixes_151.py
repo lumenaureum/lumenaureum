@@ -77,6 +77,7 @@ def test_a_refused_save_is_in_view_too(browser, env):
     finally:
         ctx.close()
 
+@pytest.mark.real_clock("a background job's start time, read as elapsed time, not the calendar")
 def test_the_job_notice_never_takes_a_tap_on_a_phone(browser, env):
 
     import time
@@ -144,7 +145,7 @@ def test_gallery_look_has_its_own_page_and_profile_one_save(env):
     assert 'id="gallery-look"' in look and "Save the gallery look" in look
     nav = look.split('class="settabs', 1)[1].split("</nav>", 1)[0]
     assert "Branding" in nav and "logo, gallery font, proof mark" in nav
-    assert "database, reset" in nav and "plugins, reset" not in nav
+    assert "database, connections, reset" in nav and "plugins, reset" not in nav
 
 def test_business_and_time_zone_keeps_the_names_on_general_once_set_up(env):
     A, c = env
@@ -162,3 +163,4 @@ def test_business_and_time_zone_keeps_the_names_on_general_once_set_up(env):
     row = lambda k: _sql(A, "SELECT value FROM settings WHERE key=?", (k,))[0][0]
     assert row("business_name") == "North Light" and row("photographer_name") == "Sam"
     assert row("timezone") == "America/Denver"
+

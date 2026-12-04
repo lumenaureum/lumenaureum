@@ -1,0 +1,295 @@
+{
+  "format": "LAP1, docs/photo-format.md: more vectors beside photo-format.json (made by tools/make_photo_vectors.py)",
+  "record_bytes": 1048576,
+  "key_record": {
+    "file": "00112233445566778899aabbccddeeff.key",
+    "opens": "one-record",
+    "master_secret": "AGE-SECRET-KEY-PQ-1SZYLL7C0MQ52QMAQ0Q5LNWJUCWQMJJWH9AKM7M3CZN4RRVMMDV4SPR8RY8",
+    "record_b64": "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IG1sa2VtNzY4eDI1NTE5IENNNnRhSTVsVTJ6OVB6MnVqSE9CWmJ5S3BTaTZNSmJBdUcvZDJpYUdBZkVueERnemxVWFdsYmxZbWJsVWRUTkdPTXI5QTJXKzRrQ2xwalRCTVpPOUhOdUUzY25sODdIWXI3NjlpenBzRzBvbUN0a0xmM0pHUUROdGJlQmZFa1A4RWl2YlgwNU4yUlczWEJJMGdHTmxBTWlaNU54UXd1TjdHdWg0N1Iwa1NKalM1S1RKVDBuK041Y3RxS1ZLOUZXL2hqdEl1RWczVmI4ZEY5QmhPTS9ranhlK2xtK1pmKzQ4NVAyUmJRYm84d2RscENrbDFFNlpiN3luaVRsdm5HR0MrbXlYdXIxTUxIVEtXR29mQlVRKzB2MUJ2RVZuVjV6RzJaazUxbFlSMGxSQm9nbFBGcUNSMUhRU3FXdjA5WkhpeU9uWVZEYy83MmhFKzhlQnMzMEhVOE9NWEFVOU1XaGRMNFEyL0xsc29xZE5XWkllTncyT0ZQUjlZMmJmVTFVYUxqdlhmUkRKcjd0UjhPM2dHMlpJS2Z0clQ4V05jSVM5Mko4OFRnYW9ZQ2JHM1hCc0JmN21EdHBxakJ1MWh4VXJSU2tQTHp1N3dMRGczclZDUDV4SndMenU3Zjc4SUo4SC9sY0Rnd2w1b2RWSWE4dTVrUnN6ekwvZWFEUnRZeXMvRXlSbnhBdXBsYzB2cEJHQXM5d2ZPcWU3MlVpeVJJd1FVTmhyd05jUEQvdHljWnUzUjF2Mm5HTEpsdlIzMUd1MEpuMFZ5Tk51cmJqWEd4T2FvRm9kNHpGc1BKZ0NHL25melF0VVd4V1J2ZXVuYzlLVlYveG1oZkM2L01sSHFXOTJTTllodWprUmlNUGFBallPTE05UHZiRjloOTU4NE41TTA5V0JTN24xMS82TWtCVndSWGZtdHhhZzV2WUN3ck5KUnF2UUh3ejNoaVZSK1ljMnZpTWdLK1doZnFhM3c5eTZnWi9qbTFUQ0JqOGpLa0pjQTBIcE1Mc3JCR2ZDMmRXNnVpNk0vRHFSRlFwK1REUkR5TmVMd2dIRjN1UTNTV2NpOUM5SjNZNjFBeGNPOXdsa0pUV1laVkc0RzVySDY5MFVFNHhtd29Db3hoVUU4OURidHQ2aDdTWU5sNDRqcmN6b25lY2ZjVURya3VCcFR1cVNWN0R6OGRTMFFyeDRGaTZtbEVtZjdPdTI3SzhOTzJCRXBQSUZHQ0E5TG1QMzdXdDBKVEpqT0hQM3BpZGpPLytDVlNpYWx1c2VXUXo4ZzUzdTRoUHlLKzBNK216dGoxWUVsTDVOOGJsdjJVUVFxaWk2MDd5NCt0SCtka3ZMWUhHNnY2VlRXM25qeWR3UTlyaXFrU201NklUQzBmUW96cndHOE5OZ2xzN1FMVGhvcXFYUEYwbHd2c0puOHFzWnlPeGdadjZ6SzZxOXVkNXJmZzVrL2FmbXZCTWlxY1czUG5uZms2WlRSUldod2kxdTBFSWJKVlN4RVhWYzNlRTF6T1lmSlB6K0NlMFc2ckxBbFRiU1Vwd3lKRnlJM2ZIeGpCQktXNllNSjZEL0VFaTExRnJQM2JySUxVVVpnU2kxVWhOSzJWeTgrQkZVOGV6OFRjYitjYzAvcWdTREpEUHAvb1ZmS3dMTFVHd3dOWE5YckFiWkZ5eVpYSVB6OGpHSWsxTHZRQnJ4R0N6TGF2dEdrOU9VdVYyTHVCWDAwK2UzMzhpRTNSS3lOVGtjSXJSS1BIRHE1c1JJbU9maEwxenpheHFzWXRRSFcyMExSd0dyaHpacVc0Y3I1TWQxM2YyZS92bmdyUkZsU3FvcSthWVlCVXFyZHBsd29lYmtiTkRaaS90cEZGR0FHYytzSHBRYnUrS2lSRlNpUUZLdnBHK0ptMDBFMnFaKy9yM1ROVVBGQTdhemdCOVpGb24xdTk3YVUrRG5SSXc1T2xxai90MTVCaWdLeDRiYWVmc0NTUjRPdlUrejNpaVhBZwp6dE5PaWpIM0xqc3NBTXg2T2N6ZG8vaE4xa2EzTi9KNTFmUmNJRGsvRERzCi0tLSA2a05DcWRBK2YxcTNiRXlVb3dqRmF3MkNuWlVmcnY4ZnZmOGRzNXdFWFhrCq9qNaa4cjLMbCwm8AgUgqI31PjsUyhGDNqsCTd5+qPBKi+z/BbfRwf7dJzO2xOM+lYm2oNb6KtLNTqmVxkN5V7NNt7Kpy2suVBozMmDrSWp4vTT0/35dW1HanuceRvX2qseezsp33RHJIf7ZM4Mt+jTR2IVG81TYGNVtuyl920TBjcVIeiiploLum/2GGPKB7ZnxaKIvn8r6DEwQgQkBqJ0sJf3RSVe0xdgRtL0JIEx/nXNIRPlYJb9Fjs6a9LHD84LqcRcbVaLfvPkEWE46O80+2Uaa6nn+e1ygPaWSEV5wmFmdX/WC815DUEhSx3nqlfpl9+oqvLSYuIp7E1NEImM+2bGla1YpjkwaxVFo0aBCXz3so7571e+YQ==",
+    "json": "{\"v\": 1, \"id\": \"00112233445566778899aabbccddeeff\", \"session\": 7, \"label\": \"Lane - family - 2026-11-21\", \"kind\": \"export\", \"name\": \"Vector photo.jpg\", \"size\": 39, \"fkey\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\", \"trail\": []}"
+  },
+  "invalid": [
+    {
+      "name": "truncated-mid-record",
+      "why": "the last byte is gone: the record is shorter than its length field",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000003742c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b",
+      "file_len": 62,
+      "file_sha256": "44010ff9187f2d5faa4850f95cdea71c13c52704095a85aa78c710b464b828c1"
+    },
+    {
+      "name": "truncated-length-field",
+      "why": "two bytes after the last record: a length field cut short",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000003742c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b320000",
+      "file_len": 65,
+      "file_sha256": "e6d98a46dab82cf5909cdff1090e2017d91b77aa5ae76daac78c77130b32db1a"
+    },
+    {
+      "name": "trailing-record-from-another-file",
+      "why": "a record of another file (same key, another file id) after the last",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000003742c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b320000003742c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb29c00205b45bf12f826a7b94a4ccf7ad5",
+      "file_len": 122,
+      "file_sha256": "75d1ce05770552ef218bec42a3e8f917d9e4194b53833fa6abc6debe35781c3b"
+    },
+    {
+      "name": "record-from-another-file",
+      "why": "the only record is another file's (same key, another file id)",
+      "refused": "tag",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000003742c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb29c00205b45bf12f826a7b94a4ccf7ad5",
+      "file_len": 63,
+      "file_sha256": "82eb678ab140c915aad4e8435d6635ad92848e2b5c8f7aa087807d7ff4d75d8b"
+    },
+    {
+      "name": "altered-tag",
+      "why": "the last byte of the tag changed",
+      "refused": "tag",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000003742c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b33",
+      "file_len": 63,
+      "file_sha256": "c9a8bdba3ce59b8beefefe2c81a802fc9d46316005d8ae165999e21258a1add5"
+    },
+    {
+      "name": "altered-ciphertext",
+      "why": "a byte of the ciphertext changed",
+      "refused": "tag",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000003742c9d8bbdb0cc2c87acddc58395cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b32",
+      "file_len": 63,
+      "file_sha256": "38520dd5f273e75cf7758c29d316fa0f553de11eeae5ecef12295928f1850032"
+    },
+    {
+      "name": "length-16",
+      "why": "a length field of 16 (a tag and no ciphertext)",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000001042c9d8bbdb0cc2c87acddc58385cf9f6",
+      "file_len": 24,
+      "file_sha256": "8c5aca002b14a1460846b6e0c2a0ab1903794d01287ca3d98a047de728aa7f1f"
+    },
+    {
+      "name": "length-too-large",
+      "why": "a length field of 1 MiB + 17",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310010001142c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b32",
+      "file_len": 63,
+      "file_sha256": "120364e03d9c51693601a947d1ccbc698e9f3ad042672eddb4e8d3dd1264bbaa"
+    },
+    {
+      "name": "length-one-more",
+      "why": "a length field one more than the record that follows",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000003842c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b32",
+      "file_len": 63,
+      "file_sha256": "45104ec097e6852e300738f881701eb3acd015b674fe22c8ee913f1cf3b9ba98"
+    },
+    {
+      "name": "short-record-before-last",
+      "why": "records of 16 bytes (made by the writer with 16-byte records): every tag verifies, but a record before the last is not a full 1 MiB",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000002042c9d8bbdb0cc2c87acddc58385cf9f60321ab5f868a78ca30756385546c95b20000002061b99f9a2b865d7f7a0e255c9fd21a81c8f912dcb6d9ee0af5b565709e63ff3600000017ac125a12c665d02ee29df761ec04958eeda19696f06416",
+      "file_len": 103,
+      "file_sha256": "936bb90cc0e77e323aa060626f6c04d1bdd63c6b974592bef6c589cf463a81fc"
+    },
+    {
+      "name": "magic",
+      "why": "the magic is LAP2",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150320000003742c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b32",
+      "file_len": 63,
+      "file_sha256": "b451daf8de372e035739168e9c61f64a0cf3e287b8a760c02aaff950d3bf14bc"
+    },
+    {
+      "name": "no-records",
+      "why": "the magic and nothing else",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "4c415031",
+      "file_len": 4,
+      "file_sha256": "0c62f4b1b34420e2fafb878ec827ff1b1a80de8afa807f98ccdaca29eafae870"
+    },
+    {
+      "name": "empty",
+      "why": "no bytes at all",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 39,
+      "plaintext_of": "one-record",
+      "file_hex": "",
+      "file_len": 0,
+      "file_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "size-differs",
+      "why": "every record opens, but the key record gives the size as one byte more",
+      "refused": "size",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 40,
+      "plaintext_of": "one-record",
+      "file_hex": "4c4150310000003742c9d8bbdb0cc2c87acddc58385cf9f6a62c763547f30d4ef4bec7e6b68b7d202b3c92d358dcb26617db227a1b6b7ddf9700d6df957b32",
+      "file_len": 63,
+      "file_sha256": "5a4dcd429dc228b3bfd14d0e24acc71a552e245ed54fc429d0998f2901e5a3ca"
+    },
+    {
+      "name": "dropped-last-record",
+      "why": "the last record is gone: record 0 says it is not the last",
+      "refused": "tag",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 1049576,
+      "plaintext_of": "two-records",
+      "build": {
+        "from": "two-records",
+        "records": [
+          0
+        ]
+      },
+      "file_len": 1048600,
+      "file_sha256": "7bca921aa7d19e7dca48b2e21dc1de33aa907970e573d9d358b537d034a55b54"
+    },
+    {
+      "name": "reordered",
+      "why": "the two records swapped: the first is not a full record",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 1049576,
+      "plaintext_of": "two-records",
+      "build": {
+        "from": "two-records",
+        "records": [
+          1,
+          0
+        ]
+      },
+      "file_len": 1049620,
+      "file_sha256": "1d2632f8c5d4c182976a1c0dbd55939350466ca109d01a13cf20cac603764406"
+    },
+    {
+      "name": "last-record-repeated",
+      "why": "the last record twice: a record before the last is not a full record",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 1049576,
+      "plaintext_of": "two-records",
+      "build": {
+        "from": "two-records",
+        "records": [
+          0,
+          1,
+          1
+        ]
+      },
+      "file_len": 1050640,
+      "file_sha256": "fa30fb689f59a6140069922b682efc0f81815bb21cfd96e523df980a957d3e0e"
+    },
+    {
+      "name": "first-record-repeated",
+      "why": "the first record twice, then the last: record 1 is record 0 again",
+      "refused": "tag",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 1049576,
+      "plaintext_of": "two-records",
+      "build": {
+        "from": "two-records",
+        "records": [
+          0,
+          0,
+          1
+        ]
+      },
+      "file_len": 2098216,
+      "file_sha256": "590d97fb12d9a890e528356ebde5e50614cb6e0a84be8a20525ccfa977ab8fdc"
+    },
+    {
+      "name": "altered-tag-of-first-record",
+      "why": "the last byte of the first record's tag changed",
+      "refused": "tag",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 1049576,
+      "plaintext_of": "two-records",
+      "build": {
+        "from": "two-records",
+        "records": [
+          0,
+          1
+        ],
+        "xor": [
+          1048599,
+          1
+        ]
+      },
+      "file_len": 1049620,
+      "file_sha256": "87590145cb92ff1d618111848c8ba2310a99e8a5b56977ba0a77f77f0e8b4d95"
+    },
+    {
+      "name": "truncated-at-the-end",
+      "why": "the last 10 bytes are gone",
+      "refused": "layout",
+      "file_id": "00112233445566778899aabbccddeeff",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "size": 1049576,
+      "plaintext_of": "two-records",
+      "build": {
+        "from": "two-records",
+        "records": [
+          0,
+          1
+        ],
+        "cut": 10
+      },
+      "file_len": 1049610,
+      "file_sha256": "afaa44abad93e878bd783a4e08d199fdfab68cf4a0f759ef75be8a2be88b071d"
+    }
+  ]
+}

@@ -59,6 +59,10 @@ GROUPS = [
                       anchor="f-originals", input="originals",
                       words="original originals files as shot byte for byte color profile adobe rgb srgb metadata exif "
                             "gps location camera serial download full size quality recompressed delivered photos"),
+                 dict(key="deliver_originals_gps", label="Keep photo location (GPS)", anchor="f-originals_gps",
+                      input="originals_gps", words="gps location where taken keep photo location metadata exif own files"),
+                 dict(key="arca_words", label="Sealed file passphrase length", anchor="f-arca_words", input="arca_words",
+                      words="sealed file passphrase length words how many longer stronger letter usb drive collect"),
              ]),
         dict(id="clients", label="Clients", sub="check-ins, labels, age of majority",
              what="How clients are kept and grouped: check-in timing, labels, and who counts as a minor.",
@@ -296,10 +300,13 @@ GROUPS = [
                           words="plugin plugins parts features optional turn on off switch"),
                      dict(key=None, label="Add a plugin from a link or a file", anchor="add", input=None,
                           words="add install new plugin link file zip signed remove uninstall")]),
-        dict(id="system", label="System", sub="database, reset",
-             what="Where the database is, and starting over.",
+        dict(id="system", label="System", sub="database, connections, reset",
+             what="Where the database is, how browsers may connect, and starting over.",
              ep="settings_view", args={"tab": "system"},
-             fields=[dict(key=None, label="Reset database", anchor="reset", input="confirm",
+             fields=[dict(key=None, label="Require post-quantum connections", anchor="f-tls_require_pq",
+                          input="tls_require_pq", words="post-quantum quantum tls https connections browsers safari "
+                                                         "require hybrid ml-kem security"),
+                     dict(key=None, label="Reset database", anchor="reset", input="confirm",
                           words="reset wipe database plugins system start over")]),
         dict(id="about", label="About", sub="version, license", what="", ep="about", args={},
              fields=[dict(key=None, label="About, license, version", anchor="", input=None,
@@ -375,3 +382,4 @@ def entries():
     for e_ in ELSEWHERE:
         out.append((e_["label"], e_["where"], e_["words"], e_["ep"], e_["args"], e_["anchor"]))
     return out
+

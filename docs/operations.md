@@ -14,6 +14,117 @@ Today shows a note with the new version number, a link to what's new (also on Ab
 before it. The note stays until you hide it or until the next day. An older
 version never opens a database whose layout number a newer one has moved on: it says so and points here.
 
+### The master key upgrade (1.8)
+Lumen Aureum 1.8 moves every studio to a new kind of master key, one that resists quantum computers (the official
+`age` tool's post-quantum keys: hybrid ML-KEM-768 and X25519). It is required, and it runs once, at the first sign-in
+after the update:
+1. The usual **Before the update** backup is made, as for every update.
+2. Until it is done, the studio's pages lead to **Upgrading your master key** (signing out stays open; while the
+   upgrade's own background work runs, the other pages open again, see step 4). From the moment 1.8 starts on an
+   older studio, nothing new is sealed to the old key: an upload, a backup or a seal that would need it is refused
+   with "Finish the master key upgrade first". The one exception is the backup the upgrade stands on. Type your
+   password and your current master key (it starts `AGE-SECRET-KEY-1`).
+   - **Free space first.** Before anything starts, the app checks each place the upgrade writes a temporary copy:
+     the data folder (the database under its new key, vault photos being given new keys), the photos folder (each
+     photo's new copy beside it), the system's temporary folder (a backup opened to check it), and the backup
+     location and second location (a `.pq-new` copy beside each backup, archive or vault photo while it is replaced).
+     Each needs room for its largest copy plus 64 MB; folders on one disk add up. A local or SFTP backup location says
+     how much is free (an SFTP server that doesn't offer it is skipped, as is S3, which can't say). Too little
+     refuses at once, naming how much is needed and where (for example "the backup location (/mnt/vault) needs 2.1
+     GB free, and 900 MB is free there"). Each heavy stage checks again before it starts (the backup, the photos, the
+     vault, the data key, the earlier backups), so a disk that fills meanwhile stops the upgrade between stages,
+     never in the middle of one. Free some space and carry on: it continues from where it stopped.
+   - The app opens that backup with the key in a scratch folder and checks it whole. If the backup can't be made or
+     doesn't check out, nothing changes and the upgrade waits. Meanwhile still nothing new is sealed (uploads,
+     backups and seals wait), and only **Backups**, its backup location settings, the upgrade page and signing out
+     open; every other page leads to the upgrade page, which says why it waits. **Try again** runs the check again
+     once the backup location is fixed.
+3. Your new master key is shown once (it starts `AGE-SECRET-KEY-PQ-1`, 77 characters), with a QR code for the
+   printed copy. Save it in your password manager and print it, then paste or type the whole key back from where you
+   saved it: it must match exactly.
+4. A background job then does the rest, with its progress and an estimate of the time left on the page (a large
+   studio can take hours; you can keep working):
+   - every key record moves to the new master key (the keyring, each sealed session's key, the key beside each
+     uploaded photo and its copy on the backup location, the key files in the vault), each checked with the new key
+     before it replaces the old one, then all checked again;
+   - photo copies left on a backup location from before you added a second location (the copies moved there, and the
+     app never reads the old ones again) are removed, unless the photo's own file is missing here;
+   - the **data key** is replaced too. Each photo is written again under a new key into a temporary file beside it,
+     that copy is opened and compared with the original, and only then put in place, one photo at a time. Then the
+     database, face photos, storage settings and keyring move to the new data key; saving pauses for a few seconds
+     while that happens. The copies on the backup location follow at once;
+   - a fresh backup is made, sealed to the new master key, and opened to check it;
+   - every **earlier backup**, at home and on each backup location, is sealed again to the new master key, one at a
+     time: a new copy is made beside it (streamed, no readable copy on disk), opened and compared with the original,
+     and only then put in its place. The backup the upgrade stood on goes last. Each keeps its old data key inside, so
+     nothing in the studio today can be opened from it;
+   - before the data key, the **vault**: each session archived from plain folders (`CRM_PHOTO_FOLDERS=1`) gets a new
+     post-quantum session key, and each of its archives is sealed again to it the same way as the backups (streamed,
+     a new copy beside it opened and compared with the original, then put in place and checked; the key file beside
+     each archive follows). Once all of a session's archives are moved, the database takes the new key and the old
+     session key is deleted. Each photo sealed into the vault (a delivered session) gets a new file key: its vault copy
+     is fetched still encrypted, written again under the new key, opened and compared, then the new photo and its new
+     key file are put beside the old ones, read back, and swapped in. The second location takes the new copies at
+     once. A session whose seal never finished before the update gets a new key pair and can be sealed again;
+   - last, every photo here is opened with its key.
+   A copy replaces its original only after its size and SHA-256 are written down, and the copy beside it goes only
+   once the original reads back whole from the storage location. If the upgrade stops part way through replacing a
+   file (a power cut, a kill), the next run checks that file whole and puts it back from the copy beside it if needed.
+   History lists what moved. If a photo, an archive or a backup doesn't check out, it is kept exactly as it was, and
+   named. A session with an archive that couldn't be moved (missing, damaged, or on a location not set up here) takes
+   its new key for everything else and new seals, and keeps its earlier key only for that archive; Today names it.
+   Repair the archive (put it back from a copy) or remove it with `python -m vault.cli remove-archive <archive>`
+   (password and two-factor code; refused for an archive that is whole), then open Settings, Security, Upgrading your
+   master key, and Carry on with your master key: the move finishes and the earlier key goes. A copy of a vault photo
+   on a second vault location the upgrade couldn't bring onto its new key is named the same way.
+
+**A photo that doesn't check out.** If a photo here doesn't open with its key at the final check (or can't be given a
+new key), the upgrade stops and the page lists each one by name, with what to do: if you restored a backup made before
+a key change, run `python -m vault.cli relink-photos` with your master key; otherwise delete the photo and upload it
+again. **Carry on** tries again. If you tick "I know these photos don't open now. Finish the upgrade without them", the
+upgrade finishes, History records your choice, and every page (Today and History included) names those photos until
+each opens or is deleted. A photo that couldn't be given a new key but still opens can be left on the key it has, the
+same way; the summary names it.
+
+If the app stops part way (a restart, a power cut), nothing is lost: everything opens with either master key, at
+most one photo here and one photo in the vault wait for their new keys (recorded in the encrypted database), and a
+session part way through has its new key recorded there too (opening it meanwhile tries both). At the next sign-in the
+page asks for your password, the new key, and the old one for whatever is still on it, and carries on from where it
+stopped. While the vault part runs, a seal, purge or gallery build of a session waits for that session's turn, and the
+nightly backup waits for the archive or photo being swapped.
+
+If you don't have the current key at hand, choose "I don't have it here": the upgrade still runs, but sessions and
+photos already sealed in the vault, and the earlier backups, stay on the old key, and a notice asks for it until you
+type it. Typing it later moves them the same way.
+
+**Copies to an SFTP second location.** Before 1.8, the daily copy to a second location reached over SFTP did not
+land. 1.8 fixes it: the first nightly run after the update copies everything the second location lacks.
+
+**The old key afterwards.** Once every earlier backup is sealed again, the old master key opens nothing kept by the
+studio; the upgrade page says so, or how many backups still need it. After the upgrade nothing new is ever sealed to
+the old kind of key.
+
+**Going back to an older version** after the upgrade means restoring the **Before the update** backup (now sealed to
+the new master key, holding the old data key) and an older image. Versions before 1.8 can't use the new kind of key,
+so this is a restore with the 1.8 image first; see Rolling back. Restoring a backup from before the upgrade that was
+never sealed again (a copy kept elsewhere) puts the old key back in charge, and the next sign-in runs the upgrade again.
+
+**Copies the app doesn't control.** A storage provider's saved versions of a file (S3 "versioning"), or snapshots of
+your backup location or your SFTP host, still hold the earlier copies of your backups, key files, session archives
+and vault photos, sealed the old way. The app can't delete those. When an S3 bucket says it keeps old versions, the upgrade's summary names it. Let them
+expire under the provider's own rules, or delete them there.
+
+**Snapshots.** Once you are satisfied with the upgrade, delete snapshots of your studio's data taken before it, here and
+anywhere they are replicated, so old copies are gone too. On TrueNAS (ZFS), a snapshot keeps every block as it was, for
+as long as the snapshot exists: the old key records, the photos under their old keys and the old backups are all still
+in a snapshot from before the upgrade, and replication carries them to the other machine. The upgrade's summary names
+ZFS when your data folder is on it. Lumen Aureum never creates or deletes snapshots itself.
+
+**Disks.** An SSD (and any copy-on-write filesystem) writes a changed file to new places and may keep the old blocks
+until they are reused: wear leveling and TRIM decide when. Deleting a file doesn't wipe its old blocks at once. This is
+why the upgrade re-seals and re-keys rather than relying on overwriting: what is left behind on the disk is encrypted
+under keys that are retired. A disk you retire should still be wiped or destroyed as usual.
+
 ### Galleries online get each new version's page
 Whenever a new version changes the gallery page or the host's small scripts, the app gives every gallery online the
 new ones, one at a time, by itself (the photos are never touched). Before replacing anything on a host it checks the
@@ -92,9 +203,11 @@ From 1.4.0, each image also carries two signed records made by the release build
 (add `--predicate-type https://spdx.dev/Document/v2.3` to check the list of contents).
 
 The release build also checks that list's system libraries (the Debian packages under the app, such as OpenSSL and the
-ones PDFs are drawn with) against known vulnerabilities, at every severity and whether or not a fix exists yet. The
-findings go in the release run's summary on GitHub. This is a report, not a gate: the image scan before it already
-stops a release on any fixable critical or high finding. Python packages are checked on every change instead.
+ones PDFs are drawn with, and the Go program `age`) against known vulnerabilities, at every severity and whether or not
+a fix exists yet. The findings go in the release run's summary on GitHub, and from 1.8 any critical finding that
+already has a fix stops the release. The image scan before it also stops a release on any fixable critical or high
+finding. Python packages are checked on every change. SQLCipher's own copy of OpenSSL, which no scan sees, is checked
+by a test ([What is in the image](security.md#what-is-in-the-image)).
 A build of your own takes the Debian fixes published up to the day its system-library step last ran. Docker reuses
 that step from an earlier build when nothing above it changed, so build with `docker build --no-cache` to pick up
 newer fixes.
@@ -246,6 +359,27 @@ Settings (Import settings). Your clients and money are not touched.
 **Data, keeping today's settings.** Export your settings first (Settings, Export settings), restore everything as
 above, then import the file you exported.
 
+### Without the app: the standard age tool
+The master key and the vault folder are all you need, even with no Lumen Aureum at all. Every sealed file is a standard
+`age` file. You need `age` **1.3.0 or later** (or `rage` 0.13 or later) for keys that start `AGE-SECRET-KEY-PQ-1`. Your
+Linux distribution's own package may be older: get the release for your computer from
+https://github.com/FiloSottile/age/releases. The Lumen Aureum image carries the right one (`docker compose exec
+lumenaureum age --version`). For a backup made before the 1.8 upgrade, use the old key (`AGE-SECRET-KEY-1`); any age
+version opens those.
+
+1. Put your master key in a file only you can read: `umask 077; nano master-key.txt` (one line, the whole key).
+2. A backup: `age -d -i master-key.txt <vault>/db/<name>.age > backup.tar`, then `tar -xf backup.tar`. You get
+   `crm.db` and `keyring.json` (and the other files listed above).
+3. The data key: the `master` field of `keyring.json` is the data key sealed to your master key:
+   `python3 -c "import json,base64,sys; sys.stdout.buffer.write(base64.b64decode(json.load(open('keyring.json'))['master']))" | age -d -i master-key.txt > data-key.bin`
+   (32 bytes). The database is SQLCipher, keyed with HKDF-SHA256 of that key (salt `lumen-aureum`, info `sqlcipher`;
+   see datakey.py).
+4. A photo: Beside each photo (`<photos>/sealed/xx/<id>.lap`, on the backup location `photos/<id>.lap`, and in the vault
+   `p/<session>/<id>.lap`) lies `<id>.key`: `age -d -i master-key.txt <id>.key` prints a small JSON record whose
+   `fkey` is that photo's key. [photo-format.md](photo-format.md) describes the photo file exactly. Or, with this
+   software, `python -m vault.cli recover-photos <folder> --from <photos folder>` does it for every photo.
+5. Delete `master-key.txt` and `data-key.bin` when you are done.
+
 ### On a TrueNAS catalog install
 In the app, nothing differs: the app sees the data and vault datasets as `/data` and `/vault`, as with compose, and
 restarts itself (the Apps screen shows it running throughout). On the command line, the same steps, with the app's shell in place of `docker compose exec lumenaureum`, the Apps screen in place of
@@ -341,7 +475,8 @@ That one monitor goes down both when the app stops answering and when it answers
 second monitor of type **HTTP(s)** with the same address and no keyword: it goes down only when the app stops
 answering. After a restart you may hear twice, from the monitor and from the app's own locked-studio notice.
 
-**Any other monitor** works the same way: fetch `/healthz` over HTTPS, accept the app's own certificate, and alert when
+**Any other monitor** works the same way: fetch `/healthz` over HTTPS (the app speaks only TLS 1.3, as every current
+monitor and `curl` do), accept the app's own certificate, and alert when
 the answer isn't a 200 or doesn't contain `"locked":false`. From a scheduled job, for example:
 `curl -fsk https://192.168.1.10:8780/healthz | grep -q '"locked":false' || curl -H "Authorization: Bearer <token>" -d "Studio down or locked" https://ntfy.example.com/<topic>`
 
@@ -350,7 +485,12 @@ A 403 means the app doesn't allow the monitor's address, or a name it doesn't kn
 
 ## If you suspect a compromise
 Signs: sign-in attempts you didn't make (you are told at sign-in), devices you don't recognize, settings you didn't
-change (every change is in each client's History and in the audit log).
+change (every change is in each client's History and in the audit log), or a "Sign-in codes" notice. That notice
+means 10 or more wrong two-factor codes were typed in a day, and a code is only asked for after the right password:
+treat the password as known to someone else. Your next sign-in asks for a new one before anything else; do that, then
+work through the steps below. The count behind it is in `code-ceiling.json` in the data folder (times only, no
+secrets). It survives a restart. Deleting it with the app stopped clears the waits and the request for a new password,
+so do that only once you know the wrong codes were your own.
 1. **Contain.** Stop the container, or take the machine off the network.
 2. **Rotate the data key.** `docker compose run --rm lumenaureum python -m vault.cli rotate` (the app stopped): everything is
    re-encrypted under a new key; old copies of the keyring stop working.
@@ -381,7 +521,8 @@ This template is one of the documents that come with Lumen Aureum: see the notic
 
 > **How I keep your information.** I keep your contact details, session details, agreements, and photos to do your
 > session and deliver your photos. I keep them encrypted on equipment I own. No online service stores them. Your online
-> gallery is encrypted; only the link in your letter opens it, and it is removed [N] days after you first open it.
+> gallery is encrypted; only the link in your letter, with the passphrase I give you, opens it, and it is removed [N]
+> days after you first open it.
 > I keep your original photo files for one year after delivery, then delete them; you can ask me to delete them
 > sooner, in writing. I keep your client record for [N] years for my business records, then delete it. You can ask me
 > what I hold about you, ask me to correct it, or ask me to delete it. I do not sell or share your information.

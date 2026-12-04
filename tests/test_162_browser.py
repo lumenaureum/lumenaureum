@@ -152,6 +152,7 @@ def test_with_less_motion_the_line_goes_without_fading(browser, env):
     finally:
         ctx.close()
 
+@pytest.mark.real_clock("measures elapsed time since the last tap, not the calendar")
 def test_the_idle_warning_is_a_modal_dialog(browser, env):
     A, c = env
     import auth
@@ -186,3 +187,4 @@ def test_the_idle_warning_is_a_modal_dialog(browser, env):
         assert auth.LAST_SEEN[sid] > before
     finally:
         ctx.close()
+

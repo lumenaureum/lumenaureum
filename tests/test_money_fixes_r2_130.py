@@ -342,3 +342,4 @@ def test_voiding_one_of_two_payments_leaves_the_other_s_kept_share(env):
     post(c, f"/money/payment/{pid}/delete", set="void")
     assert round(tax_of(A, 2025), 2) == 7.41
     assert tax_of(A, 2025) >= 0
+

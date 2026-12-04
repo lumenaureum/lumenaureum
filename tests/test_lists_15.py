@@ -291,3 +291,4 @@ def test_upgrade_from_140_adds_the_label_tables_empty_and_changes_no_client(tmp_
     assert _q(A, "SELECT id, name FROM households ORDER BY id") == before
     page = c.get("/clients", environ_base=E).get_data(as_text=True)
     assert len(_rows(page)) == len(before)
+

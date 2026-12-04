@@ -163,3 +163,4 @@ def test_312g_steps_for_this_session_lists_each_step_once(studio, dm):
     words = [r_["words"] for _st, rr in rows for r_ in rr]
     for w_ in ("Files delivered", "Send retouched photos"):
         assert words.count(w_) <= 1, rows
+

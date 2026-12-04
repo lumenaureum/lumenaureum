@@ -1,5 +1,7 @@
+import os
 import secrets
 
+import pytest
 from flask.testing import FlaskClient
 
 class HttpsClient(FlaskClient):
@@ -26,7 +28,8 @@ def _like_a_browser(headers, *environs):
     return out
 
 TEST_PASSWORD = "test password 123"
-MODULES = ("app", "auth", "config", "setup", "sun", "datakey", "locknotice", "db", "atrest", "rotate", "netsec", "about", "settings_io", "serve", "seed_demo", "walkthrough")
+MODULES = ("app", "auth", "config", "setup", "sun", "datakey", "locknotice", "db", "atrest", "rotate", "netsec", "about", "settings_io", "serve", "seed_demo", "walkthrough", "pqupgrade", "pqdatakey", "pqvault",
+           "restore")
 
 def fresh_modules():
 
@@ -38,7 +41,19 @@ def fresh_modules():
     if ps is not None:
         ps.ON_GONE.clear()
 
-def unlock_new_install(A, password=TEST_PASSWORD):
+def made_up_addresses_are_clients(monkeypatch):
+
+    import netsec
+    gw = netsec.default_gateway()
+    if gw is not None:
+        old = os.environ.get("CRM_ALLOW", "").strip()
+        monkeypatch.setenv("CRM_ALLOW", ",".join(filter(None, (old, f"{gw}/32"))))
+
+def _nothing():
+    import contextlib
+    return contextlib.nullcontext()
+
+def unlock_new_install(A, password=TEST_PASSWORD, classic=False):
 
     import datakey
     from vault import keys as K
@@ -46,21 +61,29 @@ def unlock_new_install(A, password=TEST_PASSWORD):
         datakey.set_unlocked(datakey.unwrap_password(password))
         A.on_unlock()
         return None
-    secret, pub = K.generate_master()
+    if classic:
+        import agecrypt
+        secret, pub = agecrypt.generate_classic()
+    else:
+        secret, pub = K.generate_master()
     key = secrets.token_bytes(32)
-    datakey.create_from(key, datakey.password_wrap(key, password), pub)
+    import agecrypt
+    with agecrypt.classic_allowed() if classic else _nothing():
+
+        datakey.create_from(key, datakey.password_wrap(key, password), pub)
     datakey.set_unlocked(key)
     A.on_unlock()
     con = A.connect()
-    K.set_master_pub(con, pub)
+    with agecrypt.classic_allowed() if classic else _nothing():
+        K.set_master_pub(con, pub)
     con.close()
     return secret
 
-def signed_in_client(A, setup_done=True):
+def signed_in_client(A, setup_done=True, classic=False):
     import datakey
     secret = None
     if not datakey.is_unlocked():
-        secret = unlock_new_install(A)
+        secret = unlock_new_install(A, classic=classic)
     con = A.connect()
     try:
         con.execute("""INSERT OR IGNORE INTO users (id, name, email, pw_hash, totp_secret) VALUES
@@ -72,6 +95,7 @@ def signed_in_client(A, setup_done=True):
         con.commit()
     finally:
         con.close()
+    c_pq = None if classic else pq_upgrade_for_tests(A)
     A.app.test_client_class = HttpsClient
     c = A.app.test_client()
     import auth
@@ -79,7 +103,39 @@ def signed_in_client(A, setup_done=True):
         s["uid"] = 1
         s["sid"] = auth.start_session(1)
     c.master_secret = secret
+    if c_pq:
+        c.pq_secret = c_pq
     return c
+
+def pq_upgrade_for_tests(A):
+
+    import os
+    from pathlib import Path
+    import datakey
+    import pqupgrade
+    import photostore
+    if not datakey.exists() or not pqupgrade.needed():
+        return None
+    from vault import keys as K
+    secret, _ = K.generate_master()
+    keep = (photostore.ROOT, photostore.PHOTOS_ROOT, pqupgrade.ensure_backup, pqupgrade._backup_after)
+    root = Path(os.environ.get("CRM_PHOTOS_ROOT") or datakey.DATA_DIR / "photos")
+    photostore.PHOTOS_ROOT, photostore.ROOT = root, root / "sealed"
+    pqupgrade.ensure_backup = lambda *a, **kw: ""
+    pqupgrade._backup_after = lambda *a, **kw: ""
+    pqupgrade.DATA_KEY_STAGE[0] = False
+    try:
+        pqupgrade.run(A.connect, None, secret, backends=[], mirror=None)
+        con = A.connect()
+        try:
+            con.execute("UPDATE settings SET value='0' WHERE key='pq_left'")
+            con.commit()
+        finally:
+            con.close()
+    finally:
+        photostore.ROOT, photostore.PHOTOS_ROOT, pqupgrade.ensure_backup, pqupgrade._backup_after = keep
+        pqupgrade.DATA_KEY_STAGE[0] = True
+    return secret
 
 def fresh_code(A):
 
@@ -247,6 +303,9 @@ def gallery_key(A, sid=1):
         con.close()
     return r[1] or r[0]
 
+@pytest.mark.real_clock("stamps time.time() for the app to read back as the check's age in seconds; it follows the "
+                        "calling test's clock, pinned or not")
+
 def host_checked(A, gate=True):
 
     import json
@@ -259,3 +318,66 @@ def host_checked(A, gate=True):
                 "value=excluded.value", (json.dumps(dict(fp=fingerprint_of(VW.config()["gallery_host"]), setup=ok, now=ok,
                                                          checked=time.time())),))
     con.commit(); con.close()
+
+def prints_after_the_p384_offer(got, want):
+
+    drop = ("offer_sig", "offered_at")
+    for t in want:
+        if t != "print_galleries":
+            assert got[t] == want[t], t
+    g, w = got["print_galleries"], want["print_galleries"]
+    assert [{k: v for k, v in r.items() if k not in drop} for r in g] == \
+        [{k: v for k, v in r.items() if k not in drop} for r in w]
+    assert all(a["offer_sig"] != b["offer_sig"] for a, b in zip(g, w) if b.get("offer_sig")), "the offer kept its key"
+    assert set(got) == set(want)
+
+def las1_seal_studio(public_raw, purpose_code, plaintext, gid="", link_key=None):
+
+    import hashlib as _h
+    import secrets as _s
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    eph = ec.generate_private_key(ec.SECP256R1())
+    epk = eph.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    z = eph.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), bytes(public_raw)))
+    g = gid.encode()
+    binding = b"LAS1" + bytes([3 if gid else 2, purpose_code, len(g)]) + g
+    head = binding + _h.sha256(bytes(public_raw)).digest()[:8] + epk
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=epk + bytes(public_raw),
+               info=b"lumen-aureum sealed\x00" + binding).derive(z + (bytes(link_key) if gid else b""))
+    nonce = _s.token_bytes(12)
+    return head + nonce + AESGCM(key).encrypt(nonce, plaintext, head)
+
+def confirm_data(c, url, key, environ_base=None):
+
+    return {"confirm_key": key}
+
+def one_wrong(key, at=-1):
+
+    i = at % len(key)
+    return key[:i] + ("Q" if key[i] != "Q" else "P") + key[i + 1:]
+
+def limits_on_host(folder):
+
+    from pathlib import Path as _P
+    for name in ("limits.php", "limits.txt"):
+        p = _P(folder) / name
+        if p.is_file():
+            text = p.read_text()
+            if text.startswith("<?php exit; ?>\n"):
+                text = text.split("\n", 1)[1]
+            return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    return None
+
+def after_the_first_18_check(listing, host):
+
+    out = {}
+    for sid, where in listing.items():
+        out[sid] = dict(where)
+        names = where.get(host)
+        if names is not None and "limits.txt" in names:
+            out[sid][host] = sorted({"limits.php" if n == "limits.txt" else n for n in names})
+    return out
+

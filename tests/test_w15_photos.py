@@ -5,9 +5,17 @@ import re
 import sys
 from datetime import date, timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_photos_b2 import (BASE, E, _history, _needs, _page, _row, _session, _sql, _tab, browser, env, fake_raw,
                             jpeg, upload)
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def png(size=(64, 48)):
     from PIL import Image
@@ -281,3 +289,4 @@ def test_leaving_a_page_that_filled_its_own_fields_does_not_ask(browser, env):
         assert p.locator("#add-step .ui-unsaved", has_text="Not saved yet").count() == 1
     finally:
         ctx.close()
+

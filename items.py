@@ -61,3 +61,4 @@ def take(q, x, purpose, link, item):
 def relink(x, old, new):
 
     x("UPDATE OR IGNORE sealed_seen SET link=? WHERE link=?", (new, old))
+

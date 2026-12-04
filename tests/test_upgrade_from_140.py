@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from helpers import fresh_modules, hosted, signed_in_client
+from clockpin import freeze_clock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from make_fixture import doc_text, doc_text_any, page_text
@@ -492,7 +493,12 @@ def _web_host_as_it_was(monkeypatch, A):
     caps = json.loads(_q(A, "SELECT value FROM settings WHERE key='gallery_host_caps'")[0][0])
     monkeypatch.setattr(hostcheck, "capabilities", lambda *a, **kw: caps["now"])
 
-def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
+@pytest.fixture
+def after_the_fixture(monkeypatch):
+
+    freeze_clock(monkeypatch, on=date(2027, 6, 16))
+
+def test_a_gallery_check_changes_nothing(after_the_fixture, upgraded, monkeypatch):
 
     A, c, taken, tmp_path = upgraded
     monkeypatch.setitem(A.app.config, "clock_ok", lambda: False)
@@ -507,7 +513,8 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
         {s: {k: v[k] for k in keep} for s, v in EXPECTED["galleries_130"].items()}
     assert _on_host(A, tmp_path) == before
     assert not _q(A, "SELECT 1 FROM gallery_leftovers")
-    assert {t: _table(A, t, o) for t, o in PRINT_TABLES} == EXPECTED["prints_tables"]
+    from helpers import prints_after_the_p384_offer
+    prints_after_the_p384_offer({t: _table(A, t, o) for t, o in PRINT_TABLES}, EXPECTED["prints_tables"])
     diaz = BY["diaz"]
     gid = EXPECTED["download_galleries"][str(diaz)]["gallery_id"]
     key = _q(A, "SELECT key FROM galleries WHERE session_id=?", (diaz,))[0][0]
@@ -517,6 +524,7 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
     sd, fv = _q(A, "SELECT sd_shipped, first_visit FROM sessions WHERE id=?", (diaz,))[0]
     assert sd and fv and abs((date.fromisoformat(sd) - date.today()).days) <= 1
 
+@pytest.mark.real_clock("the last failed try is a time in seconds and its retry an elapsed time, not the calendar")
 def test_the_unreachable_host_memory_is_kept_and_read_by_its_age(upgraded):
     import time
     A, c, taken, tmp_path = upgraded
@@ -534,7 +542,10 @@ def test_the_password_wrap_and_its_work_factor_are_kept(upgraded):
     import datakey
     n = EXPECTED["password_work"]
     assert n and datakey.password_work() == n
-    assert json.loads((tmp_path / "keyring.json").read_text()) == json.loads((FIXTURE / "keyring.json").read_text())
+    ring, was = json.loads((tmp_path / "keyring.json").read_text()), json.loads((FIXTURE / "keyring.json").read_text())
+
+    assert ring["password"] == was["password"] and ring["v"] == was["v"]
+    assert ring["master_kind"] == "pq" and ring["master_pub"].startswith("age1pq1") and ring["master"] != was["master"]
     page = _page(c, "/security")
     assert 'id="pw-strength"' in page and f"scrypt work factor {n}" in page
 
@@ -682,3 +693,4 @@ def test_the_face_photo_is_kept_sealed_and_shown(upgraded):
     assert len(r.data) == f["size"] and hashlib.sha256(r.data).hexdigest() == f["sha256"]
     assert (tmp_path / "faces" / f"{f['household']}.jpg").read_bytes() == \
         (FIXTURE / "faces" / f"{f['household']}.jpg").read_bytes()
+

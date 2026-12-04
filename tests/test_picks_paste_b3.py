@@ -2,9 +2,17 @@ import os
 import sys
 from datetime import date
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_adopt_gallery_b3 import E, env, row
 from test_client_page_141 import BASE, _tab, browser
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 GID = "g-PicksByEmail0000000000a"
 
@@ -73,3 +81,4 @@ def test_paste_in_place_in_the_browser(browser, env):
     finally:
         ctx.close()
     assert row(A, "SELECT favorites FROM sessions WHERE id=1")[0] == "IMG_0189.jpg"
+

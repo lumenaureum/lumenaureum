@@ -120,6 +120,7 @@ def app_env(tmp_path, monkeypatch, served):
     con.close()
     return A, c
 
+@pytest.mark.real_clock("measures the age of the last host check in real seconds")
 def test_setup_shows_what_the_host_can_do_and_today_flags_a_change(app_env, monkeypatch):
     A, c = app_env
     r = c.post("/setup/host-check", environ_base=E)
@@ -142,4 +143,5 @@ def test_setup_shows_what_the_host_can_do_and_today_flags_a_change(app_env, monk
 
     page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
     assert "needs a host that runs PHP" in page
+
 

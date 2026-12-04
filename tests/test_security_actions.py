@@ -53,7 +53,7 @@ def test_mismatched_new_passwords_are_refused(env):
     other = auth.start_session(1)
     r = post(c, current=TEST_PASSWORD, act="password", password="a brand new password",
              password2="a different new password")
-    assert b"New passwords must match" in r.data
+    assert b"The two new passwords don" in r.data and b"t match." in r.data
     assert datakey.unwrap_password(TEST_PASSWORD) == datakey.dk()
     assert datakey.unwrap_password("a brand new password") is None
     assert auth.SESSIONS.get(other) == 1
@@ -62,7 +62,7 @@ def test_short_new_password_is_refused(env):
     A, c, _ = env
     import datakey
     r = post(c, current=TEST_PASSWORD, act="password", password="short", password2="short")
-    assert b"New passwords must match" in r.data
+    assert b"Use at least 16 characters" in r.data
     assert datakey.unwrap_password(TEST_PASSWORD) == datakey.dk()
 
 def test_password_change_signs_out_others(env):

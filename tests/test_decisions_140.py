@@ -3,6 +3,7 @@ import json
 import pytest
 
 import prints_env as PE
+from clockpin import freeze_clock
 from prints_env import E
 
 OID1, OID2 = "a" * 32, "b" * 32
@@ -10,6 +11,11 @@ OID1, OID2 = "a" * 32, "b" * 32
 @pytest.fixture
 def e(tmp_path, monkeypatch):
     return PE.make(tmp_path, monkeypatch)
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def item(e, iid):
     return PE.q(e, "SELECT * FROM price_list_items WHERE id=?", (iid,))[0]
@@ -426,3 +432,4 @@ def test_an_upgraded_install_keeps_the_agreement_it_approved(e):
     assert text == wording.AGREEMENT_1_3 and "my web host" not in text and flag == "1"
     _settings(e.A, agreement_text="My own words.")
     assert _unlock_wording(e.A)[0] == "My own words."
+

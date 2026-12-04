@@ -43,3 +43,29 @@ def test_a_tip_in_a_heading_reads_as_a_sentence_not_in_capitals(browser, env):
         assert pop.evaluate("e => getComputedStyle(e).fontWeight") == "400"
     finally:
         ctx.close()
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_the_post_quantum_switch_tip_is_closed_until_hovered_and_covers_no_field(browser, env, width):
+
+    A, c = env
+    ctx, page = _tab(browser, c, width=width)
+    try:
+        page.goto(BASE + "/settings?tab=system")
+        q = page.locator("#tlspq .sui-switch-head .qh")
+        pop = q.locator(".qh-pop")
+        box = page.locator("#f-tls_require_pq")
+        assert q.count() == 1 and not pop.is_visible()
+        qb = q.bounding_box()
+        assert qb["width"] <= 24 and qb["height"] <= 24
+        hint = page.locator("#tlspq .sui-switch .sui-hint").first.bounding_box()
+        head = page.locator("#tlspq .sui-switch-head").bounding_box()
+        assert head["y"] + head["height"] <= hint["y"] + 1
+        was = box.is_checked()
+        q.hover() if width > 500 else q.tap()
+        assert pop.is_visible() and "Most current browsers can." in pop.inner_text()
+        assert box.is_checked() == was
+        if SHOTS:
+            page.screenshot(path=os.path.join(SHOTS, f"settings-pq-tip-{width}.png"), full_page=True)
+    finally:
+        ctx.close()
+

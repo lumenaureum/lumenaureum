@@ -82,3 +82,4 @@ def visible():
         if j["state"] == "running":
             j["text"] = status_text(j)
     return out
+

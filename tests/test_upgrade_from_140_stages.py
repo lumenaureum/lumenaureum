@@ -1,9 +1,11 @@
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 
+from clockpin import freeze_clock
 from test_upgrade_from_140 import BY, EXPECTED, _in_request, _open, _place, _q
 
 REYES, LANE, KIM, FOSTER = BY["reyes"], BY["lane"], BY["kim"], BY["foster"]
+LATER = date(2026, 12, 9)
 
 def _audit(A, sid):
     return [r[0] for r in _q(A, "SELECT action FROM audit WHERE session_id=? ORDER BY id", (sid,))]
@@ -13,6 +15,7 @@ def _due(A, sid):
         return A.app.config["retention_due"](sid)
 
 def test_the_1_4_0_sessions_take_the_new_rules_once(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch, on=LATER)
     _place(tmp_path)
     A, c, taken = _open(tmp_path, monkeypatch)
     mark = int(_q(A, "SELECT value FROM settings WHERE key='stage_rules_mark'")[0][0])
@@ -45,6 +48,7 @@ def test_the_1_4_0_sessions_take_the_new_rules_once(tmp_path, monkeypatch):
 
 def test_a_real_1_4_install_is_re_dated_and_moved_on_without_starting_a_clock(tmp_path, monkeypatch):
 
+    freeze_clock(monkeypatch, on=LATER)
     _place(tmp_path)
     A, c, taken = _open(tmp_path, monkeypatch)
     t = A.today()
@@ -146,6 +150,7 @@ def test_a_1_4_0_install_that_never_sent_a_quote_starts_with_sample_prices(tmp_p
 
 def test_a_session_the_pass_moved_keeps_its_files_until_a_date_is_set_or_a_new_event(tmp_path, monkeypatch):
 
+    freeze_clock(monkeypatch, on=LATER)
     _place(tmp_path)
     A, c, taken = _open(tmp_path, monkeypatch)
     assert _q(A, "SELECT stage FROM sessions WHERE id=?", (REYES,))[0][0] == "delivered"
@@ -174,6 +179,7 @@ def test_a_session_the_pass_moved_keeps_its_files_until_a_date_is_set_or_a_new_e
     assert _due(A, REYES) == A.d(until)
 
 def test_a_new_event_after_the_upgrade_starts_the_usual_clock(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch, on=LATER)
     _place(tmp_path)
     A, c, taken = _open(tmp_path, monkeypatch)
     assert _due(A, REYES) is None
@@ -197,3 +203,4 @@ def test_a_new_event_after_the_upgrade_starts_the_usual_clock(tmp_path, monkeypa
     finally:
         con.close()
     assert _due(A, REYES) == A.today() + timedelta(days=keep)
+

@@ -16,11 +16,12 @@ from typing import NamedTuple
 from flask import abort, jsonify, redirect, request, send_from_directory, url_for
 
 import errtext
+import arca_session as arca_rules
 
 ASSETS = Path(__file__).with_name("gallery_assets")
 SEALED_ASSETS = Path(__file__).with_name("sealed_assets")
 
-HOST_SCRIPTS_SET = "1.6.7"
+HOST_SCRIPTS_SET = "1.8.0"
 
 def by_photo(what, done, total, photos):
 
@@ -146,9 +147,9 @@ CODEWORD_PICKS = 5
 
 CODEWORD_SET = frozenset(CODEWORD_WORDS)
 
-def suggest_codeword():
+def suggest_codeword(picks=CODEWORD_PICKS):
 
-    return " ".join(secrets.choice(CODEWORD_WORDS) for _ in range(CODEWORD_PICKS))
+    return " ".join(secrets.choice(CODEWORD_WORDS) for _ in range(picks))
 
 def codeword_made(word):
 
@@ -269,7 +270,7 @@ def file_meta(creator, rights):
            '<?xpacket end="w"?>') if desc else ""
     return exif.tobytes() if (creator or rights) else b"", xmp.encode("utf-8")
 
-def clean_jpeg(path, mark=None, full=False, meta=None):
+def clean_jpeg(path, mark=None, full=False, meta=None, edge=None):
 
     from PIL import Image, ImageCms, ImageOps
     with Image.open(path) as im:
@@ -277,7 +278,7 @@ def clean_jpeg(path, mark=None, full=False, meta=None):
             raise ValueError(SKIPPED_WORDS)
         if im.format == "JPEG" and not full:
             w_, h_ = im.size
-            r_ = min(1.0, WEB_EDGE / max(w_, h_))
+            r_ = min(1.0, (edge or WEB_EDGE) / max(w_, h_))
             im.draft("RGB", (max(1, -(-int(w_ * r_ * 1000) // 1000)), max(1, -(-int(h_ * r_ * 1000) // 1000))))
         im.load()
         im = ImageOps.exif_transpose(im)
@@ -305,7 +306,7 @@ def clean_jpeg(path, mark=None, full=False, meta=None):
         img.save(b, "JPEG", quality=quality, optimize=True, progressive=True)
         return b.getvalue(), img.size
 
-    web, wsize = encode(pixels, WEB_EDGE, 86)
+    web, wsize = encode(pixels, edge or WEB_EDGE, 86)
     thumb, tsize = encode(pixels, THUMB_EDGE, 80)
     if not full:
         return web, wsize, thumb, tsize
@@ -473,7 +474,7 @@ def zip_names(names):
     return out
 
 def build(gid, src, key, progress=lambda done, total: None, picks=None, credit="", brand=None, mark=None, download=False,
-          cws="", card=False, keep_full=False, originals=False):
+          cws="", card=False, keep_full=False, originals=False, keep_gps=False):
 
     import zipfile
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -554,6 +555,12 @@ def build(gid, src, key, progress=lambda done, total: None, picks=None, credit="
                 progress(i + 1, len(files))
                 continue
             if orig:
+                import arca
+                try:
+                    orig = arca.full_size_photo(orig, keep_gps)
+                except ValueError:
+                    orig = None
+            if orig:
                 out = out[:4] + (orig,) + out[5:]
             web, (w, h), thumb, (tw, th) = out[:4]
             f, t = fresh(), fresh()
@@ -626,6 +633,7 @@ def build(gid, src, key, progress=lambda done, total: None, picks=None, credit="
     shutil.copyfile(ASSETS / "picks.php", tmp / "picks.php")
     shutil.copyfile(ASSETS / "gate.php", tmp / "gate.php")
     shutil.copyfile(ASSETS / "orders.php", tmp / "orders.php")
+    shutil.copyfile(ASSETS / "close.php", tmp / "close.php")
     import hashlib
 
     proof = hashlib.sha256(key_bytes(key)).hexdigest()[:32]
@@ -830,6 +838,84 @@ def flag_new_words(con):
             n += 1
     return n
 
+META_SINCE = "2026-11-28"
+META_NOTE = "These galleries' photos still carry location and camera serial numbers. Rebuild to remove them."
+META_RECHECK, META_SCAN = "gallery_meta_scan", "2"
+
+def photo_carries(data):
+
+    import arca
+    from PIL import Image
+    meta = jpeg_metadata(data)
+    if XMP_NS in meta and (b"GPS" in meta or b"SerialNumber" in meta):
+        return True
+    try:
+        ex = Image.open(io.BytesIO(data)).getexif()
+        sub = ex.get_ifd(0x8769)
+        if 0x8825 in ex and ex.get_ifd(0x8825):
+            return True
+        return any(t in ex or t in sub for t in arca.EXIF_DROP + arca.EXIF_DROP_SUB if t != 0x8825)
+    except Exception:
+        return False
+
+XMP_NS = b"http://ns.adobe.com/xap/1.0/"
+
+def jpeg_metadata(data):
+
+    import arca
+    try:
+        between = []
+        segs, _picture = arca._jpeg_split(data, metadata_out=between)
+    except Exception:
+        return bytes(data)
+    return b"\n".join(p_ for m_, p_ in segs + between if arca._is_metadata(m_))
+
+def build_carries(gid, key):
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    if not gid or not GID_OK.match(gid):
+        return None
+    folder = OUT_ROOT / gid
+    try:
+        aes = AESGCM(key_bytes(key))
+
+        def opened(name):
+            b = (folder / name).read_bytes()
+            return aes.decrypt(b[:12], b[12:], ("lumen-aureum-gallery:" + name).encode())
+        m = json.loads(opened("manifest.bin"))
+        for it in m.get("items", []):
+            o = str(it.get("o") or "")
+            if re.fullmatch(r"[0-9a-f]{24}\.bin", o) and photo_carries(opened(o)):
+                return True
+        return False
+    except Exception:
+        return None
+
+def check_built_metadata(con, deliver_on):
+
+    cols = [r_[1] for r_ in con.execute("PRAGMA table_info(galleries)")]
+    scols = [r_[1] for r_ in con.execute("PRAGMA table_info(sessions)")]
+    if "meta_checked" not in cols or "delivery" not in scols:
+        return 0
+    if (con.execute("SELECT value FROM settings WHERE key=?", (META_RECHECK,)).fetchone() or [""])[0] != META_SCAN:
+
+        con.execute("UPDATE galleries SET meta_checked=0, meta_carries=0 WHERE COALESCE(meta_trim, 0) = 0")
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (META_RECHECK, META_SCAN))
+    n = 0
+    rows = con.execute("""SELECT g.session_id, g.built_at, g.key, g.ekey, s.gallery_id FROM galleries g
+                          JOIN sessions s ON s.id=g.session_id WHERE COALESCE(g.meta_trim, 0) = 0
+                          AND COALESCE(g.meta_checked, 0) = 0 AND g.built_at IS NOT NULL
+                          AND s.delivery IS NULL""").fetchall()
+    for sid_, built_, key_, ekey_, gid_ in rows:
+        carries = False
+        if str(built_)[:10] >= META_SINCE and is_download(gid_):
+            got = build_carries(gid_, ekey_ or key_)
+            carries = bool(deliver_on) if got is None else got
+        con.execute("UPDATE galleries SET meta_carries=?, meta_checked=1 WHERE session_id=?", (1 if carries else 0, sid_))
+        n += 1 if carries else 0
+    con.commit()
+    return n
+
 def off_flag(g):
 
     try:
@@ -843,6 +929,19 @@ def redo_flag(g):
         return bool(g and g["cw_redo"])
     except (KeyError, IndexError):
         return False
+
+def arca_problem(gid):
+
+    if _CONNECT is None or not GID_OK.match(gid or ""):
+        return ""
+    con = _CONNECT()
+    try:
+        r = con.execute("SELECT 1 FROM sessions s WHERE s.gallery_id=? AND s.delivery IS NOT NULL", (gid,)).fetchone()
+    except Exception:
+        return ""
+    finally:
+        con.close()
+    return arca_rules.refusal("gallery") if r else ""
 
 def word_problem(gid):
 
@@ -1176,13 +1275,33 @@ def has_word(gid):
         return None
     return None if r is None else bool(r[1]) and r[1] != r[0]
 
+GEN_OK = re.compile(r"[0-9a-f]{16}")
+
+def close_gen(gid):
+
+    if _CONNECT is None or not GID_OK.match(gid or ""):
+        return ""
+    try:
+        con = _CONNECT()
+        try:
+            r = con.execute("""SELECT g.close_gen FROM galleries g JOIN sessions s ON s.id=g.session_id
+                               WHERE s.gallery_id=?""", (gid,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return ""
+    return r[0] if r and r[0] and GEN_OK.fullmatch(r[0]) else ""
+
+def new_gen():
+    return secrets.token_hex(8)
+
 def limits_flags(gid):
 
     w = has_word(gid)
     out = "codeword=0\n" if w is False else "codeword=1\n" if w else ""
     return out + ("shared=1\n" if host_shared() else "")
 
-def put_limits(gid, days, unopened_until, host=None, until=None, once=None):
+def put_limits(gid, days, unopened_until, host=None, until=None, once=None, gen=None):
 
     import io
     if not GID_OK.match(gid):
@@ -1205,6 +1324,9 @@ def put_limits(gid, days, unopened_until, host=None, until=None, once=None):
     except OSError:
         pass
     body += limits_flags(gid)
+    gen = close_gen(gid) if gen is None else gen
+    if gen and GEN_OK.fullmatch(gen):
+        body += f"gen={gen}\n"
     body = body.encode()
     (host or gallery_host()).put_stream(f"{gid}/limits.txt", io.BytesIO(body), content_type="text/plain")
 
@@ -1218,12 +1340,13 @@ def cache_for(name):
         return CACHE_FOREVER
     return CACHE_FRESH
 
-def upload_gallery(gid, days=None, unopened_until=None, progress=lambda done, total: None, until=None, once=None):
+def upload_gallery(gid, days=None, unopened_until=None, progress=lambda done, total: None, until=None, once=None,
+                   gen=None):
 
     if not GID_OK.match(gid):
         raise ValueError("bad gallery id")
 
-    why = word_problem(gid)
+    why = arca_problem(gid) or word_problem(gid)
     if why:
         raise RuntimeError(why)
     host = gallery_host()
@@ -1237,7 +1360,7 @@ def upload_gallery(gid, days=None, unopened_until=None, progress=lambda done, to
         progress(0, len(files))
         for i, p in enumerate(files):
             if days is not None and i == len(scripts):
-                put_limits(gid, days, unopened_until, host=host, until=until, once=once)
+                put_limits(gid, days, unopened_until, host=host, until=until, once=once, gen=gen)
 
             if p.name == "index.html":
                 put_offer(gid, host)
@@ -1249,7 +1372,7 @@ def upload_gallery(gid, days=None, unopened_until=None, progress=lambda done, to
     return len(files) + (1 if days is not None else 0)
 
 HOST_SCRIPTS = {"sealed.php": "../sealed_assets/sealed.php", "gate.php": "gate.php", "picks.php": "picks.php",
-                "seen.php": "seen.php", "orders.php": "orders.php", ".htaccess": "htaccess"}
+                "seen.php": "seen.php", "orders.php": "orders.php", "close.php": "close.php", ".htaccess": "htaccess"}
 
 def refresh_page(gid):
 
@@ -1331,7 +1454,7 @@ def cover_name(gid, key):
     _COVERS[gid] = (at, name)
     return name
 
-HOST_KEEPS = {"limits.txt", "seen.txt", "picks.las", "draft.las", ".htaccess", "once.txt", "done.txt", "offer.bin",
+HOST_KEEPS = {"limits.txt", "seen.txt", "picks.las", "draft.las", ".htaccess", "once.txt", "done.txt", "closed.txt", "offer.bin",
               "offer-kid.php",
               "picks.bin", "draft.bin"}
 PICKS_FILE, DRAFT_FILE = "picks.las", "draft.las"
@@ -2040,6 +2163,11 @@ def legacy_fingerprint_of(cfg):
         cfg.pop(k, None)
     return hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:16]
 
+def arca_host_name():
+
+    from vault import web as VW
+    return host_label(VW.config().get("gallery_host"))
+
 def host_fingerprint():
 
     from vault import web as VW
@@ -2252,6 +2380,29 @@ def open_picks(blob, key, gid):
 
     return _shape(_open_sealed(blob, key, "picks", gid))
 
+CLOSE_STATE_MAX = 4096
+
+def read_closed(raw):
+
+    out = {}
+    for line in (raw or b"").decode("ascii", "replace").splitlines()[:8]:
+        k, sep, v = line.partition("=")
+        if sep and k in ("gen", "at", "d") and k not in out:
+            out[k] = v.strip()
+    return out
+
+def open_close(d, key, gid, gen):
+
+    import json as _json
+    import items
+    import sealed
+    data = _json.loads(sealed.open_link("close", gid, key_bytes(key), sealed.decode(d or "", "close")))
+    if not isinstance(data, dict) or data.get("v") != 1 or items.item_of(data) is None:
+        raise ValueError("not a close request")
+    if not (gen and GEN_OK.fullmatch(gen) and isinstance(data.get("gen"), str) and secrets.compare_digest(data["gen"], gen)):
+        raise ValueError("another generation")
+    return data
+
 def _shape(data):
     out = dict(retouch=[], suggest=[], veto=[])
     for p_ in data["picks"][:PICKS_MAX_ENTRIES]:
@@ -2356,17 +2507,18 @@ def remove_from(gid, host):
 LA_LOGO = (Path(__file__).resolve().parent / "gallery_assets" / "la-logo.svg").read_text().strip()
 DARK_KEEP_DAYS = 365
 
-def dark_page(studio="", email=""):
+def dark_page(studio="", email="", closed=False):
 
     import html as _h
     email = email if email and len(email) <= 254 and EMAIL_OK.fullmatch(email) else ""
     who = f"Your photographer, {_h.escape(studio)}, may still be able to help" if studio else "Your photographer may still be able to help"
     reach = (f"<p>{who}:</p><p><a href=\"mailto:{_h.escape(email)}\">{_h.escape(email)}</a></p>" if email else f"<p>{who}.</p>")
+    head = "This gallery has been closed" if closed else "This gallery has gone dark"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>This gallery has gone dark</title>
+<title>{head}</title>
 <style>
 :root {{ color-scheme: dark; }}
 body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #12100e; color: #efe3cc;
@@ -2376,18 +2528,18 @@ main {{ max-width: 460px; }}
 h1 {{ font: 400 30px/1.25 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; margin: 0 0 12px; }}
 p {{ margin: 0 0 6px; color: #a99c86; }} a {{ color: #e9b45c; overflow-wrap: anywhere; }}
 </style></head>
-<body><main><div class="mark">{LA_LOGO}</div><h1>This gallery has gone dark.</h1>{reach}</main></body></html>
+<body><main><div class="mark">{LA_LOGO}</div><h1>{head}.</h1>{reach}</main></body></html>
 """.encode()
 
-def go_dark(gid, studio="", email=""):
+def go_dark(gid, studio="", email="", closed=False):
 
     n = delete_gallery(gid, keep_was=True)
-    return n, put_dark(gid, studio, email)
+    return n, put_dark(gid, studio, email, closed=closed)
 
-def put_dark(gid, studio="", email="", host=None):
+def put_dark(gid, studio="", email="", host=None, closed=False):
 
     try:
-        (host or gallery_host()).put_stream(f"{gid}/index.html", io.BytesIO(dark_page(studio, email)),
+        (host or gallery_host()).put_stream(f"{gid}/index.html", io.BytesIO(dark_page(studio, email, closed)),
                                             content_type=MIME[".html"], cache_control=CACHE_FRESH)
         return True
     except Exception:
@@ -2498,6 +2650,16 @@ def register(ctx):
             ctx.add_column(_con, "galleries", "cw_fixed", "TEXT")
             if "uploaded_at" in _gcols:
                 _con.execute("UPDATE galleries SET cw_fixed='none' WHERE uploaded_at IS NOT NULL")
+        for col_ in ("meta_trim", "meta_carries", "meta_checked"):
+            if col_ not in _gcols:
+                ctx.add_column(_con, "galleries", col_, "INTEGER DEFAULT 0")
+
+        for col_ in ("close_gen", "limits_gen", "client_closed_at"):
+            if col_ not in _gcols:
+                ctx.add_column(_con, "galleries", col_, "TEXT")
+        for col_ in ("client_closed_days", "client_closed_seen"):
+            if col_ not in _gcols:
+                ctx.add_column(_con, "galleries", col_, "INTEGER DEFAULT 0")
         for col_ in ("cw_redo", "cw_tell", "cw_off"):
             if col_ not in _gcols:
                 ctx.add_column(_con, "galleries", col_, "INTEGER DEFAULT 0")
@@ -2642,12 +2804,14 @@ def register(ctx):
             return ctx.C.WORKFLOW_RETOUCH[s["type"]]
         return ctx.C.WORKFLOW[s["type"]]
 
-    def dl_start(sid, sd_shipped, first_visit):
+    def sends_by_link(sid):
 
         r_ = q("SELECT type, delivery_method FROM sessions WHERE id=?", (sid,), one=True)
-        if r_ and ctx.C.delivery_method(r_["type"], r_["delivery_method"]) == "link":
-            return sd_shipped
-        return first_visit
+        return bool(r_) and ctx.C.delivery_method(r_["type"], r_["delivery_method"]) == "link"
+
+    def dl_start(sid, sd_shipped, first_visit):
+
+        return sd_shipped if sends_by_link(sid) else first_visit
 
     app.config["gallery_dl_start"] = dl_start
     def gallery_asked(sid):
@@ -2677,6 +2841,8 @@ def register(ctx):
 
     def has_gallery_step(s):
 
+        if arca_session(s):
+            return False
         flow = flow_of(s)
         if shares_link(s):
             return True
@@ -2754,7 +2920,7 @@ def register(ctx):
 
     def share_offer(s):
 
-        if being_deleted(s) or (JOBS.get(s["id"]) or {}).get("state") == "running":
+        if being_deleted(s) or (JOBS.get(s["id"]) or {}).get("state") == "running" or arca_session(s):
             return None
         if may_skip_picks(s) and s["stage"] != "closed":
             return dict(label="Deliver without picks", merge=False, post=url_for("gallery_no_picks", sid=s["id"]),
@@ -2772,6 +2938,10 @@ def register(ctx):
 
     def gal(sid):
         return q("SELECT * FROM galleries WHERE session_id=?", (sid,), one=True)
+
+    def arca_session(s):
+
+        return bool(s and "delivery" in s.keys() and s["delivery"])
 
     def sealed_gen(r):
 
@@ -2799,6 +2969,8 @@ def register(ctx):
 
     def ensure(s):
 
+        if arca_session(s):
+            raise RuntimeError(arca_rules.refusal("gallery"))
         gid = s["gallery_id"]
         if not gid or not GID_OK.match(gid):
             gid = new_gid()
@@ -2973,6 +3145,11 @@ def register(ctx):
         r_ = q("SELECT value FROM settings WHERE key='deliver_originals'", one=True)
         return bool(r_ and r_["value"] == "1")
 
+    def originals_keep_gps():
+
+        r_ = q("SELECT value FROM settings WHERE key='deliver_originals_gps'", one=True)
+        return bool(r_ and r_["value"] == "1")
+
     def setting_(k):
         r_ = q("SELECT value FROM settings WHERE key=?", (k,), one=True)
         return (r_["value"] if r_ and r_["value"] else "").strip()
@@ -2983,7 +3160,7 @@ def register(ctx):
         return u if u.endswith("/") else u + "/"
 
     def gallery_link(session_id):
-        s = q("SELECT gallery_id FROM sessions WHERE id=?", (session_id,), one=True)
+        s = q("SELECT gallery_id FROM sessions s WHERE id=? AND s.delivery IS NULL", (session_id,), one=True)
         g = gal(session_id)
         if not s or not g or not (g["built_at"] or is_adopted(g)) or not s["gallery_id"]:
             return None
@@ -3147,6 +3324,7 @@ def register(ctx):
         off = q("SELECT value FROM settings WHERE key='credit_off'", one=True)
         credit = "" if off and off["value"] == "1" else ctx.C.CREDIT
         originals = deliver_originals() and download and not is_adopted(g)
+        keep_gps = originals and originals_keep_gps()
         brand = gallery_brand(s)
         brand_fp = brand_fingerprint()
         if adopt is not None and adopt.get("title") and not ((s["title"] if "title" in s.keys() else "") or "").strip():
@@ -3175,7 +3353,8 @@ def register(ctx):
                 with app.app_context():
                     relinked = relink_(sid) if callable(relink_) else None
                 out, n, skipped = build(gid, src, key, progress, picks=picks_cfg, credit=credit, brand=brand, mark=mark,
-                                        download=download, cws=cw_id(g, gid), keep_full=keep_full, originals=originals)
+                                        download=download, cws=cw_id(g, gid), keep_full=keep_full, originals=originals,
+                                        keep_gps=keep_gps)
                 if adopt is not None and skipped:
                     raise RuntimeError("Not every photo could be read (" + ", ".join(skipped[:5]) + "), so the gallery "
                                        "online was left as it is.")
@@ -3186,9 +3365,9 @@ def register(ctx):
                     if gone:
                         shutil.rmtree(out, ignore_errors=True)
                         raise RuntimeError("the session's photos were deleted while the gallery was building")
-                    x("""UPDATE galleries SET built_at=?, n_files=?, out_dir=?, ekey=?, proof=?, built_upto=?, brand_fp=?
-                         WHERE session_id=?""", (date.today().isoformat(), n, str(out) + "/", key, 1 if mark else 0, upto,
-                                                 brand_fp, sid))
+                    x("""UPDATE galleries SET built_at=?, n_files=?, out_dir=?, ekey=?, proof=?, built_upto=?, brand_fp=?,
+                         meta_trim=1 WHERE session_id=?""", (date.today().isoformat(), n, str(out) + "/", key, 1 if mark else 0,
+                                                            upto, brand_fp, sid))
                     if relinked:
                         relinked()
                     x("UPDATE sessions SET gallery_built=? WHERE id=?", (date.today().isoformat(), sid))
@@ -3485,7 +3664,8 @@ def register(ctx):
 
     app.config.setdefault("quiet_endpoints", set()).update({"gallery_adopt", "gallery_bring_up_to_date", "gallery_photos_home"})
 
-    app.config.setdefault("quiet_endpoints", set()).update({"picks_paste", "gallery_no_picks", "gallery_link_sent"})
+    app.config.setdefault("quiet_endpoints", set()).update({"picks_paste", "gallery_no_picks", "gallery_link_sent",
+                                                            "gallery_reopen", "gallery_leave_closed"})
     app.config.setdefault("ep_words", {}).update({
         "galleries_move_go": "Started putting galleries on the new web host",
         "galleries_clear_old": "Started taking the old copies down from the earlier web host",
@@ -3645,6 +3825,12 @@ def register(ctx):
                     ra = q("SELECT adopt_until, restored_at FROM galleries WHERE session_id=?", (sid,), one=True)
                 until_ = adopted_until(dict(adopt_until=ra["adopt_until"], restored_at=ra["restored_at"],
                                             extension_used=ext), days_) if ra else None
+            with app.app_context():
+                if back_up:
+                    gen_ = new_gen()
+                    x("UPDATE galleries SET close_gen=? WHERE session_id=?", (gen_, sid))
+                else:
+                    gen_ = ensure_gen(sid)
             UPLOADING[sid] = dict(done=0, total=0)
 
             def progress_(done, total):
@@ -3652,7 +3838,7 @@ def register(ctx):
             try:
                 k = upload_gallery(gid, days_ * (2 if ext else 1),
                                    (date.today() + timedelta(days=ctx.C.GALLERY_UNOPENED_DAYS)).isoformat(), until=until_,
-                                   once=once_, progress=progress_)
+                                   once=once_, progress=progress_, gen=gen_)
             finally:
                 UPLOADING.pop(sid, None)
             kept_names_ = [PICKS_FILE, DRAFT_FILE] + kept_device_names(gid)
@@ -3667,12 +3853,14 @@ def register(ctx):
             con_ = ctx.connect()
             try:
                 n_ = con_.execute("""UPDATE galleries SET upload_state='up', uploaded_at=?, removed_at=NULL, dark_at=NULL, limits_contact=?,
+                                     limits_gen=close_gen, client_closed_at=NULL, client_closed_seen=0,
                                      host_fp=?, link_base=?,
                                      moved_from=CASE WHEN host_fp IS NOT NULL AND host_fp != ? THEN host_fp ELSE moved_from END,
                                      restored_at=CASE WHEN ? THEN ? ELSE NULL END,
                                      restore_days=CASE WHEN ? THEN restore_days ELSE NULL END,
                                      restore_once=CASE WHEN ? THEN restore_once ELSE NULL END, sealed_gen=1,
-                                     cw_fixed=COALESCE(cw_fixed, CASE WHEN ekey != '' AND ekey != key THEN 'word' ELSE 'none' END)
+                                     cw_fixed=COALESCE(cw_fixed, CASE WHEN ekey != '' AND ekey != key THEN 'word' ELSE 'none' END),
+                                     meta_carries=CASE WHEN meta_trim=1 THEN 0 ELSE meta_carries END
                                      WHERE session_id=? AND upload_state='uploading'""", (date.today().isoformat(), contact_email(),
                                                                          host_fingerprint(), link_base_now, host_fingerprint(),
                                                                          1 if back_up else 0, date.today().isoformat(),
@@ -3782,6 +3970,7 @@ def register(ctx):
             with app.app_context():
                 mark_page_set(sid)
                 redo_done(sid)
+                x("UPDATE galleries SET meta_carries=0 WHERE session_id=? AND meta_trim=1", (sid,))
                 if old_:
                     x("UPDATE galleries SET adopted_old=0, limits_days=?, limits_contact=? WHERE session_id=?",
                       (days_, contact_email(), sid))
@@ -3983,6 +4172,97 @@ def register(ctx):
             x("UPDATE galleries SET restore_days=?, restore_once=NULL, close_on=NULL WHERE session_id=?", (n, sid))
         return upload_gallery_req(sid)
 
+    REOPEN_MIN_DAYS = SUNSET_DAYS
+
+    def client_closed_row(sid):
+
+        g_ = gal(sid)
+        if not g_ or "client_closed_at" not in g_.keys() or not g_["client_closed_at"]:
+            return None
+        if g_["upload_state"] != "removed" or not g_["removed_at"]:
+            return None
+        return g_
+
+    def reopen_days(g_):
+        return max(REOPEN_MIN_DAYS, min(CLOSE_MAX_DAYS, int(g_["client_closed_days"] or 0)))
+
+    @app.post("/session/<int:sid>/gallery/reopen", endpoint="gallery_reopen")
+    def gallery_reopen(sid):
+
+        from flask import session as _fs, g as _g
+        s = session(sid)
+        back = ctx.safe_back(request.form.get("back")) or url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery"
+        if being_deleted(s):
+            return refuse_deleting(s, back)
+        g_ = client_closed_row(sid)
+        gid = s["gallery_id"] or ""
+        if not (g_ and GID_OK.match(gid) and (OUT_ROOT / gid / "manifest.bin").is_file()):
+            _g.refused = True
+            return redirect(back)
+        word_ = (s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or ""
+        if not codeword_made(word_) and not (off_flag(g_) and not norm_codeword(word_)):
+            x("UPDATE galleries SET cw_redo=1 WHERE session_id=?", (sid,))
+            _g.refused = True
+            _fs["notice"] = REDO_WORDS
+            return redirect(back)
+        n = reopen_days(g_)
+        x("""UPDATE galleries SET restore_days=?, restore_once=NULL, close_on=NULL, client_closed_seen=1
+             WHERE session_id=?""", (n, sid))
+        ctx.audit(f"Reopened the gallery {client_name(s)} closed, for {n} days", sid=sid)
+        start_upload(sid)
+        return redirect(back)
+
+    @app.post("/session/<int:sid>/gallery/leave-closed", endpoint="gallery_leave_closed")
+    def gallery_leave_closed(sid):
+
+        s = session(sid)
+        back = ctx.safe_back(request.form.get("back")) or url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery"
+        if client_closed_row(sid):
+            x("UPDATE galleries SET client_closed_seen=1 WHERE session_id=?", (sid,))
+            ctx.audit("Left the gallery closed, as the client closed it", sid=sid)
+        return redirect(back)
+
+    CLOSED_HELP = ("They closed it from the gallery page, so its link no longer opens for anyone. The photos here are "
+                   "kept. Reopen only if they ask: it goes back online for the days it had left.")
+
+    def client_closed_action(s):
+
+        try:
+            g_ = client_closed_row(s["id"])
+        except Exception:
+            return []
+        if not g_ or g_["client_closed_seen"] or being_deleted(s):
+            return []
+        n = reopen_days(g_)
+        return [dict(what=f"{client_name(s)} closed their gallery", primary=True, verb="Reopen", own_line=True,
+                     post=url_for("gallery_reopen", sid=s["id"]), fields={}, help=CLOSED_HELP,
+                     confirm=f"Put this gallery back online for {n} days? Do this only if the client asked: its link "
+                             "works again for everyone who has it.",
+                     alt=dict(verb="Leave it closed", post=url_for("gallery_leave_closed", sid=s["id"]), fields={}))]
+
+    ctx.hooks.session_actions.append(client_closed_action)
+
+    def client_closed_today():
+
+        out = []
+        try:
+            rows = q("""SELECT s.*, h.name AS household FROM galleries g JOIN sessions s ON s.id=g.session_id
+                        JOIN households h ON h.id=s.household_id WHERE g.client_closed_at IS NOT NULL
+                        AND COALESCE(g.client_closed_seen, 0)=0 AND g.upload_state='removed'
+                        AND s.stage IN ('closed', 'lost') ORDER BY h.name""")
+        except Exception:
+            return out
+        for s_ in rows:
+            if being_deleted(s_):
+                continue
+            here = url_for("client_stage", hid=s_["household_id"]) + f"?s={s_['id']}#gallery"
+            out.append(dict(text=f"{s_['household']} closed their gallery", link=here,
+                            who=dict(name=s_["household"], link=here, hid=s_["household_id"]),
+                            verb="Reopen", when=date.today().isoformat(), help=CLOSED_HELP))
+        return out
+
+    ctx.hooks.today.append(client_closed_today)
+
     def move_rows():
 
         fp = host_fingerprint() if has_host() else ""
@@ -3991,7 +4271,7 @@ def register(ctx):
         return q("""SELECT g.*, s.gallery_id, s.first_visit, s.sd_shipped, s.extension_used, s.id AS sid, s.household_id,
                            h.name AS client FROM galleries g JOIN sessions s ON s.id=g.session_id
                     JOIN households h ON h.id=s.household_id
-                    WHERE g.host_fp IS NOT NULL AND g.host_fp != ? AND
+                    WHERE g.host_fp IS NOT NULL AND g.host_fp != ? AND s.delivery IS NULL AND
                           (g.upload_state='up' OR (g.upload_state IN ('removed', 'error') AND g.dark_at IS NOT NULL)
                            OR (g.upload_state='error' AND g.removed_at IS NULL))
                     ORDER BY h.name""", (fp,))
@@ -4003,7 +4283,7 @@ def register(ctx):
         return [r for r in q("""SELECT g.*, s.gallery_id, s.id AS sid, s.household_id, h.name AS client
                                 FROM galleries g JOIN sessions s ON s.id=g.session_id JOIN households h ON h.id=s.household_id
                                 WHERE g.upload_state='up' AND g.removed_at IS NULL AND g.link_base IS NOT NULL
-                                ORDER BY h.name""") if r["link_base"] != base_url()]
+                                AND s.delivery IS NULL ORDER BY h.name""") if r["link_base"] != base_url()]
 
     def leftover_rows(fp=None):
         return q("SELECT gallery_id, host_fp, added FROM gallery_leftovers" + (" WHERE host_fp=?" if fp else "")
@@ -4497,9 +4777,26 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                 files.setdefault(folder, set()).add(base)
         own = owned_folders()
         return sorted(f for f, fs in files.items()
-                      if not f.startswith(".") and GID_OK.match(f) and f not in own and "index.html" in fs
-                      and ("manifest.bin" in fs or any(SEALED_NAME.fullmatch(x) for x in fs))
-                      and gallery_page_for(b, f))
+                      if not f.startswith(".") and GID_OK.match(f) and f not in own and (
+                          ("index.html" in fs and ("manifest.bin" in fs or any(SEALED_NAME.fullmatch(x) for x in fs))
+                           and gallery_page_for(b, f)) or sealed_set_stray(f, fs)))
+
+    def sealed_set_stray(folder, names):
+
+        import arcacollect
+        if not arcacollect.SET_OK.fullmatch(folder) or not ({"collect.php", "state.php"} & set(names) or any(
+                re.fullmatch(r"(arca|claimed)-.*\.bin", n_) for n_ in names)):
+            return False
+        try:
+            if q("SELECT 1 FROM arca_files WHERE host_path LIKE ? LIMIT 1", (folder + "/%",), one=True):
+                return False
+            con_ = ctx.connect()
+            try:
+                return folder not in arcacollect.held(con_)
+            finally:
+                con_.close()
+        except Exception:
+            return False
 
     def link_named(folder):
 
@@ -4589,7 +4886,12 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             if n not in still or n in owned_folders():
                 continue
             try:
-                delete_gallery(n, host=host, keep_was=True)
+                import arcacollect
+                if arcacollect.SET_OK.fullmatch(n):
+                    if not arcacollect.remove_set(n, host=host):
+                        raise IOError(f"{n} not proved gone")
+                else:
+                    delete_gallery(n, host=host, keep_was=True)
                 gone.append(n)
             except Exception:
                 app.logger.exception("gallery: an old folder %s", n)
@@ -4758,6 +5060,51 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                 ctx.audit(f"Removed {n} galler{'y' if n == 1 else 'ies'} of deleted sessions from the web host "
                           f"{host_label(cfg_)}", who="Lumen Aureum")
 
+    def ensure_gen(sid, have=None):
+
+        if have and GEN_OK.fullmatch(have):
+            return have
+        r_ = q("SELECT close_gen FROM galleries WHERE session_id=?", (sid,), one=True)
+        if r_ and r_["close_gen"] and GEN_OK.fullmatch(r_["close_gen"]):
+            return r_["close_gen"]
+        g_ = new_gen()
+        x("UPDATE galleries SET close_gen=? WHERE session_id=?", (g_, sid))
+        return g_
+
+    def client_closed(r, gen_):
+
+        import hostfiles
+        gid = r["gallery_id"]
+        host = gallery_host()
+        try:
+            raw = _read(host, f"{gid}/closed.txt", cap=CLOSE_STATE_MAX)
+        except hostfiles.TooBig:
+            raw = b"too big"
+        if raw is None:
+            return None
+        f_ = read_closed(raw)
+        if f_.get("gen") and gen_ and f_["gen"] != gen_:
+            app.logger.warning("gallery %s: a close from an earlier generation, removed", gid)
+            host.delete(f"{gid}/closed.txt")
+            return None
+        try:
+            data = open_close(f_.get("d"), r["ekey"] or r["key"], gid, gen_)
+        except Exception:
+            host.delete(f"{gid}/closed.txt")
+            ctx.audit("A request to close this gallery reached the web host but did not open with the gallery's key, so "
+                      "it was not taken as the client's: the gallery stays online and its link opens again.",
+                      sid=r["sid"], who="Lumen Aureum")
+            return None
+        import items
+        items.take(q, x, "close", gid, items.item_of(data))
+        at = str(data.get("at") or "")[:40]
+        try:
+            from datetime import datetime as _dt
+            return _dt.fromisoformat(at.replace("Z", "+00:00")).astimezone().isoformat(timespec="minutes")
+        except ValueError:
+            from datetime import datetime as _dt
+            return _dt.now().astimezone().isoformat(timespec="minutes")
+
     def sync_once(sids=None):
 
         began_, looked_ = time.time(), {}
@@ -4771,7 +5118,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         else:
             check_moved(sids)
         rows = q("""SELECT g.*, s.gallery_id, s.first_visit, s.sd_shipped, s.extension_used, s.id AS sid FROM galleries g
-                    JOIN sessions s ON s.id=g.session_id WHERE g.upload_state='up' AND g.removed_at IS NULL""")
+                    JOIN sessions s ON s.id=g.session_id WHERE g.upload_state='up' AND g.removed_at IS NULL
+                    AND s.delivery IS NULL""")
         if sids is not None:
             rows = [r for r in rows if r["sid"] in set(sids)]
         failed = 0
@@ -4786,9 +5134,11 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             dl = online_download(gid)
             first = dl_start(r["sid"], r["sd_shipped"], r["first_visit"]) if dl else r["first_visit"]
             stranded = bool(r["host_fp"]) and r["host_fp"] != fp_now
+            closed_by_client = None
             try:
                 if stranded:
                     raise _Stranded
+                gen_ = ensure_gen(r["sid"], r["close_gen"])
                 if adopted_old(r):
                     _HAS_LIMITS.add(gid)
                 if gid not in _HAS_LIMITS:
@@ -4798,37 +5148,41 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                         with open(ASSETS / "gate.php", "rb") as f_:
                             host.put_stream(f"{gid}/gate.php", f_, content_type="text/plain")
                         put_limits(gid, gdays(r["sid"]) * (2 if r["extension_used"] else 1),
-                                   (up + timedelta(days=ctx.C.GALLERY_UNOPENED_DAYS)).isoformat())
+                                   (up + timedelta(days=ctx.C.GALLERY_UNOPENED_DAYS)).isoformat(), gen=gen_)
                         with open(ASSETS / "htaccess", "rb") as f_:
                             host.put_stream(f"{gid}/.htaccess", f_, content_type="text/plain")
                     _HAS_LIMITS.add(gid)
                 want_days = gdays(r["sid"]) * (2 if r["extension_used"] else 1)
 
-                if not adopted_old(r) and ((r["limits_days"] or 0) != want_days or (r["limits_contact"] or "") != contact_email()):
+                if not adopted_old(r) and ((r["limits_days"] or 0) != want_days or (r["limits_contact"] or "") != contact_email()
+                                           or (r["limits_gen"] or "") != gen_):
                     up = date.fromisoformat((r["uploaded_at"] or date.today().isoformat())[:10])
                     put_limits(gid, want_days, (up + timedelta(days=ctx.C.GALLERY_UNOPENED_DAYS)).isoformat(),
                                until=closing_set(r) or restored_until(r, want_days) or adopted_until(r, gdays(r["sid"])),
-                               once=restored_once(r))
-                    x("UPDATE galleries SET limits_days=?, limits_contact=? WHERE session_id=?",
-                      (want_days, contact_email(), r["sid"]))
+                               once=restored_once(r), gen=gen_)
+                    x("UPDATE galleries SET limits_days=?, limits_contact=?, limits_gen=? WHERE session_id=?",
+                      (want_days, contact_email(), gen_, r["sid"]))
                 if not first:
                     st = seen_at(gid)
                     if st:
                         local, delivered, believed = checked_seen_day(
                             st, max(str(r["uploaded_at"] or "")[:10], str(r["restored_at"] or "")[:10]) or None)
-                        if not believed and dl:
+
+                        by_link_ = dl and (sends_by_link(r["sid"]) or is_adopted(r))
+                        if not believed and by_link_:
                             ctx.audit(f"The web host gave {errtext.words(st, 40)} as when this gallery was first opened; "
                                       "a day before it went up or days before the app saw it is not believed as a "
                                       f"delivery: delivered recorded as {ctx.nice(delivered)}, when the app saw it",
                                       sid=r["sid"], who="Lumen Aureum")
                         x("UPDATE sessions SET first_visit=? WHERE id=? AND first_visit IS NULL", (local, r["sid"]))
-                        if dl:
+                        if by_link_:
                             x("UPDATE sessions SET sd_shipped=? WHERE id=? AND sd_shipped IS NULL", (delivered, r["sid"]))
                             refused_ = app.config.get("retouch_refused")
                             if not (refused_ and refused_(r["sid"])):
                                 x("""UPDATE tasks SET done=?, outcome='done' WHERE session_id=? AND title='Send retouched photos'
                                      AND done IS NULL""", (local, r["sid"]))
-                        ctx.audit("Client opened the download gallery: files delivered" if dl else "Client opened the gallery",
+                        ctx.audit("Client opened the download gallery: files delivered" if by_link_ else
+                                  "Client opened the download gallery" if dl else "Client opened the gallery",
                                   sid=r["sid"], who="Lumen Aureum")
                         ctx.advance(r["sid"])
                         first = local
@@ -4900,6 +5254,9 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                                               sid=r["sid"], who="Lumen Aureum")
                                 ctx.advance(r["sid"])
                     draft_status(r, files_, found_)
+                if not adopted_old(r) and not static_host():
+
+                    closed_by_client = client_closed(r, gen_)
                 if r["was_open"] and (r["was_fp"] or fp_now) == fp_now:
 
                     import upgrade_140
@@ -4926,15 +5283,17 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                 else:
                     gone = date.fromisoformat((r["uploaded_at"] or date.today().isoformat())[:10]) + timedelta(days=ctx.C.GALLERY_UNOPENED_DAYS)
 
-                if (once_done or time.time() > day_close(gone)) and app.config["clock_ok"]():
+                if closed_by_client or ((once_done or time.time() > day_close(gone))
+                                        and app.config["clock_ok"]()):
                     b_ = gallery_brand(session(r["sid"]))
+                    by_client = bool(closed_by_client)
                     fp_after, left_behind = fp_now, ""
                     if stranded:
 
                         dark = False
                         try:
                             remove_from(gid, gallery_host())
-                            dark = put_dark(gid, b_["studio"], contact_email())
+                            dark = put_dark(gid, b_["studio"], contact_email(), closed=by_client)
                         except Exception:
                             app.logger.exception("gallery expiry %s: the copy on the host in use", gid)
                             add_leftover(gid, fp_now)
@@ -4942,18 +5301,27 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                         if left_behind:
                             fp_after = r["host_fp"]
                     else:
-                        n, dark = go_dark(gid, b_["studio"], contact_email())
+                        n, dark = go_dark(gid, b_["studio"], contact_email(), closed=by_client)
                     old_ = r["moved_from"]
                     if old_ and old_ not in (fp_now, r["host_fp"]) and host_cfg_for(old_):
                         add_leftover(gid, old_)
                         if not take_down_earlier(gid, old_)[1]:
                             drop_leftover(gid, old_)
-                    x("UPDATE galleries SET removed_at=?, upload_state='removed', dark_at=?, host_fp=?, moved_from=NULL, close_on=NULL WHERE session_id=?",
-                      (date.today().isoformat(), date.today().isoformat() if dark else None, fp_after or None, r["sid"]))
+                    x("""UPDATE galleries SET removed_at=?, upload_state='removed', dark_at=?, host_fp=?, moved_from=NULL, close_on=NULL,
+                         client_closed_at=?, client_closed_days=?, client_closed_seen=0 WHERE session_id=?""",
+                      (date.today().isoformat(), date.today().isoformat() if dark else None, fp_after or None,
+                       closed_by_client or None, max(0, (gone - date.today()).days) if by_client else 0, r["sid"]))
                     if left_behind:
                         ctx.audit("Its days are over, but its copy on the earlier web host could not be removed ("
                                   + left_behind + "). Move galleries lists it; Take the old copies down removes it.",
                                   sid=r["sid"], who="Lumen Aureum")
+                    if by_client:
+                        ctx.audit(f"{client_name(session(r['sid']))} closed their gallery from its page "
+                                  f"({ctx.nice(closed_by_client[:10])}). It came off the web ({n} files)"
+                                  + ("; its link now says the gallery has been closed" if dark else "")
+                                  + ". The photos here are kept: Reopen puts it back online if they ask.",
+                                  sid=r["sid"], who="Lumen Aureum")
+                        continue
                     ctx.audit(f"Gallery removed from the web ({n} files), "
                               + ("closed on the day you set" if closing_set(r) else
                                  "the one-time download was made" if once_done else
@@ -5428,6 +5796,79 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         refit.save_state(x, st, SERVED_KEY)
 
     SYNC_HOOKS.append(served_check)
+
+    def arca_check():
+
+        import arcacollect
+        if not has_host() or static_host():
+            return
+        import jobs as jobs_
+        import arca_session
+        con_ = ctx.connect()
+        said = []
+        fp_ = host_fingerprint()
+        busy_ = lambda sid: sid is not None and jobs_.running(arca_session.job_key(sid))
+        try:
+
+            arcacollect.stamp_unknown(con_, fp_, arca_host_name())
+            con_.commit()
+            if arcacollect.sync_rows(con_, lambda text, sid=None: said.append((text, sid)), gallery_host(), base_url(),
+                                     host_fp=fp_):
+                con_.commit()
+
+            arcacollect.retry_held(con_, lambda text, sid=None: said.append((text, sid)), gallery_host(),
+                                   busy=busy_, host_fp=fp_)
+
+            arcacollect.end_sets(con_, gallery_host(), fp_, busy=busy_)
+        finally:
+            con_.close()
+        for text, sid in said:
+            ctx.audit(text, sid=sid, who="Lumen Aureum")
+
+    SYNC_HOOKS.append(arca_check)
+
+    def arca_held_today():
+
+        import arcacollect
+        try:
+            con_ = ctx.connect()
+            try:
+                n = len(arcacollect.stuck(con_))
+            finally:
+                con_.close()
+        except Exception:
+            return []
+        out = []
+        if n:
+            out.append(dict(text=(f"{n} sealed file{'s' if n != 1 else ''} could not be taken off your web host after "
+                                  "several tries. Lumen Aureum keeps trying at every check. Make sure the web host can "
+                                  "be reached (Setup, Online galleries)"), link=url_for("galleries_view")))
+
+        try:
+            con_ = ctx.connect()
+            try:
+                away = arcacollect.elsewhere(con_, host_fingerprint() if has_host() else "")
+            finally:
+                con_.close()
+        except Exception:
+            away = {}
+        by_host = {}
+        for v in away.values():
+            name = str(v.get("host") or "") or (host_label(host_cfg_for(v.get("fp"))) if host_cfg_for(v.get("fp"))
+                                                 else "(no longer set up here)")
+            by_host[name] = by_host.get(name, 0) + 1
+        for name, k in sorted(by_host.items()):
+            out.append(dict(text=(f"A sealed file is still on your previous web host {name}. Remove it there, or "
+                                  "reconnect that host so the app can remove it" if k == 1 else
+                                  f"{k} sealed files are still on your previous web host {name}. Remove them there, or "
+                                  "reconnect that host so the app can remove them"),
+                            link=url_for("sealed_file_elsewhere")))
+        return out
+
+    ctx.hooks.today.append(arca_held_today)
+
+    app.config["gallery_arca"] = dict(base_url=base_url, host=gallery_host, caps=host_check_now, static=static_host,
+                                      has_host=has_host, fp=host_fingerprint, label=arca_host_name)
     app.config["gallery_served_check"] = served_check
 
     def served_changed(sid=None):
@@ -5756,7 +6197,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         sids = online_sids(sids)
         if not sids:
             return {}
-        snap = lambda: {r["sid"]: r for r in q(f"""SELECT s.id AS sid, s.first_visit, s.sd_shipped, s.retouch_picks,
+        snap = lambda: {r["sid"]: r for r in q(f"""SELECT s.id AS sid, s.gallery_id, s.first_visit, s.sd_shipped, s.retouch_picks,
                                                       g.draft_n, g.upload_state FROM sessions s JOIN galleries g ON g.session_id=s.id
                                                       WHERE s.id IN ({",".join("?" * len(sids))})""", tuple(sids))}
         before = snap()
@@ -5766,7 +6207,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             b = before.get(sid)
             if not b:
                 continue
-            if a["sd_shipped"] and not b["sd_shipped"] and a["first_visit"] and not b["first_visit"]:
+            if a["first_visit"] and not b["first_visit"] and (a["sd_shipped"] and not b["sd_shipped"]
+                                                              or online_download(a["gallery_id"])):
                 got.append("they opened the download gallery")
             elif a["first_visit"] and not b["first_visit"]:
                 got.append("they opened the gallery")
@@ -6108,6 +6550,12 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         return int((time.time() - at) // 60) if at else None
 
     def block(s):
+        if arca_session(s):
+            from flask import render_template_string
+            return [("Sealed file delivery", render_template_string(
+                '{% import "_ui.html" as ui %}{{ ui.fact("Delivery", "Sealed file delivery: no online gallery") }}'
+                '<p class="ui-mute">{{ trade }}</p><div class="ui-btnrow">{{ ui.button_link(page, "Make a sealed file", '
+                '"primary") }}</div>', trade=arca_rules.TRADE, page=url_for("sealed_file_page", sid=s["id"])))]
         g = gal(s["id"])
         if not is_adopted(g) and s["stage"] in ("shot", "delivered") and not has_gallery_step(s):
 
@@ -6216,6 +6664,9 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
     def link_mail(s):
 
         from urllib.parse import quote as qu
+        g_ = gal(s["id"])
+        if not (g_ and g_["upload_state"] == "up" and not g_["removed_at"]):
+            return ""
         link = gallery_link(s["id"])
         if not link:
             return ""
@@ -6243,8 +6694,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                  f"Thank you,\n{sign}" if sign else "Thank you"]
         body = "\n\n".join(lines)
         from formats import drop_codewords
-        words = [r_["gallery_codeword"] for r_ in q("SELECT gallery_codeword FROM sessions WHERE household_id=?",
-                                                    (s["household_id"],))]
+        words = [w_ for r_ in q("SELECT gallery_codeword, arca_word_ref FROM sessions WHERE household_id=?",
+                                (s["household_id"],)) for w_ in (r_["gallery_codeword"], r_["arca_word_ref"])]
         subject, body = drop_codewords(subject, words), drop_codewords(body, words)
         return f"mailto:{qu(who['email'] if who else '', safe='@,')}?subject={qu(subject)}&body={qu(body)}"
 
@@ -6500,6 +6951,45 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         return out
 
     ctx.hooks.today.append(redo_today)
+
+    def meta_today():
+
+        out = []
+        try:
+            rows = q("""SELECT s.*, h.name AS household FROM galleries g JOIN sessions s ON s.id=g.session_id
+                        JOIN households h ON h.id=s.household_id WHERE g.meta_carries=1 AND g.upload_state='up'
+                        AND g.removed_at IS NULL AND s.delivery IS NULL ORDER BY h.name""")
+        except Exception:
+            return out
+        for s_ in rows:
+            if being_deleted(s_):
+                continue
+            here = url_for("client_stage", hid=s_["household_id"]) + f"?s={s_['id']}#gallery"
+            out.append(dict(text=f"Rebuild {s_['household']}'s gallery", link=here,
+                            who=dict(name=s_["household"], link=url_for("client_stage", hid=s_["household_id"], s=s_["id"]),
+                                     hid=s_["household_id"]),
+                            verb="Rebuild", when=date.today().isoformat(), help=META_NOTE))
+        return out
+
+    ctx.hooks.today.append(meta_today)
+
+    def check_metadata_now():
+
+        def run_():
+            con_ = ctx.connect()
+            try:
+                r_ = con_.execute("SELECT value FROM settings WHERE key='deliver_originals'").fetchone()
+                check_built_metadata(con_, bool(r_ and r_[0] == "1"))
+            except Exception:
+                app.logger.exception("checking galleries' photo details")
+            finally:
+                con_.close()
+        if os.environ.get("CRM_TESTING"):
+            run_()
+        else:
+            threading.Thread(target=run_, name="gallery-metadata-check", daemon=True).start()
+
+    ctx.on_unlock(check_metadata_now)
 
     def step_action(label, s):
         here = url_for("client_stage", hid=s["household_id"]) + f"?s={s['id']}#gallery"
@@ -6764,6 +7254,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         off = q("SELECT value FROM settings WHERE key='credit_off'", one=True)
         credit = "" if off and off["value"] == "1" else ctx.C.CREDIT
         originals = deliver_originals()
+        keep_gps = originals and originals_keep_gps()
         brand = gallery_brand(s)
         dress(brand)
         record = app.config.get("record_delivery")
@@ -6778,7 +7269,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
             built = None
             try:
                 built, n, skipped = build(cid, src, card_key(code), progress, picks={}, credit=credit, brand=brand,
-                                          card=True, originals=originals)
+                                          card=True, originals=originals, keep_gps=keep_gps)
                 if to == "folder":
                     write_card(built, dest)
                     where = str(dest)
@@ -6840,4 +7331,5 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
     app.config.setdefault("writing_gets", set()).add("gallery_card_zip")
     app.config.setdefault("ep_words", {})["gallery_card"] = lambda f: (
         "Started writing the sealed card" if f.get("to") == "folder" else "Started making the sealed card zip")
+
 

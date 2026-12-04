@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
@@ -21,6 +22,11 @@ def env(tmp_path, monkeypatch):
     import app as A
     c = signed_in_client(A)
     return A, c
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def sql(A, q_, args=()):
     con = A.connect()
@@ -293,3 +299,4 @@ def test_a_new_contact_with_a_name_on_file_asks_first_and_pickers_tell_them_apar
     assert sql(A, "SELECT COUNT(*) FROM households")[0][0] == n0 + 1
     form = html.unescape(c.get("/contact/new", environ_base=E).get_data(as_text=True))
     assert "Avery Adams (avery1@example.com)</option>" in form and "(555-0100)</option>" in form
+

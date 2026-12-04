@@ -6,6 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
@@ -23,6 +24,7 @@ def _app(tmp_path, monkeypatch):
     return A, c
 
 def test_numbers_issue_year_in_sequence_and_kept(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     con = A.connect()
     sids = [r[0] for r in con.execute("SELECT id FROM sessions ORDER BY id DESC LIMIT 3")]
@@ -101,3 +103,4 @@ def test_search_finds_settings_notes_and_numbers(tmp_path, monkeypatch):
         r = c.get(f"/search?q={q_}", environ_base=E_)
         body = r.get_data(as_text=True) if r.status_code == 200 else ""
         assert r.status_code == 302 or (line in body and "Quill" in body), q_
+

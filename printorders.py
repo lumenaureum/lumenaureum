@@ -335,6 +335,13 @@ WORDS = {"new": "New print order", "unmatched": "From someone not on file", "nee
          "prepared": "Files ready, order it at the lab", "with_lab": "Handed to the lab", "ordered": "Ordered at the lab",
          "shipped": "Shipped", "delivered": "Delivered", "remake": "Remake requested", "canceled": "Canceled",
          "closed": "Done", "expired": "Expired unpaid", "unreadable": "Unreadable order"}
+
+PICKUP_WORDS = {"shipped": "Arrived at the studio", "delivered": "Picked up"}
+
+def state_words(state, pickup=False):
+
+    return (PICKUP_WORDS.get(state) if pickup else None) or WORDS.get(state, state)
+
 OPEN = ("new", "unmatched", "needs_files", "invoiced", "paid", "prepared", "with_lab", "ordered", "shipped",
         "delivered", "remake")
 FINAL = ("canceled", "closed", "expired", "unreadable")
@@ -530,7 +537,7 @@ def seal_order(payload, spk, gid, link_key):
     import sealed
     body = dict(payload, pad="")
     raw = json.dumps(body, separators=(",", ":")).encode()
-    over = 80 + len(gid.encode()) + 12 + 16
+    over = sealed.studio_overhead(len(gid.encode()))
     size = pad_size(len(raw) + over)
     if size is None:
         raise ValueError("This order is too large to send at once; please split it")
@@ -549,3 +556,4 @@ def solve_work(env, bits=17):
         if int.from_bytes(hashlib.sha256(inner + w).digest()[:4], "big") >> (32 - bits) == 0:
             return w.hex()
         i += 1
+

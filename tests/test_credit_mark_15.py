@@ -25,3 +25,4 @@ def test_no_plugin_reads_from_brand_at_run_time():
     for p in (ROOT / "plugins").glob("*.py"):
         assert '/ "brand" /' not in p.read_text().replace('/ "static" / "brand" /', ""), p.name
     assert '/ "brand" /' not in (ROOT / "app.py").read_text().replace('/ "static" / "brand" /', "")
+

@@ -119,3 +119,4 @@ def test_every_raw_error_site_goes_through_the_helper():
     assert 'f"Taking the site down stopped: {e}"' not in site and "{e}\"[:600]" not in site
     assert "words=str(e)" not in src("upgrade_140.py")
     assert "({e})" not in src("rotate.py")
+

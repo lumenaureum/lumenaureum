@@ -9,11 +9,17 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 ROOT = Path(__file__).resolve().parent.parent
 BASE = "https://app.test"
 KEEP = ("content-type", "content-security-policy")
+
+@pytest.fixture
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _env(tmp_path, monkeypatch, setup_done=True):
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
@@ -48,7 +54,7 @@ def _get(c, url):
     assert r.status_code == 200, (url, r.status_code)
     return r.get_data(as_text=True)
 
-def test_the_update_note_about_and_the_year_summary_all_read_VERSION(env, monkeypatch):
+def test_the_update_note_about_and_the_year_summary_all_read_VERSION(calm_day, env, monkeypatch):
     A, c = env
     import about
     monkeypatch.setattr(about, "version", lambda: "9.8.7")
@@ -257,3 +263,4 @@ def test_setup_step_one_heading_matches_the_later_steps(tmp_path, monkeypatch):
     assert "<h1>Step 1 of 3: you</h1>" in src and "<h2>Step 1" not in src
     for f in ("auth_setup_verify.html", "auth_setup_key.html"):
         assert re.search(r"<h1>Step [23] of 3", (ROOT / "templates" / f).read_text())
+

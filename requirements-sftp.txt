@@ -1,1 +1,1 @@
-paramiko>=3.5         # LGPL-2.1-or-later (AGPL-compatible); pulls bcrypt, PyNaCl (Apache-2.0)
+paramiko>=5.1.0       # the post-quantum key exchange (mlkem768x25519-sha256) offered first; LGPL-2.1-or-later (AGPL-compatible); pulls bcrypt, PyNaCl (Apache-2.0)

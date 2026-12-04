@@ -8,6 +8,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import CALM, freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -18,6 +19,7 @@ def app_(tmp_path, monkeypatch):
                  ("CRM_GALLERY_ROOT", "galleries")):
         monkeypatch.setenv(k, str(tmp_path / v))
     fresh_modules()
+    freeze_clock(monkeypatch)
     import app as A
     c = signed_in_client(A)
     c.post("/setup/shoot", data={"preset_families": "1", "preset_seniors": "1", "preset_realestate": "1"}, environ_base=E)
@@ -31,7 +33,7 @@ def new_session(A, type_, **cols):
     with A.app.test_request_context():
         A.db()
         sid = A.create_session(1, type_, stage=cols.pop("stage", "quoted"),
-                               shoot_date=cols.pop("shoot_date", (date.today() + timedelta(days=20)).isoformat()))
+                               shoot_date=cols.pop("shoot_date", (CALM + timedelta(days=20)).isoformat()))
         A.g.db.commit()
     con = A.connect()
     for k_, v_ in cols.items():
@@ -242,3 +244,4 @@ def test_the_working_page_also_says_the_signed_agreement_differs(app_):
     assert "The signed agreement says" not in page(c, f"/c/1?s={sid}")
     shoot_form(A, c, sid, delivery_method="link")
     assert "The signed agreement says you deliver the photos" in page(c, f"/c/1?s={sid}")
+

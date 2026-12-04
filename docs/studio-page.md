@@ -150,8 +150,8 @@ The review list helps with the rest:
 - Each Spam writes one line in History; the names in spam are never written there.
 
 Details:
-- The key is made the first time the site is built. Its private half stays in this app's encrypted database; the page
-  carries only the public half.
+- The key is made the first time the site is built. Its private half stays in this app's encrypted database (unless you write it out
+  yourself: `python -m vault.cli studio-key`, docs/sealed-format.md); the page carries only the public half.
 - Spam: the form has a hidden field people never see and fill in, and a form isn't sent sooner than 3 seconds after
   the page opened (pressed sooner, the Send button says "Sending..." and the form waits, then sends). Both are checked
   again here; inquiries with the hidden field filled in, or sent sooner, are dropped and counted in History.

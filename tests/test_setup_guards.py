@@ -78,3 +78,4 @@ def test_storage_step_with_blank_s3_secret_keeps_the_saved_secret(env, monkeypat
     assert tested and tested[0]["secret_key"] == "saved-secret"
     prim = VW.config()["primary"]
     assert prim["bucket"] == "new-bucket" and prim["secret_key"] == "saved-secret"
+

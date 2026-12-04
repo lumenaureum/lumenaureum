@@ -85,11 +85,11 @@ def test_the_master_key_is_typed_hidden_on_the_reset_page():
     tag = next(l for l in html.splitlines() if 'name="secret"' in l)
     assert 'type="password"' in tag and 'autocomplete="off"' in tag
 
-def test_the_listener_takes_tls_1_2_at_the_least():
+def test_the_listener_takes_tls_1_3_only():
     import gunicorn_tls
     import serve
     ctx = gunicorn_tls.ssl_context(None, lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER))
-    assert ctx.minimum_version == ssl.TLSVersion.TLSv1_2
+    assert ctx.minimum_version == ssl.TLSVersion.TLSv1_3
     args = serve.tls_args("c.pem", "k.pem")
     assert args[args.index("--config") + 1] == "python:gunicorn_tls"
 
@@ -122,3 +122,4 @@ def test_keyring_writes_never_share_a_temporary_file(ring):
         t.join()
     assert not errs and datakey.unwrap_password(TEST_PASSWORD) == key
     assert not [p for p in os.listdir(datakey.KEYRING.parent) if p.endswith(".tmp")]
+

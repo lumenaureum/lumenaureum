@@ -960,3 +960,4 @@ def current_rules():
     out = {k: (list(g[k]) if isinstance(g[k], (tuple, list)) else g[k]) for k in RULE_KEYS if k in g}
     out["DISCOUNTS"] = [list(d) for d in g["DISCOUNTS"] if d[0]]
     return out
+

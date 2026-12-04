@@ -202,3 +202,4 @@ def test_the_actions_need_a_signed_in_same_origin_post(tmp_path, monkeypatch):
     r = c.post("/deletions/unconfirmed/apply", data={"pick": f"{hid}|{created}"}, environ_base=E)
     assert r.status_code in (302, 401, 403) and _q(A, "SELECT 1 FROM households WHERE id=?", (hid,))
     assert c.get("/deletions/unconfirmed", environ_base=E).status_code != 200
+

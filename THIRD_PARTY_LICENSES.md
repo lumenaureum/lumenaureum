@@ -26,6 +26,11 @@ AGPL. Versions are those in the published container image; each package's full l
 | bcrypt, PyNaCl | Apache-2.0 |
 | invoke | BSD-2-Clause |
 
+## Programs in the container
+| Program | License |
+|---|---|
+| age v1.3.2 (`age`, `age-keygen`; post-quantum master keys), the official release build from github.com/FiloSottile/age, its SHA-256 pinned in `agecrypt.py`; built with Go and the Go modules filippo.io/edwards25519, filippo.io/hpke, filippo.io/nistec, golang.org/x/crypto, golang.org/x/sys, golang.org/x/term (all BSD-3-Clause). License text: `/usr/local/share/doc/age/LICENSE` | BSD-3-Clause |
+
 ## System packages in the container (Debian)
 Python 3.13 (PSF-2.0), Pango and HarfBuzz (LGPL-2.0+ / MIT), Liberation fonts (OFL-1.1), DejaVu fonts (Bitstream
 Vera / public domain), Droid Sans Fallback for Chinese, Japanese and Korean names in PDFs (fonts-droid-fallback,
@@ -40,5 +45,6 @@ Google / Android Open Source Project, Apache-2.0), tzdata (public domain).
 | `plugins/gallery_assets/fonts/cormorant-garamond.woff2` Cormorant Garamond (regular weight, subset to Latin) | The Cormorant Project Authors, via Google Fonts | SIL Open Font License 1.1 (`cormorant-garamond-OFL.txt` beside it) |
 | `brand/` wordmark (Fraunces, outlined) | Undercase Type | SIL Open Font License 1.1 |
 | `codeword_words.txt` (words for Make one for me) | Electronic Frontier Foundation, short wordlist 1 (eff.org/dice), with some words removed | CC BY 3.0 US |
+| `common_passwords.txt.gz` (passwords refused as too common) | The UK National Cyber Security Centre's list of the 100,000 most used passwords (from Have I Been Pwned), as published in SecLists (`Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt`, github.com/danielmiessler/SecLists), lowercased and deduplicated | MIT (SecLists, Copyright (c) 2018 Daniel Miessler) |
 
 The Lumen Aureum name and logo are not covered by the software license; see brand/README.md.

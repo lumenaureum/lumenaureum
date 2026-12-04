@@ -235,3 +235,4 @@ def test_a_deleted_sessions_history_goes_with_it_and_its_number_is_never_reused(
     assert "/history?client=1" in _stage(c, new)
     r = c.post(f"/session/{gone}", data={"title": "stale tab"}, environ_base=E)
     assert r.status_code == 410 and _q(A, "SELECT title FROM sessions WHERE id=?", (new,))[0][0] != "stale tab"
+

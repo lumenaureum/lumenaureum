@@ -250,3 +250,4 @@ def test_purge_is_labeled_purge_and_takes_archived_and_recently_deleted_sessions
     assert not _rows(A, "SELECT 1 FROM sessions") and not _rows(A, "SELECT 1 FROM deleted_sessions")
     assert [r_["amount"] for r_ in _rows(A, "SELECT amount FROM books")] == [100]
     assert _rows(A, "SELECT 1 FROM audit WHERE action='Purged a client record and everything about it'")
+

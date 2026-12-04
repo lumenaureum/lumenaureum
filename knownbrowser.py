@@ -107,3 +107,4 @@ def revoke_all():
 
 def set_cookie(resp, tok):
     resp.set_cookie(COOKIE, tok, max_age=DAYS * 86400, path="/", secure=True, httponly=True, samesite="Strict")
+

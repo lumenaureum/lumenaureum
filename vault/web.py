@@ -321,6 +321,9 @@ _NEW_MASTER_TURN = threading.Lock()
 def new_master_running():
 
     import jobs
+    import pqupgrade
+    if pqupgrade.under_way() or jobs.running(pqupgrade.JOB):
+        return True
     return any(jobs.running(k) for k in list(jobs.JOBS) if k == "new-master" or k.startswith("new-master:"))
 
 def register(app, connect, audit):
@@ -390,8 +393,8 @@ def register(app, connect, audit):
         ip_ = request.remote_addr or ""
         if th_ is not None and th_.ip_blocked(ip_):
             _s["vault_result"] = [("", False, f"Too many wrong keys from here. Try again {th_.wait_text(ip_)}.")]
-        elif not secret.startswith("AGE-SECRET-KEY-1") or len(secret) > 200:
-            _s["vault_result"] = [("", False, "Paste the whole master key (it starts AGE-SECRET-KEY-1).")]
+        elif not secret.startswith(("AGE-SECRET-KEY-PQ-1", "AGE-SECRET-KEY-1")) or len(secret) > 200:
+            _s["vault_result"] = [("", False, "Paste the whole master key (it starts AGE-SECRET-KEY-PQ-1).")]
         elif not _auth.master_key_opens(secret):
             if th_ is not None:
                 th_.fail(ip_, "backup check")
@@ -441,11 +444,13 @@ def register(app, connect, audit):
             PENDING.pop(tok, None)
             return redirect(url_for("vault_view"))
 
+        import keyconfirm
         secret = p.pop("secret", None)
         if secret:
-            p["tail"] = secret[-6:].upper()
+            p["want"] = keyconfirm.fingerprint(secret)
         r = app.make_response(render_template("vault_ceremony.html", secret=secret, pub=p["pub"], tok=tok,
-                                              err=request.args.get("err")))
+                                              err=request.args.get("err"),
+                                              qr=keyconfirm.qr_svg(secret) if secret else None))
         r.headers["Cache-Control"] = "no-store"
 
         r.headers["Referrer-Policy"] = "same-origin"
@@ -454,10 +459,11 @@ def register(app, connect, audit):
     @app.post("/vault/confirm/<tok>", endpoint="vault_confirm")
     def vault_confirm(tok):
         p = PENDING.get(tok)
-        if not p or time.time() - p["at"] > TTL or "tail" not in p:
+        import keyconfirm
+        if not p or time.time() - p["at"] > TTL or "want" not in p:
             PENDING.pop(tok, None)
             return redirect(url_for("vault_view"))
-        if request.form.get("tail", "").strip().upper() != p["tail"]:
+        if not keyconfirm.matches(p["want"], keyconfirm.form_value(request.form)):
             return redirect(url_for("vault_ceremony", tok=tok, err=1))
         con = connect()
         try:
@@ -468,3 +474,4 @@ def register(app, connect, audit):
         PENDING.pop(tok, None)
         audit("Created the vault master key (public half stored; private half kept by the owner)")
         return redirect(url_for("vault_view"))
+

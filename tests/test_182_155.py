@@ -106,3 +106,4 @@ def test_setup_script_fills_g_from_the_host():
     js = open(os.path.join(ROOT, "static", "setup.js"), encoding="utf-8").read()
     assert "'{d}/g'" in js and "tpl.replace('{d}', d)" in js and "'https://' + d + '/g/'" in js
     assert "getElementById('site-top')" in js
+

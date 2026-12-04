@@ -15,6 +15,8 @@ from helpers import fresh_modules, signed_in_client
 from helpers import host_text, host_write
 from helpers_tools import need_tool
 
+pytestmark = pytest.mark.real_clock("every test here drives a web host in its own PHP server process, which reads the real clock; the app must read the same one")
+
 E = {"REMOTE_ADDR": "127.0.0.1"}
 PUBLIC = "https://www.example.com/"
 
@@ -389,3 +391,4 @@ def test_a_rolled_back_gallery_gets_its_plain_names_back_for_the_previous_script
     assert not (h / "limits.php").exists()
     assert not [p.name for p in h.iterdir() if re.fullmatch(r"[0-9a-f]{24}\.bin", p.name)
                 and p.read_bytes() == before["manifest.bin"]]
+

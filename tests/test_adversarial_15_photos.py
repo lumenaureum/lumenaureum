@@ -73,3 +73,4 @@ def test_m7_raw_previews_are_read_without_copies_and_work_is_bounded(env):
     im = A.raw_preview(fake_raw())
     assert im.size == (640, 480)
     assert A._THUMB_WORK._initial_value == 2
+

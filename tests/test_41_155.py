@@ -7,6 +7,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 from test_ui_library import bare_labels, one_offs
 
@@ -18,7 +19,9 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(k, str(tmp_path / v))
     monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
     fresh_modules()
+    freeze_clock(monkeypatch)
     import app as A
+
     c = signed_in_client(A)
     con = A.connect()
     try:
@@ -273,3 +276,4 @@ def test_the_crew_fold_and_the_call_sheet_fit_a_phone(browser, env, tmp_path):
             assert p.evaluate("document.scrollingElement.scrollWidth") <= 390, path
     finally:
         ctx.close()
+

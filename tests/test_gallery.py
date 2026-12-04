@@ -189,3 +189,4 @@ def test_picks_email_fingerprint(env):
         pk, same, _ = G.read_picks_email(edited, key)
         assert pk is not None and not same
     assert not G.read_picks_email("\n".join(lines) + f"\nFingerprint: {fp}", G.new_key())[1]
+

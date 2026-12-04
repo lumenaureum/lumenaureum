@@ -38,6 +38,7 @@ def test_314_the_invoice_email_says_todays_due_line_and_the_invoice_stays_as_iss
     words = parse(inv).words()
     assert "Payments None yet" in words and "The $100.00 deposit is due now and holds your date." in words
 
+@pytest.mark.real_clock("sets the last gallery check in real seconds; the app measures its age with time.time()")
 def test_317_the_gallery_line_agrees_with_from_the_client_before_any_check(studio):
     import time
     from test_310_fixes import closed_usb_gallery_online, from_client
@@ -156,3 +157,4 @@ def test_315_316_no_state_on_the_picks_path_has_zero_next_steps(studio, off):
     run(A, lambda: A.advance(sid))
     state("handed over")
     assert one(A, "SELECT stage FROM sessions WHERE id=?", (sid,))[0] == "closed", seen
+

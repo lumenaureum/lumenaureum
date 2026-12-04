@@ -336,3 +336,4 @@ def test_d1_a_plain_folder_is_read_by_content(tmp_path):
     (tmp_path / "d.jpg").write_text("not a photo")
     assert [p_.name for p_ in G.list_jpegs(tmp_path)] == ["a.png", "b", "d.jpg"]
     assert G.zip_names(["x.png"]) == ["x.png"]
+

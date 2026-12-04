@@ -8,8 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-import pyrage
-from pyrage import passphrase, x25519
+import agecrypt as AC
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -148,7 +147,8 @@ def _b64(b):
 
 def _mac(ring, key):
 
-    names = ("v", "password", "master", "master_pub", "auto", "auto_pub") + (("owner_email",) if "owner_email" in ring else ())
+    names = ("v", "password", "master", "master_pub", "auto", "auto_pub") + (("owner_email",) if "owner_email" in ring else ()) \
+        + (("master_kind",) if "master_kind" in ring else ())
     body = json.dumps({k: ring.get(k) for k in names}, sort_keys=True)
     return hmac.new(subkey("keyring-mac", key), body.encode(), hashlib.sha256).hexdigest()
 
@@ -174,6 +174,8 @@ def _write(ring, key, path=None):
             if os.path.exists(tmp):
                 os.remove(tmp)
     _fsync_dir(dest.parent)
+    if ring.get("master_kind") == "pq" and dest == KEYRING:
+        mark_floor()
 
 def _check(ring, key):
     if not hmac.compare_digest(ring.get("mac", ""), _mac(ring, key)):
@@ -188,7 +190,7 @@ def unwrap_password(password, path=None):
 
     ring = _read(path)
     try:
-        key = passphrase.decrypt(base64.b64decode(ring["password"]), password)
+        key = AC.passphrase_decrypt(base64.b64decode(ring["password"]), password)
     except Exception as e:
         if "xcessive work" in str(e):
             raise TooSlow("This keyring's password protection was made on a much faster computer, and this one is too "
@@ -218,7 +220,7 @@ def rewrap_password_here(password, path=None):
     if not key:
         return None
     old = password_work(_read(path))
-    wrap = _b64(passphrase.encrypt(key, password))
+    wrap = _b64(AC.passphrase_encrypt(key, password))
     new = password_work({"password": wrap})
     if old is None or new is None or new <= old:
         raise NotStronger(f"This computer is no faster than the one that set the password (work factor {new} here, "
@@ -237,18 +239,19 @@ def rewrap_password_here(password, path=None):
 def unwrap_master(secret, ring_path=None):
     ring = _read(ring_path)
     try:
-        ident = x25519.Identity.from_str(secret.strip())
-    except Exception:
-        raise ValueError("That is not a master key (it starts AGE-SECRET-KEY-1).")
+        ident = secret if isinstance(secret, AC.Identity) else AC.parse_identity(secret)
+    except (ValueError, AC.ToolMissing):
+        raise ValueError("That is not a master key (it starts AGE-SECRET-KEY-PQ-1, or AGE-SECRET-KEY-1 before the "
+                         "upgrade).")
     try:
-        key = pyrage.decrypt(base64.b64decode(ring["master"]), [ident])
+        key = AC.decrypt(base64.b64decode(ring["master"]), [ident])
     except Exception:
         raise ValueError("That master key does not open this install.")
     return _check(ring, key)
 
 def rewrap_password(new_password, key=None):
     key = key or dk()
-    wrap = _b64(passphrase.encrypt(key, new_password))
+    wrap = _b64(AC.passphrase_encrypt(key, new_password))
     with _RING_LOCK:
         ring = _read()
         _check(ring, key)
@@ -261,6 +264,56 @@ def master_pub():
         return _read().get("master_pub")
     except (OSError, ValueError):
         return None
+
+def _master_fields(key, pub):
+
+    AC.check_recipient(pub) if AC.is_pq_public(pub) else AC.parse_recipient(pub)
+    out = {"master": _b64(AC.encrypt(key, [pub])), "master_pub": pub}
+    if AC.is_pq_public(pub):
+        out["master_kind"] = "pq"
+    return out
+
+def is_pq(ring=None):
+
+    try:
+        ring = ring if ring is not None else _read()
+    except (OSError, ValueError):
+        return False
+    return ring.get("master_kind") == "pq" or AC.is_pq_public(ring.get("master_pub") or "")
+
+def floor_mark():
+
+    return KEYRING.parent / "pq-floor"
+
+def mark_floor():
+    p = floor_mark()
+    if p.exists():
+        return
+    try:
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    with os.fdopen(fd, "w") as f:
+        f.write("post-quantum master key: nothing new is sealed to a classic key here\n")
+        f.flush()
+        os.fsync(f.fileno())
+    _fsync_dir(p.parent)
+
+def _floor():
+
+    if floor_mark().exists():
+        return True
+    try:
+        KEYRING.stat()
+    except OSError:
+        return False
+    return True
+
+AC.set_floor(_floor)
+
+def _refuse_classic(pub):
+    if AC.classical_refused() and not AC.is_pq_public(pub):
+        raise AC.ClassicalRefused("Refused: this studio's master key is post-quantum; a classic one can't replace it.")
 
 def _norm_email(email):
     return (email or "").strip().lower()
@@ -320,15 +373,15 @@ def forget_legacy_auto(key=None):
 
 def new_ring_for(new_key, password, master_pub_, path=None, owner_email=None):
 
-    ring = {"v": 1, "password": _b64(passphrase.encrypt(new_key, password)),
-            "master": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), "master_pub": master_pub_}
+    _refuse_classic(master_pub_)
+    ring = {"v": 1, "password": _b64(AC.passphrase_encrypt(new_key, password)), **_master_fields(new_key, master_pub_)}
     if owner_email:
         ring["owner_email"] = owner_email_tag(owner_email, new_key)
     _write(ring, new_key, path)
 
 def password_wrap(key, password):
 
-    return _b64(passphrase.encrypt(key, password))
+    return _b64(AC.passphrase_encrypt(key, password))
 
 def create_from(key, pw_wrap, master_pub_, owner_email=None):
 
@@ -337,8 +390,7 @@ def create_from(key, pw_wrap, master_pub_, owner_email=None):
         os.close(os.open(KEYRING, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     except FileExistsError:
         raise FileExistsError("a keyring already exists")
-    ring = {"v": 1, "password": pw_wrap,
-            "master": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), "master_pub": master_pub_}
+    ring = {"v": 1, "password": pw_wrap, **_master_fields(key, master_pub_)}
     if owner_email:
         ring["owner_email"] = owner_email_tag(owner_email, key)
     _write(ring, key)
@@ -349,7 +401,8 @@ def replace_master(new_pub, key=None):
     with _RING_LOCK:
         ring = _read()
         _check(ring, key)
-        ring["master"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))
-        ring["master_pub"] = new_pub
+        _refuse_classic(new_pub)
+        ring.update(_master_fields(key, new_pub))
         _write(ring, key)
     drop_all_pending()
+

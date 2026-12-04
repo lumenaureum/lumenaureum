@@ -11,6 +11,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -21,9 +22,13 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
+
+    freeze_clock(monkeypatch, on=date(2026, 11, 18))
+
     c = signed_in_client(A)
     con = A.connect()
     con.execute("INSERT INTO households (id, name) VALUES (1, 'Lane')")
+
     con.commit()
     con.close()
     return A, c
@@ -482,4 +487,5 @@ def test_e22_an_adults_birth_date_is_not_a_minor(env):
     c.post(f"/person/{pid}", data={"name": "Dana Lane", "relation": "mother", "birth_date": "2000-01-01",
                                    "minor_shown": "1", "is_minor": "1"}, environ_base=E)
     assert one(A, "SELECT is_minor FROM people WHERE id=?", (pid,))[0] == 1
+
 

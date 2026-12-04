@@ -45,3 +45,4 @@ def test_clients_owes_and_to_invoice_are_two_sortable_columns(env):
     assert '<td class="ui-roster-toinv">$240.00</td>' in ellis and '<td class="ui-roster-owed"></td>' in ellis
     assert _rows(c.get("/clients?sort=toinv&dir=desc", environ_base=E).get_data(as_text=True))[0] == "2"
     assert _rows(c.get("/clients?sort=owed&dir=desc", environ_base=E).get_data(as_text=True))[0] == "5"
+

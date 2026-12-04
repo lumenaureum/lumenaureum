@@ -12,3 +12,4 @@ def test_every_released_version_has_a_fixture():
         f"No database fixture for released version(s) {', '.join(missing)}. Before releasing, save one made by that "
         "version's own code (tools/make_fixture.py --version <v>: add the version's scenario there; see "
         "tests/fixtures/db-1.4.0/README.md), and add an upgrade test like tests/test_upgrade_from_140.py.")
+

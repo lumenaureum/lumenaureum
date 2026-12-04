@@ -3,9 +3,17 @@ import re
 import sys
 from datetime import timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_client_page_141 import E, env
 from test_264_160 import run, rows, _day, _token, _turn, _feed, _events
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _first_saturday(A, after=14):
     d_ = A.today() + timedelta(days=after)
@@ -129,3 +137,4 @@ def test_today_does_not_call_a_booked_group_event_day_penciled(env):
     side = page.split('id="two-weeks"', 1)[1].split("</section>", 1)[0]
     assert "Penciled in: Team day" not in side, side[:600]
     assert "Shoot: Team day" in side, side[:600]
+

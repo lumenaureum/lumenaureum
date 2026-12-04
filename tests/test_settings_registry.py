@@ -258,3 +258,4 @@ def test_the_web_host_and_ntfy_are_cards_once_set_up(env, monkeypatch):
            environ_base=E)
     with A.app.test_request_context():
         assert A.setting("ntfy_server") == "https://ntfy.sh" and A.setting("ntfy_topic") == "studio_abc_123"
+

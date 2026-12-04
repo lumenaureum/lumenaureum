@@ -4,8 +4,16 @@ import re
 import sys
 from datetime import timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_client_page_141 import E, _page, _session, env
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def q(A, sql, args=()):
     con = A.connect()
@@ -191,3 +199,4 @@ def test_nothing_of_a_pencil_reaches_a_client_document(env):
     import plugins.studio_page as S
     src = open(S.__file__).read().lower()
     assert "pencil" not in src
+

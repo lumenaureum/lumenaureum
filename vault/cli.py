@@ -23,6 +23,17 @@ USAGE = """Command line for the vault. The master key is read from the terminal 
                                                 wrap the data key under your password again with THIS computer's
                                                 scrypt work factor: run on a faster computer, with a copy of the
                                                 keyring, to strengthen a wrap a slow machine made (asks for the password)
+    python -m vault.cli studio-key <file> [--older]
+                                                write the studio's private key (PEM, PKCS#8) to a NEW file, readable by
+                                                you alone, to open sealed messages without the app (inquiries, print
+                                                orders: docs/sealed-format.md); --older: every earlier key instead (the
+                                                P-256 key of 1.3 to 1.7 and any kept after it), each labeled. Asks for
+                                                the password and the two-factor code; History says it was written
+    python -m vault.cli remove-archive <archive>
+                                                a sealed session archive the 1.8 upgrade couldn't move to its session's
+                                                new key because it is missing or damaged: removed from the vault and the
+                                                record (refused for one that is whole), so the move can finish. Asks
+                                                for the password and the two-factor code
     python -m vault.cli relink-photos           after restoring a backup older than a key rotation: puts each photo's
                                                 current key (sealed beside it to the master key) back into the database,
                                                 only when it traces back to the key this database holds
@@ -41,6 +52,23 @@ UNCHECKED = ("Not checked: this machine has no record of this {what}, so it can'
              "sealed to your master key (that takes only its public half). Use it only if it came from your own vault "
              "folder, and check its date and contents before you rely on it.")
 DB = os.environ.get("CRM_DB", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "crm.db"))
+
+def _second_factor(con):
+
+    import auth
+    waits_ = auth.code_wait_words()
+    if waits_:
+        sys.exit(waits_ + " Nothing was done.")
+    code = getpass.getpass("Two-factor code (or a recovery code): ")
+    if not auth.second_factor_ok(con, code):
+        sys.exit("That isn't the two-factor code. Nothing was done.")
+
+def _history(con, what):
+
+    from datetime import datetime
+    con.execute("INSERT INTO audit (at, action, who) VALUES (?,?,?)",
+                (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), what, "Owner"))
+    con.commit()
 
 def _unlock():
 
@@ -124,7 +152,7 @@ def main(argv):
             return 0
     if cmd == "relink-photos":
         import json
-        import pyrage
+        import agecrypt as AC
         import photostore as P
         from . import keys as K
         secret = getpass.getpass("Master key: ")
@@ -142,7 +170,7 @@ def main(argv):
             if not kp.exists():
                 missing += 1
                 continue
-            m = json.loads(pyrage.decrypt(kp.read_bytes(), [ident]))
+            m = json.loads(AC.decrypt(kp.read_bytes(), [ident]))
             if m.get("id") != r[0] or int(m.get("size") or -1) != int(r[2]):
                 continue
             if m["fkey"] == r[1]:
@@ -174,7 +202,7 @@ def main(argv):
         return 0
     if cmd == "recover-photos" and len(argv) in (2, 4):
         import json
-        import pyrage
+        import agecrypt as AC
         from pathlib import Path
         import photostore as P
         from . import keys as K
@@ -196,7 +224,7 @@ def main(argv):
             if kp.stem in known or not lap.exists():
                 continue
             try:
-                m = json.loads(pyrage.decrypt(kp.read_bytes(), [ident]))
+                m = json.loads(AC.decrypt(kp.read_bytes(), [ident]))
             except Exception as e:
                 print(f"skipped {kp.name}: its key record could not be opened ({e.__class__.__name__})")
                 failed += 1
@@ -276,6 +304,52 @@ def main(argv):
         print(f"Re-wrapped: work factor {got[0]} -> {got[1]}. Put this keyring.json back in the data folder "
               "(with Lumen Aureum stopped), then sign in as usual.")
         return 0
+    if cmd == "studio-key" and len(argv) in (2, 3) and argv[2:] in ([], ["--older"]):
+        import studiokey
+        _unlock()
+        con = D.connect(DB)
+        try:
+            get_, _ = studiokey.db_access(con)
+            text, n = studiokey.export_text(get_, older=bool(argv[2:]))
+            if not text:
+                sys.exit("This studio has no such key (one is made the first time something is sealed to it)."
+                         if not argv[2:] else "This studio has no earlier key (nothing was sealed to it before 1.8).")
+            if os.path.lexists(argv[1]):
+                sys.exit(f"{argv[1]} already exists; name a new file.")
+            _second_factor(con)
+            try:
+                fd = os.open(argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                sys.exit(f"{argv[1]} already exists; name a new file.")
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            _history(con, "Studio message key exported to a file (from the command line)" if not argv[2:] else
+                     f"Studio message keys exported to a file: {n} earlier key{'s' if n != 1 else ''} "
+                     "(from the command line)")
+        finally:
+            con.close()
+        print(f"Wrote {argv[1]}" + (f" ({n} earlier keys, each labeled)" if argv[2:] and n != 1 else "") +
+              ". It opens everything sealed to this studio: keep it as safe as the master key, and delete it when you "
+              "are done. Your History says it was written.")
+        return 0
+    if cmd == "remove-archive" and len(argv) == 2:
+        import pqvault
+        from . import web as VW
+        _unlock()
+        con = D.connect(DB)
+        try:
+            _second_factor(con)
+            try:
+                sid, where = pqvault.remove_damaged(con, argv[1], VW.store_backends())
+            except ValueError as e:
+                sys.exit(str(e))
+            _history(con, f"Removed a damaged archive of sealed session {sid} from the vault ({where}); the session's "
+                          "move to its new key can now finish (from the command line)")
+        finally:
+            con.close()
+        print(f"Removed {argv[1]} from the vault and from the record. To finish the session's move to its new key, "
+              "open Settings, Security, Upgrading your master key, and carry on with your master key.")
+        return 0
     if cmd == "rotate":
         import rotate
         pw = getpass.getpass("Password: ")
@@ -292,3 +366,4 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+

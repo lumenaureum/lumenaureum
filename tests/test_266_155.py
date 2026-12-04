@@ -35,3 +35,4 @@ def test_the_keyword_matches_healthz(tmp_path, monkeypatch):
 
 def test_plain_style():
     assert "—" not in WATCH
+

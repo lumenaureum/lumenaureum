@@ -45,3 +45,4 @@ def test_one_event_is_the_link_entry_in_a_file_of_its_own():
     assert "".join(calfeed.fold(ln) + "\r\n" for ln in lines) in one
     assert one.startswith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n") and one.endswith("END:VEVENT\r\nEND:VCALENDAR\r\n")
     assert "STATUS:TENTATIVE" in one and "X-WR-CALNAME" not in one
+

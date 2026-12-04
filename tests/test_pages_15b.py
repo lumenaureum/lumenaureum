@@ -6,6 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_user_testing_fixes import _app, _q, _new, E
+from clockpin import freeze_clock
 
 CSS = open(os.path.join(ROOT, "static", "style.css")).read()
 
@@ -143,11 +144,12 @@ def test_events_are_list_rows_and_the_event_header_holds_facts_only(tmp_path, mo
     assert not re.search(r"<(button|form)\b", head)
 
 def test_timeline_labels_on_a_phone_never_meet_each_other_today_or_the_shoot(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
-    sid = _new(A, c, "family", shoot_date=__import__("datetime").date.fromordinal(
-        __import__("datetime").date.today().toordinal() + 40).isoformat())
+    today = A.today()
+    sid = _new(A, c, "family", shoot_date=(today + A.timedelta(days=40)).isoformat())
     con = A.connect()
-    con.execute("UPDATE sessions SET created=date('now', '-300 days'), stage='booked' WHERE id=?", (sid,))
+    con.execute("UPDATE sessions SET created=?, stage='booked' WHERE id=?", ((today - A.timedelta(days=300)).isoformat(), sid))
     con.commit()
     con.close()
     page = _page(c, "/c/1")
@@ -158,3 +160,4 @@ def test_timeline_labels_on_a_phone_never_meet_each_other_today_or_the_shoot(tmp
     phone = [x for minor, x in ticks if not minor]
     assert phone and all(b - a >= 15 for a, b in zip(phone, phone[1:]))
     assert all(abs(x - today) >= 13 and abs(x - shoot) >= 13 for x in phone)
+

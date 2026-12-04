@@ -31,3 +31,4 @@ if __name__ == "__main__":
         args += tls_args(cert, key)
     nodump.harden()
     os.execvp("gunicorn", args + ["app:app"])
+

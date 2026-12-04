@@ -109,3 +109,4 @@ def test_keep_clears_the_offer_in_either_case(site):
     _sweep(site)
     site.c.post("/galleries/strays/keep", environ_base=E)
     assert (site.host / gid).is_dir() and FOUND not in _today(site)
+

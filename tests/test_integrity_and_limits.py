@@ -139,3 +139,4 @@ def test_unrecorded_backup_files_are_adopted(tmp_path, monkeypatch):
         assert sha == hashlib.sha256(b"half an upload").hexdigest()
     finally:
         con.close()
+

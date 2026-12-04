@@ -192,7 +192,7 @@ def test_setup_offers_no_way_to_turn_passphrases_off_on_s3(app_env):
     page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
     assert "Turn passphrases off" not in page and "s3_codewords_off" not in page
     m = re.search(r'<div class="be" data-be="gallery_s3"><div class="hint">([^<]*)', page)
-    assert "passphrase" not in m.group(1) and "Print orders and the inquiry form need a web host that runs PHP." in m.group(1)
+    assert "passphrase" not in m.group(1) and "Print orders, the inquiry form, and clients closing their own gallery need a web host that runs PHP." in m.group(1)
     import hostcheck
     assert dict((k, lb) for k, lb in hostcheck.FEATURES)["codeword"] == "Limits guesses at a gallery passphrase"
     assert "codeword" in hostcheck.GATED and not hasattr(hostcheck, "gate_fails")
@@ -470,3 +470,4 @@ def test_add_a_passphrase_back_makes_one_and_offers_the_ways_to_tell(site):
     assert (off, redo, tell, fixed) == (0, 0, 1, "word")
     assert site.link(sid).endswith("&c=1")
     assert "The gallery has a new passphrase: tell the client" in _page(site, f"/c/{hid}?s={sid}")
+

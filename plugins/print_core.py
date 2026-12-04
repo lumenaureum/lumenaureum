@@ -187,48 +187,34 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
     def put(k, v):
         x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, str(v)))
 
+    def _key_get(k):
+        return setting(k, "") or ""
+
+    def _key_add(k, v):
+        x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING", (k, v))
+
     def studio_pem():
 
-        pem = setting("site_inquiry_key")
-        if not pem:
-            from cryptography.hazmat.primitives import serialization
-            from cryptography.hazmat.primitives.asymmetric import ec
-            k = ec.generate_private_key(ec.SECP256R1())
-            pem = k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                  serialization.NoEncryption()).decode()
-            put("site_inquiry_key", pem)
-        return pem
+        import studiokey
+        return studiokey.current_pem(_key_get, _key_add)
 
     def key_map():
 
-        from cryptography.hazmat.primitives import serialization
-        import sealed
-        out = {}
-        pems = [studio_pem()]
-        try:
-            pems += json.loads(setting("prints_old_keys") or "[]")
-        except ValueError:
-            pass
-        for pem in pems:
-            try:
-                k = serialization.load_pem_private_key(pem.encode(), password=None)
-            except Exception:
-                continue
-            raw = k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-            out[sealed.kid_of(raw)] = k
-        return out
+        import studiokey
+        studio_pem()
+        return studiokey.opening_keys(_key_get)
 
     def studio_public():
-        from cryptography.hazmat.primitives import serialization
-        k = serialization.load_pem_private_key(studio_pem().encode(), password=None)
-        return k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        import studiokey
+        return studiokey.public_raw(studio_pem())
 
     def gallery_row(sid=None, gid=None):
         if sid is not None:
             return q("""SELECT g.*, s.gallery_id, s.type, s.id AS sid, s.household_id FROM galleries g JOIN sessions s
-                        ON s.id=g.session_id WHERE g.session_id=?""", (sid,), one=True)
+                        ON s.id=g.session_id WHERE g.session_id=? AND s.delivery IS NULL""", (sid,), one=True)
         return q("""SELECT g.*, s.gallery_id, s.type, s.id AS sid, s.household_id FROM galleries g JOIN sessions s
-                    ON s.id=g.session_id WHERE s.gallery_id=? OR g.link_was=? ORDER BY s.gallery_id=? DESC""",
+                    ON s.id=g.session_id WHERE (s.gallery_id=? OR g.link_was=?) AND s.delivery IS NULL
+                    ORDER BY s.gallery_id=? DESC""",
                  (gid, gid, gid), one=True)
 
     def unopened_dir(gid):
@@ -457,7 +443,8 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
         fp = G.host_fingerprint()
         rows = q("""SELECT s.gallery_id, s.id AS sid FROM galleries g JOIN sessions s ON s.id=g.session_id
                     JOIN print_galleries p ON p.session_id=g.session_id
-                    WHERE g.upload_state='up' AND g.removed_at IS NULL AND p.ever=1 AND (g.host_fp IS NULL OR g.host_fp=?)""", (fp,))
+                    WHERE g.upload_state='up' AND g.removed_at IS NULL AND p.ever=1 AND s.delivery IS NULL
+                    AND (g.host_fp IS NULL OR g.host_fp=?)""", (fp,))
         n = 0
         host = None
         for r_ in rows:
@@ -670,6 +657,7 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
         fp = G.host_fingerprint()
         rows = q("""SELECT pg.session_id, s.gallery_id FROM print_galleries pg JOIN sessions s ON s.id=pg.session_id
                     JOIN galleries g ON g.session_id=pg.session_id WHERE pg.offer_sig != '' AND g.removed_at IS NULL
+                    AND s.delivery IS NULL
                     AND (g.host_fp IS NULL OR g.host_fp=?)""", (fp,))
         host, failed = None, 0
         for r_ in rows:
@@ -754,3 +742,4 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
         record_order=record_order, price_list_of=price_list_of, list_price=list_price, old_items=old_items,
         collect_from=collect_from, collect_all=collect_all, held=held, trim_ship=trim_ship, offers_down=offers_down,
         items_ro=items_ro)
+

@@ -35,3 +35,4 @@ def test_a_1_2_gallery_is_not_moved_until_it_has_a_new_passphrase(upgraded, who)
     assert (old_dir / gid / "index.html").read_text() == before
     hist = " ".join(r[0] for r in _q(A, "SELECT action FROM audit"))
     assert "Left on the earlier host until each has a new passphrase" in hist
+

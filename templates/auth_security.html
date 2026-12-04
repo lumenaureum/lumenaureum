@@ -28,9 +28,11 @@
 {% endif %}
 
 {% call sui.section('Password', id='password') %}
+  {% if must_change %}<p class="sui-err" role="alert" id="pw-must">{{ must_change }}</p>{% endif %}
   <form method="post" class="f" autocomplete="off"><input type="hidden" name="act" value="password">
     <div><label class="l" for="pw-current">Current password</label><input type="password" id="pw-current" name="current" autocomplete="current-password" required></div>
-    <div><label class="l" for="pw-new">New password ({{ min_pw }}+ characters)</label><input type="password" id="pw-new" name="password" autocomplete="new-password" minlength="{{ min_pw }}" required></div>
+    <p class="sui-hint" id="pw-suggest">{% if suggestion %}A strong passphrase you could use: <b class="mono pw-words">{{ suggestion }}</b>. Save it in your password manager or write it down somewhere safe. {% endif %}<a href="?suggest=1#pw-suggest">Suggest a strong passphrase</a></p>
+    <div><label class="l" for="pw-new">New password ({{ min_pw }}+ characters, not a common password)</label><input type="password" id="pw-new" name="password" autocomplete="new-password" minlength="{{ min_pw }}" required></div>
     <div><label class="l" for="pw-new2">New password again</label><input type="password" id="pw-new2" name="password2" autocomplete="new-password" required></div>
     <div class="sui-save"><button class="ui-btn ui-btn-primary">Change password</button></div></form>
   {% if pw_work %}<p class="sui-hint" id="pw-strength">How costly each guess is, for someone with a stolen copy of your data, depends on this
@@ -66,7 +68,7 @@
   <form method="post" class="f" autocomplete="off"><input type="hidden" name="act" value="newmaster">
     <div><label class="l" for="cur-newmaster">Current password</label><input type="password" id="cur-newmaster" name="current" autocomplete="current-password" required></div>
     <div><label class="l" for="code-newmaster">Two-factor code{{ help("The code from your phone's authenticator app, or one of your recovery codes.") }}</label><input id="code-newmaster" name="code" inputmode="numeric" autocomplete="one-time-code" required></div>
-    <div><label class="l" for="old-newmaster">Old master key, if you have it{{ help("Still have the old key? Type it here and everything sealed with it moves to the new key, so nothing stays closed to you. Lost it? Leave this empty. If the old key may have been seen, a new key is not enough on its own: rotate the data key afterwards too.") }}</label><input type="password" id="old-newmaster" name="old_master" placeholder="AGE-SECRET-KEY-1..." autocomplete="off"></div>
+    <div><label class="l" for="old-newmaster">Old master key, if you have it{{ help("Still have the old key? Type it here and everything sealed with it moves to the new key, so nothing stays closed to you. Lost it? Leave this empty. If the old key may have been seen, a new key is not enough on its own: rotate the data key afterwards too.") }}</label><input type="password" id="old-newmaster" name="old_master" placeholder="AGE-SECRET-KEY-PQ-1..." autocomplete="off"></div>
     <div class="sui-save"><button class="ui-btn ui-btn-quiet">Make a new master key</button></div></form>
   {% endcall %}
 {% endcall %}

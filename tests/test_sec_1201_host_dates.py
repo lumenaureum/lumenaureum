@@ -1,13 +1,20 @@
 import os
 import sys
-import time
 from datetime import date, timedelta
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_download_gallery import E, build, env, join, row, session
 from helpers import host_write
+from clockpin import freeze_clock
 
 TODAY = date(2026, 12, 1)
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    return freeze_clock(monkeypatch)
 
 def test_the_day_from_the_host_is_believed_only_when_it_can_be_right(env):
     G = env[2]
@@ -20,9 +27,10 @@ def test_the_day_from_the_host_is_believed_only_when_it_can_be_right(env):
     assert ck("2031-01-01T00:00:00Z", "2026-11-20", TODAY) == ("2026-12-01", "2026-12-01", False)
     assert ck("not a date", None, TODAY) == ("2026-12-01", "2026-12-01", False)
 
-def test_a_done_time_before_the_put_back_or_in_the_future_is_ignored(env):
+def test_a_done_time_before_the_put_back_or_in_the_future_is_ignored(env, calm_day):
     G = env[2]
-    now = time.time()
+    now = calm_day.timestamp()
+
     assert G.checked_done_at(int(now) - 60, date.today().isoformat(), now) == int(now) - 60
     assert G.checked_done_at(int(now) + 86400, None, now) is None
     assert G.checked_done_at(86400 * 365, date.today().isoformat(), now) is None
@@ -54,3 +62,4 @@ def test_a_readable_zip_left_by_a_crash_is_removed_at_unlock(env):
     assert any(getattr(f, "__name__", "") == "sweep_plain_leftovers" for f in A.UNLOCK_HOOKS)
     assert G.sweep_plain_leftovers() == 2
     assert not z.exists() and not b.exists() and keep.is_dir()
+

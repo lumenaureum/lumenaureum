@@ -301,3 +301,4 @@ def test_the_topic_menu_fits_a_phone(studio):
     assert phone and "position: fixed; left: 8px; right: 8px" in phone.group(1)
     rows = re.search(r"\.ui-topic-pop \.ui-topic-item \{([^}]*)\}", css)
     assert rows and "min-height: 44px" in rows.group(1)
+

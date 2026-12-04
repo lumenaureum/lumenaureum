@@ -134,3 +134,4 @@ def test_the_apps_pdfs_draw_a_cjk_client_name(studio, caplog):
         text = subprocess.run(["pdftotext", "-", "-"], input=r.data, capture_output=True, check=True).stdout.decode()
         assert NAMES["Chinese"] in text or NAMES["Japanese"] in text or NAMES["Korean"] in text, (url, text[:300])
         assert not missing(caplog), (url, missing(caplog))
+

@@ -11,6 +11,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import CALM, freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -34,6 +35,7 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(k, str(tmp_path / v))
     monkeypatch.setenv("CRM_PHOTO_FOLDERS", "1")
     fresh_modules()
+    freeze_clock(monkeypatch)
     import app as A
     c = signed_in_client(A)
     c.post("/setup/shoot", data={"preset_families": "1", "preset_realestate": "1"}, environ_base=E)
@@ -51,7 +53,8 @@ def env(tmp_path, monkeypatch):
 def session(A, type_="realestate", **cols):
     con = A.connect()
     cur = con.execute("INSERT INTO sessions (household_id, type, stage, shoot_date) VALUES (1, ?, 'shot', ?)",
-                      (type_, (date.today() - timedelta(days=3)).isoformat()))
+                      (type_, (CALM - timedelta(days=3)).isoformat()))
+
     sid = cur.lastrowid
     for k_, v_ in cols.items():
         con.execute(f"UPDATE sessions SET {k_}=? WHERE id=?", (v_, sid))
@@ -330,3 +333,4 @@ def test_page_takes_the_card_itself_from_the_folder_picker(tmp_path, monkeypatch
     finally:
         br.close()
         pw.stop()
+

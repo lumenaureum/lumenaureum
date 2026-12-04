@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -107,6 +108,15 @@ def upgraded(tmp_path, monkeypatch):
     _place(tmp_path)
     return _open(tmp_path, monkeypatch) + (tmp_path,)
 
+LATER = date(2026, 12, 9)
+
+@pytest.fixture
+def upgraded_later(tmp_path, monkeypatch):
+
+    freeze_clock(monkeypatch, on=LATER)
+    _place(tmp_path)
+    return _open(tmp_path, monkeypatch) + (tmp_path,)
+
 def test_the_fixture_is_a_1_2_0_database():
     assert EXPECTED["schema_version"] == V120_SCHEMA and EXPECTED["made_with"].startswith("1.2.0")
     assert EXPECTED["app_version"] == "1.2.0"
@@ -137,7 +147,7 @@ def test_the_schema_moves_to_the_current_version_after_a_sealed_backup(upgraded)
     assert A.SCHEMA_VERSION >= V120_SCHEMA
     assert _q(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION
     assert taken == (["upgrade"] if A.SCHEMA_VERSION > V120_SCHEMA else [])
-    assert A.SCHEMA_VERSION == 11 and taken == ["upgrade"]
+    assert A.SCHEMA_VERSION == 12 and taken == ["upgrade"]
     cols = {t: [r[1] for r in _q(A, f"PRAGMA table_info({t})")] for t in ("bill_snapshots", "sessions", "galleries")}
     assert "html" in cols["bill_snapshots"] and {"priced_on", "delivery_method"} <= set(cols["sessions"])
     assert set(NEW_GALLERY_COLS) | {"proof", "prune_due"} <= set(cols["galleries"])
@@ -453,9 +463,9 @@ def test_the_new_gallery_columns_start_sane(upgraded):
         page = _page(c, f"/c/{hid}?s={sid}")
         assert "Move galleries" not in page and "Put back online" not in page
 
-def test_a_gallery_check_keeps_the_1_2_galleries_online(upgraded, monkeypatch):
+def test_a_gallery_check_keeps_the_1_2_galleries_online(upgraded_later, monkeypatch):
 
-    A, c, taken, tmp_path = upgraded
+    A, c, taken, tmp_path = upgraded_later
     from plugins import gallery as G
     monkeypatch.setitem(A.app.config, "clock_ok", lambda: False)
     before = {sid: _manifest(A, G, tmp_path, int(sid))[2] for sid in EXPECTED["download_galleries"]}
@@ -490,3 +500,4 @@ def test_older_code_refuses_a_newer_database(upgraded, monkeypatch):
     monkeypatch.setattr(A, "SCHEMA_VERSION", A.SCHEMA_VERSION - 1)
     with pytest.raises(A.SchemaTooNew):
         A.init_db()
+

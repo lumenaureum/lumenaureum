@@ -241,3 +241,4 @@ def test_delivery_letters_are_editable_and_drafts_until_reviewed(studio):
     assert "hands over the photos." in text and "favorite" in text and "transfers to you all copyright" not in text
     c.post("/settings/wording/transfer", data={"reset": "1"}, environ_base=E)
     assert "Copyright transfer wording" in c.get("/settings/wording/transfer", environ_base=E).get_data(as_text=True)
+

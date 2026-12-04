@@ -99,7 +99,7 @@
   {% if days %}<p class="ui-mute">{{ n_sh }} shoot{{ '' if n_sh == 1 else 's' }}, {{ n_due }} step{{ '' if n_due == 1 else 's' }}</p>{% else %}<p class="ui-mute">Nothing booked in the next two weeks.</p>{% endif %}
   {% for d in days %}{% set label_ = d.date.strftime('%a %b %-d') %}
     {% set rows_ %}{% for sh in d.shoots %}{{ ui.list_row(url_for('event_view', eid=sh.eid) if sh.event else url_for('client_stage', hid=sh.hid, s=sh.sid), ('Penciled in: ' if sh.penciled else 'Not penciled: ' if sh.lead else 'Shoot: ') ~ sh.name,
-        (clock(sh.time) if sh.time else ('%d families' % sh.n if sh.event else 'no start time yet')) ~ (', sunset ' ~ sh.light.sunset if sh.light else ''), '' if sh.lead else ui.chip('Shoot', 'attention')) }}{% endfor %}
+        (clock(sh.time) if sh.time else (('1 family' if sh.n == 1 else '%d families' % sh.n) if sh.event else 'no start time yet')) ~ (', sunset ' ~ sh.light.sunset if sh.light else ''), '' if sh.lead else ui.chip('Shoot', 'attention')) }}{% endfor %}
       {%- set all_d_ = request.args.get('show') == 'day-' ~ d.iso %}
       {% for x in (d.due if all_d_ else d.due[:5]) %}{{ ui.list_row(url_for('event_view', eid=x.eid) if x.eid else (url_for('client_stage', hid=x.hid) if x.hid else x.who), x.name, x.what) }}{% endfor %}
       {% if d.due|length > 5 and not all_d_ %}<p class="ui-shortlist-more">{{ ui.go(url_for('home', show='day-' ~ d.iso) ~ '#day-' ~ d.iso, 'All ' ~ d.due|length ~ ' steps that day') }}</p>{% endif %}{% endset %}

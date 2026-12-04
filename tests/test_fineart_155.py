@@ -7,12 +7,14 @@ import pytest
 
 import prints_env as PE
 from prints_env import E, GID
+from clockpin import freeze_clock
 from helpers import hosted
 
 OID = "f" * 32
 
 @pytest.fixture
 def e(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     return PE.make(tmp_path, monkeypatch, proofs=True)
 
 def orders(e):
@@ -104,6 +106,7 @@ def test_a_proofing_gallery_built_without_the_full_files_asks_for_a_build(tmp_pa
     assert got["proofs"] and got["switch"] and got["note"] == "Build the gallery again to offer prints from these proofs."
 
 def test_a_plain_proofing_gallery_offers_no_prints_by_default(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     e = PE.make(tmp_path, monkeypatch, on=False)
     e.G.build(GID, e.tmp / "src", e.key, picks=dict(post=True), brand=dict(client="The Sample Family"))
     e.G.mark_online(GID)
@@ -117,3 +120,4 @@ def test_a_plain_proofing_gallery_offers_no_prints_by_default(tmp_path, monkeypa
         assert not e.A.app.config["prints_keep_full"](s)
         got = e.A.app.config["prints_offer"](s)
     assert got["proofs"] and not got["switch"] and not got["note"]
+

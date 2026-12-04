@@ -8,6 +8,12 @@ from journey_env import E, day, make_studio, new_session, one, run, sql
 from journey_walker import parse
 from test_305_journeys import quoted, retouch
 from test_307_fixes import booked, page, skipped_lines, stage, usb_paid_at_shot
+from clockpin import freeze_clock
+
+@pytest.fixture
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
@@ -107,7 +113,7 @@ def test_308d_f_undo_the_handover_on_a_no_retouching_session(studio):
 
     assert stage(A, sid) == "shot" and "Delivered since" not in p
 
-def test_308e_the_client_gallery_says_the_day_it_was_shot(studio):
+def test_308e_the_client_gallery_says_the_day_it_was_shot(calm_day, studio):
     A, c = studio
     sid = booked(A, c, when=14)
     c.post(f"/session/{sid}/quick", data={"act": "mark_shot"}, environ_base=E)
@@ -123,6 +129,7 @@ def test_308g_paperwork_refreshes_in_place(studio):
     sec = next((n for n in parse(page(c, sid)).iter() if n.get("id") == "paperwork"), None)
     assert sec is not None and sec.has("data-ui-part")
 
+@pytest.mark.real_clock("measures elapsed time since the last gallery check, not the calendar")
 def test_308h_inquiry_codeword_waits_for_an_online_gallery_and_no_stale_check_time(studio):
     A, c = studio
     form = c.get("/inquiry?hid=1&type=family", environ_base=E).get_data(as_text=True)
@@ -242,3 +249,4 @@ def test_308q_r_viewer_and_gallery_lines_agree():
     assert 'if (!seen && !PREVIEW && sig() === "[]") openW();' in v
     g = open(os.path.join(root, "templates", "_gallery_block.html")).read()
     assert "'view and download' if (dl_online if stale else dl) else 'view'" in g
+

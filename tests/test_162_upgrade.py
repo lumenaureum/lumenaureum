@@ -72,3 +72,4 @@ print('FALSE_FACES', 'face photos file made with this backup could not be opened
 """, fresh)
     assert "REVIEW True" in out, out
     assert "FALSE_FACES False" in out, out
+

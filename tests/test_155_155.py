@@ -7,6 +7,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 from test_ui_library import bare_labels, one_offs
 
@@ -19,6 +20,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     con = A.connect()
     try:
@@ -286,7 +288,7 @@ def test_a_settings_file_brings_packing_lists_in(env):
 def test_a_new_master_key_rewraps_a_receipt_and_keeps_its_label(env):
     import json
     import photostore
-    import pyrage
+    import agecrypt as pyrage
     from vault import keys as K
     A, c = env
     turn_on(A)
@@ -325,3 +327,4 @@ def test_typed_forms_say_unsaved_changes(env):
     assert page.count("data-ui-unsaved") == 2
     tp = c.get("/settings/type/family", environ_base=E).get_data(as_text=True).split('id="packing"', 1)[1]
     assert "data-ui-unsaved" in tp.split("</form>", 1)[0]
+

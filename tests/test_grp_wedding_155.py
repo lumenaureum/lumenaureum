@@ -10,6 +10,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -23,6 +24,11 @@ def env(tmp_path, monkeypatch):
     c = signed_in_client(A)
     c.post("/setup/shoot", data={"preset_weddings": "1", "preset_engagements": "1", "preset_families": "1"}, environ_base=E)
     return A, c
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def sql(A, q_, args=()):
     con = A.connect()
@@ -396,3 +402,4 @@ def test_the_gate_lists_every_devices_file_for_a_new_device(php_host):
     assert listed == hn and DEV_A not in listed
     assert call(base + f"gate.php?f={hn}", proof=proof) == (200, a)
     assert call(base + f"gate.php?f={hn}")[0] == 403
+

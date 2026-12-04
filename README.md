@@ -8,7 +8,8 @@
 Free, open-source software that runs the business side of a photography studio, locally, not in the cloud. Take the tour: [lumenaureum.org](https://lumenaureum.org/).
 
 Lumen Aureum keeps track of clients and sessions, builds quotes from your own price list, handles agreements,
-scheduling, invoices, and receipts, and delivers finished photos through proofing galleries. Today lists what needs
+scheduling, invoices, and receipts, and delivers finished photos through encrypted online galleries, or as a sealed
+file the client opens on their own computer, offline. Today lists what needs
 you: today's shoots, new website inquiries, money past due, and the next step for each client.
 
 Client records are encrypted on disk and open only when you sign in.
@@ -41,6 +42,8 @@ laptop or a stolen drive exposes no client records.
   gallery's gate (Setup checks), otherwise the next time the app is unlocked. Every gallery asks for a passphrase the app makes (five words), so the link
   alone doesn't open it. A gallery already on your web host can be adopted into a session and brought up to date.
   What a link can and can't protect is in [docs/security.md](docs/security.md).
+- **Sealed file delivery** (optional, per session): the client gets one file that opens on their own Windows or Mac
+  computer, offline, with a passphrase from your letter. The photos never sit on a website.
 - **Photos**: two buckets per session, each saying what it is for. **Originals** keeps every file from the shoot, used or
   not (a second shooter's, images the client gave you): a complete backup, only ever added to.
   The **selection** is your presented work, where each photo can carry newer versions (retouched, re-cropped,
@@ -57,7 +60,8 @@ Lumen Aureum keeps your studio on your own machine, but it isn't cut off:
 - **Notices** (optional): a short ntfy notice to your phone when the studio restarts and stays locked.
 
 Some things it leaves to you on purpose, for now: it records payments rather than taking cards, and it doesn't send
-email or sync with an outside calendar or accounting program. Documents are PDFs you send from your own email, and
+email or sync with an accounting program. It can send your sessions to a calendar service (optional), each shown only
+as "Session" with its day, time and length. Documents are PDFs you send from your own email, and
 Finances gives you a year summary and CSV files for your accountant.
 
 ## What you shoot
@@ -74,9 +78,12 @@ so you can move to a new machine or start over without entering them again.
   restart until you sign in again. The app signs out after a time with no activity (8 hours unless you
   change it). Photos are uploaded into the app and encrypted as they arrive; they are never stored readable.
 - It speaks HTTPS from the first start, with its own certificate; you confirm its fingerprint once.
-- Sign-in uses a password and a code from an authenticator app. Only someone who can read its data folder or its
+- Sign-in uses a password of at least 16 characters and a code from an authenticator app. Only someone who can read its data folder or its
   container log (the person who installed it) can set up the owner account.
 - A master key, printed once and never stored by the app, recovers everything.
+- Your master key, each photo's key and your backups use post-quantum encryption (ML-KEM-768 with X25519, in the
+  standard `age` format). Every kind of encryption the app uses is listed in
+  [docs/crypto-inventory.md](docs/crypto-inventory.md).
 - Daily backups go to an encrypted vault on your NAS, an SFTP server, or S3-compatible storage, with an optional
   second copy.
 - By default it answers devices on your local network and refuses the rest, and only under the names you give it.

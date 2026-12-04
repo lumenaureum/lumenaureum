@@ -9,10 +9,16 @@ import pytest
 NEW = "Something new came in. Sign in to your studio to see it."
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 
 SERVER, TOPIC = "https://ntfy.example.net", "studio-k3j9x2q7"
 CFG = dict(server=SERVER, topic=TOPIC, token="")
 T0 = datetime(2026, 11, 21, 9, 0, 0)
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 @pytest.fixture
 def sent(monkeypatch):
@@ -202,7 +208,7 @@ def test_an_inquiry_is_counted_and_spam_is_not(tmp_path, monkeypatch):
     switch_on(c)
     c.post("/settings/studio-page/upload", environ_base=E)
     wait(S)
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     put_inquiry(web, S.seal_inquiry(pub, GOOD))
     put_inquiry(web, S.seal_inquiry(pub, dict(GOOD, hp="buy now")))
     assert A.app.config["studio_page_collect"]() == dict(added=1, dropped=1, bad=0)
@@ -211,3 +217,4 @@ def test_an_inquiry_is_counted_and_spam_is_not(tmp_path, monkeypatch):
     body = [s[1] for s in sent if s[2].get("Title") == "Studio inbox"]
     assert body == [NEW]
     assert "Ada" not in body[0] and "example.org" not in body[0]
+

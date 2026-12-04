@@ -7,6 +7,7 @@ import pytest
 
 import fake_lab
 import prints_env as PE
+from clockpin import freeze_clock
 from prints_env import E, GID
 
 OIDS = [f"{i:x}" * 32 for i in range(1, 15)]
@@ -17,6 +18,11 @@ TABLES = ("print_orders", "print_order_lines", "print_payments", "print_lab_cost
 @pytest.fixture
 def e(tmp_path, monkeypatch):
     return PE.make(tmp_path, monkeypatch)
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def sql(e, s, args=()):
     con = e.A.connect()
@@ -475,3 +481,4 @@ def test_a_1_4_0_install_that_is_off_keeps_its_count_after_the_update(e):
         fn()
     assert setting(e, "plugin_off_n_prints") == "1"
     assert "1 print order arrived while print orders are off" in today(e)
+

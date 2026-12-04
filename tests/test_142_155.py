@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -24,6 +25,12 @@ def env(tmp_path, monkeypatch):
     import app as A
     c = signed_in_client(A)
     return A, c
+
+@pytest.fixture(autouse=True)
+def calm_day(request, monkeypatch):
+
+    if "env" in request.fixturenames:
+        freeze_clock(monkeypatch)
 
 def _sql(A, sql, args=()):
     con = A.connect()
@@ -356,3 +363,4 @@ def test_tick_and_delete_in_place_on_a_phone(shot):
         ctx.close()
         b.close()
         pw.stop()
+

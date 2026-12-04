@@ -2,10 +2,18 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_stage_logic_150 import E, _in, _invoice_sent, _price, _session, _sql, env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _page(c, sid=1):
     return c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
@@ -99,3 +107,4 @@ def test_proofs_and_the_final_delivery_are_said_once(env):
                    "After that you deliver the final photos on a USB drive."], how
     _sql(A, "UPDATE sessions SET favorites='IMG_1' WHERE id=1")
     assert 'id="gal-how"' not in _page(c)
+

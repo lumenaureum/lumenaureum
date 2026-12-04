@@ -43,6 +43,7 @@ def _count_db_opens(monkeypatch):
     monkeypatch.setattr(auth.dbmod, "connect", spy)
     return opened
 
+@pytest.mark.real_clock("a sign-in code is made from the real time in seconds")
 def _sign_in(A, email=OWNER, when=None):
     import auth
     c = A.app.test_client()
@@ -131,3 +132,4 @@ def test_a_new_keyring_carries_the_hash_from_the_start(tmp_path, monkeypatch):
     out = tmp_path / "ring.staged"
     datakey.new_ring_for(new, TEST_PASSWORD, pub, path=out, owner_email=OWNER)
     assert datakey.owner_email_matches(OWNER, new, path=out) is True
+

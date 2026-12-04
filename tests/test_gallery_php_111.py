@@ -139,3 +139,4 @@ def test_gate_serves_picks_bin_only_with_the_proof(host):
     (d / "picks.bin").write_bytes(b"x" * 64)
     assert call(base + "gate.php?f=picks.bin", proof=proof)[0] == 404
     assert call(base + "gate.php?f=sealed.php", proof=proof)[0] == 404
+

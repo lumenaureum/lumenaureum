@@ -79,3 +79,4 @@ def test_saving_one_photo_description_keeps_what_was_typed_in_the_others(browser
         assert p.locator("[data-kept]").count() == 0
     finally:
         ctx.close()
+

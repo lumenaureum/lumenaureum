@@ -7,6 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
@@ -15,6 +16,7 @@ def _app(tmp_path, monkeypatch, presets=("newborn", "products", "realestate")):
         monkeypatch.setenv(k, str(tmp_path / v))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     c.post("/setup/shoot", data={f"preset_{p}": "1" for p in presets}, environ_base=E)
     con = A.connect()
@@ -117,3 +119,4 @@ def test_deposit_per_type(tmp_path, monkeypatch):
         A.db()
         assert A.deposit_required(sid) == 100.0
         assert "25% of the price" in " ".join(" ".join(x) if isinstance(x, (list, tuple)) else str(x) for x in A.C.build_terms("newborn"))
+

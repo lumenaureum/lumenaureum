@@ -27,7 +27,7 @@ EXPECTED = json.loads((FIXTURE / "expected.json").read_text())
 SIDE_FILES = ("keyring.json", "deletions.json", "doc-numbers.json", "ntfy.json")
 E = {"REMOTE_ADDR": "127.0.0.1"}
 SCHEMA = 10
-NOW = 11
+NOW = 12
 DIRS = ("galleries", "galleries-kept", "host", "web", "photos", "faces")
 HOST, EARLIER = EXPECTED["hosts"]["current"], EXPECTED["hosts"]["earlier"][0]
 BY = EXPECTED["sessions_by_name"]
@@ -226,7 +226,7 @@ def test_the_schema_moves_to_11_after_one_upgrade_backup(tmp_path, monkeypatch):
 
     _place(tmp_path)
     A, c, taken = _open(tmp_path, monkeypatch, version=_next_version())
-    assert A.SCHEMA_VERSION == NOW == SCHEMA + 1
+    assert A.SCHEMA_VERSION == NOW == SCHEMA + 2
     assert _q(A, "PRAGMA user_version")[0][0] == NOW
     assert taken == ["upgrade"] and SCHEMA_AT_BACKUP == [SCHEMA]
 
@@ -546,7 +546,8 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
         {s: {k: v[k] for k in keep} for s, v in EXPECTED["galleries_130"].items()}
     assert _on_host(A, tmp_path) == before
     assert [list(r) for r in _q(A, "SELECT gallery_id, host_fp, added FROM gallery_leftovers")] == EXPECTED["leftovers"]
-    assert {t: _table(A, t, o) for t, o in PRINT_TABLES} == EXPECTED["prints_tables"]
+    from helpers import prints_after_the_p384_offer
+    prints_after_the_p384_offer({t: _table(A, t, o) for t, o in PRINT_TABLES}, EXPECTED["prints_tables"])
     diaz = BY["diaz"]
     gid = EXPECTED["download_galleries"][str(diaz)]["gallery_id"]
     key = _q(A, "SELECT key FROM galleries WHERE session_id=?", (diaz,))[0][0]
@@ -573,7 +574,10 @@ def test_the_password_wrap_and_its_work_factor_are_kept(upgraded):
     import datakey
     n = EXPECTED["password_work"]
     assert n and datakey.password_work() == n
-    assert json.loads((tmp_path / "keyring.json").read_text()) == json.loads((FIXTURE / "keyring.json").read_text())
+    ring, was = json.loads((tmp_path / "keyring.json").read_text()), json.loads((FIXTURE / "keyring.json").read_text())
+
+    assert ring["password"] == was["password"] and ring["v"] == was["v"]
+    assert ring["master_kind"] == "pq" and ring["master_pub"].startswith("age1pq1") and ring["master"] != was["master"]
     page = _page(c, "/security")
     assert 'id="pw-strength"' in page and f"scrypt work factor {n}" in page
 
@@ -1249,3 +1253,4 @@ def test_the_photos_move_into_originals_and_the_selection_without_losing_anythin
     hid = _q(A, "SELECT household_id FROM sessions WHERE id=?", (BY["reyes"],))[0][0]
     p = _page(c, f"/c/{hid}?s={BY['reyes']}")
     assert "<b>Selection</b>" in p and "Retouched" in p
+

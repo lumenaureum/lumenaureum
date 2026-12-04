@@ -17,7 +17,7 @@ GID = "g-galPrints14aAAAAAAAAAAA"
 def keys():
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
-    k = ec.generate_private_key(ec.SECP256R1())
+    k = ec.generate_private_key(ec.SECP384R1())
     raw = k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
     return k, raw
 
@@ -78,7 +78,7 @@ def test_the_order_is_sealed_padded_and_passes_the_app_rules(res, tmp_path):
     key = base64.urlsafe_b64decode(json.loads("{}") or b"")
     del key
 
-    assert env[:7] == b"LAS1\x03\x04" + bytes([len(GID)]) and env[7:7 + len(GID)] == GID.encode()
+    assert env[:7] == b"LAS2\x03\x04" + bytes([len(GID)]) and env[7:7 + len(GID)] == GID.encode()
     assert env[7 + len(GID):15 + len(GID)] == sealed.kid_of(spk)
     assert b"Avery" not in env and b"avery@" not in env
     said = out["said"]
@@ -201,3 +201,4 @@ def test_the_invoice_checkbox_refusal_sits_at_the_checkbox(res):
     assert a["err"] == ["Tick \u2018I\u2019ll get an invoice\u2019 to continue."] and a["err_after_box"]
     assert a["focused"] and a["want"] and a["invalid"]
     assert "Sent to Sample Studio." in r["ack_first"]["said"][-1]
+

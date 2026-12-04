@@ -7,6 +7,12 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_client_page_141 import BASE, E, _needs, _page, _session, _tab, browser, env
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _x(A, sql, args=()):
     con = A.connect()
@@ -572,3 +578,4 @@ def test_the_details_forms_line_up_on_a_wide_screen(browser, env):
         assert len(set(tops[:4])) == 1 and len(set(tops[4:])) <= 1, tops
     finally:
         ctx.close()
+

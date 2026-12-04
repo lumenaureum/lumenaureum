@@ -56,3 +56,4 @@ def test_ignoring_a_device_never_hides_its_no(gal):
     from test_grp_wedding_155 import sql
     hist = [r_[0] for r_ in sql(A, "SELECT action FROM audit WHERE session_id=1 ORDER BY id")]
     assert any("That device said not to show: a.jpg, c.jpg" in h for h in hist)
+

@@ -203,3 +203,4 @@ def test_who_can_reach_this_names_the_request_and_both_install_kinds(env, monkey
         assert "compose.yaml" in page and "Additional Environment Variables" in page
     else:
         assert "compose.yaml" not in page and "environment the app starts with" in page
+

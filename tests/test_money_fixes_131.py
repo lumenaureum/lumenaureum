@@ -297,3 +297,4 @@ def test_environment_written_by_a_test_part_2():
     assert "CRM_LEAK_PROBE" not in os.environ
     assert os.environ.get("TZ") != "Pacific/Kiritimati"
     assert time.strftime("%z", time.localtime(0)) != "+1400"
+

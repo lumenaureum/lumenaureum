@@ -129,3 +129,4 @@ def test_the_docs_and_the_page_no_longer_overclaim(env):
     ops = re.sub(r"\s+", " ", open(os.path.join(ROOT, "docs", "operations.md")).read())
     assert "rotate the data key again" in ops
     assert "rotate the data key afterwards too" in shown
+

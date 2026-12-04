@@ -66,3 +66,4 @@ def test_revert_terms_to_default(tmp_path, monkeypatch):
     with A.app.test_request_context():
         assert not A.doc_reviewed("terms", key)
     assert "dance in the rain" not in C.fill(key, "weather")
+

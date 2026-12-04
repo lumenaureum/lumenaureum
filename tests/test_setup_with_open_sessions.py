@@ -43,6 +43,7 @@ STEPS = {
     "galleries": _host,
 }
 
+@pytest.mark.real_clock("measures elapsed time, not the calendar")
 @pytest.mark.parametrize("step", sorted(STEPS))
 def test_a_setup_step_saves_with_an_open_session(env, step):
     A, c, tmp = env
@@ -68,3 +69,4 @@ def test_turning_galleries_off_then_on_with_the_same_host_is_not_a_host_change(e
     d = dict(_host(tmp), gallery_path=str(tmp / "host") + "/")
     assert c.post("/setup/galleries", data=d, environ_base=E).status_code == 302
     assert not VW.config().get("gallery_host_prev")
+

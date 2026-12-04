@@ -92,3 +92,61 @@ def test_help_and_unknown_commands(install):
     assert _run(cli, [])[0] == 0
     code, out = _run(cli, ["nonsense"])
     assert code == 2 and "python -m vault.cli" in out
+
+TOTP = "JBSWY3DPEHPK3PXP"
+RECOVERY = ["0a0a-1b1b-2c2c", "3d3d-4e4e-5f5f", "6a6a-7b7b-8c8c"]
+
+def _owner(con):
+
+    from werkzeug.security import generate_password_hash
+    con.execute("""INSERT OR IGNORE INTO users (id, name, email, pw_hash, totp_secret, recovery) VALUES
+                   (1, 'Owner', 'owner@example.com', '', ?, ?)""",
+                (TOTP, json.dumps([generate_password_hash(c) for c in RECOVERY])))
+    con.commit()
+
+def _password_and_code():
+
+    left = list(RECOVERY)
+
+    def ask(prompt=""):
+        return left.pop(0) if "two-factor" in prompt.lower() else TEST_PASSWORD
+    return ask
+
+def test_studio_key_writes_the_key_that_opens_an_inquiry_without_the_app(install, monkeypatch, tmp_path):
+
+    import importlib.util
+    import sealed
+    import studiokey
+    A, cli, datakey, secret, store = install
+    monkeypatch.setattr(cli.getpass, "getpass", _password_and_code())
+    out_file = tmp_path / "studio.pem"
+    datakey.set_unlocked(datakey.unwrap_password(TEST_PASSWORD))
+    con = A.connect()
+    _owner(con)
+    made = studiokey.current_pem(*studiokey.db_access(con), create=False)
+    con.close()
+    datakey.lock()
+    if not made:
+        with pytest.raises(SystemExit):
+            _run(cli, ["studio-key", str(out_file)])
+        assert not out_file.exists()
+    datakey.set_unlocked(datakey.unwrap_password(TEST_PASSWORD))
+    con = A.connect()
+    pem = studiokey.current_pem(*studiokey.db_access(con))
+    con.close()
+    datakey.lock()
+    code, out = _run(cli, ["studio-key", str(out_file)])
+    assert code == 0 and out_file.read_text().strip() == pem.strip()
+    assert out_file.read_text().startswith("-----BEGIN PRIVATE KEY-----")
+    assert (out_file.stat().st_mode & 0o777) == 0o600
+    with pytest.raises(SystemExit):
+        _run(cli, ["studio-key", str(out_file)])
+    with pytest.raises(SystemExit):
+        _run(cli, ["studio-key", str(tmp_path / "old.pem"), "--older"])
+    env = sealed.seal_studio("inquiry", studiokey.public_raw(pem), b'{"v":1,"id":"' + b"ab" * 16 + b'"}')
+    spec = importlib.util.spec_from_file_location("la_decode", os.path.join(ROOT, "reference", "la_decode.py"))
+    la = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(la)
+    assert la.las_open(env, "inquiry", "", None, [la.load_studio_key(out_file.read_text())]) == \
+        b'{"v":1,"id":"' + b"ab" * 16 + b'"}'
+

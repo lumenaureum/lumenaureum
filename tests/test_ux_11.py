@@ -1,11 +1,13 @@
 import os
 import re
 import sys
+from datetime import date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_user_testing_fixes import _app, _q, _new, E
+from clockpin import freeze_clock
 
 def _page(c, url):
     r = c.get(url, environ_base=E, follow_redirects=True)
@@ -26,6 +28,7 @@ def _sql(A, sql, args=()):
 
 def _studio(tmp_path, monkeypatch):
 
+    freeze_clock(monkeypatch, on=date(2026, 11, 18))
     A, c = _app(tmp_path, monkeypatch)
     sid = _new(A, c, "family", subject_name="Ava")
 
@@ -235,3 +238,4 @@ def test_header_and_now_block_name_the_same_stage(tmp_path, monkeypatch):
     with A.app.test_request_context():
         A.db()
         assert A.days_in_stage(dict(id=sid, stage="inquiry")) <= 1
+

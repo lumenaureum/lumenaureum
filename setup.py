@@ -156,6 +156,108 @@ def cloud_name(c):
             return PROVIDERS[k]["name"]
     return ""
 
+def sealed_left_words(was, now):
+
+    try:
+        from plugins.gallery import fingerprint_of, host_label
+        old_fp, new_fp = fingerprint_of(was), fingerprint_of(now)
+        if not old_fp or old_fp == new_fp:
+            return ""
+        import arcacollect
+        con = _DB["connect"]()
+        try:
+            arcacollect.stamp_unknown(con, old_fp, host_label(was))
+            con.commit()
+            n = len(arcacollect.on_host(con, old_fp))
+        finally:
+            con.close()
+    except Exception:
+        return ""
+    if not n:
+        return ""
+    return (f"{n} sealed file{'s are' if n != 1 else ' is'} still on your previous web host {host_label(was)}. "
+            f"{'Their collect links keep' if n != 1 else 'Its collect link keeps'} working there, and Lumen Aureum "
+            "can't check or remove them from the new host. Remove them there once their collect ends, or switch back "
+            "to that host to have Lumen Aureum remove them. " + SEALED_UNCONFIRMED)
+
+SEALED_UNCONFIRMED = ("If you can't confirm they are gone from the earlier host, replace the delivery (make a new "
+                      "sealed file and send its new letter) or tell the client not to use the old link.")
+SEALED_FIRST_HISTORY = "Sealed file taken off the previous web host {host} before the switch, as you chose in Setup"
+
+def sealed_on(cfg):
+
+    try:
+        from plugins.gallery import fingerprint_of
+        fp = fingerprint_of(cfg) if cfg else ""
+        if not fp:
+            return 0
+        import arcacollect
+        con = _DB["connect"]()
+        try:
+            out = set(arcacollect.on_host(con, fp))
+            for (hp,) in con.execute("SELECT host_path FROM arca_files WHERE COALESCE(host_fp, '')='' AND "
+                                     "host_gone IS NULL AND COALESCE(host_path, '') != ''"):
+                out.add(str(hp).split("/", 1)[0])
+        finally:
+            con.close()
+        return len({f for f in out if arcacollect.SET_OK.fullmatch(f)})
+    except Exception:
+        return 0
+
+def remove_sealed_first(was, now, audit=lambda text, sid=None: None, busy=lambda sid: False):
+
+    removed = left = 0
+    said = []
+    try:
+        from plugins.gallery import fingerprint_of, host_label, open_host
+        old_fp = fingerprint_of(was)
+        if not old_fp or old_fp == fingerprint_of(now):
+            return 0, 0
+        import arcacollect
+        con = _DB["connect"]()
+        try:
+            arcacollect.stamp_unknown(con, old_fp, host_label(was))
+            con.commit()
+            folders = arcacollect.on_host(con, old_fp)
+            if not folders:
+                return 0, 0
+            try:
+                host = open_host(was)
+            except Exception:
+                return 0, len(folders)
+            words = SEALED_FIRST_HISTORY.format(host=host_label(was))
+            for folder in folders:
+                v = arcacollect.held(con).get(folder) or {}
+                if v.get("making") and busy(v.get("sid")):
+                    left += 1
+                    continue
+                r = con.execute("SELECT session_id, parts FROM arca_files WHERE substr(host_path, 1, ?)=? LIMIT 1",
+                                (len(folder) + 1, folder + "/")).fetchone()
+                arcacollect.hold(con, folder, sid=r[0] if r else None, parts=r[1] if r else None,
+                                 history=v.get("history") or words, host_fp=old_fp, host_name=host_label(was))
+                con.commit()
+                ok, v = arcacollect.take_off(con, folder, host, host_fp=old_fp)
+                if ok:
+                    removed += 1
+                    sid = v.get("sid")
+                    try:
+                        sid = sid if sid and con.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone() else None
+                    except Exception:
+                        sid = None
+                    said.append((v.get("history") or words, sid))
+                else:
+                    left += 1
+        finally:
+            con.close()
+    except Exception:
+        pass
+    for text, sid in said:
+        try:
+            audit(text, sid=sid)
+        except Exception:
+            pass
+    return removed, left
+
 def backend_from_form(f, prefix, old=None):
 
     old = old or {}
@@ -1011,6 +1113,16 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
 
     EMBED_BACKS = ("/vault#where", "/settings?tab=profile#location", "/settings?tab=general#where-home")
 
+    def inquiry_back(back_):
+
+        from urllib.parse import parse_qsl, urlsplit
+        u_ = urlsplit(back_ or "")
+        if u_.scheme or u_.netloc or u_.path != "/inquiry" or u_.fragment:
+            return False
+        args_ = parse_qsl(u_.query, keep_blank_values=True)
+        return bool(args_) and all(k_ in ("hid", "msg") and v_.isdigit() for k_, v_ in args_) and \
+            "hid" in dict(args_) and len(args_) == len(dict(args_))
+
     def nxt(step):
         i = SLUGS.index(step)
         if not complete() and i + 1 < len(SLUGS):
@@ -1060,6 +1172,10 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                         return redirect(url_for("home"))
                 else:
                     back_ = (f.get("back") or "")
+                    if step == "shoot" and complete() and inquiry_back(back_):
+                        from flask import session as fs_
+                        fs_["notice"] = "Saved."
+                        return redirect(back_)
                     if complete() and back_ in EMBED_BACKS:
                         from flask import session as fs_
                         if back_.startswith("/vault"):
@@ -1388,10 +1504,23 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 finally:
                     con_.close()
                 twin = copy_of(cfg, gh)
+                was_host = cfg.get("gallery_host") or cfg.get("gallery_host_off")
+                first_ = None
+                if f.get("sealed_remove_first") == "1" and was_host:
+                    import jobs as jobs_
+                    import arca_session
+                    first_ = remove_sealed_first(was_host, gh, audit=lambda text, sid=None: _app().audit_after(
+                                                     text, sid=sid, who="Lumen Aureum"),
+                                                 busy=lambda sid: sid is not None and jobs_.running(arca_session.job_key(sid)))
                 setup_host(cfg, gh)
                 put(gallery_base_url=base.rstrip("/") + "/")
                 import netsec
-                warn_ = " ".join(w_ for w_ in (netsec.only_here_words(base), copy_words(twin)) if w_)
+                first_words_ = ""
+                if first_ and first_[0]:
+                    first_words_ = (f"{first_[0]} sealed file{'s were' if first_[0] != 1 else ' was'} taken off the "
+                                    "previous web host first (History says so).")
+                warn_ = " ".join(w_ for w_ in (netsec.only_here_words(base), copy_words(twin), first_words_,
+                                               sealed_left_words(was_host, cfg.get("gallery_host"))) if w_)
                 if warn_:
                     from flask import session as fs_
                     fs_["notice"] = "Saved. " + warn_
@@ -1483,10 +1612,11 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             go_on =(url_for("setup_step", step=SLUGS[SLUGS.index("galleries") + 1])
                      if request.args.get("go") and not complete() and "galleries" in done() else "")
             base.update(gallery=gal, host_caps=host_caps(), web_certs=cert_rows(), cert_msg=request.args.get("cert", ""),
-                        go_on=go_on,
+                        go_on=go_on, sealed_here=sealed_on(cfg.get("gallery_host")) if cfg.get("gallery_host") else 0,
                         gallery_marked=gal.get("type") == "local" and
                         os.path.isfile(os.path.join(gal.get("path", ""), B.LocalBackend.MARKER)))
         elif step == "network":
             base.update(nets=[str(n) for n in allow_nets], me=request.remote_addr,
                         only=bool(os.environ.get("CRM_ALLOW_ONLY")), container=in_container())
         return base
+

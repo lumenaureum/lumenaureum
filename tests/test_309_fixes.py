@@ -121,3 +121,4 @@ def test_309e_the_agreement_price_reads_the_lines_after_a_drop_and_after_bringin
     c.post("/step/reopen", data={"task": tid}, environ_base=E)
     a_ = agreement_text(c, sid)
     assert "Additional retouching" in a_ and run(A, lambda: A.money(full)) in a_
+

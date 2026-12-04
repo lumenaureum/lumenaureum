@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
+from clockpin import freeze_clock
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 SEAL = "Finish editing: the readable copies get encrypted"
@@ -21,6 +22,7 @@ def _studio(tmp_path, monkeypatch, folders):
         monkeypatch.delenv("CRM_PHOTO_FOLDERS", raising=False)
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     shoot = (date.today() - timedelta(days=12)).isoformat()
     shipped = (date.today() - timedelta(days=5)).isoformat()
@@ -50,3 +52,4 @@ def test_a_plain_folder_keeps_the_reminder_with_its_explanation(tmp_path, monkey
     page = c.get("/", environ_base=E).data.decode()
     assert SEAL in page
     assert "Your master key still opens them for a reprint" in page
+

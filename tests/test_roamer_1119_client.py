@@ -3,9 +3,17 @@ import re
 import sys
 from datetime import timedelta
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_client_page_141 import E, _needs, _page, _session, env
 from test_walk_15 import _booked, _q, _row, _x
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _ago(A, n):
     return (A.today() - timedelta(days=n)).isoformat()
@@ -159,3 +167,4 @@ def test_reply_by_email_or_text_and_mark_how_it_went(env):
     con = A.connect()
     assert con.execute("SELECT channel FROM log WHERE session_id=1 AND summary='Replied to their message'").fetchone()[0] == "call"
     con.close()
+

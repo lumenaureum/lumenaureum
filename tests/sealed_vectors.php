@@ -12,19 +12,23 @@ function ok($cond, $name) {
 
 $purposes = [];
 foreach (SEALED_PURPOSES as $k => $p) { $purposes[$k] = ['code' => $p[0], 'mode' => $p[1], 'max' => $p[2], 'kinds' => $p[3]]; }
-ok($purposes == $V['purposes'] && array_keys($purposes) === array_keys($V['purposes']), 'purposes');
+$same = true;
+foreach ($V['purposes'] as $k => $p) { if (!isset($purposes[$k]) || $purposes[$k] != $p) { $same = false; } }
+ok($same, 'purposes');
 
 foreach ($V['valid'] as $v) {
     if (!isset($v['envelope_hex'])) { continue; }
     $env = hex2bin($v['envelope_hex']);
     $kid = $V['purposes'][$v['purpose']]['mode'] === 1 ? null : $K['kid_hex'];
+    $host = $V['format'] === 'LAS1' ? 'E_VERSION' : '';
     ok(sealed_check($env, $v['purpose'], $v['gid'], $kid) === '', $v['name'] . ':check');
-    ok(sealed_host_check($env, $v['purpose'], $v['gid'], $kid) === '', $v['name'] . ':host');
-    ok(sealed_host_check($env, $v['purpose'], $v['gid'], $kid === null ? null : hex2bin($kid)) === '', $v['name'] . ':host-raw-kid');
+    ok(sealed_host_check($env, $v['purpose'], $v['gid'], $kid) === $host, $v['name'] . ':host');
+    ok(sealed_host_check($env, $v['purpose'], $v['gid'], $kid === null ? null : hex2bin($kid)) === $host, $v['name'] . ':host-raw-kid');
     $d = sealed_decode($v['envelope_b64u'], $v['purpose']);
     ok($d[1] === '' && $d[0] === $env, $v['name'] . ':decode');
 }
 foreach ($V['invalid'] as $v) {
+    if ($V['format'] === 'LAS1' && $v['name'] === 'version-LAS2') { continue; }
     if (isset($v['envelope_rule'])) {
         $r = $v['envelope_rule'];
         $pre = hex2bin($r['prefix_hex']);
@@ -34,8 +38,9 @@ foreach ($V['invalid'] as $v) {
     }
     $x = $v['expect'];
     ok(sealed_check($env, $x['purpose'], $x['gid'], $x['kid_hex']) === $v['check'], $v['name'] . ':check');
-    ok(sealed_host_check($env, $x['purpose'], $x['gid'], $x['kid_hex']) === $v['host'], $v['name'] . ':host');
-    ok(sealed_status($v['host'] === '' ? 'E_AUTH' : $v['host']) === ($v['host'] === 'E_LONG' ? 413 : 400), $v['name'] . ':status');
+    $want = $V['format'] === 'LAS1' ? ($v['check'] !== '' ? $v['check'] : 'E_VERSION') : $v['host'];
+    ok(sealed_host_check($env, $x['purpose'], $x['gid'], $x['kid_hex']) === $want, $v['name'] . ':host');
+    ok(sealed_status($want === '' ? 'E_AUTH' : $want) === ($want === 'E_LONG' ? 413 : 400), $v['name'] . ':status');
 }
 foreach ($V['transport'] as $t) {
     $d = isset($t['d_rule']) ? str_repeat($t['d_rule']['char'], $t['d_rule']['len']) : $t['d'];

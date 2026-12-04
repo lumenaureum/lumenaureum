@@ -248,3 +248,4 @@ def test_caldav_follows_only_its_own_domain_and_xml_with_entities_is_refused():
     with pytest.raises(S.SendError):
         S.safe_xml(b'<?xml version="1.0"?><!doctype x SYSTEM "file:///etc/passwd"><x/>')
     assert S.safe_xml(b"<d:multistatus xmlns:d='DAV:'/>").tag == "{DAV:}multistatus"
+

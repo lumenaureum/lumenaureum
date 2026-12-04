@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from helpers import fresh_modules, signed_in_client
+from helpers import after_the_first_18_check, fresh_modules, limits_on_host, signed_in_client
+from clockpin import freeze_clock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from make_fixture import doc_text, doc_text_any
@@ -424,11 +425,17 @@ def test_the_1_2_galleries_picks_and_download_galleries_survive(upgraded):
         assert _in_request(A, lambda: steps(int(s_)))["Files delivered"] is want_["files_delivered"]
     assert EXPECTED["link_clause"] in doc_text_any(_page(c, f"/session/{BY['reyes']}/agreement"))
 
-def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
+@pytest.fixture
+def after_the_fixture(monkeypatch):
+
+    freeze_clock(monkeypatch, on=date(2027, 6, 16))
+
+def test_a_gallery_check_changes_nothing(after_the_fixture, upgraded, monkeypatch):
 
     A, c, taken, tmp_path = upgraded
     monkeypatch.setitem(A.app.config, "clock_ok", lambda: False)
     before = _on_host(A, tmp_path)
+    limits_before = {s: limits_on_host(tmp_path / HOST / _folder(A, int(s))) for s in before}
     assert c.post("/gallery/sync", environ_base=E).status_code in (302, 303)
     rows = _gallery_rows(A)
     keep = ("upload_state", "removed_at", "dark_at", "restored_at", "restore_days", "restore_once", "host_fp",
@@ -436,7 +443,14 @@ def test_a_gallery_check_changes_nothing(upgraded, monkeypatch):
     assert {s: {k: v[k] for k in keep} for s, v in rows.items()} == \
         {s: {k: v[k] for k in keep} for s, v in EXPECTED["galleries_130"].items()}
     after = _on_host(A, tmp_path)
-    assert after == before == EXPECTED["on_host"]
+    assert before == EXPECTED["on_host"]
+
+    assert after == after_the_first_18_check(before, HOST)
+    for s, was in limits_before.items():
+        now = limits_on_host(tmp_path / HOST / _folder(A, int(s)))
+        if was is not None:
+            keys = [k for k in ("days", "until", "unopened_until") if k in was]
+            assert {k: now.get(k) for k in keys} == {k: was[k] for k in keys} and now.get("gen"), s
     diaz = BY["diaz"]
     gid = EXPECTED["download_galleries"][str(diaz)]["gallery_id"]
     (tmp_path / HOST / gid / "seen.txt").write_text(date.today().isoformat() + "T12:00:00Z")
@@ -474,3 +488,4 @@ def test_the_studio_page_its_files_and_inquiries_are_kept(upgraded):
     c.post("/settings/studio-page/inquiries/review", data={"do": "add", "id": str(rid)}, environ_base=E)
     assert not _q(A, "SELECT 1 FROM studio_inquiry_review")
     assert _q(A, "SELECT source FROM households WHERE name='Grace Hopper'")[0][0] == "Website"
+

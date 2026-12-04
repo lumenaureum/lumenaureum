@@ -73,7 +73,7 @@ def _up_with_form(A, c, S):
     switch_on(c)
     upload(c, S)
     assert setting(A, "site_state") == "up", setting(A, "site_error")
-    return S.inquiry_public(setting(A, "site_inquiry_key"))
+    return S.inquiry_public(setting(A, "studio_key_p384"))
 
 def test_take_down_collects_then_removes_only_the_folders_own_files(env):
     A, c, S, tmp, web = env
@@ -106,16 +106,16 @@ def test_take_down_leaves_inquiries_it_could_not_collect(env):
     A, c, S, tmp, web = env
     pub = _up_with_form(A, c, S)
     waiting = put_inquiry(web, S.seal_inquiry(pub, GOOD))
-    key = setting(A, "site_inquiry_key")
+    key = setting(A, "studio_key_p384")
     con = A.connect()
-    con.execute("DELETE FROM settings WHERE key='site_inquiry_key'")
+    con.execute("DELETE FROM settings WHERE key='studio_key_p384'")
     con.commit(); con.close()
     c.post("/settings/studio-page/take-down", environ_base=E)
     wait(S)
     assert waiting.is_file() and (web / "inquiries" / ".htaccess").is_file()
     assert "1 inquiry still waiting" in setting(A, "site_note") and not (web / "index.html").exists()
     con = A.connect()
-    con.execute("INSERT INTO settings (key, value) VALUES ('site_inquiry_key', ?)", (key,))
+    con.execute("INSERT INTO settings (key, value) VALUES ('studio_key_p384', ?)", (key,))
     con.commit(); con.close()
     assert A.app.config["studio_page_collect"]()["added"] == 1
     c.post("/settings/studio-page/take-down", environ_base=E)
@@ -208,6 +208,7 @@ def test_builds_and_thumbnails_are_not_kept_in_the_clear(env):
     wait(S)
     assert not (S.SITE_ROOT / "ready").exists() and not (S.SITE_ROOT / "preview").exists()
 
+@pytest.mark.real_clock("sets file ages from the real clock; the app reads them the same way")
 def test_collection_removes_unfinished_writes_older_than_a_day(env):
     A, c, S, tmp, web = env
     _up_with_form(A, c, S)
@@ -254,6 +255,7 @@ def test_inquiry_php_counts_ipv4_by_address_and_ipv6_by_64(php_site):
     assert rate.startswith("<?php exit; ?>\n")
     assert "198.51" not in rate and "2001" not in rate
 
+@pytest.mark.real_clock("the inquiry form is a PHP program in its own process, which reads the real clock")
 def test_a_full_tracker_makes_room_instead_of_refusing_everyone(php_site):
     from plugins import studio_page as S
     site, post = php_site
@@ -344,3 +346,4 @@ def test_the_studio_page_warns_of_a_photo_without_a_description(env):
     c.post(f"/settings/studio-page/photos/{pid}/edit", data={"do": "alt", "alt": "A boat at dawn"}, environ_base=E)
     page = c.get("/settings/studio-page", environ_base=E).get_data(as_text=True)
     assert "no description" not in page and "No description yet" not in page
+

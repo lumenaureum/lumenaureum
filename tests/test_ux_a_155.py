@@ -8,6 +8,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -20,12 +21,17 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
+    freeze_clock(monkeypatch)
     c = signed_in_client(A)
     con = A.connect()
     con.execute("INSERT INTO households (id, name) VALUES (1, 'The Lanes')")
     con.execute("INSERT INTO people (id, household_id, name, role, is_minor) VALUES (1, 1, 'Dana Lane', 'adult', 0)")
     con.commit(); con.close()
     return A, c
+
+@pytest.fixture(autouse=True)
+def calm_day(env):
+    pass
 
 def new_session(A, days=30, stage="booked"):
     with A.app.test_request_context():
@@ -183,3 +189,4 @@ def test_recording_a_payment_on_a_family_row_comes_back_to_the_event(event):
     assert r.status_code == 302 and r.headers["Location"].endswith(f"/event/{eid}#families")
     with A.app.test_request_context():
         assert A.totals(sid)["due"] <= 0.005
+

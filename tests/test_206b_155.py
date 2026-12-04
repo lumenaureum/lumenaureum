@@ -92,3 +92,4 @@ def test_a_job_a_job_starts_still_runs_in_tests(e):
         assert ran == [1] and "crm.jobs_after" not in request.environ
     for k in ("t206b-outer", "t206b-inner"):
         jobs.JOBS.pop(k, None)
+

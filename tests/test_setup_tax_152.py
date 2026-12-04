@@ -15,3 +15,4 @@ def test_the_rate_box_is_where_a_tax_is_added(browser, env):
         assert p.locator("#f-tax_rate_0").count() == 0
     finally:
         ctx.close()
+

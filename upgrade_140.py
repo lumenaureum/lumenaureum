@@ -1172,3 +1172,4 @@ def status_line(q, G):
             "it waits for its web host. " + webtls.words(sw["why"][5:]) if sw.get("why") in hostcheck.CERT_WAITS else
             (sw.get("words") or sw.get("why")) + "."))
     return out
+

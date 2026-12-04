@@ -270,3 +270,4 @@ def test_choosing_a_web_host_fills_what_is_certain_and_says_where_to_find_the_re
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     finally:
         ctx.close()
+

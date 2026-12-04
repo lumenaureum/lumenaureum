@@ -67,3 +67,4 @@ def test_reset_wipes_clients_and_keeps_settings(env):
         assert con.execute("SELECT COUNT(*) FROM vault_objects WHERE kind='reset'").fetchone()[0] >= 1
     finally:
         con.close()
+

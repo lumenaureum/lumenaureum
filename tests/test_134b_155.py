@@ -48,3 +48,4 @@ def test_a_failed_copy_leaves_the_web_host_and_the_records_as_they_were(site, mo
     assert site.q("SELECT upload_state FROM galleries WHERE session_id=?", (sid,))[0][0] == "up"
     assert site.q("SELECT COUNT(*) FROM sessions")[0][0] >= 1
     assert site.q("SELECT COUNT(*) FROM gallery_leftovers")[0][0] == 0
+

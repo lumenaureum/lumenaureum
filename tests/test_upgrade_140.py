@@ -19,6 +19,8 @@ from helpers import fresh_modules, form_d, legacy_picks, seal_picks, signed_in_c
 from helpers import host_bytes, host_has, host_text, hosted
 from helpers_tools import need_tool
 
+pytestmark = pytest.mark.real_clock("every test here drives a web host in its own PHP server process, which reads the real clock; the app must read the same one")
+
 E = {"REMOTE_ADDR": "127.0.0.1"}
 GID = "galUpgrade140"
 PUBLIC = "https://www.example.com/"
@@ -838,3 +840,4 @@ def test_a_codeword_gallery_keeps_its_key_and_a_rebuild_keeps_it_too(site):
     assert "The codeword changed after this build" not in view
     assert q(s, "SELECT ekey FROM galleries WHERE session_id=1")[0][0] == ekey
     assert G.codeword_key(s.key, G.cw_id({"link_was": GID}, new), word) == ekey
+

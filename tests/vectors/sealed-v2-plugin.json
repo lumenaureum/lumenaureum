@@ -1,0 +1,93 @@
+{
+ "format": "LAS2",
+ "notes": "Purpose 05 (plugin) in LAS2, beside sealed-v2.json, whose keys it uses by name. Opened by the app alone; the browser and web host libraries refuse the purpose.",
+ "purposes": {
+  "plugin": {
+   "code": 5,
+   "mode": 2,
+   "max": 25165824,
+   "kinds": ""
+  }
+ },
+ "valid": [
+  {
+   "name": "plugin-typical",
+   "purpose": "plugin",
+   "gid": "",
+   "link_key": null,
+   "recipient": "recipient",
+   "eph": "eph",
+   "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaab",
+   "info_hex": "6c756d656e2d61757265756d207365616c6564004c415332020500",
+   "salt_hex": "041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9da04c61df2034fcb5b95318c1a56c4dec4883546a1a5ebe73e750a731141d0a3083bf9b385c206a1575bc04143e68208c26bd493cf030da9044a5e0c8691abac7d8309a4ce98bb9aaaaf675626ce86b26438539ae178de05b61ab456a74ae60136ca",
+   "ikm_hex": "22c6c08db7ed3d4e58f517dbe304c6069a1463403017ea8a823183567ed92f0ae18b8d92b1512a7cf77ee2f89fe2c0d7",
+   "key_hex": "ee693d4c2f33378de73ddafa6a260d04e454d1543f11bc0ca3d088cb4782107d",
+   "aad_hex": "4c4153320205006e19a4484d69bf9e041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9da",
+   "plaintext_hex": "7b2276223a312c226964223a223031323334353637383961626364656630313233343536373839616263646566222c227061636b616765223a225545734642674141414141414141414141414141414141414141414141413d3d222c22706164223a2230303030303030303030303030303030227d",
+   "envelope_hex": "4c4153320205006e19a4484d69bf9e041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9daa0a1a2a3a4a5a6a7a8a9aaabf7170d51dd2f51bb5703cabc14565e0b8c921906212b047a52ca4f01d8db5656d47ca465f5d98f5a984a21a895115daa8224709e25d267f61ac4aadc0b5f75b07dfe3688b7b2e033a6ad7403328a4697812bd59098f7e97860d9dae856ffd898ff57ab0c0e5b90e2034d69f2c2c86e87c63895238d147f5cc8a57ff87a88e075eb75db3c68",
+   "envelope_b64u": "TEFTMgIFAG4ZpEhNab-eBB92lAIVNhggMLQvuapAEqbF_DG-m2be9TxlPn-XNahHVVwybCOyVySIqx9vZ8nyL13idEHYNppJsMTO0NZwo_7mn6oD5PFZasxHkeUvTdvzx3X_2xW3c5WPW2ZISE3Z2qChoqOkpaanqKmqq_cXDVHdL1G7VwPKvBRWXguMkhkGISsEelLKTwHY21ZW1HykZfXZj1qYSiGolRFdqoIkcJ4l0mf2GsSq3AtfdbB9_jaIt7LgM6atdAMyikaXgSvVkJj36Xhg2droVv_YmP9XqwwOW5DiA01p8sLIbofGOJUjjRR_XMilf_h6iOB163XbPGg"
+  }
+ ],
+ "invalid": [
+  {
+   "name": "plugin-other-studio",
+   "purpose": "plugin",
+   "recipient": "other_recipient",
+   "envelope_hex": "4c4153320205006e19a4484d69bf9e041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9daa0a1a2a3a4a5a6a7a8a9aaabf7170d51dd2f51bb5703cabc14565e0b8c921906212b047a52ca4f01d8db5656d47ca465f5d98f5a984a21a895115daa8224709e25d267f61ac4aadc0b5f75b07dfe3688b7b2e033a6ad7403328a4697812bd59098f7e97860d9dae856ffd898ff57ab0c0e5b90e2034d69f2c2c86e87c63895238d147f5cc8a57ff87a88e075eb75db3c68",
+   "check": "",
+   "open": "E_KID"
+  },
+  {
+   "name": "plugin-last-tag-byte-changed",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_hex": "4c4153320205006e19a4484d69bf9e041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9daa0a1a2a3a4a5a6a7a8a9aaabf7170d51dd2f51bb5703cabc14565e0b8c921906212b047a52ca4f01d8db5656d47ca465f5d98f5a984a21a895115daa8224709e25d267f61ac4aadc0b5f75b07dfe3688b7b2e033a6ad7403328a4697812bd59098f7e97860d9dae856ffd898ff57ab0c0e5b90e2034d69f2c2c86e87c63895238d147f5cc8a57ff87a88e075eb75db3c69",
+   "check": "",
+   "open": "E_AUTH"
+  },
+  {
+   "name": "plugin-first-ciphertext-byte-changed",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_hex": "4c4153320205006e19a4484d69bf9e041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9daa0a1a2a3a4a5a6a7a8a9aaabf6170d51dd2f51bb5703cabc14565e0b8c921906212b047a52ca4f01d8db5656d47ca465f5d98f5a984a21a895115daa8224709e25d267f61ac4aadc0b5f75b07dfe3688b7b2e033a6ad7403328a4697812bd59098f7e97860d9dae856ffd898ff57ab0c0e5b90e2034d69f2c2c86e87c63895238d147f5cc8a57ff87a88e075eb75db3c68",
+   "check": "",
+   "open": "E_AUTH"
+  },
+  {
+   "name": "plugin-opened-as-inquiry",
+   "purpose": "inquiry",
+   "recipient": "recipient",
+   "envelope_hex": "4c4153320205006e19a4484d69bf9e041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9daa0a1a2a3a4a5a6a7a8a9aaabf7170d51dd2f51bb5703cabc14565e0b8c921906212b047a52ca4f01d8db5656d47ca465f5d98f5a984a21a895115daa8224709e25d267f61ac4aadc0b5f75b07dfe3688b7b2e033a6ad7403328a4697812bd59098f7e97860d9dae856ffd898ff57ab0c0e5b90e2034d69f2c2c86e87c63895238d147f5cc8a57ff87a88e075eb75db3c68",
+   "check": "E_PURPOSE",
+   "open": "E_PURPOSE"
+  },
+  {
+   "name": "inquiry-opened-as-plugin",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_hex": "4c4153320203006e19a4484d69bf9e041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9daa0a1a2a3a4a5a6a7a8a9aaabb24991b1b364ff2666e8c0c0f6b73558a07ac8ba3ebcd4c9e4cf6eb9a041380c37ea577a",
+   "check": "E_PURPOSE",
+   "open": "E_PURPOSE"
+  },
+  {
+   "name": "plugin-limit-plus-one",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_rule": {
+    "prefix_hex": "4c4153320205006e19a4484d69bf9e041f7694021536182030b42fb9aa4012a6c5fc31be9b66def53c653e7f9735a847555c326c23b2572488ab1f6f67c9f22f5de27441d8369a49b0c4ced0d670a3fee69faa03e4f1596acc4791e52f4ddbf3c775ffdb15b773958f5b6648484dd9da",
+    "fill_byte": "00",
+    "total_len": 25165825
+   },
+   "check": "E_LONG",
+   "open": "E_LONG"
+  },
+  {
+   "name": "plugin-las1-opened-with-the-p384-key",
+   "purpose": "plugin",
+   "recipient": "recipient",
+   "envelope_hex": "4c415331020500a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2a0a1a2a3a4a5a6a7a8a9aaabd1b4877fdea6278f67e7ae3ad970057feb3cf29bc98167d6270cfa5ab865d3da0175706cade1dc0d4a82eb15975f102ad40871715e74df96b04e83cd6ddcdd9103aabf261e2accee3a90c5bcc29b59c87d3eaa40b3d6116ebd122f3c09405380b185b226c68e904a0348fbfa25178b0fa6980c1ae50c6f1aca65694960a662a39590700284",
+   "check": "",
+   "open": "E_KID"
+  }
+ ]
+}

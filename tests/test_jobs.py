@@ -1,8 +1,10 @@
 import threading
 import time
 
+import pytest
 from flask import Flask
 
+@pytest.mark.real_clock("measures elapsed time, not the calendar")
 def test_jobs_run_in_the_background_once(monkeypatch):
     monkeypatch.setenv("CRM_JOBS_ASYNC", "1")
     import jobs
@@ -52,3 +54,4 @@ def test_a_failed_save_changes_nothing(tmp_path, monkeypatch):
     con = A.connect()
     assert not con.execute("SELECT 1 FROM quotes WHERE session_id=?", (sid,)).fetchone()
     con.close()
+

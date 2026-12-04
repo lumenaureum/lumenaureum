@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 REPO = Path(__file__).resolve().parent.parent
@@ -14,41 +14,30 @@ import sealed as S
 GID = "g-gal123456789ABCDEFGHIJK"
 OTHER_GID = "g-gal987654321ABCDEFGHIJK"
 SESSION_ID = "s-gal123456789ABCDEFGHIJK"
-
-V1_PURPOSES = ("picks", "draft", "inquiry", "print-order")
+SHARED_PURPOSES = ("picks", "draft", "inquiry", "print-order", "close")
 NONCE = bytes.fromhex("a0a1a2a3a4a5a6a7a8a9aaab")
 PICKS_PT = b'{"v":1,"at":"2026-11-16T12:00:00.000Z","picks":[]}'
+HS = S.header_len(2, S.STUDIO, 0)
+V1 = json.loads((REPO / "tests" / "vectors" / "sealed-v1.json").read_text())
 
-REF = {
-    "picks": "4c415331010119672d67616c3132333435363738394142434445464748494a4ba0a1a2a3a4a5a6a7a8a9aaab5a5e0713644c68ec"
-             "bc2f53a513a93df6ba402dcb4736f9c501f8d9c070b9245243722642ab9b77018986ef6ea6d1e2c9040324efaf686816443a2fff"
-             "38aab99e7a3d",
-    "draft": "4c415331010219672d67616c3132333435363738394142434445464748494a4ba0a1a2a3a4a5a6a7a8a9aaabed94c071bf4a95fa"
-             "4c54e0ae817e28c43c3bb03b47ae60bca5ed454c6ba3abae910126af5f35fda8cc7ba7860edf7c4dfaf973f642809b493ae372db"
-             "79bc56244c6e",
-    "inquiry": "4c415331020300a79d901bae0e47f6045f3e7b341a2f24de0ec67b4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da7"
-               "0a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61b2a0a1a2a3a4a5a6a7a8a9aaabb165af75a99bf8c225f5985b"
-               "2892a7e650324ac240524d111d9b91e92a89a61607ffffd8",
-    "print-order": "4c415331030419672d67616c3132333435363738394142434445464748494a4ba79d901bae0e47f6045f3e7b341a2f24de0ec67b"
-                   "4c6b9698d6d144a5d08f5272dccc1beaf893186b0532df9da70a5c9654fcaedd10a6c2003a91d028d3db5a775ec1c96bba3f3d61"
-                   "b2a0a1a2a3a4a5a6a7a8a9aaab3a48a776b220d31a7e09d7dc0321a7bf040065a2e69cb64fc8d1e5ea33d61d0bd4bab5a08f90e9"
-                   "59c695d423a70a9fb177e72ab782412c9621d1e8d371178fd6",
-}
+N384 = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973
 
 def scalar(label):
-    return hashlib.sha256(label.encode()).digest()
+
+    d = int.from_bytes(hashlib.sha384(label.encode()).digest(), "big") % (N384 - 1) + 1
+    return d.to_bytes(48, "big")
 
 def priv_of(d):
-    return ec.derive_private_key(int.from_bytes(d, "big"), ec.SECP256R1())
+    return ec.derive_private_key(int.from_bytes(d, "big"), ec.SECP384R1())
 
 def pub_of(k):
     return k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
 
 GK = bytes(range(32))
-OTHER_GK = scalar("lumen-aureum sealed v1 test other gallery")
-R_D = scalar("lumen-aureum sealed v1 test recipient")
-O_D = scalar("lumen-aureum sealed v1 test other recipient")
-E_D = scalar("lumen-aureum sealed v1 test ephemeral")
+OTHER_GK = hashlib.sha256(b"lumen-aureum sealed v2 test other gallery").digest()
+R_D = scalar("lumen-aureum sealed v2 test recipient")
+O_D = scalar("lumen-aureum sealed v2 test other recipient")
+E_D = scalar("lumen-aureum sealed v2 test ephemeral")
 R, O, EPH = priv_of(R_D), priv_of(O_D), priv_of(E_D)
 RPK, OPK, EPK = pub_of(R), pub_of(O), pub_of(EPH)
 KEYS = dict(link_key_hex=GK.hex(), other_link_key_hex=OTHER_GK.hex(),
@@ -100,7 +89,7 @@ def valid_entry(name, purpose, gid, pt, *, by_rule=False, nonce=NONCE):
     salt = b"" if p.mode == 1 else EPK + RPK
     ikm = GK if p.mode == 1 else EPH.exchange(ec.ECDH(), R.public_key()) + (GK if p.mode == 3 else b"")
     head = binding if p.mode == 1 else binding + S.kid_of(RPK) + EPK
-    key = S._key(ikm, salt, binding)
+    key = S._key(ikm, salt, binding, hashes.SHA384)
     e = dict(name=name, purpose=purpose, gid=gid, link_key="link_key_hex" if p.mode != 2 else None,
              recipient=None if p.mode == 1 else "recipient", eph=None if p.mode == 1 else "eph",
              nonce_hex=nonce.hex(), info_hex=(S.LABEL + binding).hex(), salt_hex=salt.hex(), ikm_hex=ikm.hex(),
@@ -140,17 +129,20 @@ def plugin_vectors(out):
         invalid.append(e_)
     bad("plugin-other-studio", env, "plugin", "other_recipient", "", "E_KID")
     bad("plugin-last-tag-byte-changed", env[:-1] + bytes([env[-1] ^ 1]), "plugin", "recipient", "", "E_AUTH")
-    bad("plugin-first-ciphertext-byte-changed", env[:92] + bytes([env[92] ^ 1]) + env[93:], "plugin", "recipient", "",
+    bad("plugin-first-ciphertext-byte-changed", env[:HS + 12] + bytes([env[HS + 12] ^ 1]) + env[HS + 13:], "plugin",
+        "recipient", "",
         "E_AUTH")
     bad("plugin-opened-as-inquiry", env, "inquiry", "recipient", "E_PURPOSE", "E_PURPOSE")
     inq = seal("inquiry", "", b'{"v":1,"name":"Ada"}')
     bad("inquiry-opened-as-plugin", inq, "plugin", "recipient", "E_PURPOSE", "E_PURPOSE")
     bad("plugin-limit-plus-one", None, "plugin", "recipient", "E_LONG", "E_LONG",
-        rule=dict(prefix_hex=env[:80].hex(), fill_byte="00", total_len=p.max_len + 1))
+        rule=dict(prefix_hex=env[:HS].hex(), fill_byte="00", total_len=p.max_len + 1))
+    old = json.loads((REPO / "tests" / "vectors" / "sealed-v1-plugin.json").read_text())["valid"][0]["envelope_hex"]
+    bad("plugin-las1-opened-with-the-p384-key", bytes.fromhex(old), "plugin", "recipient", "", "E_KID")
     doc = {
-        "format": "LAS1",
-        "notes": ("Purpose 05 (plugin), added in 1.7 beside the frozen sealed-v1.json, whose keys it uses by name. "
-                  "Opened by the app alone; the browser and web host libraries refuse the purpose."),
+        "format": "LAS2",
+        "notes": ("Purpose 05 (plugin) in LAS2, beside sealed-v2.json, whose keys it uses by name. Opened by the app "
+                  "alone; the browser and web host libraries refuse the purpose."),
         "purposes": {"plugin": dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds)},
         "valid": [e],
         "invalid": invalid,
@@ -165,14 +157,9 @@ def main():
     ap.add_argument("--plugin", action="store_true", help="the vectors of purpose 05 (plugin) instead")
     a = ap.parse_args()
     if a.plugin:
-        plugin_vectors(Path(a.out or REPO / "tests" / "vectors" / "sealed-v1-plugin.json"))
+        plugin_vectors(Path(a.out or REPO / "tests" / "vectors" / "sealed-v2-plugin.json"))
         return
-    out = Path(a.out or REPO / "tests" / "vectors" / "sealed-v1.json")
-
-    assert seal("picks", GID, PICKS_PT).hex() == REF["picks"]
-    assert seal("draft", GID, PICKS_PT).hex() == REF["draft"]
-    assert seal("inquiry", "", b'{"v":1,"name":"Ada"}').hex() == REF["inquiry"]
-    assert seal("print-order", GID, b'{"v":1,"oid":"0123456789abcdef0123456789abcdef"}').hex() == REF["print-order"]
+    out = Path(a.out or REPO / "tests" / "vectors" / "sealed-v2.json")
 
     valid, envs = [], {}
 
@@ -189,9 +176,12 @@ def main():
     v("inquiry-typical", "inquiry", "", b'{"v":1,"name":"Ada"}')
     v("inquiry-utf8", "inquiry", "", json.dumps({"v": 1, "name": "Zoë Ångström", "message":
                                                   "Café — 日本 \U0001F4F7"}, ensure_ascii=False).encode())
-    v("inquiry-largest", "inquiry", "", rule_pt(16384 - 80 - 12 - 16), by_rule=True)
+    v("inquiry-largest", "inquiry", "", rule_pt(16384 - HS - 12 - 16), by_rule=True)
     v("print-order-typical", "print-order", GID, b'{"v":1,"oid":"0123456789abcdef0123456789abcdef"}')
-    v("print-order-largest", "print-order", GID, rule_pt(65536 - (80 + len(GID)) - 12 - 16), by_rule=True)
+    v("print-order-largest", "print-order", GID, rule_pt(65536 - (HS + len(GID)) - 12 - 16), by_rule=True)
+
+    v("close-typical", "close", GID, b'{"v":1,"id":"0123456789abcdef0123456789abcdef","at":"2026-12-02T12:00:00.000Z",'
+                                     b'"gen":"0123456789abcdef"}')
     assert len(valid[3]["gid"]) == 25 and all(len(e["gid"]) in (0, 25) for e in valid)
 
     picks, inq, order, pmin = envs["picks-typical"], envs["inquiry-typical"], envs["print-order-typical"], envs["picks-min"]
@@ -249,7 +239,7 @@ def main():
     bad("legacy-picks-envelope", old_picks, X(), "E_MAGIC", "E_MAGIC")
     bad("legacy-inquiry-envelope", old_inq, X(purpose="inquiry"), "E_MAGIC", "E_MAGIC")
     bad("magic-XAS1", b"X" + picks[1:], X(), "E_MAGIC", "E_MAGIC")
-    bad("version-LAS2", change(picks, 3, ord("2")), X(), "E_VERSION", "E_VERSION")
+    bad("version-LAS3", change(picks, 3, ord("3")), X(), "E_VERSION", "E_VERSION")
     bad("version-LAS0", change(picks, 3, ord("0")), X(), "E_VERSION", "E_VERSION")
 
     bad("mode-00", change(picks, 4, 0), X(), "E_MODE", "E_MODE")
@@ -294,9 +284,9 @@ def main():
     bad("kid-bit-changed-no-kid-expected", flip(inq, 7), X(purpose="inquiry"), "", "E_KID")
 
     bad("epk-compressed-prefix", change(inq, 15, 0x02), X(purpose="inquiry", kid_hex=kid), "E_POINT", "E_POINT")
-    bad("epk-not-on-curve", flip(inq, 79), X(purpose="inquiry", kid_hex=kid), "", "E_POINT")
-    bad("epk-other-valid-point", inq[:15] + OPK + inq[80:], X(purpose="inquiry", kid_hex=kid), "", "E_AUTH")
-    bad("print-order-epk-other-valid-point", order[:H1 + 8] + OPK + order[H1 + 73:],
+    bad("epk-not-on-curve", flip(inq, HS - 1), X(purpose="inquiry", kid_hex=kid), "", "E_POINT")
+    bad("epk-other-valid-point", inq[:15] + OPK + inq[HS:], X(purpose="inquiry", kid_hex=kid), "", "E_AUTH")
+    bad("print-order-epk-other-valid-point", order[:H1 + 8] + OPK + order[H1 + 8 + 97:],
         X(purpose="print-order", kid_hex=kid), "", "E_AUTH")
 
     bad("nonce-bit-changed", flip(picks, H1), X(), "", "E_AUTH")
@@ -307,16 +297,45 @@ def main():
     bad("print-order-header-gallery-id-changed", order[:7] + OTHER_GID.encode() + order[H1:],
         X(purpose="print-order", gid=OTHER_GID), "", "E_AUTH")
 
-    for pname, env in (("picks", picks), ("draft", envs["draft-typical"]), ("inquiry", inq), ("print-order", order)):
+    close = envs["close-typical"]
+    bad("close-for-another-gallery", close, X(purpose="close", gid=OTHER_GID), "E_SCOPE", "E_SCOPE")
+    bad("close-gallery-id-rewritten", close[:7] + OTHER_GID.encode() + close[H1:], X(purpose="close", gid=OTHER_GID),
+        "", "E_AUTH")
+    bad("close-wrong-gallery-key", close, X(purpose="close", gk="other_link_key_hex"), "", "E_AUTH")
+    bad("close-last-tag-byte-changed", flip(close, len(close) - 1), X(purpose="close"), "", "E_AUTH")
+    bad("close-checked-as-picks", close, X(), "E_PURPOSE", "E_PURPOSE")
+    bad("picks-checked-as-close", picks, X(purpose="close"), "E_PURPOSE", "E_PURPOSE")
+    bad("picks-relabeled-as-close", change(picks, 5, S.PURPOSES["close"].code), X(purpose="close"), "", "E_AUTH")
+    bad("close-for-a-session-link", close[:7] + SESSION_ID.encode() + close[H1:], X(purpose="close", gid=SESSION_ID),
+        "E_KIND", "E_KIND")
+
+    for pname, env in (("picks", picks), ("draft", envs["draft-typical"]), ("inquiry", inq), ("print-order", order),
+                       ("close", close)):
         p = S.PURPOSES[pname]
-        head = env[:7 + env[6] + (0 if p.mode == 1 else 73)]
+        head = env[:7 + env[6] + (0 if p.mode == 1 else 8 + 97)]
         bad(f"{pname}-limit-plus-one", None, X(purpose=pname), "E_LONG", "E_LONG",
             rule=dict(prefix_hex=head.hex(), fill_byte="00", total_len=p.max_len + 1))
 
+    v1 = {e["name"]: bytes.fromhex(e["envelope_hex"]) for e in V1["valid"] if "envelope_hex" in e}
+    old_inq, old_order, old_picks = v1["inquiry-typical"], v1["print-order-typical"], v1["picks-typical"]
+    bad("las1-inquiry-relabeled-las2", change(old_inq, 3, ord("2")), X(purpose="inquiry"), "E_SHORT", "E_SHORT")
+    long_inq = old_inq + bytes(64)
+    bad("las1-inquiry-relabeled-las2-long", change(long_inq, 3, ord("2")), X(purpose="inquiry"), "", "E_KID")
+    bad("las1-inquiry-relabeled-las2-kid-expected", change(long_inq, 3, ord("2")), X(purpose="inquiry", kid_hex=kid),
+        "E_KID", "E_KID")
+    bad("las1-print-order-relabeled-las2", change(old_order, 3, ord("2")), X(purpose="print-order", gid=GID),
+        "", "E_KID")
+    bad("las1-inquiry-opened-with-the-p384-key", old_inq, X(purpose="inquiry"), "", "E_KID")
+    bad("las1-picks-relabeled-las2", change(old_picks, 3, ord("2")), X(gid=GID), "", "E_AUTH")
+    bad("las2-inquiry-relabeled-las1", change(inq, 3, ord("1")), X(purpose="inquiry"), "", "E_KID")
+    bad("las2-picks-relabeled-las1", change(picks, 3, ord("1")), X(), "", "E_AUTH")
     bad("ciphertext-200-letters", picks[:H1 + 12] + b"abcdefghijklmnopqrstuvwxyz"[:20] * 10, X(), "", "E_AUTH")
     bad("ciphertext-40-letters", picks[:H1 + 12] + b"ABCDEFGHIJKLMNOPQRST" * 2, X(), "", "E_AUTH")
     assert invalid[-2]["host"] == "E_TEXT" and invalid[-1]["host"] == ""
-    assert all(e["host"] == e["check"] for e in invalid if e["name"] != "ciphertext-200-letters")
+
+    assert all(e["host"] == (e["check"] or ("E_VERSION" if e.get("envelope_hex", "")[:8] == "4c415331" else ""))
+               for e in invalid if e["name"] != "ciphertext-200-letters")
+    assert all(e["envelope_hex"][:8] == "4c415331" for e in invalid if e["name"].startswith("las2-") and "relabeled-las1" in e["name"])
 
     transport = []
 
@@ -337,8 +356,14 @@ def main():
             e["bytes_hex"] = S.decode(d, purpose).hex()
         transport.append(e)
 
-    d = S.encode(picks)
-    assert "_" in d and len(d) % 4 != 0
+    for i in range(256):
+        nonce_t = NONCE[:-1] + bytes([(NONCE[-1] + i) % 256])
+        cand = seal("picks", GID, PICKS_PT + b" " * (i % 3), nonce=nonce_t)
+        if "_" in S.encode(cand) and len(S.encode(cand)) % 4:
+            break
+    e_t, env_t = valid_entry("picks-transport", "picks", GID, PICKS_PT + b" " * (i % 3), nonce=nonce_t)
+    valid.append(e_t)
+    d = S.encode(env_t)
     t("plain", "picks", d)
     t("plain-inquiry", "inquiry", S.encode(inq))
     t("padded", "picks", d + "=" * (-len(d) % 4), "E_ENCODING")
@@ -350,22 +375,23 @@ def main():
     t("non-canonical-final-character", "picks", "AB", "E_ENCODING")
     t("non-canonical-final-character-3", "picks", "AAB", "E_ENCODING")
     t("canonical-short", "picks", "AA")
-    for pname in V1_PURPOSES:
+    for pname in SHARED_PURPOSES:
         lim = S.encoded_limit(S.PURPOSES[pname].max_len)
         t(f"{pname}-one-character-too-long", pname, error="E_LONG", d_rule=dict(char="A", len=lim + 1))
         t(f"{pname}-at-the-limit", pname, d_rule=dict(char="A", len=lim))
 
     doc = {
-        "format": "LAS1",
+        "format": "LAS2",
         "label_hex": S.LABEL.hex(),
         "notes": ("link_key names an entry of keys; recipient is 'recipient' or 'other_recipient' (keys "
                   "<name>_private_hex / <name>_public_hex); eph 'eph' (keys eph_private_hex / eph_public_hex). In "
                   "invalid, open is a full open with expect: mode 1 purposes with the named gallery key; modes 2 and 3 "
                   "with a key map holding only the named recipient's private key (and, mode 3, the named gallery key). "
                   "envelope_rule: prefix then fill bytes to total_len. plaintext_rule: byte i is i mod 251. d_rule: "
-                  "the character repeated len times."),
+                  "the character repeated len times. Envelopes named las1-* are LAS1 ones from sealed-v1.json (P-256, "
+                  "its own keys), relabeled or opened with this file's P-384 keys: the downgrade cases."),
         "purposes": {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()
-                     if k in V1_PURPOSES},
+                     if k in SHARED_PURPOSES},
         "kinds": S.KINDS,
         "link_len": S.LINK_LEN,
         "keys": KEYS,
@@ -379,3 +405,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -20,3 +20,4 @@ def harden():
         except (OSError, AttributeError):
             pass
     return core, dumpable
+

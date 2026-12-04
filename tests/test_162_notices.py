@@ -96,6 +96,7 @@ def test_162_must_not_miss_warning_is_marked_for_a_banner(fn, needle, why):
     branch = window.split("return ")[0]
     assert re.search(r"notice_refused|refused\s*=\s*True", branch), f"{fn}:{at + 1} ({why}) is a fading quiet line"
 
+@pytest.mark.real_clock("measures the idle sign-out time in real seconds, not the calendar")
 def test_162_stay_signed_in_after_expiry_is_not_silent(browser, env):
 
     A, c = env
@@ -136,3 +137,4 @@ def test_162_dismissing_the_banner_keeps_the_focus_in_the_page(browser, env):
         assert p.evaluate("document.activeElement !== document.body"), "focus fell to <body> after dismissing"
     finally:
         ctx.close()
+

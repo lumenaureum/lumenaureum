@@ -298,3 +298,4 @@ def test_organizer_pays_again_reopens_a_booked_bill_as_booked(env):
     assert sql(A, "SELECT stage FROM sessions WHERE id=4") == [("lost",)]
     c.post("/event/1/billing", data={"billing": "organizer"}, environ_base=E)
     assert sql(A, "SELECT stage FROM sessions WHERE id=4") == [("booked",)]
+

@@ -89,3 +89,4 @@ def test_cli_rewrap_password_on_a_copy(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["rewrap-password", str(copy)])
     assert "no faster" in str(e.value)
+

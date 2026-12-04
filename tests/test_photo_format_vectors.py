@@ -92,3 +92,4 @@ def test_tampering_is_detected():
     flipped[100] ^= 1
     with pytest.raises(Exception):
         spec_decode(bytes(flipped), fid, key)
+

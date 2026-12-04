@@ -9,10 +9,16 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clockpin import freeze_clock
 from test_client_page_141 import BASE, E, browser, env
 from test_today_15 import _day, _x
 
 ROOT = Path(__file__).resolve().parent.parent
+
+@pytest.fixture(autouse=True)
+def calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _set(A, k, v):
     _x(A, "INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
@@ -255,3 +261,4 @@ def test_backed_up_another_way_asks_in_place_and_keeps_the_page_without_script(e
     assert c.post("/session/1/backup/elsewhere", data={"back": "/c/1", "sure": "1"}, environ_base=E).status_code in (302, 303)
     js = (ROOT / "static" / "ui.js").read_text()
     assert "f.dataset.confirmSets" in js
+

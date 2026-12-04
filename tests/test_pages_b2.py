@@ -295,3 +295,4 @@ def test_account_activity_holds_security_events_and_history_keeps_the_work(tmp_p
     assert "Account activity" in page and f"everything kept about {name}" in page
     stage = c.get("/c/1", environ_base=E).get_data(as_text=True)
     assert "everything held about this client" not in stage and "everything kept about" not in stage
+

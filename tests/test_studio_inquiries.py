@@ -33,7 +33,7 @@ def test_envelope_round_trip_in_python():
     S = S_()
     pem, pub = S.new_inquiry_key()
     blob = S.seal_inquiry(pub, GOOD)
-    assert blob[:7] == b"LAS1\x02\x03\x00" and b"Ada" not in blob and b"spring" not in blob
+    assert blob[:7] == b"LAS2\x02\x03\x00" and b"Ada" not in blob and b"spring" not in blob
     assert blob[7:15].hex() == S.kid_hex(pub)
     got = S.open_inquiry(pem, blob)
     assert len(got.pop("id")) == 32 and got == GOOD
@@ -143,7 +143,7 @@ def test_inquiry_php_keeps_only_the_envelope(tmp_path):
         assert post(b64(blob), "text/plain") == 415
         assert post(b'{"d": "x"}', "application/json") == 415
         assert post(b64(blob) + b"&x=1") == 400
-        assert post(b64(b"LAS2" + blob[4:])) == 400
+        assert post(b64(b"LAS3" + blob[4:])) == 400
         assert post(b64(blob[:60])) == 400
         assert post(b64(blob[:92] + b"readable words " * 30)) == 400
         assert post(b64(S.seal_inquiry(S.new_inquiry_key()[1], GOOD))) == 400
@@ -183,7 +183,7 @@ def test_the_app_collects_inquiries(env, monkeypatch):
     assert setting(A, "site_state") == "up", setting(A, "site_error")
     assert (web / "inquiry.php").is_file() and "Require all denied" in (web / "inquiries" / ".htaccess").read_text()
     contact = (web / "contact" / "index.html").read_text()
-    pub = S.inquiry_public(setting(A, "site_inquiry_key"))
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
     assert f'data-key="{pub}"' in contact and 'data-post="../inquiry.php"' in contact and "data-off" not in contact
     assert "BEGIN PRIVATE KEY" not in "".join(p.read_text(errors="replace") for p in web.rglob("*") if p.is_file())
     good = put_inquiry(web, S.seal_inquiry(pub, GOOD))
@@ -269,3 +269,4 @@ def test_draft_build_is_relative_and_sends_nothing(env, tmp_path):
     S.build_site(out, dict(conf, draft=False, php=False, htaccess=False), [])
     contact = (out / "contact" / "index.html").read_text()
     assert 'id="inq"' not in contact and "mailto:hello@example.com" in contact and not (out / "inquiry.php").exists()
+

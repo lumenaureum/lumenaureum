@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Sealed files on an earlier web host - Lumen Aureum{% endblock %}
+{% block body %}
+<h1>Sealed files on an earlier web host</h1>
+{% if rows %}
+<p>These sealed files must come off the web host, but they are on a web host you used before, not the one set up now. Lumen Aureum can't remove them from here, and can't check that they are gone. Until they are removed, their collect links may still work.</p>
+<p class="mute">Remove each folder there yourself (with the host's file manager or an SFTP program), then confirm below. Or set that web host up again in Setup, Online galleries, and Lumen Aureum removes them itself at the next check and checks that they are gone.</p>
+{% for f_, v_ in rows.items() %}
+<section class="clash" id="away-{{ f_ }}" style="margin:10px 0;padding:12px 16px">
+  <p style="margin:0 0 8px">The folder <b>{{ f_ }}</b> on your previous web host <b>{{ v_.host_words }}</b>{% if v_.client %}, a sealed file for {{ v_.client }}{% endif %}.</p>
+  <form method="post" action="{{ url_for('sealed_file_elsewhere_removed', folder=f_) }}" class="inline">
+    <label><input type="checkbox" name="removed" value="1"> I removed the folder {{ f_ }} from that web host</label>
+    <button class="ui-btn ui-btn-primary">Confirm removed by hand</button>
+  </form>
+  <p class="mute" style="margin:8px 0 0;font-size:13px">History records this as your confirmation, not as a removal Lumen Aureum checked.</p>
+</section>
+{% endfor %}
+{% else %}
+<p>None. Every sealed file that had to come off an earlier web host is accounted for.</p>
+{% endif %}
+{% endblock %}
+

@@ -7,6 +7,12 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_client_page_141 import BASE, E, _tab, browser, env
+from clockpin import freeze_clock
+
+@pytest.fixture(autouse=True)
+def _calm_day(monkeypatch):
+
+    freeze_clock(monkeypatch)
 
 def _x(A, sql, args=()):
     con = A.connect()
@@ -231,3 +237,4 @@ def test_a_group_event_line_never_overprints_on_a_phone(browser, env):
         p.wait_for_url(BASE + "/event/1")
     finally:
         ctx.close()
+

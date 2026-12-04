@@ -107,3 +107,4 @@ def test_shoot_step_keeps_imported_types_as_they_are(tmp_path, monkeypatch):
     fam = next(x for x in C2.TYPES if x["key"] == "family")
     assert fam["label"] == "Families (mine)" and fam["steps"]["booked"] == [["do", "Charge batteries", -1]]
     assert C2.SESSION_TYPES["portfolio"] == "Portfolio (mine)"
+

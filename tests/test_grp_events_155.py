@@ -230,3 +230,4 @@ def test_same_event_slot_lengths_decide_overlap(env):
     assert [x_["name"] for x_ in clashes(A, a)] == ["Blake Moss"]
     sql(A, "UPDATE sessions SET start_time='10:20' WHERE id=?", (b,))
     assert clashes(A, a) == []
+

@@ -46,15 +46,33 @@ def new_key():
 
 KEY, PUB = new_key()
 
+def new_mldsa_key():
+    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    k = MLDSA87PrivateKey.generate()
+    return k, base64.b64encode(k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
+
+MLKEY, MLPUB = new_mldsa_key()
+
+def use_test_keys(monkeypatch, P=None):
+
+    if P is None:
+        import plugin_install as P
+    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY_MLDSA87", MLPUB)
+    return P
+
 def build(key=KEY, name=NAME, version="1.0.0", min_app="1.0", files=None, sign=True, after=None, package=None,
-          extra=None):
+          extra=None, mlkey=MLKEY):
 
     import plugin_install as P
     files = dict(FILES if files is None else files)
     entries = [dict(path=p, size=len(b), sha256=hashlib.sha256(b).hexdigest()) for p, b in sorted(files.items())]
     m = dict(format=P.FORMAT, name=name, version=version, min_app=min_app, files=entries)
-    if sign:
+    if sign == "ed":
         m["signature"] = base64.b64encode(key.sign(P.signed_bytes(m))).decode()
+    elif sign:
+        m = P.sign_manifest(m, mlkey, None if sign == "ml" else key)
     if package:
         m["package"] = package
     if after:
@@ -70,8 +88,7 @@ def build(key=KEY, name=NAME, version="1.0.0", min_app="1.0", files=None, sign=T
 
 @pytest.fixture
 def keyed(monkeypatch):
-    import plugin_install as P
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    P = use_test_keys(monkeypatch)
     monkeypatch.setattr(P, "LINK_PEER_OK", lambda a: True)
     monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     return P
@@ -226,12 +243,69 @@ def test_a_name_of_a_built_in_or_core_plugin_and_a_too_new_version_are_refused(k
 
 def test_with_no_key_set_every_plugin_is_refused(monkeypatch):
     import plugin_install as P
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", "")
+    use_test_keys(monkeypatch)
+    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY_MLDSA87", "")
     _m, data = build()
     with pytest.raises(P.Refused) as e:
         P.verify_package(data)
     assert e.value.words == P.NO_KEY
     assert open(os.path.join(ROOT, "plugin_install.py")).read().count('\nPLUGIN_SIGNING_KEY = "uT2STQ03ZoKPNb3Tdb4V5IDffJuTvYtTsCB30rFnpvU="\n') == 1
+
+def test_the_mldsa_key_is_shipped():
+    import plugin_install as P
+    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PublicKey
+    MLDSA87PublicKey.from_public_bytes(base64.b64decode(P.PLUGIN_SIGNING_KEY_MLDSA87, validate=True))
+
+def test_both_signatures_valid_installs(keyed):
+    P = keyed
+    m, data = build()
+    assert m["signature"] and m["signature_mldsa87"] and P.verify_package(data)[0]["name"] == NAME
+    assert len(base64.b64decode(m["signature_mldsa87"])) == 4627
+
+def test_mldsa_alone_installs(keyed):
+    P = keyed
+    m, data = build(sign="ml")
+    assert not m.get("signature") and P.verify_package(data)[0]["signature_mldsa87"] == m["signature_mldsa87"]
+
+def test_ed25519_only_is_refused_with_plain_words(keyed):
+
+    P = keyed
+    _m, data = build(sign="ed")
+    with pytest.raises(P.Refused) as e:
+        P.verify_package(data)
+    assert e.value.words == P.OLD_SIGNATURE and "Ask whoever made it for an updated package" in e.value.words
+
+@pytest.mark.parametrize("which", ["ed25519", "mldsa87"])
+def test_one_bad_signature_of_two_is_refused(keyed, which):
+    P = keyed
+    if which == "ed25519":
+        _m, data = build(key=new_key()[0])
+    else:
+        _m, data = build(mlkey=new_mldsa_key()[0])
+    with pytest.raises(P.Refused) as e:
+        P.verify_package(data)
+    assert e.value.words == P.BAD_SIG
+
+def test_a_swapped_or_altered_mldsa_signature_is_refused(keyed):
+    P = keyed
+    m1, _ = build()
+    m2, _ = build(version="2.0.0")
+    for bad in (m2["signature_mldsa87"],
+                base64.b64encode(bytes([base64.b64decode(m1["signature_mldsa87"])[0] ^ 1])
+                                 + base64.b64decode(m1["signature_mldsa87"])[1:]).decode(),
+                "!" + m1["signature_mldsa87"][1:]):
+        with pytest.raises(P.Refused) as e:
+            P.verify_signature(P.parse_manifest(json.dumps(dict(m1, signature_mldsa87=bad)).encode()))
+        assert e.value.words in (P.BAD_SIG, P.NOT_PLUGIN)
+
+def test_the_mldsa_signature_uses_its_context(keyed):
+
+    P = keyed
+    m, _ = build(sign=False)
+    m["signature_mldsa87"] = base64.b64encode(MLKEY.sign(P.signed_bytes(m))).decode()
+    with pytest.raises(P.Refused) as e:
+        P.verify_signature(P.parse_manifest(json.dumps(m).encode()))
+    assert e.value.words == P.BAD_SIG
 
 def _serve(tmp_path, routes):
     from fake_calendars import _Server
@@ -472,14 +546,39 @@ def test_a_changed_folder_is_refused_at_start_and_put_back_at_sign_in(keyed, tmp
     A, c = studio(tmp_path, monkeypatch)
     assert NAME in A.LOADED and not A.PLUGIN_ERRORS
 
+def test_a_plugin_added_before_1_8_with_only_the_older_signature_stops_loading(keyed, tmp_path, monkeypatch):
+
+    import plugin_install as P
+    A, c = studio(tmp_path, monkeypatch)
+    add_file(A, c, build()[1])
+    assert "Added sample_tool" in notice(c), notice(c)
+    turn_on(A)
+    old_m, old_zip = build(sign="ed")
+    folder = tmp_path / "plugins" / NAME
+    (folder / "manifest.json").write_text(json.dumps(P.parse_manifest(json.dumps(old_m).encode())))
+    con = A.connect()
+    rec = json.loads(con.execute("SELECT value FROM settings WHERE key='plugin_package_sample_tool'").fetchone()[0])
+    rec["manifest"] = P.parse_manifest(json.dumps(old_m).encode())
+    rec["package"] = base64.b64encode(old_zip).decode()
+    con.execute("UPDATE settings SET value=? WHERE key='plugin_package_sample_tool'", (json.dumps(rec),))
+    con.commit()
+    con.close()
+    A, c = studio(tmp_path, monkeypatch)
+    assert NAME not in A.LOADED
+    assert A.PLUGIN_ERRORS == [f"{NAME} (added): it is signed only with the older key: it needs an updated package"]
+    add_file(A, c, build(version="1.1.0")[1])
+    assert "sample_tool" in notice(c) and "1.1.0" in notice(c), notice(c)
+    A, c = studio(tmp_path, monkeypatch)
+    assert NAME in A.LOADED and not A.PLUGIN_ERRORS
+
 def test_with_no_key_nothing_is_added_and_nothing_added_before_loads(tmp_path, monkeypatch):
     import plugin_install as P
     monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
+    use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     _m, data = build()
     add_file(A, c, data)
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", "")
+    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY_MLDSA87", "")
     A, c = studio(tmp_path, monkeypatch)
     assert NAME not in A.LOADED
     assert A.PLUGIN_ERRORS == [f"{NAME} (added): this version has no key to check plugins with"]
@@ -492,13 +591,14 @@ RUN_ENV = """
 import sys; sys.path.insert(0, 'tests')
 import plugin_install as P
 P.PLUGIN_SIGNING_KEY = PUBKEY
+P.PLUGIN_SIGNING_KEY_MLDSA87 = MLPUBKEY
 """
 
 def _run(code, data):
     env = dict(os.environ, CRM_TESTING="1", CRM_PLUGIN_ADD="1", CRM_DB=str(data / "crm.db"), CRM_STORAGE_CFG=str(data / "storage.json"),
                CRM_PHOTOS_ROOT=str(data.parent / "photos"), CRM_GALLERY_ROOT=str(data / "galleries"),
                CRM_GALLERY_SYNC="0")
-    r = subprocess.run([sys.executable, "-c", (RUN_ENV + code).replace("PUBKEY", repr(PUB))], cwd=ROOT, env=env,
+    r = subprocess.run([sys.executable, "-c", (RUN_ENV + code).replace("MLPUBKEY", repr(MLPUB)).replace("PUBKEY", repr(PUB))], cwd=ROOT, env=env,
                        capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-4000:]
     return r.stdout
@@ -598,3 +698,4 @@ def test_a_planted_marker_only_turns_on_a_signed_plugin_and_sign_in_takes_it_bac
     fresh_modules()
     import app as A
     assert NAME not in A.LOADED and A.PLUGIN_ERRORS
+
