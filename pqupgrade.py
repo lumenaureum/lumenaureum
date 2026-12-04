@@ -1282,6 +1282,9 @@ def register(app, connect, audit):
     def gate():
         if not datakey.is_unlocked() or not session.get("uid"):
             return None
+        if session.get("pw_change"):
+            return None
+
         ep = request.endpoint or ""
         if ep in OPEN or ep.startswith("static"):
             return None

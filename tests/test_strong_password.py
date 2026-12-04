@@ -301,3 +301,30 @@ def test_password_fields_welcome_managers():
             text = open(os.path.join(ROOT, "static", js)).read()
             assert not re.search(r"""["']paste["'][^;]*preventDefault|onpaste""", text), js
 
+@pytest.mark.real_clock("makes sign-in codes from the real time the app checks them against")
+def test_a_password_from_before_the_rules_comes_before_the_master_key_upgrade(tmp_path, monkeypatch):
+
+    monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
+    monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
+    monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
+    fresh_modules()
+    import app as A
+    c = A.app.test_client()
+    secret, _codes, _master = claim(c, A)
+    finish_setup(A)
+    import datakey
+    datakey.rewrap_password("old 12 chars")
+    A, c = restart()
+    monkeypatch.setattr(sys.modules["pqupgrade"], "needed", lambda: True)
+    r = sign_in(c, secret, pw="old 12 chars")
+    assert r.status_code == 302 and r.location.split("#")[0].endswith("/security")
+    assert c.get("/security", environ_base=E).status_code == 200
+    r = c.get("/", environ_base=E)
+    assert r.status_code == 302 and r.location.split("#")[0].endswith("/security")
+    r = c.post("/security", data=dict(act="password", current="old 12 chars", password=STRONG, password2=STRONG),
+               environ_base=E)
+    assert "Password changed." in r.get_data(as_text=True)
+    r = c.get("/", environ_base=E)
+    assert r.status_code == 302 and r.location.split("#")[0].endswith("/security/master-upgrade")
+    assert c.get("/security/master-upgrade", environ_base=E).status_code == 200
+

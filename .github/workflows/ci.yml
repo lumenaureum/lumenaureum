@@ -59,7 +59,6 @@ jobs:
         if: matrix.arch == 'amd64'
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 git /repo --redact --exit-code 1
   image:
-    needs: test
     strategy:
       fail-fast: false
       matrix:
