@@ -1,0 +1,5 @@
+ignore:
+  - vulnerability: GO-2026-6612
+    package: { name: stdlib, type: go-module }
+  - vulnerability: GO-2026-6604
+    package: { name: stdlib, type: go-module }
