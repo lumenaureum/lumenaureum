@@ -34,6 +34,13 @@ MODULES = ("app", "auth", "config", "setup", "sun", "datakey", "locknotice", "db
 def fresh_modules():
 
     import sys
+    old_app = sys.modules.get("app")
+    lock_ = getattr(old_app, "_run_lock", None)
+    if lock_ is not None:
+        try:
+            lock_.close()
+        except Exception:
+            pass
     for m in [m for m in sys.modules if m in MODULES or m.startswith(("vault", "plugins"))]:
         del sys.modules[m]
 

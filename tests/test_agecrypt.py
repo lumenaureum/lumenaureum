@@ -161,6 +161,53 @@ def test_a_file_from_rage_with_extra_stanzas_is_read_by_kind():
     assert AC.kind_of(b"age-encryption.org/v1\n-> X25519 a\nb\n-> mlkem768x25519 c\nd\n--- m\n") == "mixed"
     assert AC.kind_of(b"age-encryption.org/v1\n-> scrypt s 18\nb\n--- m\n") == "scrypt"
 
+def test_files_and_keys_made_by_age_132_open_under_the_pinned_program():
+
+    v = json.loads((ROOT / "tests/vectors/age-132.json").read_text())
+    assert v["version"] == "v1.3.2" and AC.AGE_VERSION != "v1.3.2"
+    ident = AC.parse_identity(v["identity"])
+    assert ident.public() == v["recipient"]
+    small = base64.b64decode(v["small_ciphertext_b64"])
+    assert AC.kind_of(small) == "pq"
+    assert AC.decrypt(small, [ident]) == base64.b64decode(v["small_plaintext_b64"])
+    big = base64.b64decode(v["big_ciphertext_b64"])
+    got = AC.decrypt(big, [ident])
+    assert len(got) == v["big_len"] and hashlib.sha256(got).hexdigest() == v["big_plaintext_sha256"]
+    out = io.BytesIO()
+    AC.decrypt_io(io.BytesIO(big), out, [ident])
+    assert out.getvalue() == got
+    other, _ = AC.generate_pq()
+    with pytest.raises(AC.DecryptError) as e:
+        AC.decrypt(small, [other])
+    assert e.value.wrong_key
+
+    assert AC.decrypt(AC.encrypt(b"new to old key", [v["recipient"]]), [ident]) == b"new to old key"
+
+def test_the_pinned_program_is_the_pinned_version_and_keygen_is_explicit():
+    for prog in ("age", "age-keygen"):
+        p = subprocess.run([os.path.join(AC.bin_dir(), prog), "--version"], capture_output=True)
+        assert p.stdout.decode().strip() == AC.AGE_VERSION
+    src = (ROOT / "agecrypt.py").read_text()
+    assert '_keygen("-pq=true")' in src and '_keygen("-pq")' not in src
+    s, p = AC.generate_pq()
+    assert s.startswith(AC.PQ_SECRET) and p.startswith(AC.PQ_PUBLIC)
+
+def test_warnings_on_stderr_are_not_errors_and_never_the_message():
+    noisy = (b"age: warning: the encrypted file could be decrypted by a future quantum computer\n"
+             b"age-keygen: warning: legacy key\nage: error: no identity matched any of the recipients\n"
+             b"age: report unexpected or unhelpful errors at https://filippo.io/age/report\n")
+    assert AC._words(noisy) == "no identity matched any of the recipients"
+    assert AC._words(b"age: warning: only a warning\n") == "the age program failed"
+
+    s, p = AC.generate_pq()
+    assert AC.decrypt(AC.encrypt(b"quiet", [p]), [s]) == b"quiet"
+
+def test_tag_stanzas_in_a_header_do_not_break_reading_it():
+    head = b"age-encryption.org/v1\n-> mlkem768x25519 abc\nxyz\n-> tag AAAA bbbb\ncc\n-> tag-pq DDDD eeee\nff\n--- mac\n"
+    assert AC.stanza_types(head) == ["mlkem768x25519", "tag", "tag-pq"]
+    assert AC.kind_of(head) == "pq"
+    assert AC.kind_of(b"age-encryption.org/v1\n-> tag AAAA bbbb\ncc\n--- mac\n") == ""
+
 APP_FILES = [p for p in ROOT.rglob("*.py") if "tests" not in p.parts and ".git" not in p.parts
              and p.name not in ("agecrypt.py",) and "node_modules" not in p.parts]
 

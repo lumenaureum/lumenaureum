@@ -62,6 +62,9 @@ PHOTOS_ROOT = Path(os.environ.get("CRM_PHOTOS_ROOT", _DATA / "photos"))
 FOLDERS = os.environ.get("CRM_PHOTO_FOLDERS", "") == "1"
 DEFAULT_BASE_URL = ""
 STEP_LABEL = "Gallery built"
+
+SEALED_WORDS = ("This gallery's photos are sealed in the vault, so it can't be built from them as they are. Drop the photos "
+                "back into the selection on Photos to make them readable again. The sealed copies stay in the vault.")
 NO_PICKS_ACTION = "Deliver without picks: the next build is the download gallery"
 
 NO_VERSIONS_YET = ("Add the retouched versions first: drop them on the Retouch row (each takes the place of the photo "
@@ -3134,7 +3137,8 @@ def register(ctx):
             if n_fin:
                 return {"from": "finals"}
             upto_ = g["built_upto"] if "built_upto" in g.keys() else None
-            if needs_finals(s) and upto_ and upto_ == newest_upload(s["id"], "export"):
+            if needs_finals(s) and upto_ and upto_ <= (newest_upload(s["id"], "export", sealed_too=True) or "") \
+                    and uploaded(s["id"]):
                 return {"from": "uploads", "proofs_ok": "1"}
 
             return None
@@ -3208,10 +3212,21 @@ def register(ctx):
 
         return ("export", "version") if kind == "export" else ("version",) if kind == "final" else (kind,)
 
-    def newest_upload(sid, kind):
+    def sealed_selection(sid):
+
+        r_ = q("SELECT COUNT(*) n FROM photo_files WHERE session_id=? AND kind IN ('export', 'version') AND state='sealed'",
+               (sid,), one=True)
+        return r_["n"] if r_ else 0
+
+    def nothing_to_build_notice(sid, plain):
+
+        return SEALED_WORDS if sealed_selection(sid) and not uploaded(sid) else plain
+
+    def newest_upload(sid, kind, sealed_too=False):
 
         ks = _kinds(kind)
-        r_ = q(f"SELECT MAX(done_at) m FROM photo_files WHERE session_id=? AND kind IN ({','.join('?' * len(ks))}) AND state='done'",
+        st_ = "state IN ('done', 'sealed')" if sealed_too else "state='done'"
+        r_ = q(f"SELECT MAX(done_at) m FROM photo_files WHERE session_id=? AND kind IN ({','.join('?' * len(ks))}) AND {st_}",
                (sid,) + ks, one=True)
         return r_["m"] if r_ else None
 
@@ -3248,7 +3263,7 @@ def register(ctx):
         return start_build(sid, request.form.get("from"), request.form.get("source_dir", "").strip(),
                            request.form.get("proofs_ok"), then_upload=bool(request.form.get("then_upload")) and has_host())
 
-    def start_build(sid, frm, source_dir, proofs_ok, adopt=None, sync=False, then_upload=False):
+    def start_build(sid, frm, source_dir, proofs_ok, adopt=None, sync=False, then_upload=False, undo_word=None):
 
         s = session(sid)
         back = url_for("client_stage", hid=s["household_id"]) + f"?s={sid}#gallery"
@@ -3271,7 +3286,8 @@ def register(ctx):
                 src = uploaded(sid)
                 upto = newest_upload(sid, "export")
             if not src:
-                JOBS[sid] = dict(state="error", done=0, total=0, error="No edited photos uploaded yet: drop them in Photos first.")
+                JOBS[sid] = dict(state="error", done=0, total=0,
+                                 error=nothing_to_build_notice(sid, "No edited photos uploaded yet: drop them in Photos first."))
                 return redirect(back)
             x("UPDATE galleries SET source_dir='' WHERE session_id=?", (sid,))
         else:
@@ -3399,6 +3415,13 @@ def register(ctx):
             except Exception as e:
                 app.logger.exception("gallery build failed")
                 job.update(state="error", error=str(e) or e.__class__.__name__)
+                if undo_word:
+                    try:
+                        with app.app_context():
+                            x("UPDATE sessions SET gallery_codeword=? WHERE id=? AND gallery_codeword=?",
+                              (undo_word[0], sid, undo_word[1]))
+                    except Exception:
+                        app.logger.exception("gallery passphrase put back")
                 try:
                     with app.app_context():
                         ctx.audit(f"Gallery build failed: {job['error']}", sid=sid, who="Lumen Aureum")
@@ -6767,17 +6790,27 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         fields = None if adopted_old(g) else rebuild_fields(s, g)
         if not adopted_old(g) and not fields:
             _g.refused = True
-            _fs["notice"] = ("Not changed: nothing is left here to build this gallery from. Add its photos to the "
-                             "selection, then give it a new passphrase.")
+            _fs["notice"] = "Not changed. " + nothing_to_build_notice(
+                sid, "Nothing is left here to build this gallery from. Add its photos to the selection, then give it a new passphrase.")
             return redirect(back)
+        old_word = (s["gallery_codeword"] if "gallery_codeword" in s.keys() else "") or ""
         x("UPDATE sessions SET gallery_codeword=? WHERE id=?", (word, sid))
-        ctx.audit("Gave the gallery a new passphrase (made by the app). It is built again and updated online at the same "
-                  "link; the message to the client follows once it is up.", sid=sid)
         if adopted_old(g):
+            ctx.audit("Gave the gallery a new passphrase (made by the app). It is built again and updated online at the "
+                      "same link; the message to the client follows once it is up.", sid=sid)
             return gallery_bring_up_to_date(sid)
         live = bool(g["upload_state"] == "up" and not g["removed_at"])
-        return start_build(sid, fields.get("from"), fields.get("source_dir", ""), fields.get("proofs_ok"),
-                           then_upload=live and has_host())
+        before = JOBS.get(sid)
+        resp = start_build(sid, fields.get("from"), fields.get("source_dir", ""), fields.get("proofs_ok"),
+                           then_upload=live and has_host(), undo_word=(old_word, word))
+        job_ = JOBS.get(sid)
+        if job_ is not None and job_ is not before and job_.get("state") == "error":
+
+            x("UPDATE sessions SET gallery_codeword=? WHERE id=? AND gallery_codeword=?", (old_word, sid, word))
+        else:
+            ctx.audit("Gave the gallery a new passphrase (made by the app). It is built again and updated online at the "
+                      "same link; the message to the client follows once it is up.", sid=sid)
+        return resp
 
     @app.post("/session/<int:sid>/gallery/remove-passphrase", endpoint="gallery_remove_word")
     def gallery_remove_word(sid):
@@ -6799,7 +6832,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         fields = rebuild_fields(s, g) if g and g["built_at"] else None
         if g and g["built_at"] and not fields:
             _g.refused = True
-            _fs["notice"] = "Not removed: nothing is left here to build this gallery from again."
+            _fs["notice"] = "Not removed. " + nothing_to_build_notice(sid, "Nothing is left here to build this gallery from again.")
             return redirect(back)
         if g is None:
             ensure(s)

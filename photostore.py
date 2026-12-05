@@ -224,6 +224,11 @@ def start(con, sid, kind, name, size, create=True, master_pub=None, label="", ve
         raise UploadError("Files from 1 byte to 4 GB.")
     get = lambda: con.execute("SELECT * FROM photo_files WHERE session_id=? AND kind=? AND name=?", (sid, kind, name)).fetchone()
     r = get()
+    if r and r["state"] == "sealed" and create:
+
+        con.execute("UPDATE photo_files SET name=? WHERE id=? AND state='sealed'",
+                    (_aside_name(con, sid, kind, r["name"]), r["id"]))
+        r = None
     if not r and create:
         con.execute("""INSERT INTO photo_files (id, session_id, kind, name, size, fkey, version_of) VALUES (?,?,?,?,?,?,?)
                        ON CONFLICT(session_id, kind, name) DO NOTHING""",
@@ -240,6 +245,19 @@ def start(con, sid, kind, name, size, create=True, master_pub=None, label="", ve
     if r["size"] != size:
         raise UploadError(different_words(kind, name))
     return r
+
+SEALED_COPY = " (sealed copy)"
+
+def _aside_name(con, sid, kind, name):
+
+    stem, ext = os.path.splitext(name)
+    stem = stem[:NAME_MAX - 30]
+    n = 1
+    while True:
+        cand = f"{stem}{SEALED_COPY if n == 1 else f' (sealed copy {n})'}{ext}"
+        if not con.execute("SELECT 1 FROM photo_files WHERE session_id=? AND kind=? AND name=?", (sid, kind, cand)).fetchone():
+            return cand
+        n += 1
 
 def different_words(kind, name):
 

@@ -6,16 +6,16 @@ import subprocess
 import threading
 from pathlib import Path
 
-AGE_VERSION = "v1.3.2"
+AGE_VERSION = "v1.4.0"
 
 PINS = {
-    "amd64": {"tarball": "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10",
-              "age": "eb7dd1b518f0a307c99cd97782623c5321da049154b04acd2d98d21aa7bc9b2c",
-              "age-keygen": "0a0009db842259d6717f7eeb30acb6b90d2a2eb924c6acd0a0db0ca1f1537899",
+    "amd64": {"tarball": "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd",
+              "age": "6626cb0c408c915ed7a0142e07a372407b7026acc851ae9850bdfed17f5707af",
+              "age-keygen": "bcc001aa922dd062ebc8a83385abac101737e3cab7e7efc316097c374fabb7e3",
               "LICENSE": "afbdb4e07a359499db587ae632815809b1fc1670a92d5449af112ce9a67833a2"},
-    "arm64": {"tarball": "6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4",
-              "age": "41b072352f4561018949623c674d16ef704019b9108a9bbdbd21292efebfc94f",
-              "age-keygen": "00b549cebf68302893fc489830f37e706712689ca877f84d85439d700d2997c7",
+    "arm64": {"tarball": "2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436",
+              "age": "e4421cf4609c8a83ed592883e4db33e52749652dd112278acadd86af89cbebec",
+              "age-keygen": "d39bd4691bbde42d45650bde691c672ee01fae0462fe719a6ed223441622a523",
               "LICENSE": "afbdb4e07a359499db587ae632815809b1fc1670a92d5449af112ce9a67833a2"},
 }
 RELEASE_URL = "https://github.com/FiloSottile/age/releases/download/{v}/age-{v}-linux-{arch}.tar.gz"
@@ -128,8 +128,11 @@ def _env():
 def _words(stderr):
 
     lines = [ln.strip() for ln in (stderr or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
-    lines = [ln for ln in lines if "report unexpected" not in ln and not ln.startswith("age: warning")]
-    text = (lines[0] if lines else "the age program failed")
+    lines = [ln for ln in lines if "report unexpected" not in ln
+             and not ln.startswith(("age: warning", "age-keygen: warning"))]
+
+    errs = [ln for ln in lines if ln.startswith(("age: error: ", "age-keygen: error: "))]
+    text = (errs or lines or ["the age program failed"])[0]
     for p in ("age: error: ", "age-keygen: error: ", "age: "):
         if text.startswith(p):
             text = text[len(p):]
@@ -251,7 +254,7 @@ def check_recipient(pub):
 
 def generate_pq():
 
-    p = _run(_keygen("-pq"), None)
+    p = _run(_keygen("-pq=true"), None)
     if p.returncode:
         raise AgeError("age-keygen failed: " + _words(p.stderr))
     secret = next((ln.strip() for ln in p.stdout.decode().splitlines() if ln.startswith(PQ_SECRET)), "")

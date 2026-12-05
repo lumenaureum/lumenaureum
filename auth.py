@@ -1390,8 +1390,11 @@ def register(app, connect, allowed, audit, on_unlock):
             pending_ = master_pending(con)
         finally:
             con.close()
+        import pqupgrade
+
+        upgrade_link = not session.get("pw_change") and pqupgrade.link_wanted(connect)
         r = _no_store(app, render_template("auth_security.html", msg=msg, err=err, codes=codes, left=left,
-                                           rotate_due=rotate_due, master_pending=pending_,
+                                           rotate_due=rotate_due, upgrade_link=upgrade_link, master_pending=pending_,
                                            ntfy=ntfy if ntfy.get("ntfy_server") and ntfy.get("ntfy_topic") else None,
                                            min_pw=MIN_PASSWORD, pw_work=datakey.password_work(),
                                            must_change=(CODES_SENTENCE if session.get("pw_change") == "code" else

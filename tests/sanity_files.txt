@@ -1,34 +1,22 @@
-# The SANITY tier: run on every build (pytest -m sanity), plus the test files a change touched.
-# Every test file NOT listed here is in the NIGHTLY tier (the full suite). Tests that have never failed default to
-# nightly; a file earns a sanity place by covering a core flow, or by having caught real breakage during builds.
-# Budget: about 10 minutes, roughly 9% of the suite.
-# One file per line, path relative to tests/. A file marked nightly in its own code can never be listed here
-# (test_tiers.py checks), and every listed file must exist.
 
-# sign-in
 test_auth.py
 test_sec_auth1_155.py
-# upgrade from the last release
 test_upgrade_from_167.py
-# money totals
 test_money_and_quotes.py
 test_money_edge_cases.py
 test_events_money.py
 test_money_x_160.py
 test_money_audit_130.py
 test_walkmoney_155.py
-# gallery publish
 test_gallery_lifecycle_e2e.py
 test_walkgal_155.py
 test_passphrase_170.py
 test_170_buckets.py
-# core page flows
 test_smoke_pages.py
 test_pages_b2.py
 test_pages_15b.py
 test_today_15.py
 test_305_journeys.py
-# caught breakage in builds (failed in 4+ bench runs)
 test_settings_registry.py
 test_schema_pinned.py
 test_207b_155.py
@@ -40,11 +28,7 @@ test_staging_fixes_140.py
 test_retention.py
 test_data_integrity_101.py
 test_tiers.py
-# sealed file delivery
 test_arca_e2e.py
-# the database encryption's own OpenSSL (not patched by Debian)
 test_sqlcipher_openssl.py
-# the cryptography wheel's own OpenSSL (not patched by Debian either)
 test_cryptography_openssl.py
-# the master key: post-quantum keys through the one age adapter (pinned program, no classic writes after the upgrade)
 test_agecrypt.py

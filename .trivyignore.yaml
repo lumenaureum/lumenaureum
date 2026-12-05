@@ -15,3 +15,12 @@ vulnerabilities:
     paths: ["usr/local/bin/age", "usr/local/bin/age-keygen"]
     statement: "crypto/tls code not reachable from age or age-keygen (govulncheck -mode=binary)"
     expired_at: 2026-12-15
+  - id: CVE-2026-107494
+    statement: "OpenSSL QUIC denial of service; the app never uses QUIC (Python's ssl module has none, no dependency adds it)"
+    expired_at: 2026-12-15
+  - id: CVE-2026-124709
+    statement: "OpenSSL QUIC stream memory leak; the app never uses QUIC (Python's ssl module has none, no dependency adds it)"
+    expired_at: 2026-12-15
+  - id: CVE-2026-124851
+    statement: "zstd uninitialized buffer; nothing in the app compresses or decompresses zstd"
+    expired_at: 2026-12-15

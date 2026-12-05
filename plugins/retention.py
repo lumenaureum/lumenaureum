@@ -445,9 +445,23 @@ def register(ctx):
             locks.SEALING.discard(s["id"])
             lk.release()
 
+    def reseal_wait(sid, r):
+
+        if not (r and r["sealed_at"]):
+            return None
+        con = ctx.connect()
+        try:
+            m_ = con.execute("SELECT MAX(done_at) FROM photo_files WHERE session_id=? AND state='done'", (sid,)).fetchone()[0]
+        finally:
+            con.close()
+        return date.fromisoformat(m_[:10]) + timedelta(days=SEAL_AFTER_DAYS) if m_ else None
+
     def _seal(s, r):
         if r and r["sealed_at"]:
-            return False
+
+            w_ = reseal_wait(s["id"], r)
+            if not w_ or date.today() < w_:
+                return False
         if busy_uploading(s["id"]):
             app.logger.info("seal %s waits: an upload into it is unfinished", s["id"])
             return False
@@ -701,8 +715,11 @@ def register(ctx):
                     shutil.rmtree(r["unsealed_dir"])
                 x("UPDATE retention SET unsealed_dir='', unsealed_at=NULL WHERE session_id=?", (s["id"],))
             sd_ = seal_date(s)
-            if master and sd_ and date.today() >= sd_ - timedelta(days=SEAL_NOTICE_DAYS) and not (r and r["sealed_at"]) \
-                    and (plain_folders(s, r) or uploads(s["id"])):
+            ups_ = uploads(s["id"]) if master and sd_ else []
+            wait_ = reseal_wait(s["id"], r) if ups_ else None
+            if master and sd_ and date.today() >= sd_ - timedelta(days=SEAL_NOTICE_DAYS) \
+                    and (not (r and r["sealed_at"]) or (wait_ and date.today() >= wait_)) \
+                    and (plain_folders(s, r) or ups_):
                 if noticed(s["id"], "seal", sd_, SEAL_NOTICE_DAYS) and date.today() >= sd_:
                     try:
                         seal(s, r)

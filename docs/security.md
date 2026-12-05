@@ -253,7 +253,7 @@ though the upgrade gives them new keys (below).
     notice asks for it, and typing it later moves them);
   - anything the upgrade named as missing, damaged, or sealed to an earlier post-quantum key: left exactly as it was;
   - a photo you chose to leave on its key because it couldn't be given a new one (named in the summary).
-- The app uses the official `age` program (v1.3.2; recovery needs age 1.3.0 or later) for the new kind. It is
+- The app uses the official `age` program (v1.4.0; recovery needs age 1.3.0 or later) for the new kind. It is
   checked by SHA-256 at build and again before
   first use, and it gets your key through a pipe, never on a command line or on disk. The password wrap and reading of
   older files stay on the pyrage library.
@@ -1222,7 +1222,7 @@ library does it is listed in [crypto-inventory.md](crypto-inventory.md).
 - Your photos, the database and both kinds of client delivery (online galleries and sealed files) use AES-256, which
   quantum computers do not meaningfully weaken.
 - Your master key, each photo's key record, each session's key and your backups are sealed with ML-KEM-768 (NIST FIPS
-  203) combined with X25519, in the standard `age` format, by the official `age` program (v1.3.2).
+  203) combined with X25519, in the standard `age` format, by the official `age` program (v1.4.0).
 - Sealed files use no public-key cryptography at all: a passphrase of ten words or more, PBKDF2-SHA-512, AES-256-GCM,
   and a SHA-384 fingerprint.
 - Picks, drafts and a client closing their gallery are sealed under the gallery's link key alone (symmetric).

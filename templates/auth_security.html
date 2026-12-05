@@ -7,6 +7,11 @@
 <p class="sui-tip">Client records, settings, and backups are encrypted. Signing in unlocks it; after a restart it stays
   locked until you sign in again. Your master key (on paper) opens it if your password is lost.</p>
 
+{% if upgrade_link %}
+<p class="sui-tip" id="master-upgrade-link"><a href="{{ url_for('master_upgrade') }}">Upgrading your master key</a>:
+  the app moves your data to the new kind of master key, and moves whatever still opens only with your old one.</p>
+{% endif %}
+
 {% if master_pending %}
 {% call ui.needs('A new master key is waiting', id='master-pending', part=false) %}
   <p class="ui-needs-line">A new master key takes effect on {{ master_pending.when }}. Until then the current key keeps

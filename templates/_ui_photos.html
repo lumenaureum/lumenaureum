@@ -49,9 +49,9 @@
   {%- set kinds_ = [] %}{% for k, g_ in photos.items() if g_.done %}{% set _ = kinds_.append((k, g_)) %}{% endfor %}
   {% if kinds_ %}<p class="ui-photos-sum">{% for k, g_ in kinds_ %}{% if not loop.first %} &middot; {% endif %}<b>{{ g_.label }}</b> <span class="ui-mute ui-photokind-n" data-photo-n="{{ k }}" data-n="{{ g_.done|length }}" data-bytes="{{ g_.bytes }}" data-one="{{ g_.one }}" data-many="{{ g_.many }}">{{ kind_line(g_) }}</span>{% endfor %}</p>{% endif %}
   {% for k, g_ in photos.items() %}<div class="ui-photokind" id="photos-{{ k }}">
-    <p class="ui-photokind-head"><b>{{ g_.label }}</b>{% if not g_.done %} <span class="ui-mute">none yet</span>{% endif %}</p>
+    <p class="ui-photokind-head"><b>{{ g_.label }}</b>{% if not g_.done %} <span class="ui-mute">{{ 'none readable now' if g_.sealed else 'none yet' }}</span>{% endif %}</p>
     <p class="ui-mute ui-photokind-about" data-bucket-about="{{ k }}">{{ g_.about }}</p>
-    {%- if g_.sealed %}<p class="ui-mute">{{ g_.label }}: {{ g_.sealed|length }} file{{ '' if g_.sealed|length == 1 else 's' }} sealed in the vault (open them for a reprint from Photo storage).</p>{% endif %}
+    {%- if g_.sealed %}<p class="ui-mute">{{ g_.label }}: {{ g_.sealed|length }} file{{ '' if g_.sealed|length == 1 else 's' }} sealed in the vault. Open them for a reprint from Photo storage, or drop a photo here again to make a readable copy of it (the sealed one stays in the vault).</p>{% endif %}
     {%- for r_ in g_.partial %}{% call fact_row('Unfinished: ' ~ r_.name ~ ' (' ~ (r_.received|size) ~ ' of ' ~ (r_.size|size) ~ '). Drop the same file again to finish it.', tone='attention') %}
       {{- ui.action(url_for('photo_delete', fid=r_.id), 'Remove the unfinished upload', back=back ~ '#photos', confirm='Remove the unfinished upload of ' ~ r_.name ~ '? What arrived of it is deleted. Sealing waits until it is finished or removed.') }}{% endcall %}{% endfor %}
     {%- if k in zones %}{{ drop_zone(sid, k, 'dz-' ~ k ~ '-' ~ sid, g_.drop) }}{% endif -%}

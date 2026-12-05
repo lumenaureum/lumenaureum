@@ -304,17 +304,24 @@ class SFTPBackend(Backend):
         else:
             cli.load_host_keys(self.known_hosts)
         cli.set_missing_host_key_policy(paramiko.RejectPolicy())
-        if self.by_password:
-            if not self._password:
-                raise PasswordMissing("no password for this SFTP server (or the studio locked)")
+        try:
+            if self.by_password:
+                if not self._password:
+                    raise PasswordMissing("no password for this SFTP server (or the studio locked)")
 
-            cli.connect(self.host, port=self.port, username=self.user, password=self._password, pkey=None,
-                        key_filename=None, look_for_keys=False, allow_agent=False, timeout=20)
+                cli.connect(self.host, port=self.port, username=self.user, password=self._password, pkey=None,
+                            key_filename=None, look_for_keys=False, allow_agent=False, timeout=20)
+                return cli, cli.open_sftp()
+            pkey = load_private_key(self.private_key) if self.private_key else None
+            cli.connect(self.host, port=self.port, username=self.user, pkey=pkey, key_filename=None if pkey else self.key_file,
+                        look_for_keys=False, allow_agent=False, timeout=20)
             return cli, cli.open_sftp()
-        pkey = load_private_key(self.private_key) if self.private_key else None
-        cli.connect(self.host, port=self.port, username=self.user, pkey=pkey, key_filename=None if pkey else self.key_file,
-                    look_for_keys=False, allow_agent=False, timeout=20)
-        return cli, cli.open_sftp()
+        except BaseException:
+            try:
+                cli.close()
+            except Exception:
+                pass
+            raise
 
     def _p(self, name):
         return posixpath.join(self.root, _check(name))

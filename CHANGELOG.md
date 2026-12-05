@@ -2,6 +2,19 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.8.1 (2026-12-04)
+
+### Changed
+- The bundled age encryption program moves from 1.3.2 to 1.4.0, checked against its transparency-log proofs. Keys and files made by earlier versions open as before. The scanner exceptions for its Go library stay: 1.4.0 uses the same Go release.
+
+### Fixed
+- Settings, Calendar link (and Send to your calendar) now says each session shows only as "Session", with its day, start time, and length, matching what the calendar feed actually carries.
+- Settings, Security now has an "Upgrading your master key" link while the upgrade is needed or the old key is still wanted, so the app's messages that point there lead somewhere.
+- A photo dropped where a sealed one of that name sits becomes a readable copy, so the gallery can be built again. The sealed copy stays in the vault, and the new one is sealed a week later.
+- Give it a new passphrase on a gallery with sealed photos now says how to make them readable, not "No edited photos uploaded yet". The Photos header no longer says "none yet" beside sealed files.
+- Give it a new passphrase saves the new passphrase only once the build has started, and puts the old one back if the build fails, so a failed try leaves the session as it was.
+- A backup location over SFTP that refuses a connection (a changed host key or a wrong password) no longer leaves the network connection open each time the app tries.
+
 ## 1.8.0 (2026-12-03)
 
 ### New

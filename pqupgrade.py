@@ -106,6 +106,23 @@ def needed():
         return False
     return not datakey.is_pq() or journal() is not None
 
+def link_wanted(connect):
+
+    if needed():
+        return True
+    if not datakey.is_pq():
+        return False
+    con = connect()
+    try:
+        if int(_setting(con, "pq_left", "0") or 0) or int(_setting(con, "pq_backups_left", "0") or 0):
+            return True
+        import pqvault
+        return bool(pqvault.half_moved(con))
+    except Exception:
+        return False
+    finally:
+        con.close()
+
 def under_way():
 
     return journal_path().exists()
