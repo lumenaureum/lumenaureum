@@ -69,6 +69,7 @@ def test_312b_a_line_quantity_typed_then_add_the_line_saves_both(studio, browser
         p.on("dialog", lambda d: d.accept())
         p.goto(BASE + page_of(sid))
         p.locator(f"form[action='/line/{lid}/qty'] input[name=qty]").fill("2")
+        p.get_by_role("link", name="Add a line").click()
         p.locator("form.qnewf select[name=fee_key]").first.select_option("extra_person")
         p.get_by_role("button", name="Add the line").first.click()
         p.locator("form.ui-qty").nth(1).wait_for()
@@ -88,7 +89,7 @@ def test_312c_the_add_a_person_form_says_parent_or_guardian_and_the_message_stay
     sid = minor_client(A, c)
     hid = one(A, "SELECT household_id FROM sessions WHERE id=?", (sid,))[0]
     cp = c.get(f"/client/{hid}", environ_base=E).get_data(as_text=True)
-    fold = by_id(cp, "person-new")
+    fold = by_id(cp, "person-new-dlg")
     assert fold is not None and "add their parent or guardian here" in fold.words()
     rel = next(n for n in fold.iter() if n.tag == "input" and n.get("name") == "relation")
     assert "guardian" in rel.get("placeholder")

@@ -9,6 +9,8 @@ def test_the_rate_box_is_where_a_tax_is_added(browser, env):
     ctx, p = _tab(browser, c, 390)
     try:
         p.goto(BASE + "/setup/tax")
+        assert p.get_by_text("None set up.").is_visible()
+        p.get_by_role("link", name="Add a tax").click()
         assert p.get_by_text("No taxes: quotes and invoices carry none.").is_visible()
         assert p.locator("#add-tax").text_content().strip() == "Add your tax"
         assert p.locator("#f-new_tax_rate").is_visible()

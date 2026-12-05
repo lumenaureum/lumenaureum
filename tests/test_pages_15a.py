@@ -215,7 +215,8 @@ def test_client_details_people_are_folds_of_stacked_fields(env):
     page = _main(c.get("/client/1", environ_base=E).get_data(as_text=True))
     people = page.split('id="people"', 1)[1].split("</section>", 1)[0]
     assert "<table" not in people and "people-t" not in people
-    assert re.search(r'<details class="ui-fold\s*" id="person-\d+"', people)
+    assert re.search(r'<div class="ui-factrow ui-person-row" id="person-\d+"', people)
+    assert re.search(r'<dialog class="[^"]*sui-dlg[^"]*" id="person-\d+-dlg"', people)
     assert ">Save Riley Morgan</button>" in people and ">Add person</button>" in people
     assert [h for h, _t in _rows(page.split('id="sessions"', 1)[1].split("</section>", 1)[0])] == ["/c/1?s=1"]
     pid = A.connect().execute("SELECT id FROM people WHERE name='Riley Morgan'").fetchone()[0]

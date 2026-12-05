@@ -1,0 +1,23 @@
+
+{%- macro facts_(rows) -%}<dl class="sui-conn-facts sui-card-facts">{% for k_, v_ in rows %}<div><dt>{{ k_ }}</dt><dd>{% if v_ %}{{ v_ }}{% else %}<span class="ui-mute">Not set</span>{% endif %}</dd></div>{% endfor %}</dl>{%- endmacro -%}
+{%- macro head_(title, icon, first=false, label='Edit') -%}<div class="ui-sec-head"><h2 class="ui-sec-title">{{ ui.ic(icon) }}{{ title }}</h2>{% if first %}{{ ui.dialog_button('setup', label, cls='sui-card-edit') }}{% endif %}</div>{%- endmacro -%}
+{% if step == 'money' %}
+{%- set r_ = rules -%}
+{%- set word_ = get('deposit_word') or 'deposit' -%}
+{%- set bal_ = [] -%}{% for t_, lab_ in types.items() %}{% set _ = bal_.append(lab_ ~ ': ' ~ ('before the session, ' ~ r_.BALANCE_BEFORE_DAYS ~ ' days ahead' if t_ in r_.BEFORE_TYPES else ('after, ' ~ r_.BALANCE_NET_DAYS ~ ' days after the invoice' if t_ in r_.NET_TERMS_TYPES else 'on delivery'))) %}{% endfor -%}
+<section class="ui-sec sui-sec sui-card" id="deposits-card">{{ head_('Deposits and due dates', 'payments', true) }}
+  {{ facts_([('Deposit to hold a date', '$' ~ r_.DEPOSIT_AMOUNT), ('Deposit for events', r_.EVENT_DEPOSIT_PCT ~ '% of the price'),
+             ('Called', word_), ('Balance due', bal_|join('\n')), ('Quotes good for', (get('quote_term_days') or C.QUOTE_TERM_DAYS) ~ ' days'),
+             ('Photos ready within', r_.DELIVERY_DAYS ~ ' days'), ('Event photos ready within', r_.EVENT_DELIVERY_DAYS ~ ' days'),
+             ('Reschedule fee', '$' ~ r_.RESCHEDULE_FEE)]) }}</section>
+<section class="ui-sec sui-sec sui-card" id="ways-card">{{ head_('Ways to pay', 'payments') }}
+  {{ facts_([('Ways clients can pay', r_.PAYMENT_METHODS|map('capitalize')|join(', ')), ('Where clients pay you', get('pay_details')),
+             ('Bank details', 'On invoices' if get('bank_details') else '')]) }}</section>
+<section class="ui-sec sui-sec sui-card" id="travel-card">{{ head_('Travel', 'location') }}
+  {{ facts_([('Travel is free within', r_.TRAVEL_FREE_MILES ~ ' miles'), ('Mileage rate', ('$' ~ ('%.2f'|format(get('mileage_rate')|float)) ~ ' per mile') if get('mileage_rate')|float else '')]) }}</section>
+{% elif step == 'tax' %}
+<section class="ui-sec sui-sec sui-card" id="taxes-card">{{ head_('Taxes', 'prices', true, 'Edit' if taxes else 'Add a tax') }}
+  {% if taxes %}<dl class="sui-conn-facts sui-card-facts">{% for t_ in taxes %}<div><dt>{{ t_.name }}</dt><dd>{{ '%g'|format(t_.rate) }}%, {{ 'held in the price' if t_.included else 'on top' }}{{ ', every session' if t_.default else ', where switched on' }}</dd></div>{% endfor %}</dl>
+  {% else %}<p class="ui-mute sui-card-empty">None set up.</p>{% endif %}</section>
+{% endif %}
+

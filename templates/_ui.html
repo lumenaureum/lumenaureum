@@ -3,6 +3,58 @@
 
 
 
+{% set TOPIC_ICONS = {
+  'photos': 'photo_library', 'gallery': 'collections', 'payments': 'payments', 'money': 'payments', 'notes': 'sticky_note_2',
+  'tasks': 'checklist', 'session': 'photo_camera', 'client': 'person', 'contact': 'contact_mail', 'documents': 'description',
+  'paperwork': 'description', 'delivery': 'local_shipping', 'calendar': 'calendar_month', 'history': 'history',
+  'names': 'badge', 'location': 'location_on', 'logo': 'image', 'look': 'palette', 'credit': 'copyright',
+  'delivered': 'download', 'sealed': 'lock', 'check-ins': 'event_repeat', 'minors': 'family_restroom', 'labels': 'sell',
+  'retouch': 'auto_fix_high', 'prices': 'request_quote', 'terms': 'gavel', 'theme': 'contrast', 'file': 'file_export',
+  'notices': 'notifications', 'calendar-send': 'event_upcoming', 'connections': 'encrypted', 'system': 'dns',
+  'danger': 'warning', 'time': 'schedule',
+  'people': 'group', 'archive': 'inventory_2', 'deleted': 'delete', 'reference': 'face', 'statement': 'receipt_long',
+  'timeline': 'timeline', 'details': 'event_note', 'shoot': 'photo_camera', 'wants': 'favorite', 'message': 'chat',
+  'storage': 'hard_drive', 'picks': 'star'} %}
+{% macro ic(topic) -%}{%- set n_ = TOPIC_ICONS.get(topic, topic) if topic else '' -%}
+{%- if n_ %}<span class="ms ui-sec-ic" aria-hidden="true">{{ n_ }}</span>{% endif -%}{%- endmacro %}
+
+
+
+
+{% macro dialog(id, title, open=false, wide=false) -%}
+{%- set body_ = caller() -%}
+{%- set open_ = open or 'sui-bad' in body_ or 'aria-invalid="true"' in body_ or 'id="edit-clash"' in body_ or request.args.get('edit') == id -%}
+<dialog class="ui-dialog sui-dlg{{ ' sui-dlg-wide' if wide }}" id="{{ id }}-dlg" aria-labelledby="{{ id }}-dlg-t"{% if open_ %} open data-ui-dlg-open{% endif %}>
+  <div class="sui-dlg-head"><h2 class="ui-dialog-title" id="{{ id }}-dlg-t">{{ title }}</h2>
+    <a class="sui-dlg-x" href="{{ here_with(edit=None, saved=None) }}#{{ id }}" data-ui-dlg-close aria-label="Close">
+      <span class="ms" aria-hidden="true">close</span></a></div>
+  {{ body_ }}
+</dialog>
+{%- endmacro %}
+
+{% macro dialog_button(id, label, kind='quiet', cls='') -%}
+<a class="ui-btn ui-btn-{{ kind }} {{ cls }}" href="{{ here_with(edit=id, saved=None) }}#{{ id }}-dlg" data-ui-dlg="{{ id }}-dlg" aria-haspopup="dialog">{{ label }}</a>
+{%- endmacro %}
+
+{% macro card(title, id, facts=[], form_id='', icon='', help_text='', empty='Not set up yet.', edit='Edit', add='Set up',
+              wide=false, show='', cls='', part=false, dialog_title='', open=false) -%}
+{%- set body_ = caller() -%}
+{%- set have_ = show or facts|selectattr(1)|list -%}
+{%- if help_text %}{% from "_macros.html" import help with context %}{% set help_html_ = help(help_text) %}{% endif -%}
+<section class="ui-sec sui-card {{ cls }}" id="{{ id }}"{% if part %} data-ui-part{% endif %}>
+  <div class="ui-sec-head"><h2 class="ui-sec-title">{{ ic(icon) }}{{ title }}{% if help_text %}<span class="sui-nocaps">{{ help_html_ }}</span>{% endif %}</h2>
+    {{ dialog_button(id, edit if have_ else add, cls='sui-card-edit') }}</div>
+  {% if show %}<div class="sui-card-show">{{ show }}</div>{% endif %}
+  {% if facts|selectattr(1)|list %}<dl class="sui-conn-facts sui-card-facts">{% for k_, v_ in facts %}<div><dt>{{ k_ }}</dt><dd>{% if v_ %}{{ v_ }}{% else %}<span class="ui-mute">Not set</span>{% endif %}</dd></div>{% endfor %}</dl>
+  {% elif not show %}<p class="ui-mute sui-card-empty">{{ empty }}</p>{% endif %}
+  {%- if form_id and request.args.get('saved') == form_id %}<p class="sui-saved" role="status">Saved.</p>{% endif %}
+  {% call dialog(id, dialog_title or title, wide=wide, open=open) %}{{ body_ }}{% endcall %}
+</section>
+{%- endmacro %}
+
+
+
+
 {% macro go(href, text, blank=false, cls='') -%}
 <a class="ui-go {{ cls }}" href="{{ href }}"{% if blank %} target="_blank"{% endif %}>{{ text }} &rsaquo;</a>
 {%- endmacro %}
@@ -62,9 +114,9 @@
 
 
 
-{% macro section(title='', id='', part=false, cls='', more='') -%}
+{% macro section(title='', id='', part=false, cls='', more='', icon='') -%}
 <section class="ui-sec {{ cls }}"{% if id %} id="{{ id }}"{% endif %}{% if part %} data-ui-part{% endif %}>
-  {% if title and more %}<div class="ui-sec-head"><h2 class="ui-sec-title">{{ title }}</h2>{{ more }}</div>{% elif title %}<h2 class="ui-sec-title">{{ title }}</h2>{% elif more %}<div class="ui-sec-head ui-sec-head-bare">{{ more }}</div>{% endif %}
+  {% if title and more %}<div class="ui-sec-head"><h2 class="ui-sec-title">{{ ic(icon) }}{{ title }}</h2>{{ more }}</div>{% elif title %}<h2 class="ui-sec-title">{{ ic(icon) }}{{ title }}</h2>{% elif more %}<div class="ui-sec-head ui-sec-head-bare">{{ more }}</div>{% endif %}
   {{ caller() }}
 </section>
 {%- endmacro %}
@@ -147,8 +199,12 @@
 {%- endmacro %}
 
 
+
 {% macro inline_form(id, label='') -%}
-<div class="ui-inline" id="{{ id }}" role="group"{% if label %} aria-label="{{ label }}"{% endif %}>{{ caller() }}</div>
+<dialog class="ui-dialog sui-dlg ui-inline" id="{{ id }}" aria-labelledby="{{ id }}-t">
+  <div class="sui-dlg-head"><h2 class="ui-dialog-title" id="{{ id }}-t">{{ (label[:1]|upper ~ label[1:]) if label else 'Change' }}</h2>
+    <a class="sui-dlg-x" href="#" data-ui-dlg-close aria-label="Close"><span class="ms" aria-hidden="true">close</span></a></div>
+  {{ caller() }}</dialog>
 {%- endmacro %}
 
 

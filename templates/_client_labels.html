@@ -8,13 +8,16 @@
 
 {% macro labels_box(hid, back) -%}
 {%- set labs_ = client_labels(hid) %}{% set end_ = ended_contact().get(hid) -%}
-{% call ui.section('Labels', id='labels', part=true) %}
+{% call ui.section('Labels', id='labels', part=true, icon='labels', more=ui.dialog_button('label-add', 'Add a label')) %}
+  {% if not labs_ %}<p class="ui-mute">No labels yet.</p>{% endif %}
   {% if labs_ %}<div class="ui-chips ui-client-labels">{% for l_ in labs_ %}<span class="ui-label-chip">{{ ui.chip(l_) }}<form method="post" action="{{ url_for('client_label', hid=hid) }}" class="ui-action" data-ui-inplace><input type="hidden" name="remove" value="{{ l_ }}"><input type="hidden" name="back" value="{{ back }}"><button class="ui-x" aria-label="Take the label {{ l_ }} off" title="Take this label off">&times;</button></form></span>{% endfor %}</div>{% endif %}
+  {% call ui.dialog('label-add', 'Add a label') %}
   <form method="post" action="{{ url_for('client_label', hid=hid) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
     <label for="new-label-{{ hid }}" class="ui-label">Add a label</label>{{ help('Your own words for this client, to find them on Clients and Today. Labels are part of what a client gets if they ask for the data you keep about them. They never show on a document, a gallery, or an email.') }}
     <input id="new-label-{{ hid }}" name="label" maxlength="40" list="label-words" class="ui-grow" required>
     <datalist id="label-words">{% for l_ in all_labels() %}<option value="{{ l_ }}">{% endfor %}</datalist>
-    <button class="ui-btn ui-btn-quiet">Add the label</button></form>
+    <button class="ui-btn ui-btn-primary">Add the label</button></form>
+  {% endcall %}
   
   <div class="ui-btnrow" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)" data-end-contact>
     {% if end_ %}{{ ui.chip('End contact since ' ~ nice(end_)) }}{{ ui.action(url_for('client_end_contact', hid=hid), 'Resume contact', dict(end='0'), back) }}

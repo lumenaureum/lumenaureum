@@ -1387,7 +1387,16 @@ def globals_():
         if r and r.get("plugins") is None and not r.get("gallery") and not r.get("storage"):
             _fs.pop("import_result", None)
         return r
-    return dict(take_notice=take_notice, take_refill=take_refill, import_result=import_result, C=C, hooks=hooks, today=today(), stage_label=C.STAGE_LABELS,
+    def here_with(**kw):
+
+        a_ = request.args.to_dict()
+        for k_, v_ in kw.items():
+            if v_ is None:
+                a_.pop(k_, None)
+            else:
+                a_[k_] = v_
+        return url_for(request.endpoint, **(request.view_args or {}), **a_)
+    return dict(take_notice=take_notice, take_refill=take_refill, import_result=import_result, here_with=here_with, C=C, hooks=hooks, today=today(), stage_label=C.STAGE_LABELS,
                 type_label=C.SESSION_TYPES, type_icon=C.type_icon, money=money, nice=nice, light=light, face=face, clock=clock, month_label=month_label, OUTCOMES=OUTCOMES, sym_group=sym_group, delta3=timedelta(days=3),
                 who_is=who_is, age_of=age_of, age_label=age_label, RELATIONS=RELATIONS, edit_stamp=edit_stamp,
                 taxes_list=taxes_list, DOC_DISCLAIMER=__import__("wording").DISCLAIMER)

@@ -10,9 +10,9 @@
 {%- endmacro %}
 
 
-{% macro section(title='', id='', help_text='', tip='', cls='') -%}
+{% macro section(title='', id='', help_text='', tip='', cls='', icon='') -%}
 <section class="ui-sec sui-sec {{ cls }}"{% if id %} id="{{ id }}"{% endif %}>
-  {% if title %}<h2 class="ui-sec-title">{{ title }}{% if help_text %}<span class="sui-nocaps">{{ help(help_text) }}</span>{% endif %}</h2>{% endif %}
+  {% if title %}<h2 class="ui-sec-title">{{ ui.ic(icon) }}{{ title }}{% if help_text %}<span class="sui-nocaps">{{ help(help_text) }}</span>{% endif %}</h2>{% endif %}
   {% if tip %}<p class="sui-tip">{{ tip }}</p>{% endif %}
   {{ caller() }}
 </section>
@@ -115,6 +115,15 @@
 
 
 {% macro danger_zone(title='Delete and reset', id='danger') -%}
-<section class="ui-sec sui-danger" id="{{ id }}"><h2 class="ui-sec-title">{{ title }}</h2>{{ caller() }}</section>
+<section class="ui-sec sui-danger" id="{{ id }}"><h2 class="ui-sec-title">{{ ui.ic('danger') }}{{ title }}</h2>{{ caller() }}</section>
+{%- endmacro %}
+
+
+
+{% macro card(title, id, facts=[], form_id='', icon='', help_text='', empty='Not set up yet.', edit='Edit', add='Set up',
+              wide=false, show='') -%}
+{%- set body_ = caller() -%}
+{% call ui.card(title, id, facts=facts, form_id=form_id, icon=icon, help_text=help_text, empty=empty, edit=edit, add=add,
+                wide=wide, show=show, cls='sui-sec') %}{{ body_ }}{% endcall %}
 {%- endmacro %}
 

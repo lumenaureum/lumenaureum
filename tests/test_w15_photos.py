@@ -281,7 +281,7 @@ def test_leaving_a_page_that_filled_its_own_fields_does_not_ask(browser, env):
         assert asked == []
 
         p.goto(BASE + "/c/1?s=1")
-        p.evaluate("""() => document.getElementById('add-step').classList.add('ui-open')""")
+        p.evaluate("""() => document.getElementById('add-step').showModal()""")
         p.locator("#add-step input[name=title]").fill("Call the venue")
         p.evaluate("location.href = '/'")
         p.wait_for_timeout(800)

@@ -159,6 +159,7 @@ def test_unsaved_changes_shows_while_typing_and_discard_puts_it_back(env):
     try:
         ctx, p = _tab(b, c, 390)
         p.goto(BASE + "/settings?tab=notifications")
+        p.get_by_role("link", name="Set up").click()
         bar = p.locator("[data-ui-unsaved]")
         assert not bar.is_visible()
         p.fill("#ntfy-server", "https://ntfy.example.com")

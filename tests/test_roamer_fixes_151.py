@@ -41,10 +41,10 @@ def test_saved_is_in_view_after_saving_at_the_bottom_of_a_phone_page(browser, en
     ctx, p = _tab(browser, c, 390)
     try:
         p.goto(BASE + "/setup/money")
+        p.locator("#deposits-card .sui-card-edit").click()
         p.locator("#f-deposit").fill("150")
-        btn = p.locator(".sbar button").last
+        btn = p.locator("#setup-dlg .sbar button").last
         btn.scroll_into_view_if_needed()
-        assert p.evaluate("scrollY") > 400
         btn.click()
         p.wait_for_load_state()
         p.wait_for_timeout(200)
@@ -62,9 +62,10 @@ def test_a_refused_save_is_in_view_too(browser, env):
     ctx, p = _tab(browser, c, 390)
     try:
         p.goto(BASE + "/setup/money")
+        p.locator("#deposits-card .sui-card-edit").click()
         p.evaluate("document.getElementById('f-deposit').removeAttribute('min')")
         p.locator("#f-deposit").fill("-5")
-        btn = p.locator(".sbar button").last
+        btn = p.locator("#setup-dlg .sbar button").last
         btn.scroll_into_view_if_needed()
         btn.click()
         p.wait_for_load_state()

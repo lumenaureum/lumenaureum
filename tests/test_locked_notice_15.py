@@ -352,13 +352,13 @@ def test_plain_http_to_a_server_on_your_own_network_is_accepted_with_a_warning(e
 
     import locknotice
     A, c, _ = env
-    for ok in ("http://192.168.50.13:30184", "http://10.0.0.5", "http://100.101.102.103:8080", "http://localhost:2586"):
+    for ok in ("http://192.168.50.13:2586", "http://10.0.0.5", "http://100.101.102.103:8080", "http://localhost:2586"):
         assert locknotice.check(ok, TOPIC) is None, ok
     for bad in ("http://8.8.8.8", "http://ntfy.example.net", "ftp://192.168.50.13"):
         assert locknotice.check(bad, TOPIC, resolve=False), bad
-    r = c.post("/security/notice", data=dict(act="save", server="http://192.168.50.13:30184", topic=TOPIC), environ_base=E)
+    r = c.post("/security/notice", data=dict(act="save", server="http://192.168.50.13:2586", topic=TOPIC), environ_base=E)
     assert r.status_code == 302 and locknotice.config_path().exists()
-    assert locknotice.read_config()["server"] == "http://192.168.50.13:30184"
+    assert locknotice.read_config()["server"] == "http://192.168.50.13:2586"
     assert "Plain http://" in c.get("/settings?tab=notifications", environ_base=E).get_data(as_text=True)
 
 def test_a_test_notice_that_goes_through_saves_and_locks_and_one_that_fails_keeps_the_typing(env, monkeypatch):
@@ -366,14 +366,14 @@ def test_a_test_notice_that_goes_through_saves_and_locks_and_one_that_fails_keep
     import locknotice
     A, c, _ = env
     monkeypatch.setattr(locknotice, "send", lambda cfg, text: None)
-    r_ = c.post("/security/notice", data=dict(act="test", server="http://192.168.50.13:30184", topic=TOPIC), environ_base=E)
+    r_ = c.post("/security/notice", data=dict(act="test", server="http://192.168.50.13:2586", topic=TOPIC), environ_base=E)
     assert r_.status_code == 302
-    assert locknotice.read_config()["server"] == "http://192.168.50.13:30184"
+    assert locknotice.read_config()["server"] == "http://192.168.50.13:2586"
     page = c.get("/settings?tab=notifications", environ_base=E).get_data(as_text=True)
     assert 'id="conn-ntfy"' in page and 'name="server"' not in page.split('id="conn-ntfy"', 1)[1][:600]
     c.post("/security/notice", data=dict(act="remove"), environ_base=E)
     monkeypatch.setattr(locknotice, "send", lambda cfg, text: "the server didn't answer")
-    c.post("/security/notice", data=dict(act="test", server="http://192.168.50.14:30184", topic=TOPIC), environ_base=E)
+    c.post("/security/notice", data=dict(act="test", server="http://192.168.50.14:2586", topic=TOPIC), environ_base=E)
     page = c.get("/settings?tab=notifications", environ_base=E).get_data(as_text=True)
-    assert 'value="http://192.168.50.14:30184"' in page and locknotice.read_config() is None
+    assert 'value="http://192.168.50.14:2586"' in page and locknotice.read_config() is None
 

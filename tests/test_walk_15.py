@@ -476,6 +476,7 @@ def test_the_quantity_sits_with_add_never_alone_on_a_phone(browser, env):
     ctx, p = _tab(browser, c, width=390)
     try:
         p.goto(BASE + "/c/1?s=1")
+        p.get_by_role("link", name="Add a line").click()
         qf = p.locator("form.qnewf").first
         qty = qf.locator("input[name=qty]").bounding_box()
         add = qf.get_by_role("button", name="Add").bounding_box()

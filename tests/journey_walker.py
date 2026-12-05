@@ -135,7 +135,7 @@ class Walker:
             el = self.by_id(frag)
             if el is not None:
                 for a in [el] + list(el.ancestors()):
-                    if a.tag == "details" or "ui-inline" in a.cls():
+                    if a.tag == "details" or self._shut(a):
                         self.opened.add(self._key(a))
 
     def by_id(self, i):
@@ -156,6 +156,11 @@ class Walker:
     def _key(self, n):
         return n.attrs.get("id") or f"@{id(n)}"
 
+    @staticmethod
+    def _shut(n):
+
+        return "ui-inline" in n.cls() or (n.tag == "dialog" and not n.has("open"))
+
     def _hider(self, n):
 
         for a in [n] + list(n.ancestors()):
@@ -168,7 +173,7 @@ class Walker:
                 if summ is not None and (n is summ or summ in list(n.ancestors())):
                     continue
                 return a
-            if "ui-inline" in a.cls() and self._key(a) not in self.opened:
+            if self._shut(a) and self._key(a) not in self.opened:
                 return a
         return None
 
@@ -180,7 +185,7 @@ class Walker:
         if hider.tag == "details":
             return next(k for k in hider.kids if k.tag == "summary")
         i = hider.attrs.get("id")
-        return next((n for n in self.root.iter() if n.attrs.get("data-ui-open") == i), None)
+        return next((n for n in self.root.iter() if i and (n.attrs.get("data-ui-open") == i or n.attrs.get("data-ui-dlg") == i)), None)
 
     def _path_to(self, n, seen=None):
 
@@ -241,6 +246,9 @@ class Walker:
 
     def _pos(self, target):
 
+        dlg = next((a for a in [target] + list(target.ancestors()) if a.tag == "dialog"), None)
+        if dlg is not None:
+            return self.at
         total = [0]
 
         def walk(n):
@@ -251,6 +259,8 @@ class Walker:
                 if part is target:
                     return True
                 if part.tag in ("script", "style", "template") or self._hider_self(part):
+                    continue
+                if "ms" in part.cls() and part.attrs.get("aria-hidden") == "true":
                     continue
                 if walk(part):
                     return True
@@ -263,7 +273,7 @@ class Walker:
             return True
         if n.tag == "details" and not n.has("open") and self._key(n) not in self.opened:
             return False
-        if "ui-inline" in n.cls() and self._key(n) not in self.opened:
+        if self._shut(n) and self._key(n) not in self.opened:
             return True
         if n.parent is not None and n.parent.tag == "details" and n.tag != "summary" and not n.parent.has("open") \
                 and self._key(n.parent) not in self.opened:
@@ -297,14 +307,14 @@ class Walker:
             return self
         if n.tag == "a":
             href = n.attrs.get("href") or ""
-            if n.has("data-ui-open"):
-                self.opened.add(n.attrs["data-ui-open"])
+            if n.has("data-ui-open") or n.has("data-ui-dlg"):
+                self.opened.add(n.attrs.get("data-ui-open") or n.attrs["data-ui-dlg"])
                 return self
             if href.startswith("#"):
                 el = self.by_id(href[1:])
                 if el is not None:
                     for a in [el] + list(el.ancestors()):
-                        if a.tag == "details" or "ui-inline" in a.cls():
+                        if a.tag == "details" or self._shut(a):
                             self.opened.add(self._key(a))
                 return self
             if href.startswith(("mailto:", "sms:", "tel:")):

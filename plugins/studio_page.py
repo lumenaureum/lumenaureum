@@ -368,7 +368,7 @@ footer {{ background: #141210; color: #b9ad9a; padding: 26px 20px 30px; text-ali
 h1, h2, .tagline {{ text-wrap: balance; }}
 p {{ text-wrap: pretty; }}
 .lost p {{ margin: .8em 0 0; color: var(--mute); }}
-html.frame, html.frame body {{ background: var(--bg); }}  /* the form in another website's frame (backlog 260) */
+html.frame, html.frame body {{ background: var(--bg); }}  /* the form in another website's frame */
 .frame main {{ padding: 4px 12px 16px; }} .frame .inq {{ margin: 0; }}
 .frame .alone {{ display: none; }} .frame .alone:target {{ display: block; margin: 20px 0 18px; }}  /* opened by the button */
 .lost a {{ display: inline-block; margin-top: 2em; text-decoration: none; border-bottom: 1px solid var(--gold);
@@ -1240,7 +1240,7 @@ SETTINGS_PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with cont
     moves to Today. -#}
 {{ ui.page_head('Studio page') }}
 {% if request.args.get('saved') %}<p class="ok-msg" style="color:var(--gold)">Saved.</p>{% endif %}
-{#- design rule 15 (backlog 282): the switches and ticks save on their own, with Undo; the typed words save on Save the
+{#- the switches and ticks save on their own, with Undo; the typed words save on Save the
     words; Upload, while there are unsaved words or descriptions, says Save and put online and saves them first, so what
     goes online is what is on the screen. Every other action here saves them first too, so none is lost. -#}
 <div data-ui-save-first="#words, #photos form[data-sp-desc], #sp-widget-sites">
@@ -1323,7 +1323,7 @@ SETTINGS_PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with cont
   {% if favicon %}<form method="post" action="{{ url_for('studio_page_favicon') }}"><button class="ui-btn ui-btn-quiet" name="remove" value="1">Remove the icon</button></form>{% endif %}
 </div>
 
-{#- backlog 260: the inquiry form in a frame on a website made elsewhere. Off to start with. -#}
+{#- the inquiry form in a frame on a website made elsewhere. Off to start with. -#}
 <div style="max-width:720px">{% call sui.section('Use the inquiry form on another website', id='widget', help_text="For a website you made elsewhere (Squarespace, WordPress, Showit, and the like). Paste the code into a page there and it shows this inquiry form. The form itself comes from your web host, and what a visitor types is sealed in their browser before it leaves, so the other website can't read it. Inquiries arrive here just as they do from the Contact page.") %}
   <form method="post" action="{{ url_for('studio_page_widget') }}" id="sp-widget-on" data-ui-autosave data-ui-autosave-reload><input type="hidden" name="what" value="switch">
     {{ sui.switch('site_widget', 'Show the inquiry form on another website', widget.on, 'Gives you a short piece of code to paste into a page of that website.', id='sp-widget', autosave=true) }}

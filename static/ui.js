@@ -222,7 +222,7 @@ root.querySelectorAll('[data-poll-up]:not([data-poll-up-done])').forEach(el => {
     if (!el.isConnected) { clearInterval(t); return; }
     try { const r = await (await fetch(el.dataset.pollUp, { credentials: 'same-origin' })).json();
       if (r.upload !== 'uploading') { clearInterval(t); refreshParts(); return; }
-      const lab = el.dataset.label && document.getElementById(el.dataset.label);   // "Uploading: file N of M" (backlog 236)
+      const lab = el.dataset.label && document.getElementById(el.dataset.label);   // "Uploading: file N of M"
       if (lab && r.up_label && lab.textContent !== r.up_label) lab.textContent = r.up_label; } catch (_) {} }, 2000); });
 root.querySelectorAll('[data-ui-job]:not([data-ui-job-on])').forEach(el => {
   el.dataset.uiJobOn = '1';
@@ -366,8 +366,40 @@ document.querySelectorAll('aside.jobs').forEach(box => {
   }, 30000)); });
 document.querySelectorAll('[data-go-after]').forEach(el => setTimeout(() => location.href = el.dataset.href, +el.dataset.goAfter));
 
+const uiDlgOpen = (d, at) => {
+  if (!d) return;
+  if (d.open && !d.matches(':modal')) d.close();
+  if (!d.open) d.showModal();
+  const f = at || d.querySelector('[aria-invalid=true]')     // else the form's first field, whatever kind (a choice too)
+    || [...d.querySelectorAll('form input:not([type=hidden]):not([type=file]), form textarea, form select')]
+      .find(i => !i.disabled && (i.type !== 'radio' || i.checked || !d.querySelector(`input[type=radio][name="${i.name}"]:checked`)));
+  if (f && f.focus) f.focus();
+};
+const uiDlgDirty = d => [...d.querySelectorAll('input, textarea, select')].some(i => i.type !== 'hidden' && i.type !== 'file' &&
+  ((i.type === 'checkbox' || i.type === 'radio') ? i.checked !== i.defaultChecked
+    : i.tagName === 'SELECT' ? [...i.options].some(o => o.selected !== o.defaultSelected) : i.value !== i.defaultValue));
+const uiDlgClose = d => {
+  if (uiDlgDirty(d) && !confirm('Discard your changes?')) return;
+  d.querySelectorAll('form').forEach(f => { f.reset(); f.dispatchEvent(new Event('input', { bubbles: true })); });
+  d.close();
+  if (/[?&](edit|saved)=/.test(location.search)) history.replaceState(null, '', location.pathname
+    + location.search.replace(/([?&])(edit|saved)=[^&]*&?/g, '$1').replace(/[?&]$/, ''));
+};
+document.addEventListener('click', e => {
+  const o = e.target.closest('[data-ui-dlg]');
+  if (o) { e.preventDefault(); uiDlgOpen(document.getElementById(o.dataset.uiDlg)); return; }
+  const x = e.target.closest('[data-ui-dlg-close]');
+  if (x) { e.preventDefault(); uiDlgClose(x.closest('dialog')); }
+});
+document.addEventListener('cancel', e => {        // Escape, on any dialog, also one swapped in by an in-place save
+  if (e.target.matches && e.target.matches('dialog.sui-dlg')) { e.preventDefault(); uiDlgClose(e.target); } }, true);
+document.querySelectorAll('dialog.sui-dlg[data-ui-dlg-open]').forEach(d => uiDlgOpen(d));
 const uiToggle = (id, on) => {
   const box = document.getElementById(id); if (!box) return;
+  if (box.tagName === 'DIALOG') {
+    if (on === false) { if (box.open) uiDlgClose(box); } else uiDlgOpen(box);
+    return;
+  }
   on = on === undefined ? !box.classList.contains('ui-open') : on;
   box.classList.toggle('ui-open', on);
   document.querySelectorAll('[data-ui-open]').forEach(b => { if (b.dataset.uiOpen === id) b.setAttribute('aria-expanded', String(on)); });
@@ -381,6 +413,12 @@ document.addEventListener('click', e => {
 const uiOpenTo = () => {
   if (!location.hash || location.hash.length < 2) return;
   const el = document.getElementById(decodeURIComponent(location.hash.slice(1))); if (!el) return;
+  const dlg = el.closest('dialog.sui-dlg');
+  if (dlg) {                       // "Saved." after a save: the card, not the closed form; a field (search): its form
+    if (el.id.startsWith('save-')) { if (!dlg.open) dlg.parentElement.scrollIntoView({ block: 'center' }); }
+    else uiDlgOpen(dlg, el === dlg ? null : el.matches('input, select, textarea') ? el : null);
+    return;
+  }
   for (let d = el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
   if (el.matches('.ui-inline')) uiToggle(el.id, true); else el.scrollIntoView();
 };
@@ -484,7 +522,11 @@ document.addEventListener('submit', async e => {
   const nf = [scope, document].map(sc => [...sc.querySelectorAll('form[data-ui-inplace]')].find(x => uiSig(x) === sig)).find(Boolean);
   const text_ = msg || (refused ? 'Not saved.' : uiSaid(btn, what));
   let keep;
-  if (nf && !(refused && nf !== f)) { const b = nf.querySelector('button:not([type=button]), [type=submit]'); keep = uiNote(b || nf, text_, refused, !!b); if (b && document.activeElement === document.body) b.focus({ preventScroll: true }); }
+  const shut = nf && nf.closest('dialog');
+  const opener = shut && !shut.open && [...document.querySelectorAll('[data-ui-dlg], [data-ui-open]')]
+    .find(o => (o.dataset.uiDlg || o.dataset.uiOpen) === shut.id && o.offsetParent);
+  if (opener && !refused) keep = uiNote(opener, text_, refused, true);
+  else if (nf && !(refused && nf !== f)) { const b = nf.querySelector('button:not([type=button]), [type=submit]'); keep = uiNote(b || nf, text_, refused, !!b); if (b && document.activeElement === document.body) b.focus({ preventScroll: true }); }
   else if (anchorId && document.getElementById(anchorId) && !document.getElementById(anchorId).matches('.ui-inline')) {
     const el = document.getElementById(anchorId);       // beside where the button was: its action slot, never a stray grid cell
     keep = uiNote(el.querySelector('.ui-todo-act, .ui-tline-act, .ui-btnrow') || el, text_, refused); }
@@ -497,6 +539,7 @@ document.addEventListener('submit', async e => {
     if (!refused) setTimeout(() => fl.remove(), 4700);      // gone with its note, never an empty line left on the row
   }
   if (doneClose && !refused) { const d = document.getElementById(doneClose.id); if (d && d.matches('details')) d.open = false; }
+  if (!refused) { const dl = f.closest('dialog'); if (dl && dl.isConnected && dl.open) dl.close(); }
   const ref = (anchorId && document.getElementById(anchorId)) || keep;
   if (ref && anchorEl) scrollBy({ top: ref.getBoundingClientRect().top - top0, behavior: 'instant' });   // the page does not move under the finger
 });

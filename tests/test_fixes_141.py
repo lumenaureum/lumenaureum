@@ -118,7 +118,7 @@ def test_phone_rules_for_the_walk_bugs_are_in_the_stylesheet():
     client = open(os.path.join(ROOT, "templates", "client.html")).read()
     session = open(os.path.join(ROOT, "templates", "session.html")).read()
 
-    assert 'people-t' not in client and "id='person-'" in client and "<table" not in session
+    assert 'people-t' not in client and 'id="person-{{ p.id }}"' in client and "<table" not in session
     assert 'Signed on <input type="date"' in session
 
 CW = "heron maple tide river"

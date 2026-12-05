@@ -102,7 +102,7 @@ def test_booked_shows_the_shoot_and_folds_the_rest(env):
     assert "Longwood Gardens, main fountain entrance" in head and "3:30 pm" in head
     body = page.split("</header>", 1)[1]
 
-    shown = re.sub(r'<div class="ui-inline" id="f-date_set-1".*?</form>', "", body, flags=re.S)
+    shown = re.sub(r'<dialog class="[^"]*ui-inline[^"]*" id="f-date_set-1".*?</dialog>', "", body, flags=re.S)
 
     facts_ = re.search(r'<section class="ui-sec[^"]*" id="session-facts".*?</section>', shown, re.S).group(0)
     assert ">When</span>" not in shown and "Longwood Gardens" not in shown.replace(facts_, "")

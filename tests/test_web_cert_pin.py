@@ -290,11 +290,11 @@ def test_a_pinned_key_in_a_certificate_for_another_name_is_refused(certs, pins):
 
 def test_names_are_matched_as_browsers_do():
     import webtls
-    i = dict(san=True, names=["photos.example.com", "*.studio.example", "192.168.86.81"], cn="ignored.example")
+    i = dict(san=True, names=["photos.example.com", "*.studio.example", "192.168.1.81"], cn="ignored.example")
     assert webtls.names_address(i, "photos.example.com") and webtls.names_address(i, "PHOTOS.example.com.")
     assert webtls.names_address(i, "g.studio.example") and not webtls.names_address(i, "a.b.studio.example")
-    assert not webtls.names_address(i, "studio.example") and webtls.names_address(i, "192.168.86.81")
-    assert not webtls.names_address(i, "192.168.86.82") and not webtls.names_address(i, "ignored.example")
+    assert not webtls.names_address(i, "studio.example") and webtls.names_address(i, "192.168.1.81")
+    assert not webtls.names_address(i, "192.168.1.82") and not webtls.names_address(i, "ignored.example")
     assert webtls.names_address(dict(san=False, names=[], cn="nas.home"), "nas.home")
     assert not webtls.names_address(dict(san=True, names=[], cn="nas.home"), "nas.home")
     assert webtls.names_address(dict(san=True, names=["::1"]), "[::1]")
@@ -451,7 +451,7 @@ def test_other_network_failures_keep_their_words(pins):
 def test_addresses():
     import webtls
     assert webtls.address("https://Example.COM/g/") == "example.com:443"
-    assert webtls.address("https://192.168.86.81:8791/g/") == "192.168.86.81:8791"
+    assert webtls.address("https://192.168.1.81:8791/g/") == "192.168.1.81:8791"
     assert webtls.address("https://[::1]:8443/") == "[::1]:8443"
     assert webtls._split("[::1]:8443") == ("::1", 8443)
 

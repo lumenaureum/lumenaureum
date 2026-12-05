@@ -38,7 +38,7 @@ def test_162_refusal_banner_is_in_view_after_an_anchored_redirect_on_a_phone(bro
     _notice(c, "Not saved: a sample refusal.", True)
     ctx, p = _tab(browser, c, 390)
     try:
-        p.goto(BASE + "/security#idle")
+        p.goto(BASE + "/security#activity")
         p.wait_for_timeout(200)
         assert p.evaluate("scrollY") > 200, "the anchor is not deep enough in the page to test this"
         y = p.locator("main > .toast[data-refused]").bounding_box()["y"]

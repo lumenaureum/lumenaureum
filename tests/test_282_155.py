@@ -43,9 +43,10 @@ def test_the_look_says_unsaved_changes_and_what_saving_does(env):
 def test_every_upload_beside_the_look_saves_the_look_first_and_says_so(env):
     A, c = env
     page = _page(c, "/settings?tab=branding")
+
     logo = page.split('id="logo"', 1)[1].split("</div>\n</div>", 1)[0]
-    assert 'data-ui-save-first="#gallery-look"' in page.split('id="logo"', 1)[0][-200:] + page.split('id="logo"', 1)[1][:80]
-    assert 'data-ui-dirty-label="Save the look and upload the logo">Upload the logo</button>' in logo
+    assert "data-ui-save-first" not in page.split('id="logo"', 1)[0][-200:] + page.split('id="logo"', 1)[1][:80]
+    assert ">Upload the logo</button>" in logo
     font = page.split('id="own-font"', 1)[1].split('id="gl-bg-l"', 1)[0]
     assert 'id="own-font" data-ui-save-first="#gallery-look"' in page
     assert 'data-ui-dirty-label="Save the look and upload the font">Upload the font</button>' in font
@@ -293,11 +294,13 @@ def test_browser_the_look_is_saved_before_the_logo_upload(browser, env):
     try:
         p.goto(BASE + "/settings?tab=branding")
         p.on("dialog", lambda d: d.accept())
-        btn = p.locator("#logo form[enctype] button")
-        assert btn.inner_text() == "Upload the logo"
+        p.click("#gallery-look-card .sui-card-edit")
+        btn = p.locator("#gl-dark button[form=gl-logo]").first
+        assert btn.text_content() == "Upload the dark logo"
         p.locator('label:has(input[name=gallery_font][value=script])').click()
-        assert btn.inner_text() == "Save the look and upload the logo"
-        p.set_input_files("#logo input[type=file]", str(png))
+        p.locator('label:has(input[name=gallery_bg][value="#262422"])').click()
+        p.wait_for_function("document.querySelector('#gl-dark button[form=gl-logo]').textContent === 'Save the look and upload the logo'", timeout=3000)
+        p.set_input_files("#gl-dark input[type=file]", str(png))
         btn.click()
         for _ in range(50):
             if "/settings/logo" in posts:
@@ -305,7 +308,7 @@ def test_browser_the_look_is_saved_before_the_logo_upload(browser, env):
             p.wait_for_timeout(100)
 
         assert posts == ["/settings?tab=branding", "/settings/logo"], posts
-        assert _setting(A, "gallery_font") == "script"
+        assert _setting(A, "gallery_font") == "script" and _setting(A, "gallery_bg") == "#262422"
     finally:
         ctx.close()
         png.unlink(missing_ok=True)

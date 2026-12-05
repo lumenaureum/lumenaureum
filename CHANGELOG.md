@@ -2,6 +2,12 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.8.2 (2026-12-05)
+
+### Changed
+- Settings, client and session pages show what is set now, with Edit or Change opening the form in a window.
+- Each section has a small icon beside its heading.
+
 ## 1.8.1 (2026-12-04)
 
 ### Changed

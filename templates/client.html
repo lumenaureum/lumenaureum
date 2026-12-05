@@ -23,7 +23,7 @@
     dict(label='Archived sessions (' ~ archived|length ~ ')', href='#archived') if archived else none,
     dict(label='Recently deleted (' ~ recent|length ~ ')', href='#recently-deleted') if recent else none,
   ]) %}
-{% call ui.section('Sessions', id='sessions', more=sessions_more_) %}
+{% call ui.section('Sessions', id='sessions', icon='session', more=sessions_more_) %}
   {% for s in sessions %}{% set bh_ = booked_hint(s.id) %}
     {{ ui.list_row(url_for('client_stage', hid=h.id, s=s.id), s.title or type_label[s.type],
                    [type_label[s.type] if s.title else '', nice(s.shoot_date) or 'No date']|select|join(', ') ~ (' · ' ~ bh_ if bh_ else ''),
@@ -50,13 +50,13 @@
 {% endcall %}
 
 
-{% if archived %}{% call ui.section('Archived sessions (' ~ archived|length ~ ')', id='archived') %}
+{% if archived %}{% call ui.section('Archived sessions (' ~ archived|length ~ ')', id='archived', icon='archive') %}
   {% for s in archived %}<div class="ui-form-row archived-row">{{ ui.go(url_for('client_stage', hid=h.id, s=s.id), (s.title or type_label[s.type]) ~ (', ' ~ nice(s.shoot_date) if s.shoot_date else '') ~ ', archived ' ~ nice(s.archived)) }}
     {{ ui.action(url_for('session_unarchive', sid=s.id), 'Unarchive', {}, url_for('client_view', hid=h.id) ~ '#archived', 'quiet', inplace=false) }}</div>{% endfor %}
 {% endcall %}{% endif %}
 
 
-{% if recent %}{% call ui.section('Recently deleted (' ~ recent|length ~ ')', id='recently-deleted') %}
+{% if recent %}{% call ui.section('Recently deleted (' ~ recent|length ~ ')', id='recently-deleted', icon='deleted') %}
   {% for r in recent %}<div class="ui-form-row recent-row"><span>{{ r.what }}: deleted {{ nice(r.at[:10]) }}; its photos are destroyed {{ nice(r.on) }}.</span>
     {{ ui.action(url_for('session_bring_back', hid=h.id, rid=r.sid), 'Bring back', {}, none, 'quiet', inplace=false) }}</div>{% endfor %}
 {% endcall %}{% endif %}
@@ -65,9 +65,14 @@
 {{ cl.labels_box(h.id, url_for('client_view', hid=h.id) ~ '#labels') }}
 
 
-{% call ui.section('Details', id='details') %}
+{%- set ref_by_ = (households|selectattr('id', 'equalto', h.referred_by)|map(attribute='name')|first) if h.referred_by else '' -%}
+{%- set dfacts_ = [('Name', h.name), ('Company', h.company), ('Mailing address', h.address), ('Source', h.source), ('Referred by', ref_by_),
+                   ('They referred', referred|map(attribute='name')|join(', ') if referred else ''), ('Notes', h.notes),
+                   ('Business client', 'Yes' if is_business_client(h.id) else 'No')]
+                  + ([('Tax exempt', ('Yes' ~ (', certificate ' ~ h.tax_cert if h.tax_cert else '')) if h.tax_exempt else 'No')] if taxes_list() else []) -%}
+{% call ui.card('Details', 'details', facts=dfacts_, icon='client', wide=true, dialog_title='Edit details') %}
   {% include "_edit_clash.html" %}
-  <form method="post" action="{{ url_for('client_save', hid=h.id) }}"><input type="hidden" name="seen" value="{{ edit_stamp('households', h.id) }}">
+  <form method="post" action="{{ url_for('client_save', hid=h.id) }}" id="details-form"><input type="hidden" name="seen" value="{{ edit_stamp('households', h.id) }}">
     <div class="ui-form-grid">
       <label><span>Name</span><input name="name" maxlength="200" required value="{{ h.name }}"></label>
       <label><span>Company{{ help("Only if they bill as a company. A company is listed and sorted by its own name, and gets business options such as a PO number.") }}</span><input name="company" maxlength="200" value="{{ h.company or '' }}"></label>
@@ -81,7 +86,6 @@
     {% if taxes_list() %}<input type="hidden" name="tax_posted" value="1">
     <div class="ui-form-grid"><label class="ui-check"><input type="checkbox" name="tax_exempt" value="1"{{ ' checked' if h.tax_exempt }}>Tax exempt{{ help("Their quotes carry no tax, on every session not yet booked. A booked session keeps what it was booked with.") }}</label>
       <label><span>Exemption certificate (optional)</span><input name="tax_cert" maxlength="100" value="{{ h.tax_cert or '' }}" placeholder="Certificate number"></label></div>{% endif %}
-    {% if referred %}{{ ui.fact('They referred', referred|map(attribute='name')|join(', ')) }}{% endif %}
     <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save details</button></div>
   </form>
 {% endcall %}
@@ -103,13 +107,15 @@
 {%- endmacro %}
 
 
-{% call ui.section('People', id='people', part=true) %}
+{% call ui.section('People', id='people', icon='people', part=true) %}
   {% with clash_form='person' %}{% include "_edit_clash.html" %}{% endwith %}
   <datalist id="rels">{% for r in relations_in_use() %}<option value="{{ r }}">{% endfor %}</datalist>
 
 
   {% for p in people %}{% set fb_ = p.name.split()[0] if p.name.split()|length > 1 else p.name %}{% set wl_ = p.name ~ who_is(p)[fb_|length:] %}
-  {% call ui.fold(wl_ ~ ((', ' ~ p.phone) if p.phone else ''), id='person-' ~ p.id, open=(offer and offer.p.id == p.id)) %}
+  <div class="ui-factrow ui-person-row" id="person-{{ p.id }}"><p class="ui-factrow-text">{{ wl_ ~ ((', ' ~ p.phone) if p.phone else '') }}{% if p.email %}<br><span class="ui-mute">{{ p.email }}</span>{% endif %}</p>
+    <div class="ui-btnrow">{{ ui.dialog_button('person-' ~ p.id, 'Edit') }}</div></div>
+  {% call ui.dialog('person-' ~ p.id, p.name, wide=true) %}
     <form method="post" action="{{ url_for('person_save', pid=p.id) }}" id="p{{ p.id }}" data-ui-inplace><input type="hidden" value="{{ edit_stamp('people', p.id) }}" name="seen">
       {{ person_fields(p, 'p' ~ p.id) }}
       <div class="ui-btnrow"><button class="ui-btn ui-btn-primary" data-ui-unchanged="No changes to save">Save {{ p.name }}</button>
@@ -124,7 +130,8 @@
       {% for o in offer.sessions %}{{ ui.action(url_for('session_subject_add', sid=o.id), ('Add ' ~ who_) if one_ else (o.what ~ (', ' ~ o.when if o.when else '')), dict(person_id=offer.p.id), url_for('client_view', hid=h.id, added=offer.p.id) ~ '#people', 'primary', inplace=false) }}{% endfor %}
       {{ ui.button_link(url_for('client_view', hid=h.id) ~ '#people', 'Not this time') }}</div>
   {% endcall %}{% endif %}
-  {% call ui.fold('+ Add a person', id='person-new') %}
+  <div class="ui-btnrow">{{ ui.dialog_button('person-new', '+ Add a person') }}</div>
+  {% call ui.dialog('person-new', 'Add a person', wide=true) %}
     
     {% set mg_ = minor_without_guardian(h.id) %}{% if mg_ %}<p class="ui-mute" id="add-guardian-hint">{{ mg_ }} is under {{ majority_age() }}: add their parent or guardian here, with mother, father, or guardian as the relationship.</p>{% endif %}
     <form method="post" action="{{ url_for('person_add', hid=h.id) }}" id="pnew" data-ui-inplace data-ui-done-close="person-new">
@@ -135,7 +142,7 @@
 {% endcall %}
 
 
-{% call ui.section('Reference photo', id='photo') %}
+{% call ui.card('Reference photo', 'photo', icon='reference', show=avatar(h.id, 48), edit='Change', dialog_title='Reference photo') %}
   <form method="post" action="{{ url_for('face_upload', hid=h.id) }}" enctype="multipart/form-data" class="ui-form-row">
     {{ avatar(h.id, 48) }}<label class="ui-check">{{ 'Change the photo' if f.url else 'Add a photo' }} <input type="file" name="photo" accept="image/*" data-autosubmit></label>
     {% if f.url %}<button class="ui-btn ui-btn-quiet" name="remove" value="1">Remove the photo</button>{% endif %}
@@ -151,7 +158,7 @@
       dict(label='Remove History of deleted sessions', why='No History lines of deleted sessions'),
     dict(label='Studio history, all clients', href=url_for('studio_history_view')),
   ]) %}
-{% call ui.section('History', id='history', more=history_more_) %}
+{% call ui.section('History', id='history', icon='history', more=history_more_) %}
   {% if history %}<div class="hlist" id="client-history">{% for r in history[:5] %}<div class="hrow k-{{ r.kind|replace(' ', '-') }}"><span class="htime">{{ nice(r.day) }}{{ ', ' ~ r.time if r.time }}</span>
     {{ sym((r.icon or 'history') if r.kind == 'audit' else {'note':'edit_note','call':'call','text':'sms','email':'mail','in person':'groups'}.get(r.kind, 'edit_note'), 'next', 18) }}
     <div class="htext"><span>{{ r.text }}</span>{% if r.note %} <em>{{ r.note }}</em>{% endif %}{% if r.gone %} <small class="ui-mute">From a deleted session</small>{% endif %}</div></div>{% endfor %}</div>
@@ -165,7 +172,7 @@
     dict(label='Export everything about them', href=url_for('client_export', hid=h.id)),
     dict(label='Purge this client', open='purge-client'),
   ]) %}
-{% call ui.section('Statement, export, and purge', id='their-data', more=records_more_) %}
+{% call ui.section('Statement, export, and purge', id='their-data', icon='statement', more=records_more_) %}
   <div class="ui-btnrow">
     {{ ui.go(url_for('statement', hid=h.id), 'Monthly statement', blank=true) }}
     {{ ui.button_link(url_for('client_export', hid=h.id), 'Export everything about them') }}

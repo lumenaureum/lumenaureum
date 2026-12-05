@@ -33,7 +33,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
 </ol>{% endif %}
 {% for s, t, req in steps %}{% if s == step and not embed %}{% if not complete %}<p class="stepper-cap">Step {{ loop.index + 1 }} of {{ steps|length + 1 }}{% if not req %}, optional{% endif %}</p><h1>{{ t }}</h1>
   {%- else %}{% set here_ = settings_here() %}<h1>{{ here_.label if here_ else t }}</h1>{% if here_ and here_.what %}<p class="sui-what">{{ here_.what }}</p>{% endif %}{% endif %}{% endif %}{% endfor %}
-{% if err %}<div class="err">{{ err.replace('SAME-DISK: ', '').replace('ONE-DISK: ', '') }}</div>{% endif %}{% if saved %}<div class="ok-msg">Saved.</div>{% endif %}
+{% if err and not (complete and not embed and step in ('money', 'tax')) %}<div class="err">{{ err.replace('SAME-DISK: ', '').replace('ONE-DISK: ', '') }}</div>{% endif %}{% if saved %}<div class="ok-msg">Saved.</div>{% endif %}
 {% include "_import_msg.html" %}
 {% if step == 'business' and not complete %}<form method="post" action="{{ url_for('settings_import') }}" enctype="multipart/form-data" id="impf">
   <input type="hidden" name="back" value="{{ url_for('setup_step', step='business') }}">
@@ -44,6 +44,12 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
 {%- set gcard_ = complete and step == 'galleries' and gallery_saved and replace_ != 'gallery' -%}
 {%- set here_url_ = embed.split('#')[0] if embed else url_for('setup_step', step=step) -%}
 {%- macro replace_url(which, kind='') %}{{ here_url_ }}{{ '&' if '?' in here_url_ else '?' }}replace={{ which }}{{ '&kind=' ~ kind if kind }}#{{ 'where' if embed else 'f' }}{% endmacro -%}
+{%- set card_step_ = complete and not embed and step in ('money', 'tax') -%}
+{% if card_step_ %}{% include "_setup_card.html" %}
+<dialog class="ui-dialog sui-dlg sui-dlg-wide" id="setup-dlg" aria-labelledby="setup-dlg-t"{% if err or request.args.get('edit') == 'setup' %} open data-ui-dlg-open{% endif %}>
+  <div class="sui-dlg-head"><h2 class="ui-dialog-title" id="setup-dlg-t">{% set here_ = settings_here() %}{{ here_.label if here_ else 'Edit' }}</h2>
+    <a class="sui-dlg-x" href="{{ here_with(edit=None, saved=None) }}" data-ui-dlg-close aria-label="Close"><span class="ms" aria-hidden="true">close</span></a></div>
+  {% if err %}<div class="err" role="alert">{{ err.replace('SAME-DISK: ', '').replace('ONE-DISK: ', '') }}</div>{% endif %}{% endif %}
 <form method="post" action="{{ url_for('setup_step', step=step, replace=replace_ or None) }}" class="{{ 'f' if embed else 'card f' }}" id="f" data-test-url="{{ url_for('setup_test', which='W') }}">
 {% if embed %}<input type="hidden" name="back" value="{{ embed }}">{% endif %}
 <button class="vh" tabindex="-1" aria-hidden="true" data-enter-default>Next</button>
@@ -402,7 +408,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     
     {% if step == 'galleries' %}{{ sui.unsaved() }}{% endif %}
   </div>{% endif %}
-</form>
+</form>{% if card_step_ %}</dialog>{% endif %}
 {% if complete %}</div>{% endif %}
 <script src="{{ url_for('static', filename='setup.js', v=static_v('setup.js')) }}"></script>
 {% endblock %}
