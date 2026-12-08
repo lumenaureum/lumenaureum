@@ -15,8 +15,9 @@ background. Suitable machines:
 - **A desktop computer running Linux with Docker** works, but only while it is on and awake; scheduled work waits
   until it is.
 
-Docker Desktop on macOS and Windows is not supported: it hides where each connection comes from, so Lumen Aureum
-refuses them.
+- **A Mac with Docker Desktop**, for one person using the app on that Mac: see [On a Mac](#on-a-mac-docker-desktop).
+
+Docker Desktop on Windows is not supported yet.
 A laptop that sleeps or travels is a poor choice.
 
 After any restart the app is locked until you sign in (see [Security](security.md)). An optional ntfy notice tells
@@ -53,6 +54,69 @@ Updates arrive on the TrueNAS Apps screen after each release. The catalog's "Ver
 number; the app's own version shows as App Version. Settings that compose.yaml would hold, such as `CRM_ALLOW_ONLY`,
 go in the app's Edit screen under Additional Environment Variables. ntfy, for the optional locked-studio notice, is in
 the same catalog.
+
+## On a Mac (Docker Desktop)
+Lumen Aureum runs on a Mac with Docker Desktop, for use **on that Mac only**. Other computers and phones on your
+network can't reach it; galleries still work, because they live on your web host.
+
+### What changes from an always-on machine
+- **It works only while the Mac is on and awake.** The daily backup, gallery checks, and scheduled deletions wait until
+  it is. Keep it plugged in and set it not to sleep (System Settings, Battery, Options: prevent automatic sleeping on
+  power adapter), or set the backup for a time it is usually on.
+- **Your galleries are not affected.** They are on your web host and stay online when the Mac is off.
+- **One disk.** A Mac usually has one disk, so the vault shares it with your data, and setup warns about this. Add a
+  second backup location somewhere else (an external drive you leave plugged in, a NAS, or cloud storage): that copy
+  is what protects you if the Mac is lost or fails.
+- **After a restart** the app is locked until you sign in, as on any machine.
+
+### Install
+1. Install Docker Desktop from docker.com (choose Apple chip or Intel chip to match your Mac), open it, and accept the
+   recommended settings. In Docker Desktop's Settings, General, turn on **Start Docker Desktop when you sign in to
+   your computer**. It is off to begin with, and without it Lumen Aureum doesn't come back after the Mac restarts.
+2. In Terminal:
+
+   ```
+   mkdir -p ~/LumenAureum && cd ~/LumenAureum
+   curl -O https://raw.githubusercontent.com/lumenaureum/lumenaureum/main/compose.yaml
+   mkdir data photos vault
+   echo "LUMENAUREUM_HOST_IP=127.0.0.1" > .env
+   ```
+
+3. Open compose.yaml (`open -e compose.yaml`) and change the vault line to `- ./vault:/vault`.
+4. Start it and read the log:
+
+   ```
+   docker compose up -d
+   docker compose logs lumenaureum
+   ```
+
+   The log shows the certificate fingerprint and the setup code.
+5. Find the address Docker Desktop passes your connections through:
+
+   ```
+   docker network inspect lumenaureum_default --format '{{(index .IPAM.Config 0).Gateway}}'
+   ```
+
+   It prints an address such as `172.18.0.1`. It can differ from Mac to Mac, so use the one yours prints.
+6. In compose.yaml, remove the `#` in front of `environment:` and add a line under it with that address:
+
+   ```
+       environment:
+         CRM_ALLOW: "172.18.0.1/32"
+   ```
+
+   `environment:` lines up with `ports:` and `volumes:`; `CRM_ALLOW` sits two spaces further in. Then run
+   `docker compose up -d` again.
+7. In Safari or Chrome, type the whole address, including `https://`: **https://127.0.0.1:8780**. Without `https://`
+   the browser shows only "can't open the page". Check the certificate fingerprint matches the log, then continue to
+   setup ([Getting started](getting-started.md)).
+
+### The two settings go together
+`LUMENAUREUM_HOST_IP=127.0.0.1` keeps the app reachable from this Mac alone. `CRM_ALLOW` tells the app to accept the
+connections Docker Desktop passes it, which all arrive from that one address, so the app can't tell who they are.
+**Use them only together.** With the port on your network address and `CRM_ALLOW` set, anyone on your Wi-Fi could
+reach the sign-in page and the app could not tell them apart from you. To use Lumen Aureum from other devices, run it
+on an always-on machine instead ([The machine](#the-machine)).
 
 ## A server in the cloud
 It runs in Docker on any 64-bit Intel, AMD, or ARM machine, including a rented server. We recommend a computer you own, for one reason.
@@ -251,7 +315,7 @@ fingerprint against the container log. Keep it on your local network; do not exp
   port on the machine's LAN IPv4 address (`"192.168.1.10:8780:8780"`, as in the example compose file) and open it by
   that address. Allowing the gateway address
   with `CRM_ALLOW` (a line under `environment:` in `compose.yaml`) lets in anyone who reaches the published port, so do
-  it only when nothing outside this machine can.
+  it only when nothing outside this machine can. On a Mac, see [On a Mac](#on-a-mac-docker-desktop), which does exactly that.
 - **Behind your own reverse proxy**, the proxy must replace `X-Forwarded-For` and `X-Forwarded-Proto`, never add to
   what the visitor sent: see [Behind a reverse proxy](operations.md#behind-a-reverse-proxy), with examples for nginx,
   Caddy and Traefik.

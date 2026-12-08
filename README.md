@@ -100,8 +100,9 @@ It has not had an independent security audit.
 ## Running it
 Lumen Aureum runs in a container on an always-on machine: a NAS or home server with Docker, or a Linux desktop. It needs a
 64-bit processor (Intel or AMD, or 64-bit ARM such as a Raspberry Pi 4 or 5 or an ARM NAS) and about 1 GB of memory.
-Docker Desktop on macOS and Windows is not supported: it hides where each connection comes from, so Lumen Aureum
-refuses them. See [docs/where-it-runs.md](docs/where-it-runs.md).
+It also runs on a Mac with Docker Desktop, for one person using it on that Mac: see
+[On a Mac](docs/where-it-runs.md#on-a-mac-docker-desktop). Docker Desktop on Windows is not supported yet. See
+[docs/where-it-runs.md](docs/where-it-runs.md).
 
 **On a TrueNAS:** install it from the app catalog (Apps, Discover, Lumen Aureum). Make three datasets for it first,
 so your data stays if the app is ever removed: see
