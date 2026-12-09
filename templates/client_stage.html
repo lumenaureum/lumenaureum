@@ -3,8 +3,9 @@
       <div class="hrow k-{{ r.kind|replace(" ", "-") }}"{% if r.written and r.written[:16] != r.at[:16] %} data-tip="Written {{ nice(r.written[:10]) }}, {{ clock(r.written[11:16]) }}"{% endif %}>
         <span class="htime">{{ r.time }}</span>
         {{ sym(r.icon if r.kind == 'audit' else {'audit':'history','note':'edit_note','call':'call','text':'sms','email':'mail','in person':'groups'}.get(r.kind, 'edit_note'), 'next', 18) }}
-        <div class="htext"><span>{{ r.text }}</span>{% if r.note %}<em>{{ r.note }}</em>{% endif %}
-          {% if r.kind == 'audit' and r.who != 'Owner' %}<small>{{ r.who }}</small>{% endif %}{% if r.gone %}<small class="ui-mute">From a deleted session</small>{% endif %}</div>
+        <div class="htext"><span>{% if r.shown is not none %}{{ private_span(r.shown) }}{% else %}{{ r.text }}{% endif %}</span>{% if r.note %}<em>{{ r.note }}</em>{% endif %}
+          {% if r.kind == 'audit' and r.who != 'Owner' %}<small>{{ r.who }}</small>{% endif %}{% if r.gone %}<small class="ui-mute">From a deleted session</small>{% endif %}
+          {% if r.lid %}<div class="ui-btnrow">{{ ui.private_acts(r, anchor) }}</div>{% endif %}</div>
         {% if r.lid %}<form method="post" action="{{ url_for('note_delete', lid=r.lid) }}" class="ui-action hdel" data-confirm="Delete this note?" data-ui-inplace><input type="hidden" name="back" value="{{ anchor }}"><button class="ui-x" title="Delete this note" aria-label="Delete note: {{ r.text|truncate(40) }}">&times;</button></form>{% endif %}
       </div>
 {%- endmacro %}
@@ -617,6 +618,8 @@
 
 {% if gallery_adopt_offer is defined and gallery_adopt_offer(s) %}{% call ui.inline_form('adopt-gallery', 'Adopt a gallery already online') %}<form method="post" action="{{ url_for('gallery_adopt', sid=s.id) }}" class="ui-form-row"><input type="hidden" name="back" value="{{ back }}#gallery"><input name="link" inputmode="url" maxlength="600" placeholder="Paste the client link" aria-label="The gallery's client link" required class="ui-grow">{% set a_close = gallery_adopt_close(s) %}<label class="ui-check">Closes after <input type="date" name="until" value="{{ a_close.until }}" min="{{ a_close.tomorrow }}" required aria-label="The adopted gallery's last day" class="ui-input-date"></label><button class="ui-btn ui-btn-quiet">Adopt a gallery already online</button>{{ help("For a download gallery already on your web host: it becomes this session's gallery with the same link. The app checks the folder is on your web host, that it can write there with its own login, and that the link's key opens it. Nothing on your web host changes until you bring it up to date. It stays online until the day you set, which starts as today plus this session type's usual gallery days.") }}</form>{% endcall %}{% endif %}
 
+{% include "_private_erase.html" %}
+
 
 {% set notes_ = history|selectattr('lid')|list %}
 {% set notes_more_ = ui.topic_more('notes', 'Notes', [
@@ -632,9 +635,11 @@
       <textarea name="text" rows="2" placeholder="Note" aria-label="Note" required></textarea>
       <div class="ui-form-row">{{ seg('channel', ['note','call','text','email','in person'], 'note', label='Channel') }}
         <label class="mini">When <input type="datetime-local" name="when" class="ui-input-date" max="{{ now_iso }}"></label>
+        <label class="ui-check"><input type="checkbox" name="private" value="1">Private note{{ help("Shows as Private note, hidden until your studio password is typed again. Use it for lockbox and gate codes.") }}</label>
         <button class="ui-btn ui-btn-primary">Save note</button></div>
     </form>
   {% endcall %}
+  {% if notes_|selectattr('private')|list %}{{ ui.private_bar('private-show', back ~ '#notes') }}{% endif %}
   <div class="hlist" id="history">{% for r in notes_[:5] %}{{ hrow_(r, back ~ '#notes') }}{% endfor %}</div>
   <p class="ui-shortlist-more">{{ ui.go(url_for('studio_history_view', client=h.id), 'All notes and history (' ~ history|length ~ ')') }}</p>
 {% endcall %}

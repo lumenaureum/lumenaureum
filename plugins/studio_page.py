@@ -2961,7 +2961,8 @@ def register(ctx):
                 pid = added = x("INSERT INTO people (household_id, name, role, email, phone) VALUES (?,?,?,?,?)",
                                 (hid, f["name"].strip(), "adult", (f.get("email") or "").strip(), (f.get("phone") or "").strip()))
         else:
-            hid = x("INSERT INTO households (id, name, source) VALUES (?,?,?)", (ctx.next_id("households"), f["name"], "Website"))
+            hid = x("INSERT INTO households (id, name, source, created) VALUES (?,?,?,?)",
+                    (ctx.next_id("households"), f["name"], "Website", ctx.now_utc()))
             pid = x("INSERT INTO people (household_id, name, role, email, phone) VALUES (?,?,?,?,?)",
                     (hid, f["name"], "adult", f["email"], f["phone"]))
         sid = ctx.create_session(hid, type_, "inquiry", "", f.get("date") or None, subject_ids=[pid] if pid else [])
@@ -3445,7 +3446,8 @@ def register(ctx):
         added = r_["contact_id"] if r_["contact_id"] and q("SELECT 1 FROM people WHERE id=? AND household_id=?",
                                                            (r_["contact_id"], old), one=True) else None
         if to_hid is None:
-            to_hid = x("INSERT INTO households (id, name, source) VALUES (?,?,?)", (ctx.next_id("households"), name_, "Website"))
+            to_hid = x("INSERT INTO households (id, name, source, created) VALUES (?,?,?,?)",
+                       (ctx.next_id("households"), name_, "Website", ctx.now_utc()))
             if added:
                 x("UPDATE people SET household_id=? WHERE id=?", (to_hid, added))
                 pid = added
@@ -3557,8 +3559,10 @@ def register(ctx):
 
     def inquiry_loop():
         import time
+        import jobs
         time.sleep(30)
         while True:
+            jobs.beat("website inquiries", INQ_CHECK_MIN * 60)
             if ctx.unlocked():
                 collect_quietly()
             time.sleep(INQ_CHECK_MIN * 60)

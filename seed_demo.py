@@ -1,26 +1,32 @@
 from datetime import date, timedelta
-import app as A
-import datakey
 
-if not datakey.is_unlocked():
-    import getpass
-    _k = datakey.unwrap_password(getpass.getpass("Password: "))
-    if not _k:
-        raise SystemExit("That password doesn't open this install.")
-    datakey.set_unlocked(_k)
-    A.on_unlock()
+def main():
+    import app as A
+    import datakey
+    if not datakey.is_unlocked():
+        import getpass
+        _k = datakey.unwrap_password(getpass.getpass("Password: "))
+        if not _k:
+            raise SystemExit("That password doesn't open this install.")
+        datakey.set_unlocked(_k)
+        A.on_unlock()
+    load(A)
 
-T = date.today()
-D = lambda n: (T + timedelta(days=n)).isoformat()
+def load(A):
 
-with A.app.app_context():
+    T = date.today()
+    D = lambda n: (T + timedelta(days=n)).isoformat()
+    with A.app.app_context():
+        return _load(A, T, D)
+
+def _load(A, T, D):
     q, x = A.q, A.x
     if q("SELECT COUNT(*) n FROM households WHERE demo=1", one=True)["n"]:
         raise SystemExit("demo data already loaded")
 
     def household(name, source="", **kw):
-        return x("INSERT INTO households (id, name, source, address, demo) VALUES (?,?,?,?,1)",
-                 (A.next_id("households"), name, source, kw.get("address", "")))
+        return x("INSERT INTO households (id, name, source, address, demo, created) VALUES (?,?,?,?,1,?)",
+                 (A.next_id("households"), name, source, kw.get("address", ""), A.now_utc()))
 
     REL = {"Dana Harlow": ("mother", "F", 46), "Ava Harlow": ("daughter", "F", None), "Chidi Okafor": ("father", "M", 44),
            "Ngozi Okafor": ("daughter", "F", None), "Tobe Okafor": ("son", "M", 12), "Mara Brennan": ("self", "F", 38),
@@ -143,6 +149,10 @@ with A.app.app_context():
     x("UPDATE events SET notes=? WHERE id=?", ("Games start at 10:00. Organizer: the club office. Set up by the clubhouse.", e))
     x("INSERT INTO settings (key, value) VALUES ('mileage_rate', '') ON CONFLICT(key) DO NOTHING")
     x("INSERT INTO settings (key, value) VALUES ('theme', 'dark') ON CONFLICT(key) DO NOTHING")
+    return s4
+
+if __name__ in ("__main__", "seed"):
+    main()
     print("demo loaded")
 
 

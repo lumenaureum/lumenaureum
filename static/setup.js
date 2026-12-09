@@ -50,6 +50,9 @@
   if (tz.dataset.keep && tz.value) return;
   if ([...tz.options].some(o => o.value === z)) tz.value = z;
 })();
+document.querySelectorAll('input[name=browser_tz][data-tz-fill]').forEach(bt => {
+  try { bt.value = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+});
 (() => {
   const kind = document.querySelector('select[name=gallery_type]');
   const warn = document.getElementById('site-top');

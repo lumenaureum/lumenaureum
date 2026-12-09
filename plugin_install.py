@@ -16,7 +16,6 @@ import zipfile
 from pathlib import Path
 
 PLUGIN_SIGNING_KEY_MLDSA87 = "f7fCXJflAUHlQ0YGeRvhycu6jDG13lE9x9vJDOQ3zBJiG6rXqkMh5wc+cAN6YmGZmHgdIQcjZOexwVhzUncLToynuTzH3xWGX43n2c3PgaTIqCMqdct+5tsbvv8PHFBNoPh4B8slTI88YN/UFfBaU+HCRBmUN/zKivzGUZEtPAWM9rE/fwgzRNH+GWjZIZtfc/qlMquoHV2MLsvQJcJ8Ruiaq3nZVxdKa2/7YGLo+RHamFwHODYKyDBTg2GX3wkVjDei4e19vWgbehJ8nrZCHqc5WyowXdZpXOsNAFXi5kK0pv8LcaEtfpsWPVetxUJeTWL/bRN8p/lN+l2sNech5p+670FDvENrvVMVgWQPJ38JSPV3ZoQEbhBjUgC55WgJcvkjmCgqU4691aQZyBKadCh54W7uZ3NP5e5tnPgVJeYpXuVqbt5XcGkcnb6ZKg3+wz/pdt+ngbabS090UWZwYzwIp+qXmFoa2L3N0Hhre/fWruqUWA7oZJ7sR3Zts5kj1vUAlBOFM0yqkQZUWBTey7qWvCz4OBv5ZWQkO9Le3+5mslEpAXbmVzmAqYzvWaaAMuLuqX8Qk4Yi/6678ix/V3IW59iYU1w+5/Yalrv+HT78ElDsKowT0Eeka1d1x3toHyscrn7hqZe7pi4k3Qys2iIsSBaS72FX9NK1+899bgbwdTUajCVGTMInrkiMWH/ELy/csTr4xZv3ZaqfRat29mzIn7mTkxCyv1K0muEHddHQiXpWVcwqp5TowUk0CRL5LnMi0v8oxQRm/oqB8sHsozvEgL3iM94fNQmNBsupI3FlUAod6xAj8jS3s005gqBrZxQY/PvZXkvp/oWNFTGfkZb2xr129kjDqXG8fxU6hg5FUoUCVuhXG8ot1CmbxTf7SqAt48tRkbhDPsSoAR9I4qutRixGoFncsGCEU2Z/N8Lqt7dJSGX4lzMYGDVNj4S5deM+zdjFNZx4RXWyWPjLptEDk46BSdPDsOVFHK6ZmQ/Bgt35QvMo4V1tCWZm8icSB8ClMMfHlSo+R99ZI9Julw+4ODp3oRiHFs7gzJsaM2rEkDtbJArAsyN1o4PGn1fHJXcs1y9NbQVoVxfQ6PoTW4+rEpLMiABaTROzfiPBem7l/HYFT10GbivrDfnzH5frm05PKlTHCH2Z68pRXgl5Fxqyf0rqbGxlPkk/JRXDj3zza23bswHQg7/oaAbnTgU1oOC0Xq27PNS/CC4yV7FdhbW19A+o677wpFHT+ZFm/XE7s+GKdIBdCFDC3P8/s5TyhE6NnX7WOpDv+xf3LD81cYUBHIuYilBhHY+qpIPIgjdZXGP9r7JurDJlJG5qAsB0dHk5+bc5K4HHfPNaNgmiMJJMxOc96WVTF6uGapZVya8pvlkhLXlDqtVWaNfZ9nmBL46lz1UroLdAMymLYXb1oFDM2507XhGGRcFo0pE9eAxGTd3HcFsu2fuNZq+tFpftHX9n8arXbt8AuUGtjLuGATBIzEWgilycz61SpIDOrj+fKMKzYMWrFJTMhFMfstunrwPk7BHxJmFCmW6hH1YJHobVtEvbeCn/vCr4jMGxSVlQwSeihykxf2oJgY0l265dYfAeaCwe1iK7lOl4AAzWd/0Bjo/Am+JCw3FT+KUBXdqFO3PRH5lqxLHQNdTstkoeDL1FwaJ+NWwyeKBJt4lj855WcHiD8LqoTjWhV+JhPWwizFuARHg9/gITzmKtLAacF1j5GzryOKapp5M4m22+T4QyDzRO7+pX3j50B1r6N9BBsawZMXZXzdPc3KqHxINYz/xqaDBia+clXpP5PhwQWJM57t/3eE2fcQkJKKHMuTEK8znnoogBEigVRM5cDOs72wKUiJbXRQBsY4PlXpHZlU7gT45mEc4wVDz9ii3jvbZcu7i1l1uUCmbqs6K5x0GGwTR+wEMPltDRpgdfzgQN/TnlmMGL2DV3s1pnwpH86FZ6sIzK3KFlz/cZNd2OP4+IVvov4lutswHkgDqPGwzMhVD82PHhU7qRPbO+rh/Lz8sn7GJEQNJlChoemhAJyQS0KbZRshYKm9jIFj5sP6KTD08WQiDkIqrFhDF5u00Xh1Jr9/mtd2ANsjWxs5yltd5ajykRh64yokgHiphUdsDcdRh7DDcUPALiK41h3MbdGPG/4CkcjMzihf1U6bC92fgMSbYVq9hP6Zety/YW/dW5hkvgDuY/D66cctt0tp/Fix8ghsvj6phFtB2XwrmJ3+ZGlDHRYKEg3vHEp8iaLPAJr8EhPyRi0NpNtnj6Pa3/Fzkj4g0QxcNH2r9BXUZgoxSqaIf6Ex9CbMZHU6XG1CHGlUMPBiV7F2YYN6C6wHxcZEZdgNwjIwgK2AqgNsk2/rW7pHUr1rhBcUmmFcDWwXC2c2c5s3c32CwjVEOEGPJhvQxDMpy47bMf2u+lM5cP8r3S0P0BWKEy72plTqtLDlOsYYHjt3HtIqvtIKO8sWuF9NeGkyrcYfeNPnD6vW8Hs2faeVDjmUZqmj+v21xxv5nCrIPseg4b9Ps+HBdXQYLf8HweZjyuODUA6f/JL9HFZgbiruIL6AWOHWb+CEn3JKYZgnF4eDyybOS02P575s4/C0YnubuDyuSTlg0gggJVrhJIAMrpgfW9as1ZZOQvvmo3i2/ilZsNoB+SxPxvdJ9UZX5xLKjjuek14x4jkaTUQkRMHO0ooiX4Aa6zIAg4yVM2rRhYiSxC2n6adVGW2B4z0S/n/WUTGDIoemBzc5p3fjUIv9FLNiGFH1GkadzqOGtm28E4Ohh+Am7899Rs9GL9wGeQ80zH9GcxJ5r8NQJGwg/yak6z3ZpvY5883daSpjjRDTg2CCFSfnDvKDZsjuQZTw9JWJx9EBXRrBlC0Ff3mctNUPx5zvtlfafgthdwKPUhAkFuR1ndcmnnVlJoa48TlNx3Wlq7s+I1kEsgWCPI8uZ8lEivI3AEd50ScBFuXPUCZVJPTFrQDndbCz+MIzaEHfy41z92JaADQGjibfSAw14z+U5M0eEq7D+21gaR35/LHavqbX2/hGFqOBvBjJl6CaYPOzb0PAXiSwEXo9jqw7t6OfWpVP4x1rE+yTD7L2Ww2ZbMX2vsIsNapC7h4GOmJiqMJArlxIRqPgNRgYgMeOaR+xRVjk0OczeqCDKbSF4l0NV5XZva/sz/UVyGbD7Z5iAXfQ6J5dATsYTtrCi+INA1BfRqH5135VdxeMpad7f0RhtB2Qf2z0w/hukV/js7OfUd8RlVyLQ9EIx5ewWlxWF8INoluas6OZqFTa/FnRJa5UCrhguSejLy2FDfAf7uB5exbn9RwI3UFTVBfk/bGGdj49NNDoMZ+tX4ypewJ+WThhoPe6ePAGiRuiWr1RtQQ+ExUSYE4UCnkK78mIsrXxYEGoCBVV5h7xmGRKtQQTUtcqcKB0ulMdCaYvrFheclqosfCpNRfi3zfYk5WRdIdoO1"
-PLUGIN_SIGNING_KEY = "uT2STQ03ZoKPNb3Tdb4V5IDffJuTvYtTsCB30rFnpvU="
 MLDSA_CONTEXT = b"lumenaureum-plugin"
 
 FORMAT = "lumenaureum-plugin/1"
@@ -36,7 +35,6 @@ MAX_REDIRECTS = 3
 LINK_PEER_OK = None
 SETTING = "plugin_package_"
 USER_AGENT = "LumenAureum-plugins"
-MARK = ".on"
 
 NOT_PLUGIN = "That isn't a Lumen Aureum plugin, so nothing was added."
 NO_KEY = "Plugins can't be added yet: this version of Lumen Aureum has no key to check them with."
@@ -146,7 +144,6 @@ def _b64(text):
 def verify_signature(m):
 
     from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PublicKey
     no_key = Refused(NO_KEY, "this version has no key to check plugins with")
     bad = Refused(BAD_SIG, "its signature doesn't match Lumen Aureum's key")
@@ -165,14 +162,8 @@ def verify_signature(m):
         pub_ml.verify(_b64(m["signature_mldsa87"]), data, MLDSA_CONTEXT)
     except (ValueError, TypeError, InvalidSignature):
         raise bad from None
-    if m.get("signature"):
-        try:
-            pub_ed = Ed25519PublicKey.from_public_bytes(_b64(PLUGIN_SIGNING_KEY))
-            pub_ed.verify(_b64(m["signature"]), data)
-        except (ValueError, TypeError, InvalidSignature):
-            raise bad from None
 
-def sign_manifest(m, mldsa_key, ed25519_key=None):
+def sign_manifest(m, mldsa_key):
 
     m = dict(m)
     m.pop("signature", None)
@@ -180,9 +171,6 @@ def sign_manifest(m, mldsa_key, ed25519_key=None):
     data = signed_bytes(m)
     m["signature_mldsa87"] = base64.b64encode(mldsa_key.sign(data, MLDSA_CONTEXT)).decode("ascii")
     mldsa_key.public_key().verify(_b64(m["signature_mldsa87"]), data, MLDSA_CONTEXT)
-    if ed25519_key is not None:
-        m["signature"] = base64.b64encode(ed25519_key.sign(data)).decode("ascii")
-        ed25519_key.public_key().verify(_b64(m["signature"]), data)
     return m
 
 def check_fits(m, taken):
@@ -426,9 +414,6 @@ def home():
     import db
     return Path(db.DB_PATH).parent / "plugins"
 
-def manifest_text(m):
-    return json.dumps(m, sort_keys=True, indent=1) + "\n"
-
 def record(m, data, source):
 
     from datetime import datetime
@@ -448,6 +433,111 @@ def stored(con):
             out[name] = dict(manifest=None, package=b"", added="", source="")
     return out
 
+def switched_on(con, name):
+
+    r = con.execute("SELECT value FROM settings WHERE key=?", (f"plugin_on_{name}",)).fetchone()
+    return bool(r) and r[0] == "1"
+
+def checked(con, taken=()):
+
+    good, bad = [], []
+    for name, r in sorted(stored(con).items()):
+        if not NAME_RE.fullmatch(name or ""):
+            continue
+        try:
+            m = parse_manifest(json.dumps(r["manifest"]).encode())
+            if m["name"] != name or not r["package"]:
+                raise Refused(MISMATCH, "its record in the studio is damaged: add it again")
+            m, files = verify_package(r["package"], manifest=m, taken=taken)
+        except Refused as e:
+            bad.append((name, e.short))
+            continue
+        except (TypeError, ValueError, RecursionError):
+            bad.append((name, "its record in the studio is damaged: add it again"))
+            continue
+        good.append(dict(name=name, version=m["version"], code=files[f"{name}.py"], files=files,
+                         on=switched_on(con, name)))
+    return good, bad
+
+FILES_PREFIX = "lumenaureum-plugin-files-"
+_FILES_DIR = []
+_NO_SHM = []
+
+def _files_base():
+    shm = Path("/dev/shm")
+    if not _NO_SHM and shm.is_dir() and os.access(shm, os.W_OK | os.X_OK):
+        return shm
+    import tempfile
+    return Path(tempfile.gettempdir())
+
+def _clear_stale(base):
+
+    try:
+        entries = os.listdir(base)
+    except OSError:
+        return
+    for n in entries:
+        if not n.startswith(FILES_PREFIX):
+            continue
+        try:
+            pid = int(n[len(FILES_PREFIX):].split("-")[0])
+            st_ = os.lstat(base / n)
+        except (ValueError, OSError):
+            continue
+        if st_.st_uid != os.getuid() or not stat.S_ISDIR(st_.st_mode) or pid == os.getpid():
+            continue
+        try:
+            os.kill(pid, 0)
+            continue
+        except ProcessLookupError:
+            pass
+        except OSError:
+            continue
+        shutil.rmtree(base / n, ignore_errors=True)
+
+def files_dir():
+
+    if _FILES_DIR and _FILES_DIR[0].is_dir():
+        return _FILES_DIR[0]
+    import atexit
+    import tempfile
+    base = _files_base()
+    _clear_stale(base)
+    d = Path(tempfile.mkdtemp(prefix=f"{FILES_PREFIX}{os.getpid()}-", dir=base))
+    _FILES_DIR[:] = [d]
+    atexit.register(shutil.rmtree, d, True)
+    return d
+
+def is_code(path):
+
+    return path.lower().endswith(".py")
+
+def unpack_files(name, files):
+
+    try:
+        return _unpack(name, files)
+    except OSError:
+        if _NO_SHM or not str(files_dir()).startswith("/dev/shm/"):
+            raise
+        _gone(files_dir() / name)
+        _NO_SHM.append(True)
+        _FILES_DIR[:] = []
+        return _unpack(name, files)
+
+def _unpack(name, files):
+    folder = files_dir() / name
+    _gone(folder)
+    folder.mkdir(mode=0o700)
+    for rel, b in sorted(files.items()):
+        if is_code(rel) or not _path_ok(rel, name):
+            continue
+        t = folder / rel
+        t.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(b)
+    return folder / f"{name}.py"
+
 def _gone(p):
 
     if p.is_symlink() or p.is_file():
@@ -455,194 +545,31 @@ def _gone(p):
     elif p.exists():
         shutil.rmtree(p)
 
-def write_folder(m, files):
+def retire_folder(aside=None):
 
     root = home()
-    root.mkdir(mode=0o700, exist_ok=True)
-    name = m["name"]
-    tmp = root / f".new-{name}-{secrets.token_hex(4)}"
-    tmp.mkdir(mode=0o700)
-    try:
-        for p, b in sorted(files.items()):
-            t = tmp / p
-            t.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(b)
-        (tmp / "manifest.json").write_text(manifest_text(m))
-        dest = root / name
-        if is_on(name):
-            (tmp / MARK).touch(mode=0o600)
-        old = None
-        if dest.exists() or dest.is_symlink():
-            old = root / f".old-{name}-{secrets.token_hex(4)}"
-            os.replace(dest, old)
-        os.replace(tmp, dest)
-        if old:
-            _gone(old)
-    except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise
-
-def remove_folder(name, aside=None):
-
-    p = home() / name
-    if not (p.exists() or p.is_symlink()):
-        return
+    if root.is_symlink() or not root.is_dir():
+        return False
     if aside is not None:
-        dest = Path(aside) / "plugins"
-        dest.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.replace(p, dest / name)
-        return
-    old = home() / f".old-{name}-{secrets.token_hex(4)}"
-    os.replace(p, old)
-    _gone(old)
-
-def is_on(name):
-
-    try:
-        return stat.S_ISREG(os.lstat(home() / name / MARK).st_mode)
-    except OSError:
-        return False
-
-def set_on(name, on):
-
-    folder = home() / name
-    if folder.is_symlink() or not folder.is_dir() or is_on(name) == bool(on):
-        return False
-    p = folder / MARK
-    if p.is_symlink() or p.exists():
-        if p.is_dir() and not p.is_symlink():
-            shutil.rmtree(p)
-        else:
-            p.unlink()
-    if on:
-        os.close(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
-    return True
-
-def _read_capped(path, cap):
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(fd, "rb") as fh:
-        b = fh.read(cap + 1)
-    if len(b) > cap:
-        raise Refused(TOO_BIG, "it is larger than a plugin can be")
-    return b
-
-def check_folder(name, taken=()):
-
-    changed = Refused(MISMATCH, "its files changed since it was added")
-    folder = home() / name
-    if not NAME_RE.fullmatch(name) or folder.is_symlink() or not folder.is_dir():
-        raise changed
-    try:
-        m = parse_manifest(_read_capped(folder / "manifest.json", MAX_MANIFEST))
-    except (OSError, Refused):
-        raise changed from None
-    if m["name"] != name:
-        raise changed
-    verify_signature(m)
-    found = set()
-    for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
-        for n in dirnames + filenames:
-            st_ = os.lstat(os.path.join(dirpath, n))
-            if not (stat.S_ISDIR(st_.st_mode) or stat.S_ISREG(st_.st_mode)):
-                raise changed
-        for n in filenames:
-            found.add(os.path.relpath(os.path.join(dirpath, n), folder).replace(os.sep, "/"))
-        if len(found) > MAX_FILES + 1:
-            raise changed
-    want = {e["path"] for e in m["files"]}
-    if found - {MARK} != want | {"manifest.json"}:
-        raise changed
-    files = {}
-    try:
-        for e in m["files"]:
-            files[e["path"]] = _read_capped(folder / e["path"], MAX_FILE)
-    except OSError:
-        raise changed from None
-    check_files(m, files)
-    check_fits(m, taken)
-    return m, files
-
-def on_disk(taken):
-
-    root = home()
-    good, bad = [], []
-    if not root.is_dir():
-        return good, bad
-    for entry in sorted(os.listdir(root)):
-        if entry.startswith("."):
-            try:
-                _gone(root / entry)
-            except OSError:
-                pass
-            continue
-        try:
-            m, files = check_folder(entry, taken)
-        except Refused as e:
-            bad.append((entry, e.short))
-            continue
-        good.append(dict(name=entry, version=m["version"], folder=str(root / entry), code=files[f"{entry}.py"],
-                         on=is_on(entry), digest=files_digest(m["files"])))
-    return good, bad
-
-def confirmed(con, found):
-
-    r = stored(con).get(found["name"])
-    m = (r or {}).get("manifest")
-    if not isinstance(m, dict):
-        return "the studio has no record of adding it"
-    try:
-        same = m.get("version") == found["version"] and files_digest(m.get("files") or []) == found["digest"]
-    except (KeyError, TypeError, AttributeError):
-        same = False
-    if not same:
-        return "it isn't the version this studio added"
-    on = con.execute("SELECT value FROM settings WHERE key=?", (f"plugin_on_{found['name']}",)).fetchone()
-    return "" if on and on[0] == "1" else "off"
-
-def sync(con, aside=None):
-
-    want = stored(con)
+        os.replace(root, Path(aside) / "plugins")
+        return True
     changed = False
-    for name, r in sorted(want.items()):
-        try:
-            m = parse_manifest(json.dumps(r["manifest"]).encode())
-            if m["name"] != name:
-                continue
-            m, files = verify_package(r["package"], manifest=m)
-        except (Refused, TypeError, ValueError):
-            continue
-        try:
-            have, _f = check_folder(name)
-            if files_digest(have["files"]) == files_digest(m["files"]) and have["version"] == m["version"]:
-                continue
-        except Refused:
-            pass
-        write_folder(m, files)
-        changed = True
-    for name in sorted(want):
-        r_ = con.execute("SELECT value FROM settings WHERE key=?", (f"plugin_on_{name}",)).fetchone()
-        if (home() / name).is_dir() and set_on(name, bool(r_) and r_[0] == "1"):
-            changed = True
-    root = home()
-    if root.is_dir():
-        for entry in sorted(os.listdir(root)):
-            if not entry.startswith(".") and entry not in want:
-                remove_folder(entry, aside)
+    for entry in sorted(os.listdir(root)):
+        p_ = root / entry
+        if NAME_RE.fullmatch(entry) or entry.startswith((".new-", ".old-")):
+            if p_.is_dir() or p_.is_symlink():
+                _gone(p_)
                 changed = True
+    try:
+        root.rmdir()
+        changed = True
+    except OSError:
+        pass
     return changed
 
 def after_restore(key, aside=None):
 
-    import db as D
-    if aside is not None and home().is_dir():
-        os.replace(home(), Path(aside) / "plugins")
-    con = D.connect(D.DB_PATH, key=key)
-    try:
-        sync(con)
-    finally:
-        con.close()
+    retire_folder(aside)
 
 def can_restart():
 

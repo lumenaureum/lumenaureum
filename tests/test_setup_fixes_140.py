@@ -141,8 +141,7 @@ def test_a_failed_try_keeps_what_was_typed_on_other_steps(env):
     A, c, tmp = env
     page = post(c, "/setup/business", business_name="North Light", photographer_name="Sam", business_email="sam@example.com",
                 timezone="America/Denver", home_zip="00000").get_data(as_text=True)
-    assert "ZIP table" in page and 'value="North Light"' in page and 'value="sam@example.com"' in page
-    assert "<option selected>America/Denver</option>" in page and 'value="00000"' in page
+    assert "ZIP table" in page and 'value="North Light"' in page and 'value="Sam"' in page
     page = post(c, "/setup/money", deposit="-5", event_pct="30", net_days="14", reschedule_fee="25", delivery_days="21",
                 event_delivery_days="30", bal_portrait="after", pay_check="1", pay_other="Zelle").get_data(as_text=True)
     assert "can&#39;t be negative" in page and 'value="-5"' in page and 'value="Zelle"' in page

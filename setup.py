@@ -17,7 +17,7 @@ from vault import backends as B, s3 as S3, web as VW
 ROOT = Path(__file__).resolve().parent
 STEPS = [
     ("business", "Your business", True),
-    ("storage", "Backups", True),
+    ("storage", "Backups", False),
     ("shoot", "What you shoot", False),
     ("money", "Payments and terms", False),
     ("tax", "Taxes", False),
@@ -26,6 +26,17 @@ STEPS = [
     ("network", "Who can reach this", False),
 ]
 SLUGS = [s for s, _, _ in STEPS]
+
+WALK = ["business"]
+FINISH = [
+    ("profile", "contact details and home location", None),
+    ("shoot", "what you shoot", "shoot"),
+    ("money", "payments and terms", "money"),
+    ("tax", "taxes", "tax"),
+    ("documents", "documents", "documents"),
+    ("galleries", "online galleries", "galleries"),
+]
+SAFER_WORDS = "Your backups are on the same disk as your studio. Move them somewhere safer."
 OPEN_DURING_SETUP = {"static", "logout", "healthz", "setup_step", "setup_test", "setup_host_check", "setup_web_cert_check",
                      "setup_web_cert_trust", "setup_web_cert_refuse", "security", "settings_import",
                      "settings_import_gallery", "settings_export", "about"}
@@ -1091,7 +1102,51 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
 
     def first_open():
         d = done()
-        return next((s for s in SLUGS if s not in d), SLUGS[-1])
+        return next((s for s in WALK if s not in d), WALK[-1])
+
+    def walked():
+
+        return all(s_ in done() for s_ in WALK)
+
+    def default_backups():
+
+        cfg = VW.config()
+        prim = cfg.get("primary") or {}
+        if conn_status().get("primary") or prim.get("type") not in (None, "local"):
+            return ""
+        data, _prog = _data_and_program()
+        seen_ = []
+        for p_ in (VAULT_MOUNT, os.path.join(data, "vault")):
+            if p_ in seen_ or (p_ == VAULT_MOUNT and not os.path.isdir(p_)):
+                continue
+            seen_.append(p_)
+            c_ = {"type": "local", "path": p_}
+            if test_backend(c_, init_local=True):
+                continue
+            cfg["primary"] = c_
+            cfg["fast_default"] = True
+            write_storage(cfg)
+            conn_mark("primary", True)
+            return p_
+        return ""
+
+    def finish_setup():
+
+        if complete():
+            return
+        put(setup_complete="1", fast_start="1")
+        try:
+            where_ = default_backups()
+        except Exception:
+            where_ = ""
+        words_ = "Setup finished" + (f"; backups go to {where_} until you choose a safer place" if where_ else "")
+        from flask import g, has_request_context
+        if has_request_context() and "audit" in g:
+            _app().audit_after(words_)
+        else:
+            audit(words_)
+
+    app.config["finish_setup"] = finish_setup
 
     def gate():
 
@@ -1103,6 +1158,9 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             return None
         from flask import session as fs
         if not fs.get("uid"):
+            return None
+        if walked():
+            finish_setup()
             return None
         return redirect(url_for("setup_step", step=first_open()))
 
@@ -1124,15 +1182,19 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             "hid" in dict(args_) and len(args_) == len(dict(args_))
 
     def nxt(step):
-        i = SLUGS.index(step)
-        if not complete() and i + 1 < len(SLUGS):
-            return redirect(url_for("setup_step", step=SLUGS[i + 1]))
-        return redirect(url_for("setup_step", step=step, saved=1) if complete() else url_for("setup_step", step=step))
+        if not complete():
+            if walked():
+                finish_setup()
+                return redirect(url_for("home"))
+            return redirect(url_for("setup_step", step=first_open()))
+        return redirect(url_for("setup_step", step=step, saved=1))
 
     @app.route("/setup/<step>", methods=["GET", "POST"], endpoint="setup_step")
     def setup_step(step):
         if step not in SLUGS:
             abort(404)
+        if not complete() and walked():
+            finish_setup()
         if request.method == "GET" and step == "business" and complete():
 
             return redirect(url_for("settings_view", tab="profile") + "#location")
@@ -1147,7 +1209,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 err = held
         if request.method == "POST" and not held:
             skip = f.get("skip") and not dict((s, r) for s, _, r in STEPS)[step]
-            if skip and (step != SLUGS[-1] or complete()):
+            if skip:
                 mark(step)
                 return nxt(step)
             err = None if skip else save(step, with_pending(f) if step in STEP_PREFIXES else f)
@@ -1162,14 +1224,8 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                         r_["seen"] and not r_["seen"].get("refused") for r_ in cert_rows()):
 
                     return redirect(url_for("setup_step", step="galleries", cert="check") + "#webcert")
-                if step == SLUGS[-1] and not complete():
-                    missing = [t for s, t, r in STEPS if r and s not in done()]
-                    if missing:
-                        err = "Still needed before you can start: " + ", ".join(missing) + "."
-                    else:
-                        put(setup_complete="1")
-                        audit("Setup finished")
-                        return redirect(url_for("home"))
+                if not complete():
+                    return nxt(step)
                 else:
                     back_ = (f.get("back") or "")
                     if step == "shoot" and complete() and inquiry_back(back_):
@@ -1184,7 +1240,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                             fs_["notice"] = "Saved."
                         return redirect(back_)
                     return nxt(step)
-        return render_template("setup.html", step=step, steps=STEPS, done=done(),
+        return render_template("setup.html", step=step, steps=STEPS, walk=[t_ for t_ in STEPS if t_[0] in WALK], done=done(),
                                complete=complete(), err=err, required=dict((s, r) for s, _, r in STEPS)[step], saved=request.args.get("saved"), **context(step))
 
     @app.post("/setup/connection/<which>/test", endpoint="setup_conn_test")
@@ -1211,7 +1267,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
 
     def embed(step, back):
 
-        return render_template("setup.html", step=step, steps=STEPS, done=done(), complete=complete(), err=None,
+        return render_template("setup.html", step=step, steps=STEPS, walk=[t_ for t_ in STEPS if t_[0] in WALK], done=done(), complete=complete(), err=None,
                                required=dict((s, r) for s, _, r in STEPS)[step], saved=None, embed=back, **context(step))
 
     app.config["setup_embed"] = embed
@@ -1237,6 +1293,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
 
         if not complete() or get("finish_hidden") == "1":
             return []
+        fast_ = get("fast_start") == "1"
         con = connect()
         try:
             one = lambda sql: con.execute(sql).fetchone()[0]
@@ -1253,21 +1310,71 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             items.append(("Your documents print as SAMPLE until approved: approve each where you use it, or read them all here",
                           url_for("settings_view", tab="documents")))
 
-        if not get("business_email"):
+        if not get("business_email") and not fast_:
             items.append(("Add your business email (clients' gallery picks are sent there)",
                           url_for("settings_view", tab="profile") + "#f-business_email"))
-        if backups_share_disk(cfg):
+        if fast_ and backups_share_disk(cfg):
+            pass
+        elif backups_share_disk(cfg):
             items.append(("Your backups are on the same disk as your data: move the vault or add a second location",
                           url_for("setup_step", step="storage")))
         elif not cfg.get("secondary"):
             items.append(("Add a second backup location, ideally outside your house", url_for("setup_step", step="storage")))
-        if not cfg.get("gallery_host"):
+        if not cfg.get("gallery_host") and not fast_:
             items.append(("Set up online galleries", url_for("setup_step", step="galleries")))
         if not clients:
             items.append(("Add your first client", url_for("contact_new")))
         return items
 
     app.config["finish_items"] = finish_items
+
+    def later():
+        try:
+            return set(json.loads(get("finish_skipped", "[]") or "[]"))
+        except ValueError:
+            return set()
+
+    FINISH_LINKS = dict(profile=lambda: url_for("settings_view", tab="profile"),
+                        shoot=lambda: url_for("setup_step", step="shoot"), money=lambda: url_for("setup_step", step="money"),
+                        tax=lambda: url_for("setup_step", step="tax"), documents=lambda: url_for("setup_step", step="documents"),
+                        galleries=lambda: url_for("setup_step", step="galleries"))
+
+    def studio_todo():
+
+        if not complete() or get("fast_start") != "1":
+            return []
+        d_, l_ = done(), later()
+        out = []
+        for key_, words_, step_ in FINISH:
+            settled_ = (step_ in d_) if step_ else bool(get("business_email"))
+            if settled_ or key_ in l_:
+                continue
+            out.append(dict(key=key_, text=f"Finish your studio: {words_}", link=FINISH_LINKS[key_](),
+                            verb=f"Set up {words_}", skip=url_for("setup_later", key=key_)))
+        cfg = VW.config()
+        st_ = conn_status().get("primary")
+        if not (st_ and st_.get("ok")):
+            out.append(dict(key="backups", text="Your backups have no place yet. Choose where they go.",
+                            link=url_for("setup_step", step="storage"), verb="Choose where backups go", skip=None))
+        elif backups_share_disk(cfg):
+            out.append(dict(key="backups", text=SAFER_WORDS, link=url_for("setup_step", step="storage"),
+                            verb="Move your backups", skip=None,
+                            sub="Photos are copied there once it is somewhere safer." if cfg.get("fast_default") else ""))
+        return out
+
+    app.config["studio_todo"] = studio_todo
+
+    @app.post("/setup/later/<key>", endpoint="setup_later")
+    def setup_later(key):
+
+        from flask import session as fs
+        words_ = dict((k_, w_) for k_, w_, _ in FINISH).get(key) or abort(404)
+        put(finish_skipped=json.dumps(sorted(later() | {key})))
+        audit(f"Skipped Finish your studio: {words_}")
+        fs["notice"] = f"Skipped. The defaults stay; change {words_} any time in Settings."
+        return redirect(url_for("home"))
+
+    app.config.setdefault("ep_words", {})["setup_later"] = "Skipped a Finish your studio item"
 
     def urgent_items():
 
@@ -1276,7 +1383,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
         items = []
         if get("atrest_upgraded"):
             items.append(("Delete the unencrypted snapshots and copies made before the upgrade", url_for("security")))
-        if backups_share_disk(VW.config()):
+        if backups_share_disk(VW.config()) and get("fast_start") != "1":
             items.append(("Your backups are on the same disk as your data: move the vault or add a second location",
                           url_for("setup_step", step="storage")))
         return items
@@ -1322,6 +1429,9 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             tz = f.get("timezone", "") or f.get("browser_tz", "")
 
             keep_unset_ = complete() and not get("timezone") and "timezone" not in f and "browser_tz" not in f
+            if not complete() and "timezone" not in f and tz not in zoneinfo.available_timezones():
+                tz = host_tz()
+                keep_unset_ = not tz
             if not keep_unset_ and tz not in zoneinfo.available_timezones():
                 return "Pick your time zone."
             lat = lon = ""
@@ -1338,10 +1448,13 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 except (ValueError, AssertionError):
                     return "Latitude and longitude should be numbers, like 39.83 and -98.58."
             if names_:
-                put(business_name=f["business_name"].strip(), photographer_name=f["photographer_name"].strip(),
-                    studio_name=f.get("studio_name", "").strip(), business_email=f.get("business_email", "").strip(),
-                    business_phone=f.get("business_phone", "").strip()[:40], business_address=f.get("business_address", "").strip())
-            put(**({} if keep_unset_ else dict(timezone=tz)), home_zip=z, home_lat=lat, home_lon=lon)
+
+                more_ = {k_: f.get(k_, "").strip()[:40 if k_ == "business_phone" else None]
+                         for k_ in ("studio_name", "business_email", "business_phone", "business_address") if k_ in f}
+                put(business_name=f["business_name"].strip(), photographer_name=f["photographer_name"].strip(), **more_)
+            where_ = dict(home_zip=z, home_lat=lat, home_lon=lon) if complete() or any(
+                k_ in f for k_ in ("home_zip", "home_lat")) else {}
+            put(**({} if keep_unset_ else dict(timezone=tz)), **where_)
             apply_settings()
             app.config["clock_rezone"](lambda k_, v_: put(**{k_: v_}))
             return None
@@ -1370,6 +1483,8 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                     offer_changed_key("primary_", seen)
                     return "Primary location: " + msg
             cfg["primary"] = prim
+            if "primary" in fresh:
+                cfg.pop("fast_default", None)
             if sec:
                 msg = test_backend(sec, init_local=f.get("secondary_init") == "1", seen=seen) if "secondary" in fresh else ""
                 if msg:
@@ -1568,7 +1683,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             return dict(get=get, rules=C.current_rules(), types=C.SESSION_TYPES, taxes=_app().taxes_list(),
                         fv=form_value, fc=form_ticked)
         r = dict(C.current_rules())
-        base = dict(get=get, rules=r, types=C.SESSION_TYPES, fv=form_value, fc=form_ticked, **extra_)
+        base = dict(get=get, rules=r, types=C.SESSION_TYPES, fv=form_value, fc=form_ticked, owner_name="", **extra_)
 
         base.update(primary_saved=cfg.get("primary"), secondary_saved=cfg.get("secondary"), gallery_saved=cfg.get("gallery_host"))
         if step in STEP_PREFIXES:
@@ -1576,6 +1691,13 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
         if step == "business":
             base.update(zones=timezones(), tz=get("timezone", "") or host_tz(),
                         tz_saved=bool(get("timezone", "")))
+            if not complete():
+                con_ = connect()
+                try:
+                    r_ = con_.execute("SELECT name FROM users ORDER BY id LIMIT 1").fetchone()
+                finally:
+                    con_.close()
+                base.update(owner_name=(r_[0] if r_ else "") or "")
         elif step == "storage":
             def is_marked(c):
                 return c.get("type") == "local" and os.path.isfile(os.path.join(c.get("path", ""), B.LocalBackend.MARKER))

@@ -2,6 +2,7 @@ import hashlib
 import os
 import re
 import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -24,6 +25,10 @@ BUCKET_KINDS = {"originals": (ORIGINALS,), "selection": (SELECTION, VERSION)}
 MARKS = ("client", "retouch", "retouched")
 
 OTHER_KINDS = {"receipt": "Receipts"}
+
+def _utc_now():
+
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS photo_files (
   id TEXT PRIMARY KEY, session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE, kind TEXT NOT NULL,
@@ -230,10 +235,10 @@ def start(con, sid, kind, name, size, create=True, master_pub=None, label="", ve
                     (_aside_name(con, sid, kind, r["name"]), r["id"]))
         r = None
     if not r and create:
-        con.execute("""INSERT INTO photo_files (id, session_id, kind, name, size, fkey, version_of) VALUES (?,?,?,?,?,?,?)
-                       ON CONFLICT(session_id, kind, name) DO NOTHING""",
+        con.execute("""INSERT INTO photo_files (id, session_id, kind, name, size, fkey, version_of, created)
+                       VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(session_id, kind, name) DO NOTHING""",
                     (secrets.token_hex(16), sid, kind, name, size, secrets.token_bytes(32).hex(),
-                     version_of if kind == VERSION else None))
+                     version_of if kind == VERSION else None, _utc_now()))
         con.commit()
         r = get()
         if r and r["received"] == 0:
@@ -277,8 +282,8 @@ def keep(con, kind, name, data, master_pub=None, label=""):
     if not data or len(data) > MAX_FILE:
         raise UploadError("Files from 1 byte to 4 GB.")
     fid = secrets.token_hex(16)
-    con.execute("INSERT INTO photo_files (id, session_id, kind, name, size, fkey) VALUES (?,NULL,?,?,?,?)",
-                (fid, kind, clean_name(name), len(data), secrets.token_bytes(32).hex()))
+    con.execute("INSERT INTO photo_files (id, session_id, kind, name, size, fkey, created) VALUES (?,NULL,?,?,?,?,?)",
+                (fid, kind, clean_name(name), len(data), secrets.token_bytes(32).hex(), _utc_now()))
     con.commit()
     row = con.execute("SELECT * FROM photo_files WHERE id=?", (fid,)).fetchone()
     write_key(row, master_pub, label)
@@ -362,8 +367,8 @@ def append(con, row, offset, stream, length, master_pub=None, label=""):
             os.fsync(fd)
             done = received == size
             cur = con.execute("""UPDATE photo_files SET received=?, ct_len=?, records=?, state=?,
-                                 done_at=CASE WHEN ? THEN datetime('now') END WHERE id=? AND received=? AND state='partial'""",
-                              (received, ct_len, index, "done" if done else "partial", done, fid, start_at))
+                                 done_at=CASE WHEN ? THEN ? END WHERE id=? AND received=? AND state='partial'""",
+                              (received, ct_len, index, "done" if done else "partial", done, _utc_now(), fid, start_at))
             con.commit()
             if cur.rowcount != 1:
                 raise UploadError("resume at -1")

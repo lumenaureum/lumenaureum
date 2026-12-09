@@ -29,6 +29,8 @@
 
 {% set count_ %}<span data-f-count data-one="entry" data-many="entries">{{ n_ }} entr{{ 'y' if n_ == 1 else 'ies' }}</span>{{ help("Every change the app recorded, across all clients, newest first. A client's own History is on their page. Sign-ins, password changes, and exports are in Settings, Security, Account activity.") }}{% endset %}
 {% call ui.section(count_, id='studio-history') %}
+{%- set here_ = url_for('studio_history_view', page=page if page > 1 else None, **keep) %}
+{% if rows|selectattr('private')|list %}{{ ui.private_bar('private-show', here_) }}{% endif %}
 {% for m_ in months %}
   {% call ui.fold(m_.label, id='m-' ~ m_.key, open=loop.first, count=m_.rows|length) %}
   <div class="hlist">
@@ -36,11 +38,12 @@
     <div class="hrow k-{{ r.kind|replace(' ', '-') }}" {{ uf.item(groups=dict(kind=r.what)) }}>
       <span class="htime">{{ nice(r.day) }}{% if r.time %}<br>{{ r.time }}{% endif %}</span>
       {{ sym(r.icon if r.kind == 'audit' else {'note':'edit_note','call':'call','text':'sms','email':'mail','in person':'groups'}.get(r.kind, 'edit_note'), 'next', 18) }}
-      <div class="htext"><span>{{ r.text }}</span>{% if r.note %}<em>{{ r.note }}</em>{% endif %}
+      <div class="htext"><span>{% if r.shown is not none %}{{ private_span(r.shown) }}{% else %}{{ r.text }}{% endif %}</span>{% if r.note %}<em>{{ r.note }}</em>{% endif %}
         {%- if r.link %}<small>{{ ui.go(r.link, r.client ~ (': ' ~ r.session if r.session else '')) }}</small>
         {%- elif r.client %}<small>{{ r.client }}</small>{% endif %}
         {%- if r.gone %}<small class="ui-mute">From a deleted session</small>{% endif %}
-        {%- if r.kind == 'audit' and r.who != 'Owner' %}<small>{{ r.who }}</small>{% endif %}</div>
+        {%- if r.kind == 'audit' and r.who != 'Owner' %}<small>{{ r.who }}</small>{% endif %}
+        {%- if r.kind != 'audit' %}<div class="ui-btnrow">{{ ui.private_acts(dict(r, lid=r.seq), here_) }}</div>{% endif %}</div>
     </div>
   {%- endfor %}
   </div>

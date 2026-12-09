@@ -83,3 +83,27 @@ def visible():
             j["text"] = status_text(j)
     return out
 
+STUCK_AFTER = 24 * 3600
+LOOPS = {}
+_SEEN = {}
+
+def beat(name, every, longest=STUCK_AFTER):
+    LOOPS[name] = dict(at=time.time(), every=every, longest=longest)
+
+def stuck(now=None):
+
+    now = time.time() if now is None else now
+    out = [n_ for n_, l_ in list(LOOPS.items()) if now - l_["at"] > l_["every"] + l_["longest"]]
+    with _LOCK:
+        running_ = {k_: j_ for k_, j_ in JOBS.items() if j_["state"] == "running"}
+    for k_ in [k_ for k_ in _SEEN if k_ not in running_]:
+        _SEEN.pop(k_, None)
+    for k_, j_ in running_.items():
+        shown = (j_.get("done"), j_.get("total"), j_.get("message"))
+        was = _SEEN.get(k_)
+        if not was or was[0] != shown:
+            was = _SEEN[k_] = (shown, (j_.get("started") or now) if not was else now)
+        if now - was[1] > STUCK_AFTER:
+            out.append(j_["label"])
+    return out
+

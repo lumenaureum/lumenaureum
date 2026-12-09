@@ -216,10 +216,12 @@
     dict(label=share.label, post=share.post, fields={'go': '1'} if share.merge else {}, inplace=false, confirm=share.confirm) if share else
       dict(label='Share a gallery', why='Building now' if running_ else 'This session has its gallery already' if built_ else 'Not yet: the gallery comes after the shoot' if s.stage not in ('shot', 'delivered', 'closed') else 'Already chosen: upload the photos, then build the gallery'),
     dict(label='Build the gallery' if not built_ else 'Build it again', post=url_for('build_gallery', sid=s.id), fields=bfrom_, inplace=false) if build_ok and not running_ and not adopted_old and (n_up or n_fin) and not (offer_only is defined and offer_only) else
-      dict(label='Build the gallery', why='Building now' if running_ else 'Upload the edited photos first' if build_ok else 'Share a gallery first'),
+      dict(label='Build the gallery', why='Building now' if running_ else 'Upload the edited photos first' if build_ok else (share.label if share else 'Share a gallery') ~ ' first'),
     dict(label='Put it online', post=url_for('upload_gallery_req', sid=s.id), inplace=false) if built_ and has_host and not up_ and not running_ else
       dict(label='Put it online', why='Online already' if up_ else 'Set up a web host in Settings, Online galleries' if built_ and not has_host else 'Build it first'),
     dict(label='Preview the gallery', href=preview, blank=true) if built_ and preview else dict(label='Preview the gallery', why='Build it first'),
+    dict(label='Preview as the client opens it', href=preview_asks, blank=true) if preview_asks and not stale_cw else
+      dict(label='Preview as the client opens it', why='Build it first' if not (built_ and preview) else 'Rebuild with the new passphrase first' if stale_cw else 'No passphrase to ask for'),
     dict(label='Email the link', href=mailto) if up_ and mailto else dict(label='Email the link', why='Put it online first' if not up_ else 'No email address on file'),
     dict(label='Replace this link', post=url_for('gallery_replace_link', sid=s.id), inplace=false, confirm=rl_confirm_) if up_ and not adopted_old else
       dict(label='Replace this link', why='Bring this gallery up to date first' if adopted_old else 'Put it online first'),

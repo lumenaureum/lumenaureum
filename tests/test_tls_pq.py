@@ -21,8 +21,10 @@ CERTS = "makes certificates the TLS libraries check against the real time"
 HERE_PQ = ssl.OPENSSL_VERSION_INFO >= (3, 5)
 
 def _pq_python(exe):
+
     try:
-        r = subprocess.run([exe, "-I", "-c", "import ssl, _ssl; print(ssl.OPENSSL_VERSION_INFO >= (3, 5) and "
+        r = subprocess.run([exe, "-I", "-c", "import sys, ssl, _ssl; print(sys.version_info[:2] == (3, 13) and "
+                                             "ssl.OPENSSL_VERSION_INFO >= (3, 5) and "
                                              "bool(getattr(_ssl, '__file__', None)))"],
                            capture_output=True, text=True, timeout=30)
         return r.stdout.strip() == "True"

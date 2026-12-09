@@ -113,7 +113,6 @@ def test_security_plugins_and_restore_count_against_the_same_ceiling(studio, mon
     import plugin_install as P_
     restore = A._restore
     T = _clock(monkeypatch)
-    (P_.home() / "demo").mkdir(parents=True, exist_ok=True)
     cc = auth.CodeCeiling()
     ips = iter(f"10.0.{i}.1" for i in range(100))
     for _ in range(3):
@@ -121,6 +120,7 @@ def test_security_plugins_and_restore_count_against_the_same_ceiling(studio, mon
                    environ_base={"REMOTE_ADDR": next(ips)})
         assert "two-factor code didn&#39;t work" in r.get_data(as_text=True).replace("&#x27;", "&#39;")
     assert len(cc.fails) == 3
+    monkeypatch.setitem(A.ADDED, "demo", dict(version="1.0.0", endpoints=[]))
     for _ in range(3):
         c.post("/settings/plugins/remove", data=dict(name="demo", current=TEST_PASSWORD, code="000000"),
                environ_base={"REMOTE_ADDR": next(ips)})

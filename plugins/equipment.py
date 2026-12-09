@@ -285,8 +285,8 @@ def register(ctx):
             return refuse(str(e), back)
         con = ctx.connect()
         try:
-            eid = con.execute("INSERT INTO equipment (name, serial, bought, price_cents, renews) VALUES (?,?,?,?,?)",
-                              (v["name"], v["serial"], v["bought"], v["price_cents"], v["renews"])).lastrowid
+            eid = con.execute("INSERT INTO equipment (name, serial, bought, price_cents, renews, created) VALUES (?,?,?,?,?,?)",
+                              (v["name"], v["serial"], v["bought"], v["price_cents"], v["renews"], ctx.now_utc())).lastrowid
             con.commit()
             if got:
                 seal_receipt(con, eid, got)

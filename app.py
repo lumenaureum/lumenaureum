@@ -13,7 +13,7 @@ import errtext
 import db as dbmod
 import sealed
 from db import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from flask import Flask, abort, g, has_request_context, redirect, render_template, render_template_string, request, session, url_for
@@ -369,7 +369,10 @@ def db():
 
 def connect():
 
-    return dbmod.connect(DB_PATH)
+    con = dbmod.connect(DB_PATH)
+
+    con.create_function("studio_today", 0, lambda: today().isoformat())
+    return con
 
 UNLOCKED_POSTS = {"photos_upload", "photos_status"}
 
@@ -559,6 +562,7 @@ class PluginContext:
         self.next_id = lambda table_: next_id(table_)
         self.create_session = lambda *a_, **k_: create_session(*a_, **k_)
         self.now_local = lambda: now_local()
+        self.now_utc = lambda: now_utc()
         self.setting = lambda k_, d_="": setting(k_, d_)
         self.closed_year_refusal = lambda day_: closed_year_refusal(day_)
         self.year_closed = lambda y_: year_closed(y_)
@@ -704,43 +708,47 @@ def taken_plugin_names(loaded=None):
 
 def _load_added(loaded):
 
-    import plugin_install as P_
-    good, bad = P_.on_disk(taken_plugin_names(loaded))
-    for name_, why_ in bad:
-        PLUGIN_ERRORS.append(f"{name_} (added): {why_}")
-    for p_ in good:
-        name_ = p_["name"]
-        if name_ in DISABLED_PLUGINS or name_ in loaded:
-            continue
-        if not p_["on"]:
-            ADDED_OFF[name_] = dict(version=p_["version"], folder=p_["folder"])
-            continue
-        ADDED_WAITING[name_] = p_
+    ADDED_START_NAMES[:] = list(loaded)
 
 def _confirm_added():
 
-    if not ADDED_WAITING:
-        return
     import plugin_install as P_
-    con = connect()
     try:
-        verdicts = {n_: P_.confirmed(con, p_) for n_, p_ in ADDED_WAITING.items()}
-    finally:
-        con.close()
-    for name_, why_ in sorted(verdicts.items()):
-        p_ = ADDED_WAITING.pop(name_)
-        if why_ == "off":
-            ADDED_OFF[name_] = dict(version=p_["version"], folder=p_["folder"])
-        elif why_:
+        con = connect()
+        try:
+            good, bad = P_.checked(con, taken_plugin_names(ADDED_START_NAMES))
+        finally:
+            con.close()
+    except Exception:
+        app.logger.exception("added plugins: reading them from the database")
+        good, bad = [], []
+    for name_, why_ in bad:
+        if name_ not in DISABLED_PLUGINS:
             PLUGIN_ERRORS.append(f"{name_} (added): {why_}")
+    for p_ in good:
+        name_ = p_["name"]
+        if name_ in DISABLED_PLUGINS or name_ in ADDED_START_NAMES or name_ in ADDED:
+            continue
+        if not p_["on"]:
+            ADDED_OFF[name_] = dict(version=p_["version"])
         else:
             _run_added(p_)
+    try:
+        P_.retire_folder()
+    except OSError:
+        app.logger.exception("added plugins: removing the plugins folder an earlier version kept")
 
 def _run_added(p_):
 
     import types
     name_ = p_["name"]
-    path = Path(p_["folder"]) / f"{name_}.py"
+    import plugin_install as P_
+    try:
+        path = P_.unpack_files(name_, p_["files"])
+    except OSError as e:
+        app.logger.exception("added plugin %s: writing its files", name_)
+        PLUGIN_ERRORS.append(f"{name_} (added): {_load_failed(e)}")
+        return
     mod = types.ModuleType(f"plugins.{name_}")
     mod.__file__ = str(path)
     before = set(app.view_functions)
@@ -762,7 +770,7 @@ def _run_added(p_):
     sw["default"] = False
     ADDED[name_] = dict(version=p_["version"], endpoints=set(app.view_functions) - before)
     LOADED.append(name_)
-    PLUGINS_LOADED.append(dict(name=name_, built_in=False, folder=p_["folder"], label=f"added/{name_}", added=True,
+    PLUGINS_LOADED.append(dict(name=name_, built_in=False, folder=str(path.parent), label=f"added/{name_}", added=True,
                                version=p_["version"]))
 
 def _load_failed(e):
@@ -774,7 +782,7 @@ FAILED_ENDPOINTS = set()
 PLUGINS_LOADED = []
 ADDED = {}
 ADDED_OFF = {}
-ADDED_WAITING = {}
+ADDED_START_NAMES = []
 PLUGIN_CHANGES = []
 
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1054,6 +1062,18 @@ def describe(ep, va, f):
         if r_:
             hid, sid = r_["household_id"], r_["session_id"]
             act = f"Deleted a note from {nice(r_['at'][:10])}: {r_['summary'][:80]}"
+    elif ep == "session_private_erase":
+        act = ("Erased the private notes marked to be erased" if f.get("choice") == "erase"
+               else "Kept the private notes marked to be erased")
+    elif ep in ("note_private", "note_erase"):
+        r_ = q("SELECT * FROM log WHERE id=?", (va.get("lid"),), one=True)
+        if r_:
+            hid, sid = r_["household_id"], r_["session_id"]
+            day_ = nice(r_["at"][:10])
+            act = ((f"Made a note from {day_} private" if f.get("set") == "on" else f"Made a note from {day_} not private")
+                   if ep == "note_private" else
+                   (f"A private note from {day_} is erased when the session ends" if f.get("erase") else
+                    f"A private note from {day_} is kept when the session ends"))
     if act is None:
         w_ = app.config.get("ep_words", {}).get(ep)
         act = EP_WORDS.get(ep) or (w_(f) if callable(w_) else w_) or ep.replace("_", " ").capitalize()
@@ -1632,6 +1652,10 @@ def _past_day(s):
 
 def now_local():
     return datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+def now_utc():
+
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 def nice(s):
     if not s:
@@ -3702,7 +3726,7 @@ def create_session(household_id, type_, stage="inquiry", title="", shoot_date=No
              now_local(), suggest_codeword()))
     for pid in subject_ids:
         x("INSERT OR IGNORE INTO session_people VALUES (?,?)", (sid, pid))
-    x("INSERT INTO stage_log (session_id, stage) VALUES (?,?)", (sid, stage))
+    x("INSERT INTO stage_log (session_id, stage, at) VALUES (?,?,?)", (sid, stage, today().isoformat()))
     signers = []
     if type_ in C.NEEDS_AGREEMENT:
         signers = default_signers(household_id, type_, [shoot_date])
@@ -4138,8 +4162,8 @@ def move_on(sid, to, why, who="Owner", log=True):
                 if st_["done"]:
                     continue
                 if st_["kind"] == "auto" and st_.get("key") and st_["key"] not in KEEP_OPEN_ON_DELIVERY:
-                    x("""INSERT INTO step_closes (session_id, step, outcome, note) VALUES (?,?, 'na', ?)
-                         ON CONFLICT(session_id, step) DO NOTHING""", (sid, st_["key"], "Closed on delivery"))
+                    x("""INSERT INTO step_closes (session_id, step, outcome, note, at) VALUES (?,?, 'na', ?,?)
+                         ON CONFLICT(session_id, step) DO NOTHING""", (sid, st_["key"], "Closed on delivery", today().isoformat()))
                     not_needed.append(st_["label"])
                 elif st_["kind"] == "do" and st_.get("task_id") and not st_.get("shared") and not st_.get("mine"):
                     x("UPDATE tasks SET done=?, outcome='na', outcome_note='Settled: closed on delivery' WHERE id=? AND done IS NULL",
@@ -4205,7 +4229,9 @@ def set_stage(sid, stage):
             x("UPDATE sessions SET pencil_until=NULL WHERE id=?", (sid,))
             if stage == "booked" and pen_["shoot_date"]:
                 audit_after(f"The penciled date, {nice(pen_['shoot_date'][:10])}, is now the booked date", sid)
-    x("INSERT INTO stage_log (session_id, stage) VALUES (?,?)", (sid, stage))
+    x("INSERT INTO stage_log (session_id, stage, at) VALUES (?,?,?)", (sid, stage, today().isoformat()))
+    if stage in PRIVATE_ENDINGS and old not in PRIVATE_ENDINGS:
+        private_at_ending(sid)
     if stage in ("booked", "shot", "delivered"):
         keep_plan_dates(sid)
     money_changed(sid, "reopened" if old == "lost" else "canceled" if stage == "lost" else "changed")
@@ -5816,8 +5842,8 @@ def quick(sid):
               (day, "done" if lq_ else "na", sid, SEND_TASKS["quote"]))
         no_quote_ = s["stage"] == "inquiry" and not q("SELECT 1 FROM lines WHERE session_id=?", (sid,), one=True)
         if no_quote_:
-            x("""INSERT INTO step_closes (session_id, step, outcome, note) VALUES (?, 'quote_built', 'na', 'Booked without a quote')
-                 ON CONFLICT(session_id, step) DO NOTHING""", (sid,))
+            x("""INSERT INTO step_closes (session_id, step, outcome, note, at) VALUES (?, 'quote_built', 'na', 'Booked without a quote', ?)
+                 ON CONFLICT(session_id, step) DO NOTHING""", (sid, today().isoformat()))
         if f.get("final_shown") and s["shoot_date"]:
             x("UPDATE sessions SET date_tentative=? WHERE id=?", (0 if f.get("final") else 1, sid))
             s = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)
@@ -5848,6 +5874,9 @@ def quick(sid):
             if request.headers.get("X-Fetch"):
                 return ("", 409)
             return redirect(safe_back(f.get("back")) or url_for("home"))
+        ask_ = private_ending_ask(sid, f["stage"], s["stage"], safe_back(f.get("back")))
+        if ask_:
+            return ask_
         if _forward(s["stage"], f["stage"]):
             move_on(sid, f["stage"], "moved by hand" if f["stage"] != "shot" else "shoot done")
         else:
@@ -5960,8 +5989,10 @@ def home():
                            aside_expiring=_restore.expiring(t),
                            locked_waited=waited_, ntfy_suggest=suggest_ and not ntfy_settings(),
                            kinds=today_filter_kinds(board_), today_iso=t.isoformat(), unconfirmed=unconfirmed_deletions(),
+                           private_waiting=private_waiting(),
                            loose=[it for fn in hooks.today for it in (fn() or []) if not it.get("who")],
                            raw_held=app.config["raw_held_list"]() if "raw_held_list" in app.config else [],
+                           studio_todo=app.config["studio_todo"]() if "studio_todo" in app.config else [],
                            board=board_, days=days_, review=rv_["rows"](rv_.get("show")) if rv_ else [],
                            review_total=rv_["total"]() if rv_ and rv_.get("total") else None,
                            review_types=rv_["types"]() if rv_ else [], review_cut=rv_["cut"] if rv_ else 0,
@@ -6492,8 +6523,10 @@ def client_history(hid):
     nm_ = history_names()
     rows = [dict(at=r["at"], kind="audit", who=r["who"], text=r["action"], note=r["note"], sid=r["session_id"], icon=history_icon(r["action"], nm_), seq=r["id"])
             for r in q("SELECT * FROM audit WHERE household_id=?", (hid,)) if not is_security_line(r["action"])]
+    shown_ = private_left()
     rows += [dict(at=r["at"] if len(r["at"]) > 10 else r["at"] + " 00:00:00", kind=r["channel"], who=setting("photographer_name") or "You", text=r["summary"],
-                  note="", sid=r["session_id"], lid=r["id"], written=r["written_at"])
+                  note="", sid=r["session_id"], lid=r["id"], written=r["written_at"], private=r["private_text"] is not None,
+                  erase=bool(r["erase_at_close"]), shown=r["private_text"] if shown_ and r["private_text"] is not None else None)
              for r in q("SELECT * FROM log WHERE household_id=?", (hid,))]
     rows.sort(key=lambda r_: (r_["at"], r_.get("seq", 0)), reverse=True)
     sids_ = sorted({r_["sid"] for r_ in rows if r_["sid"]})
@@ -6575,10 +6608,10 @@ def studio_history(hid=None, start="", end="", term="", page=1):
         where_l.append("(l.summary LIKE ? OR h.name LIKE ?)")
         args_l += [like_] * 2
     sql_ = ("SELECT 'audit' AS src, a.id AS id, a.at AS at, COALESCE(a.household_id, s.household_id) AS hid, a.session_id AS sid, a.event_id AS eid,"
-            " a.action AS text, a.note, a.who, NULL AS written FROM audit a LEFT JOIN sessions s ON s.id=a.session_id"
+            " a.action AS text, a.note, a.who, NULL AS written, 0 AS priv, 0 AS erase FROM audit a LEFT JOIN sessions s ON s.id=a.session_id"
             " LEFT JOIN households h ON h.id=COALESCE(a.household_id, s.household_id) WHERE " + " AND ".join(where_a)
             + " UNION ALL SELECT l.channel, l.id, CASE WHEN length(l.at) > 10 THEN l.at ELSE l.at || ' 00:00:00' END, l.household_id,"
-            " l.session_id, NULL, l.summary, '', '', l.written_at FROM log l LEFT JOIN households h ON h.id=l.household_id"
+            " l.session_id, NULL, l.summary, '', '', l.written_at, l.private_text IS NOT NULL, l.erase_at_close FROM log l LEFT JOIN households h ON h.id=l.household_id"
             + (" WHERE " + " AND ".join(where_l) if where_l else "")
             + " ORDER BY at DESC, id DESC LIMIT ? OFFSET ?")
     page = max(1, page)
@@ -6589,6 +6622,7 @@ def studio_history(hid=None, start="", end="", term="", page=1):
     events_ = {r_["id"]: r_["name"] for r_ in q("SELECT id, name FROM events")}
     me_ = setting("photographer_name") or "You"
     rows, nm_ = [], history_names()
+    texts_ = private_log_texts([r_["id"] for r_ in got[:STUDIO_HISTORY_PAGE] if r_["src"] != "audit" and r_["priv"]])
     for r_ in got[:STUDIO_HISTORY_PAGE]:
         audit_ = r_["src"] == "audit"
         hid_, sid_ = r_["hid"], r_["sid"]
@@ -6605,6 +6639,7 @@ def studio_history(hid=None, start="", end="", term="", page=1):
                          session=(f"{C.SESSION_TYPES.get(s_['type'], s_['type'])}" + (f", {nice(s_['shoot_date'])}" if s_["shoot_date"] else ""))
                          if s_ else "",
                          gone=bool(sid_) and sid_ not in sess_, day=r_["at"][:10],
+                         private=not audit_ and bool(r_["priv"]), erase=bool(r_["erase"]), shown=None if audit_ else texts_.get(r_["id"]),
                          time=clock(r_["at"][11:16]) if r_["at"][11:16] != "00:00" else "",
                          what=history_kind(r_["text"], "audit" if audit_ else r_["src"], nm_)))
     return history_collapse(rows), more
@@ -7092,7 +7127,7 @@ def session_rows(where="1=1", args=()):
 
 VIEWS = {
     "open": ("Open", "s.stage NOT IN ('closed','lost')"),
-    "upcoming": ("Upcoming shoots", "s.shoot_date >= date('now','localtime') AND s.stage NOT IN ('lost')"),
+    "upcoming": ("Upcoming shoots", "s.shoot_date >= studio_today() AND s.stage NOT IN ('lost')"),
     "leads": ("Leads", "s.stage IN ('inquiry','quoted')"),
     "post": ("Post-production", "s.stage IN ('shot','delivered')"),
     "all": ("All", "1=1"),
@@ -7316,6 +7351,9 @@ def session_stage(sid):
                                  "Pick why first." if old_ in ("inquiry", "quoted") else "Pick why the booking is canceled first.")
             g.refused = True
             return redirect(safe_back(request.form.get("back")) or url_for("session_view", sid=sid))
+    ask_ = private_ending_ask(sid, stage, old_, safe_back(request.form.get("back")))
+    if ask_:
+        return ask_
     if stage == "lost" and old_ != "lost" and request.form.get("lost_reason") in C.LOST_REASONS + C.NOT_BOOKED_REASONS:
 
         x("UPDATE sessions SET lost_reason=? WHERE id=?", (request.form["lost_reason"], sid))
@@ -7892,8 +7930,8 @@ def _apply_import(plan, picks, file_name):
     added, updated = [], 0
     for gr in plan["add"]:
         c_ = gr["client"]
-        hid = x("INSERT INTO households (id, name, company, address, notes, source) VALUES (?,?,?,?,?,?)",
-                (next_id("households"), c_["name"], c_["company"], c_["address"], c_["notes"], ""))
+        hid = x("INSERT INTO households (id, name, company, address, notes, source, created) VALUES (?,?,?,?,?,?,?)",
+                (next_id("households"), c_["name"], c_["company"], c_["address"], c_["notes"], "", now_utc()))
         for p in gr["people"]:
             _add_person(hid, p)
         audit(IMPORT_ADDED, hid=hid, note=file_name, route=request.path)
@@ -7904,8 +7942,11 @@ def _apply_import(plan, picks, file_name):
         hid = gr["hid"]
         for op, a_, _w in gr["ops"]:
             if op == "household":
-                v_ = _with_note(q("SELECT notes FROM households WHERE id=?", (hid,), one=True)["notes"], a_[1]) \
-                    if a_[0] == "notes" else a_[1]
+                h2_ = q("SELECT notes, notes_private FROM households WHERE id=?", (hid,), one=True)
+                if a_[0] == "notes" and h2_["notes_private"] is not None:
+                    x("UPDATE households SET notes_private=? WHERE id=?", (_with_note(h2_["notes_private"], a_[1]), hid))
+                    continue
+                v_ = _with_note(h2_["notes"], a_[1]) if a_[0] == "notes" else a_[1]
                 x(f"UPDATE households SET {dbmod.ident(a_[0])}=? WHERE id=?", (v_, hid))
             elif op == "person_add":
                 _add_person(hid, a_)
@@ -8104,9 +8145,9 @@ def contact_new():
             g.refused = True
             return render_template("contact_new.html", households=hh_, vals=f, dupes=dupes)
     company_ = " ".join(f.get("company", "").split())[:200]
-    hid = x("INSERT INTO households (id, name, company, source, referred_by) VALUES (?,?,?,?,?)",
+    hid = x("INSERT INTO households (id, name, company, source, referred_by, created) VALUES (?,?,?,?,?,?)",
             (next_id("households"), company_ or f.get("household_name", "").strip() or name, company_, f.get("source", ""),
-             int(f["referred_by"]) if f.get("referred_by") else None))
+             int(f["referred_by"]) if f.get("referred_by") else None, now_utc()))
     rel, gender, by, role, minor, approx = person_fields(dict(relation=f.get("contact_relation"), gender=f.get("contact_gender"),
                                                               age=f.get("contact_age"), age_approx=f.get("contact_age_approx"), role="adult"))
 
@@ -8307,9 +8348,12 @@ def client_save(hid):
         return _refuse("Enter the client's name. Nothing was saved.", url_for("client_view", hid=hid))
     for r_ in q("SELECT id FROM sessions WHERE household_id=? AND stage IN ('inquiry','quoted')", (hid,)):
         g.setdefault("_retax", []).append(r_["id"])
-    x("UPDATE households SET name=?, company=?, address=?, source=?, referred_by=?, notes=? WHERE id=?",
+    notes_, private_ = _private_field(f, h_["notes"], h_["notes_private"])
+    x("UPDATE households SET name=?, company=?, address=?, source=?, referred_by=?, notes=?, notes_private=? WHERE id=?",
       (f["name"].strip(), f.get("company", "").strip()[:200], f.get("address", ""), f.get("source", ""),
-       int(f["referred_by"]) if f.get("referred_by") else None, f.get("notes", ""), hid))
+       int(f["referred_by"]) if f.get("referred_by") else None, notes_, private_, hid))
+    if g.pop("private_kept", None):
+        session["notice"] = "Saved. The notes stay private: they were hidden again before you saved."
     if f.get("tax_posted"):
         x("UPDATE households SET tax_exempt=?, tax_cert=? WHERE id=?",
           (1 if f.get("tax_exempt") else 0, (f.get("tax_cert") or "").strip()[:100], hid))
@@ -8359,8 +8403,11 @@ def client_note(hid):
     except ValueError:
         when = now_local()
     when = min(when, now_local())
-    x("INSERT INTO log (household_id, session_id, channel, summary, at, written_at) VALUES (?,?,?,?,?,?)",
-      (hid, int(f["session_id"]) if f.get("session_id") else None, f.get("channel", "note"), f["text"].strip(), when, now_local()))
+    text_ = f["text"].strip()
+    private_ = text_ if f.get("private") else None
+    x("INSERT INTO log (household_id, session_id, channel, summary, at, written_at, private_text) VALUES (?,?,?,?,?,?,?)",
+      (hid, int(f["session_id"]) if f.get("session_id") else None, f.get("channel", "note"),
+       privatenotes.PLACEHOLDER if private_ is not None else text_, when, now_local(), private_))
     return redirect(safe_back(f.get("back")) or url_for("client_stage", hid=hid) + "#history")
 
 @app.post("/note/<int:lid>/delete")
@@ -8368,6 +8415,192 @@ def note_delete(lid):
     r = q("SELECT * FROM log WHERE id=?", (lid,), one=True) or abort(404)
     x("DELETE FROM log WHERE id=?", (lid,))
     return redirect(safe_back(request.form.get("back")) or url_for("client_stage", hid=r["household_id"]) + "#history")
+
+import privatenotes
+
+def private_left():
+
+    return privatenotes.seconds_left(session.get("sid"))
+
+app.jinja_env.globals["private_left"] = private_left
+app.jinja_env.globals["PRIVATE_HIDDEN"] = privatenotes.PLACEHOLDER
+
+def private_span(text):
+
+    from markupsafe import Markup
+    return Markup('<span data-private-text>{}</span>').format(text or "")
+
+app.jinja_env.globals["private_span"] = private_span
+
+def private_log_texts(lids):
+
+    lids = [int(l_) for l_ in lids if l_]
+    if not lids or not private_left():
+        return {}
+    return {r_["id"]: r_["private_text"] for r_ in q("SELECT id, private_text FROM log WHERE private_text IS NOT NULL AND id IN ("
+                                                    + ",".join("?" * len(lids)) + ")", lids)}
+
+def _make_log_private(r_):
+
+    if r_["private_text"] is not None:
+        return
+    x("UPDATE log SET private_text=?, summary=? WHERE id=?", (r_["summary"], privatenotes.PLACEHOLDER, r_["id"]))
+    x("UPDATE audit SET action=? WHERE household_id IS ? AND action=?",
+      (f"Logged {r_['channel']}: {privatenotes.PLACEHOLDER}", r_["household_id"], f"Logged {r_['channel']}: {r_['summary']}"))
+
+def _private_field(f, cur_text, cur_private):
+
+    text_ = f.get("notes", "")
+    if not f.get("notes_shown"):
+        return (cur_text, cur_private) if cur_private is not None else (text_, None)
+    if f.get("notes_private"):
+        return privatenotes.PLACEHOLDER, text_
+    if cur_private is not None and not private_left():
+        g.private_kept = True
+        return privatenotes.PLACEHOLDER, text_
+    return text_, None
+
+PRIVATE_ENDINGS = ("closed", "lost")
+
+def private_to_erase(sid):
+
+    n_ = q("SELECT COUNT(*) n FROM log WHERE session_id=? AND private_text IS NOT NULL AND erase_at_close=1", (sid,), one=True)["n"]
+    return n_ + (q("SELECT COUNT(*) n FROM sessions WHERE id=? AND notes_private IS NOT NULL AND notes_erase=1", (sid,), one=True)["n"])
+
+app.jinja_env.globals["private_to_erase"] = private_to_erase
+
+def private_waiting():
+
+    out = {}
+    for r_ in q("""SELECT s.id, s.household_id, s.type, s.shoot_date, h.name FROM sessions s JOIN households h ON h.id=s.household_id
+                   WHERE s.stage IN ('closed', 'lost') AND s.archived IS NULL AND (s.notes_private IS NOT NULL AND s.notes_erase=1
+                   OR EXISTS (SELECT 1 FROM log l WHERE l.session_id=s.id AND l.private_text IS NOT NULL AND l.erase_at_close=1))
+                   ORDER BY s.id"""):
+        out[r_["id"]] = dict(sid=r_["id"], hid=r_["household_id"], n=private_to_erase(r_["id"]),
+                             words=f"{r_['name']}, {C.SESSION_TYPES.get(r_['type'], r_['type'])}"
+                                   + (f" {nice(r_['shoot_date'][:10])}" if r_["shoot_date"] else ""))
+    return [v_ for v_ in out.values() if v_["n"]]
+
+def erase_private_notes(sid):
+
+    n_ = db().execute("DELETE FROM log WHERE session_id=? AND private_text IS NOT NULL AND erase_at_close=1", (sid,)).rowcount
+    n_ += db().execute("UPDATE sessions SET notes='', notes_private=NULL, notes_erase=0 WHERE id=? AND notes_private IS NOT NULL "
+                       "AND notes_erase=1", (sid,)).rowcount
+    if n_:
+        _commit()
+    return n_
+
+def keep_private_notes(sid):
+
+    n_ = db().execute("UPDATE log SET erase_at_close=0 WHERE session_id=? AND private_text IS NOT NULL AND erase_at_close=1",
+                      (sid,)).rowcount
+    n_ += db().execute("UPDATE sessions SET notes_erase=0 WHERE id=? AND notes_erase=1", (sid,)).rowcount
+    if n_:
+        _commit()
+    return n_
+
+def private_at_ending(sid):
+
+    choice_ = request.form.get("private_erase") if has_request_context() else None
+    if choice_ == "erase":
+        n_ = erase_private_notes(sid)
+        if n_:
+            audit_after(f"Erased {n_} private note{'s' if n_ != 1 else ''} as the session ended", sid)
+    elif choice_ == "keep":
+        if keep_private_notes(sid):
+            audit_after("Kept the private notes marked to be erased as the session ended", sid)
+
+def private_ending_ask(sid, stage, old, back):
+
+    if stage not in PRIVATE_ENDINGS or old in PRIVATE_ENDINGS or request.form.get("private_erase") in ("erase", "keep"):
+        return None
+    n_ = private_to_erase(sid)
+    if not n_:
+        return None
+    PRIVATE_ASKS[session.get("sid") or ""] = dict(sid=sid, url=request.path, stage=stage, n=n_,
+                                                  fields=[(k_, v_) for k_, v_ in request.form.items(multi=True)
+                                                          if k_ not in ("private_erase", "once")])
+    g.refused = True
+    session["notice"] = f"{n_} private note{'s' if n_ != 1 else ''} will be erased. Choose below. Nothing was moved yet."
+    if not back:
+        h_ = q("SELECT household_id FROM sessions WHERE id=?", (sid,), one=True)
+        back = url_for("client_stage", hid=h_["household_id"], s=sid) if h_ else url_for("home")
+    return redirect(back.split("#")[0] + "#private-erase")
+
+PRIVATE_ASKS = {}
+
+def private_ask_for(sid):
+
+    a_ = PRIVATE_ASKS.get(session.get("sid") or "")
+    if a_ and a_["sid"] == sid:
+        PRIVATE_ASKS.pop(session.get("sid") or "", None)
+        return dict(a_, label=C.STAGE_LABELS.get(a_["stage"], a_["stage"]))
+    return None
+
+app.jinja_env.globals["private_ask_for"] = private_ask_for
+
+def hidden_fields(pairs):
+
+    from markupsafe import Markup, escape
+    return Markup("".join(f'<input type="hidden" name="{escape(k_)}" value="{escape(v_)}">' for k_, v_ in pairs))
+
+app.jinja_env.globals["hidden_fields"] = hidden_fields
+
+@app.post("/session/<int:sid>/private-erase")
+def session_private_erase(sid):
+
+    s_ = q("SELECT stage FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    back = safe_back(request.form.get("back")) or stage_url(sid)
+    if request.form.get("choice") == "erase" and s_["stage"] in PRIVATE_ENDINGS:
+        n_ = erase_private_notes(sid)
+        g.audit_note = f"{n_} note{'s' if n_ != 1 else ''}"
+    elif request.form.get("choice") == "keep":
+        keep_private_notes(sid)
+    else:
+        return _refuse("Only an ended session's marked notes can be erased here. Nothing was changed.", back)
+    return redirect(back)
+
+@app.post("/private/show")
+def private_show():
+
+    back = safe_back(request.form.get("back")) or url_for("home")
+    why = _owner_password(request.form, "Show private notes")
+    if why:
+        return _refuse(why.replace("Nothing was changed.", "Private notes stay hidden."), back)
+    privatenotes.open_for(session.get("sid"))
+    audit(f"Security: showed private notes for {privatenotes.SHOW_SECONDS // 60} minutes (password typed again)")
+    session["notice"] = f"Private notes show for {privatenotes.SHOW_SECONDS // 60} minutes, then hide again."
+    return redirect(back)
+
+@app.post("/private/hide")
+def private_hide():
+    privatenotes.close_for(session.get("sid"))
+    return redirect(safe_back(request.form.get("back")) or url_for("home"))
+
+app.config.setdefault("quiet_endpoints", set()).update({"private_show", "private_hide"})
+
+@app.post("/note/<int:lid>/private")
+def note_private(lid):
+
+    r_ = q("SELECT * FROM log WHERE id=?", (lid,), one=True) or abort(404)
+    back = safe_back(request.form.get("back")) or url_for("client_stage", hid=r_["household_id"]) + "#notes"
+    if request.form.get("set") == "on":
+        _make_log_private(r_)
+    elif r_["private_text"] is not None:
+        if not private_left():
+            return _refuse("Show private notes first (your studio password). The note stays private.", back)
+        x("UPDATE log SET summary=private_text, private_text=NULL, erase_at_close=0 WHERE id=?", (lid,))
+    return redirect(back)
+
+@app.post("/note/<int:lid>/erase")
+def note_erase(lid):
+
+    r_ = q("SELECT * FROM log WHERE id=?", (lid,), one=True) or abort(404)
+    back = safe_back(request.form.get("back")) or url_for("client_stage", hid=r_["household_id"]) + "#notes"
+    if r_["private_text"] is None or not r_["session_id"]:
+        return _refuse("Only a private note on a session can be erased when the session ends. Nothing was changed.", back)
+    x("UPDATE log SET erase_at_close=? WHERE id=?", (1 if request.form.get("erase") else 0, lid))
+    return redirect(back)
 
 @app.post("/client/<int:hid>/person")
 def person_add(hid):
@@ -9185,10 +9418,15 @@ def session_save(sid):
     if eid_ and eid_ != s["event_id"] and arca_session.is_arca(db(), sid):
 
         return _refuse(ARCA_NO_EVENT, url_for("session_edit", sid=sid) + "#shoot")
-    x("""UPDATE sessions SET title=?, type=?, shoot_date=?, start_time=?, stops=?, notes=?, event_id=?
+    notes_, private_ = _private_field(f, s["notes"], s["notes_private"])
+    x("""UPDATE sessions SET title=?, type=?, shoot_date=?, start_time=?, stops=?, notes=?, notes_private=?, event_id=?
          WHERE id=?""",
       (f.get("title", ""), f.get("type", s["type"]), f.get("shoot_date") or None, start_time_in(f.get("start_time", ""), day=f.get("shoot_date")),
-       f.get("stops", ""), f.get("notes", ""), eid_, sid))
+       f.get("stops", ""), notes_, private_, eid_, sid))
+    if f.get("notes_shown"):
+        x("UPDATE sessions SET notes_erase=? WHERE id=?", (1 if private_ is not None and f.get("notes_erase") else 0, sid))
+    if g.pop("private_kept", None):
+        session["notice"] = "Saved. The notes stay private: they were hidden again before you saved."
     if "duration_min" in f and not length_from_quote(sid):
         x("UPDATE sessions SET duration_min=? WHERE id=?", (int(f["duration_min"]) if f["duration_min"].isdigit() else None, sid))
     if "po_number" in f:
@@ -10520,9 +10758,9 @@ def close_step():
 
             return _refuse(f"{money(totals(int(f['sid']))['due'])} is still owed. To stop asking for it, waive it "
                            "(a write-off). Nothing was changed.", safe_back(f.get("back")) or url_for("home"))
-        x("""INSERT INTO step_closes (session_id, step, outcome, note) VALUES (?,?,?,?)
-             ON CONFLICT(session_id, step) DO UPDATE SET outcome=excluded.outcome, note=excluded.note, at=date('now','localtime')""",
-          (int(f["sid"]), f["step"], outcome, f.get("note_why", "")))
+        x("""INSERT INTO step_closes (session_id, step, outcome, note, at) VALUES (?,?,?,?,?)
+             ON CONFLICT(session_id, step) DO UPDATE SET outcome=excluded.outcome, note=excluded.note, at=excluded.at""",
+          (int(f["sid"]), f["step"], outcome, f.get("note_why", ""), today().isoformat()))
         if f["step"] == "balance_paid" and outcome == "waived":
             write_off_balance(int(f["sid"]), f.get("note_why", ""))
         elif f["step"] == "balance_paid":
@@ -10618,9 +10856,9 @@ def session_steps(sid):
                     x("UPDATE tasks SET done=?, outcome='na', outcome_note=? WHERE id=? AND done IS NULL",
                       (today().isoformat(), OFF_NOTE, int(key[1:])))
                 else:
-                    x("""INSERT INTO step_closes (session_id, step, outcome, note) VALUES (?,?, 'na', ?)
-                         ON CONFLICT(session_id, step) DO UPDATE SET outcome='na', note=excluded.note, at=date('now','localtime')""",
-                      (sid, key[1:], OFF_NOTE))
+                    x("""INSERT INTO step_closes (session_id, step, outcome, note, at) VALUES (?,?, 'na', ?,?)
+                         ON CONFLICT(session_id, step) DO UPDATE SET outcome='na', note=excluded.note, at=excluded.at""",
+                      (sid, key[1:], OFF_NOTE, today().isoformat()))
             elif want and r_["state"] == "off":
                 back_.append(r_["words"])
                 if key[0] == "t":
@@ -12374,8 +12612,14 @@ def mirror_photos():
     from vault import sync as vault_sync, web as vault_web_
     if not datakey.is_unlocked() or not _MIRROR_LOCK.acquire(blocking=False):
         return
+    if _demo.on():
+        _MIRROR_LOCK.release()
+        return
     try:
         try:
+            cfg_ = vault_web_.config()
+            if cfg_.get("fast_default") and first_run.backups_share_disk(cfg_):
+                return
             target = vault_sync.second_backend() or vault_web_.store_backends()[0]
         except Exception:
             return
@@ -12406,7 +12650,9 @@ def _advance_loop():
 
     import time as _t
     _t.sleep(30)
+    import jobs
     while True:
+        jobs.beat("advance", 300)
         try:
             if datakey.is_unlocked():
                 with app.app_context():
@@ -12426,7 +12672,9 @@ def _mirror_loop():
     import time as _t
     _t.sleep(120)
     swept_on = None
+    import jobs
     while True:
+        jobs.beat("photo mirror", 900, longest=7 * 24 * 3600)
         try:
             with app.app_context():
                 mirror_photos()
@@ -12884,9 +13132,9 @@ PHYSICAL_HOW = ("usb", "sd", "disc", "card")
 
 def record_delivery(sid, step, words, on=None, physical=True):
 
-    x("""INSERT INTO step_closes (session_id, step, outcome, note) VALUES (?,?,'done',?)
-         ON CONFLICT(session_id, step) DO UPDATE SET outcome='done', note=excluded.note, at=date('now','localtime')""",
-      (sid, step, words))
+    x("""INSERT INTO step_closes (session_id, step, outcome, note, at) VALUES (?,?,'done',?,?)
+         ON CONFLICT(session_id, step) DO UPDATE SET outcome='done', note=excluded.note, at=excluded.at""",
+      (sid, step, words, today().isoformat()))
     if step == "sd_shipped" and physical:
         x("UPDATE sessions SET sd_shipped=COALESCE(sd_shipped, ?) WHERE id=?", (on or today().isoformat(), sid))
 
@@ -13821,6 +14069,7 @@ PLUGINS_PAGE = """{% extends "base.html" %}{% from "_macros.html" import help wi
 {% for p in rows %}<div class="card f" style="max-width:760px" id="plg-{{ p.name }}">
   <div class="row" style="gap:10px;align-items:center"><span class="grow"><b>{{ p.label }}</b> <span class="mute" style="font-size:13px">{{ p.status }}</span>{{ help(p.tech) }}</span>
   {% if p.switch %}<form method="post" action="{{ url_for('plugins_settings') }}" class="inline" data-busy-says="{{ 'Turning off...' if p.on else 'Turning on...' }}"><input type="hidden" name="name" value="{{ p.name }}">{% if p.on %}<button class="quiet">Turn off</button>{% else %}<input type="hidden" name="turn" value="on"><button class="primary">Turn on</button>{% endif %}</form>{% endif %}</div>
+  <p class="mute plugin-origin" style="margin:2px 0 0;font-size:13px" id="origin-{{ p.name }}">{{ p.origin }}</p>
   {% if p.about %}<p class="sub" style="margin:4px 0 0">{{ p.about }}</p>{% endif %}
   {% if p.next %}<p style="margin:8px 0 0;border-left:3px solid var(--gold);padding:2px 10px">{{ p.next }}{% for w_, href_ in p.links %} <a class="go" href="{{ href_ }}">{{ w_ }} &rsaquo;</a>{% endfor %}</p>{% endif %}
 </div>{% endfor %}
@@ -13863,6 +14112,23 @@ PLUGIN_WORDS = {
     "studio_page": ("Studio page", "A small public website for your studio, with home, about, and contact pages."),
 }
 
+def _plugin_origin(name, got=None):
+
+    if name in ADDED or name in ADDED_OFF or (got and got.get("added")):
+        version_ = (got or {}).get("version") or (ADDED_OFF.get(name) or {}).get("version") or ""
+        return "Added from Lumen Aureum, signed." + (f" Version {version_}." if version_ else "")
+    if got:
+        built_in_ = got["built_in"]
+    else:
+        built_in_ = (ROOT / "plugins" / f"{name}.py").is_file()
+    if built_in_:
+        return "Built into Lumen Aureum."
+    folder_ = (got or {}).get("folder") or next((str(d_) for d_ in PLUGIN_DIRS[1:] if (d_ / f"{name}.py").is_file()), "")
+    return "Your own plugin, not signed" + (f", from {folder_}." if folder_ else ".")
+
+ADDED_KEPT = ("It is kept only in your studio's encrypted database, and runs from there once you sign in: its code is "
+              "never on the disk in the clear.")
+
 def _plugin_rows():
     names = [p_["name"] for p_ in PLUGINS_LOADED] + sorted(n_ for n_ in DISABLED_PLUGINS
                                                            if n_ not in {p_["name"] for p_ in PLUGINS_LOADED})
@@ -13872,10 +14138,9 @@ def _plugin_rows():
     for n_ in names:
         if n_ in ADDED_OFF:
             a_ = ADDED_OFF[n_]
-            rows.append(dict(name=n_, label=_added_label(n_), about=f"Added from Lumen Aureum, version {a_['version']}. While it is "
-                                                      "off, nothing of it runs.",
+            rows.append(dict(name=n_, label=_added_label(n_), about="While it is off, nothing of it runs.", origin=_plugin_origin(n_),
                              status="On at the next start" if added_switch(n_) else "Off",
-                             tech=f"Added in Settings, Plugins. Version {a_['version']}. Its files: {a_['folder']}.",
+                             tech=f"Added in Settings, Plugins. Version {a_['version']}. {ADDED_KEPT}",
                              switch=True, on=added_switch(n_), next="", links=[]))
             continue
         sw = SWITCHES.get(n_)
@@ -13892,10 +14157,10 @@ def _plugin_rows():
             tech = f"An administrator can keep this plugin off for the whole install with CRM_PLUGINS_OFF. {where}"
         label, about = PLUGIN_WORDS.get(n_, (n_, ""))
         if got and got.get("added"):
-            about = about or f"Added from Lumen Aureum, version {got['version']}."
-            tech = f"Added in Settings, Plugins. Version {got['version']}. Its files: {got['folder']}."
+            tech = f"Added in Settings, Plugins. Version {got['version']}. {ADDED_KEPT}"
         elif got and not got["built_in"]:
-            about = about or f"Your own plugin, from {got['folder']}."
+            tech = (f"Loaded at every start from a folder named in the CRM_PLUGIN_DIRS setting, without a signature check. "
+                    f"{tech}")
         on = plugin_on(n_)
         nxt, links = "", []
         if sw and on and sw.get("when_on"):
@@ -13906,7 +14171,7 @@ def _plugin_rows():
                 app.logger.exception("plugin %s: when_on failed", n_)
                 nxt, links = "", []
         rows.append(dict(name=n_, label=(sw or {}).get("label") or label,
-                         about=(sw or {}).get("about") or about,
+                         about=(sw or {}).get("about") or about, origin=_plugin_origin(n_, got),
                          status=status, tech=tech, switch=switch, on=on, next=nxt, links=links))
     return rows
 
@@ -13977,8 +14242,6 @@ def plugins_settings():
             if sw.get("on_off"):
                 sw["on_off"]()
         if added_:
-            import plugin_install as P_
-            P_.set_on(name, on)
             _plugins_changed(f"Turned {sw.get('label') or name} {'on' if on else 'off'}.")
             return redirect(url_for("plugins_settings"))
         return redirect(safe_back(request.form.get("back")) or url_for("plugins_settings"))
@@ -14014,8 +14277,7 @@ def plugin_adding_shown():
             return True
     except Exception:
         pass
-    root = P_.home()
-    return bool(ADDED or ADDED_OFF) or (root.is_dir() and any(not n_.startswith(".") for n_ in os.listdir(root)))
+    return bool(ADDED or ADDED_OFF)
 
 def _added_page():
 
@@ -14025,11 +14287,9 @@ def _added_page():
     except Exception:
         app.logger.exception("added plugins")
         rec = {}
-    root = P_.home()
-    disk = {n_ for n_ in os.listdir(root) if not n_.startswith(".")} if root.is_dir() else set()
     errs = {e_.split(" (added): ")[0]: e_.split(" (added): ", 1)[1] for e_ in PLUGIN_ERRORS if " (added): " in e_}
     added = []
-    for n_ in sorted(set(rec) | set(ADDED) | disk):
+    for n_ in sorted(set(rec) | set(ADDED)):
         if not P_.NAME_RE.fullmatch(n_):
             continue
         want_ = ((rec.get(n_) or {}).get("manifest") or {}).get("version")
@@ -14192,11 +14452,6 @@ def plugin_add():
                 if had.get("version") and not P_.newer(version, had["version"]):
                     return refuse(f"This studio already has {name} {had['version']}, so nothing was added. Only a "
                                   "newer version replaces it.")
-                try:
-                    P_.write_folder(m, files)
-                except OSError:
-                    app.logger.exception("added plugin %s: writing its folder", name)
-                    return refuse("The plugin couldn't be saved in the data folder, so nothing was added.")
                 con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
                             "value=excluded.value", (P_.SETTING + name, P_.record(m, data, source)))
                 con.commit()
@@ -14219,8 +14474,7 @@ def plugin_remove():
     import plugin_install as P_
     f = request.form
     name = f.get("name") or ""
-    root = P_.home()
-    known = P_.NAME_RE.fullmatch(name) and (name in P_.stored(db()) or name in ADDED or (root / name).exists())
+    known = P_.NAME_RE.fullmatch(name) and (name in P_.stored(db()) or name in ADDED)
     if not known:
         session["notice"] = "That plugin isn't one added here, so nothing was removed."
         g.refused = True
@@ -14233,7 +14487,6 @@ def plugin_remove():
     for k_ in (P_.SETTING + name, f"plugin_on_{name}"):
         x("DELETE FROM settings WHERE key=?", (k_,))
     db().commit()
-    P_.remove_folder(name)
     audit(f"Removed the plugin {name}")
     _plugins_changed(f"Removed {name}.")
     return redirect(url_for("plugins_settings") + "#added")
@@ -15007,8 +15260,8 @@ def event_billing(eid):
                                  "the new one again and tick Add anyway. Nothing was changed.")
             g.refused = True
             return redirect(url_for("event_view", eid=eid) + "#billing")
-        new_hid = x("INSERT INTO households (id, name, company, source) VALUES (?,?,?,?)",
-                    (next_id("households"), company_ or name_, company_, e["name"]))
+        new_hid = x("INSERT INTO households (id, name, company, source, created) VALUES (?,?,?,?,?)",
+                    (next_id("households"), company_ or name_, company_, e["name"], now_utc()))
         x("INSERT INTO people (household_id, name, role, email, phone) VALUES (?,?, 'adult', ?, ?)",
           (new_hid, name_, (f.get("org_email") or "").strip()[:200], (f.get("org_phone") or "").strip()[:200]))
         audit(f"Added {company_ or name_} as the organizer of {e['name']}", hid=new_hid)
@@ -15095,7 +15348,8 @@ def event_family(eid):
         session["notice"] = f"{fam_name} is already a client, so they were added as that client."
         audit(f"Added {fam_name}, already a client, to {e['name']}", hid=hid)
     else:
-        hid = x("INSERT INTO households (id, name, source, address) VALUES (?,?,?,?)", (next_id("households"), fam_name, e["name"], f.get("address", "")))
+        hid = x("INSERT INTO households (id, name, source, address, created) VALUES (?,?,?,?,?)",
+                (next_id("households"), fam_name, e["name"], f.get("address", ""), now_utc()))
 
     def _on_file(name_, roles_):
         r_ = q(f"""SELECT id FROM people WHERE household_id=? AND fold(name)=fold(?) AND role IN ({','.join('?' * len(roles_))})
@@ -16752,14 +17006,19 @@ def _setup_alerts():
             if t_ not in said_ and l_ != first_]
     return out
 
+def _health_alerts():
+
+    import health
+    return [_alert(health.SAY.get(w_, w_), url_for("settings_view", tab="system"), "fix") for w_ in health.failing()]
+
 def system_alerts():
 
     if "alerts" in g:
         return g.alerts
     out = []
     try:
-        if setup_done():
-            out += _backup_alerts() + _connection_alerts()
+        if setup_done() and not _demo.on():
+            out += _backup_alerts() + _connection_alerts() + _health_alerts()
             out += [_alert(f"A plugin of yours did not load at the last start: {e_}.", url_for("plugins_settings"), "fix")
                     for e_ in PLUGIN_ERRORS]
             for fn in hooks.alerts:
@@ -17094,7 +17353,7 @@ def _wipe_after_backup(saved):
     con.execute("VACUUM")
     return saved
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 MIGRATIONS = {}
 
 def _migrate_2(con):
@@ -17272,6 +17531,22 @@ def _migrate_12(con):
     _schema_12_arca(con, commit=False)
 
 MIGRATIONS[12] = _migrate_12
+
+def _schema_13_private(con, commit=True):
+
+    for tbl_, col_, decl_ in (("log", "private_text", "TEXT"), ("log", "erase_at_close", "INTEGER DEFAULT 0"),
+                              ("households", "notes_private", "TEXT"), ("sessions", "notes_private", "TEXT"),
+                              ("sessions", "notes_erase", "INTEGER DEFAULT 0")):
+        if col_ not in dbmod.columns(con, tbl_):
+            dbmod.add_column(con, tbl_, col_, decl_)
+    if commit:
+        con.commit()
+
+def _migrate_13(con):
+
+    _schema_13_private(con, commit=False)
+
+MIGRATIONS[13] = _migrate_13
 
 class SchemaTooNew(RuntimeError):
     pass
@@ -17704,6 +17979,7 @@ CREATE INDEX IF NOT EXISTS audit_sid ON audit(session_id);""")
     _schema_11_delete(con)
     _schema_11_passphrases(con)
     _schema_12_arca(con)
+    _schema_13_private(con)
     con.commit()
     _write_schema_mark(_schema_version(con))
     con.close()
@@ -17772,6 +18048,7 @@ import locknotice
 import inboxnotice
 _unlock_guard = _threading.Lock()
 _unlocked_once = []
+_threads_started = []
 
 def _unlock_work():
     key = datakey.dk()
@@ -17836,7 +18113,8 @@ def _unlock_work():
             fn()
         except Exception:
             app.logger.exception("after unlock")
-    if not os.environ.get("CRM_TESTING"):
+    if not os.environ.get("CRM_TESTING") and not _threads_started:
+        _threads_started.append(True)
         vault_web.start_scheduler(app, connect, DB_PATH, FACES)
         threading.Thread(target=_mirror_loop, name="photo-mirror-loop", daemon=True).start()
         threading.Thread(target=_advance_loop, name="advance-loop", daemon=True).start()
@@ -18116,7 +18394,8 @@ def calendar_link_settings():
 
 def _after_locked_start():
 
-    datakey.forget_legacy_auto()
+    if datakey.exists():
+        datakey.forget_legacy_auto()
     since = locknotice.unlocked()
     with app.test_request_context():
         db()
@@ -18248,6 +18527,89 @@ import setup as first_run
 first_run.register(app, connect, apply_settings, lambda what: audit(what, who="Owner"), ALLOW,
                    after_rules=_sync_after_rules)
 LOADED = load_plugins()
+import demo as _demo
+
+def demo_forget():
+
+    _unlocked_once.clear()
+    owner_auth.SESSIONS.clear()
+    owner_auth.LAST_SEEN.clear()
+
+_demo.AFTER_ERASE.append(demo_forget)
+app.config["demo_forget"] = demo_forget
+app.jinja_env.globals["demo_on"] = _demo.on
+
+def demo_fill():
+
+    import io
+    import photostore
+    import seed_demo
+    con = connect()
+    try:
+        con.execute("""INSERT OR IGNORE INTO users (id, name, email, pw_hash, totp_secret, created) VALUES (?,?,?,?,?,?)""",
+                    (_demo.DEMO_UID, "Demo", "demo@example.com", "", "", datetime.now().isoformat(timespec="seconds")))
+        tz_ = first_run.host_tz() or "America/New_York"
+        for k_, v_ in (("setup_complete", "1"), ("business_name", "Example Photo Co."), ("photographer_name", "Sam Example"),
+                       ("studio_name", "Example Photo"), ("timezone", tz_), ("home_zip", "10001"),
+                       ("walk", json.dumps({"*": {"walked": "demo"}}))):
+            con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (k_, v_))
+        ll_ = first_run.zip_latlon("10001")
+        if ll_:
+            con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('home_lat', ?)", (str(ll_[0]),))
+            con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('home_lon', ?)", (str(ll_[1]),))
+        con.commit()
+    finally:
+        con.close()
+    apply_settings()
+    import sys as _sys
+    sid_ = seed_demo.load(_sys.modules[__name__])
+    con = connect()
+    try:
+        for name_, data_ in _demo.sample_photos():
+            row_ = photostore.start(con, sid_, photostore.SELECTION, name_, len(data_))
+            photostore.append(con, row_, 0, io.BytesIO(data_), len(data_))
+    finally:
+        con.close()
+    build_ = app.config.get("gallery_build_now")
+    if callable(build_):
+        with app.test_request_context():
+            db()
+            build_(sid_)
+            g.db.commit()
+
+app.config["demo_fill"] = demo_fill
+
+DEMO_REFUSED = ("/security", "/unlock/master", "/vault", "/setup/restore", "/settings/plugins/add",
+                "/settings/plugins/remove", "/settings/import", "/settings/reset", "/settings/calendar-send/",
+                "/settings/studio-page/", "/gallery/sync", "/galleries/move", "/setup/storage", "/setup/galleries",
+                "/setup/test", "/setup/connection", "/setup/host-check", "/setup/web-cert", "/setup/gallery-app-key",
+                "/clients/import")
+
+@app.before_request
+def _demo_refusals():
+    if not _demo.on():
+        return None
+    p_ = request.path
+    hit_ = any(p_ == r_ or p_.startswith(r_.rstrip("/") + "/") for r_ in DEMO_REFUSED) or \
+        (request.method == "POST" and re.search(r"/gallery/(upload|back-online|replace-link|put-back-page|refit-now)$", p_))
+    if not hit_ or (request.method == "GET" and p_.startswith(("/setup/storage", "/setup/galleries"))):
+        return None
+    if request.headers.get("X-LA-Inplace") or request.headers.get("X-File-Name"):
+        return _demo.NOT_HERE, 409, {"Content-Type": "text/plain; charset=utf-8"}
+    session["notice"] = _demo.NOT_HERE
+    session["notice_refused"] = True
+    return redirect(url_for("home"))
+
+@app.errorhandler(_demo.Refused)
+def _demo_refused(e):
+    if request.headers.get("X-LA-Inplace"):
+        return str(e), 409, {"Content-Type": "text/plain; charset=utf-8"}
+    session["notice"] = str(e)
+    session["notice_refused"] = True
+    return redirect(url_for("home"))
+
+_demo.erase_leftovers()
 
 @app.before_request
 def _added_plugin_off():
@@ -18279,20 +18641,6 @@ def _archived_read_only():
     g.refused = True
     return redirect(url_for("client_stage", hid=r_["household_id"], s=sid_))
 
-def _sync_added_plugins():
-
-    import plugin_install as P_
-    try:
-        con = connect()
-        try:
-            if P_.sync(con):
-                PLUGIN_CHANGES.append(True)
-        finally:
-            con.close()
-    except Exception:
-        app.logger.exception("added plugins: bringing the plugins folder in line")
-
-AFTER_UNLOCK_HOOKS.append(_sync_added_plugins)
 AFTER_UNLOCK_HOOKS.append(_remember_added_labels)
 import plugin_install as _plugin_install
 if _plugin_install.after_restore not in _restore.AFTER_APPLY:

@@ -269,7 +269,6 @@ def test_shot_entry_closes_preshoot_steps_as_not_needed(env):
         assert t[1] and t[2] == "na", title
     assert "Not needed: Send the session sheet, Confirm time and place." in _history(A)[-1]
 
-@pytest.mark.real_clock("needs an app change: the stage log takes its date from SQLite's date('now'), which the clock pin cannot reach")
 def test_new_stage_steps_are_never_late_on_entry(env):
     A, c = env
     _session(A, "booked", days=-12, logged=[("booked", -40)])

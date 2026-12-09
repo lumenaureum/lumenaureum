@@ -137,6 +137,7 @@ FIXED = {
     r"\bSecP384r1MLKEM1024\b": "SecP384r1MLKEM1024",
     r"\bSecP256r1MLKEM768\b": "SecP256r1MLKEM768",
     r"\bmlkem768x25519\b": "ML-KEM-768",
+    r'"X25519"': "X25519",
     r"\bmlkem768x25519-sha256\b": "mlkem768x25519-sha256",
     r"\bAWS4-HMAC-SHA256\b": "Signature Version 4",
     r"\bRS256\b": "RS256",

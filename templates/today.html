@@ -26,7 +26,7 @@
 <div class="ui-today-cols"><div class="ui-today-main">
 
 
-{% if clock_paused or unconfirmed or master_pending or aside_expiring %}{% call sect('Check first', 'check-first') %}
+{% if clock_paused or unconfirmed or master_pending or aside_expiring or private_waiting %}{% call sect('Check first', 'check-first') %}
   {% if master_pending %}<div role="alert" id="master-pending"><p class="ui-needs-line"><b>A new master key takes effect on {{ master_pending.when }}.</b> Until then the current key keeps working. If you didn't ask for it, cancel it.</p>
     <div class="ui-btnrow">{{ ui.action(url_for('master_pending_cancel'), 'Cancel the new master key', {}, url_for('home'), 'primary', inplace=false, confirm='Cancel the new master key? The current one stays in use.') }}</div></div>{% endif %}
   {% for a_ in aside_expiring %}<div id="aside-expiring"><p class="ui-needs-line"><b>The data set aside at the restore on {{ a_.made.strftime('%B %-d') }} is removed on {{ a_.gone.strftime('%B %-d') }}.</b> Lumen Aureum keeps a set-aside copy for 30 days. To go back to it, restore it before then; to keep it longer, copy its folder somewhere else.</p>
@@ -36,6 +36,10 @@
   {% if unconfirmed %}<div role="alert" id="unconfirmed"><p class="ui-needs-line"><b>{{ unconfirmed|length }} client{{ '' if unconfirmed|length == 1 else 's' }} you may have deleted {{ 'is' if unconfirmed|length == 1 else 'are' }} back:</b>
     {% for r_ in unconfirmed %}{{ r_.name }}{{ ', ' if not loop.last }}{% endfor %}. This copy of your data could not confirm the deletion{{ '' if unconfirmed|length == 1 else 's' }}, so nothing was deleted.</p>
     <div class="ui-btnrow">{{ ui.button_link(url_for('unconfirmed_view'), 'Review and decide', 'primary') }}</div></div>{% endif %}
+  
+  {% if private_waiting %}{% set pw_n_ = private_waiting|sum(attribute='n') %}<div id="private-waiting"><p class="ui-needs-line"><b>{{ pw_n_ }} private note{{ 's are' if pw_n_ != 1 else ' is' }} waiting to be erased.</b>
+    {% if private_waiting|length > 1 %}On {{ private_waiting|length }} ended sessions: erase them or keep them on each.{% else %}The session has ended: erase them or keep them.{% endif %}</p>
+    <div class="ui-btnrow">{% for w_ in private_waiting %}{{ ui.button_link(url_for('client_stage', hid=w_.hid, s=w_.sid) ~ '#private-erase', 'Erase or keep: ' ~ w_.words if private_waiting|length > 1 else 'Erase or keep them') }}{% endfor %}</div></div>{% endif %}
 {% endcall %}{% endif %}
 
 
@@ -75,6 +79,11 @@
     {% for l in (B.quiet if all_q_ else B.quiet[:5]) %}<div {{ uf.item(l.f.status, l.f.due, dict(label=l.f.labels)) }}>{{ ui.list_row(l.href, l.name, l.kind ~ ', ' ~ stage_label[l.stage] ~ ('. ' ~ l.note if l.note else '')) }}</div>{% endfor %}
     {% if B.quiet|length > 5 and not all_q_ %}<p class="ui-shortlist-more">{{ ui.go(url_for('home', show='quiet') ~ '#quiet', 'All ' ~ B.quiet|length ~ ' waiting') }}</p>{% endif %}
   </div>{% endif %}
+{% endcall %}{% endif %}
+
+{% if studio_todo %}{% call sect('Finish your studio', 'finish-studio') %}
+  {% for it in studio_todo %}<div class="ui-form-row" id="finish-{{ it.key }}"><span class="ui-grow"><a href="{{ it.link }}">{{ it.text }}</a>{% if it.sub %} <span class="ui-mute">{{ it.sub }}</span>{% endif %}</span>
+    {{ ui.button_link(it.link, it.verb) }}{% if it.skip %}{{ ui.action(it.skip, 'Skip', {}, back) }}{% endif %}</div>{% endfor %}
 {% endcall %}{% endif %}
 
 {% if raw_held %}{% set ns.first = false %}{% call ui.dismissible(url_for('retention_held_hide'), back, title='Deletion dates', id='raw-held', part=true, label='Hide this list', inplace=false) %}

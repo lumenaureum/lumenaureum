@@ -716,8 +716,10 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
     ctx.hooks.today.append(today_items)
 
     def loop():
+        import jobs
         time.sleep(120)
         while True:
+            jobs.beat("print rules", 3600)
             if ctx.unlocked():
                 try:
                     with app.app_context():

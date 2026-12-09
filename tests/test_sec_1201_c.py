@@ -136,7 +136,7 @@ def test_the_link_in_history_is_cut_to_scheme_host_and_path(tmp_path, monkeypatc
 
 def test_an_older_signed_version_put_back_in_the_folder_never_runs(tmp_path, monkeypatch):
     import plugin_install as P
-    from test_300_plugin_install import NAME, build, confirm, turn_on, use_test_keys
+    from test_300_plugin_install import NAME, build, confirm, plant_folder, turn_on, use_test_keys
     use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     c.post("/settings/plugins/add", data=dict(confirm(A), how="file", package=(io.BytesIO(build(version="1.1.0")[1]),
@@ -145,40 +145,28 @@ def test_an_older_signed_version_put_back_in_the_folder_never_runs(tmp_path, mon
     assert "Added sample_tool 1.1.0" in notice(c), notice(c)
     turn_on(A)
     old_m, old_data = build(version="1.0.0")
-    _m, files = P.verify_package(old_data)
-    P.write_folder(old_m, files)
-    P.set_on(NAME, True)
+    plant_folder(tmp_path, old_m, P.verify_package(old_data)[1])
     monkeypatch.delenv("LA_SAMPLE_TOOL_REGISTERED", raising=False)
     fresh_modules()
     import app as A
-    assert NAME not in A.LOADED and NAME in A.ADDED_WAITING
-    assert "LA_SAMPLE_TOOL_REGISTERED" not in os.environ
-    c = signed_in_client(A)
     assert NAME not in A.LOADED and "LA_SAMPLE_TOOL_REGISTERED" not in os.environ
-    assert A.PLUGIN_ERRORS == [f"{NAME} (added): it isn't the version this studio added"]
-    assert c.get("/sample-tool", environ_base=E).status_code == 404
-    assert P.check_folder(NAME)[0]["version"] == "1.1.0" and A.PLUGIN_CHANGES
-    fresh_modules()
-    import app as A
-    signed_in_client(A)
-    assert NAME in A.LOADED and os.environ.get("LA_SAMPLE_TOOL_REGISTERED") == "1"
+    c = signed_in_client(A)
+    assert NAME in A.LOADED and A.ADDED[NAME]["version"] == "1.1.0" and not A.PLUGIN_ERRORS
+    assert not (tmp_path / "plugins").exists()
 
 def test_a_removed_plugin_planted_back_never_runs(tmp_path, monkeypatch):
     import plugin_install as P
-    from test_300_plugin_install import NAME, build, use_test_keys
+    from test_300_plugin_install import NAME, build, plant_folder, use_test_keys
     use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     m, data = build()
-    _m, files = P.verify_package(data)
-    P.write_folder(m, files)
-    P.set_on(NAME, True)
+    plant_folder(tmp_path, m, P.verify_package(data)[1])
     monkeypatch.delenv("LA_SAMPLE_TOOL_RAN", raising=False)
     fresh_modules()
     import app as A
     signed_in_client(A)
     assert NAME not in A.LOADED and "LA_SAMPLE_TOOL_RAN" not in os.environ
-    assert A.PLUGIN_ERRORS == [f"{NAME} (added): the studio has no record of adding it"]
-    assert not (tmp_path / "plugins" / NAME).exists()
+    assert not A.PLUGIN_ERRORS and not (tmp_path / "plugins").exists()
 
 def test_the_year_summary_pdf_is_refused_cross_site(tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)

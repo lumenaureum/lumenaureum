@@ -747,8 +747,10 @@ def register(ctx):
                     app.logger.exception("retention purge %s", s["id"])
 
     def loop():
+        import jobs
         time.sleep(60)
         while True:
+            jobs.beat("photo keeping", 6 * 3600)
             if not ctx.unlocked():
                 time.sleep(60)
                 continue

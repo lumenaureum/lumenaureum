@@ -28,8 +28,8 @@ def _like_a_browser(headers, *environs):
     return out
 
 TEST_PASSWORD = "test password 123"
-MODULES = ("app", "auth", "config", "setup", "sun", "datakey", "locknotice", "db", "atrest", "rotate", "netsec", "about", "settings_io", "serve", "seed_demo", "walkthrough", "pqupgrade", "pqdatakey", "pqvault",
-           "restore")
+MODULES = ("app", "auth", "config", "setup", "sun", "datakey", "locknotice", "db", "atrest", "rotate", "netsec", "about", "settings_io", "serve", "seed_demo", "demo", "walkthrough", "pqupgrade", "pqdatakey", "pqvault",
+           "restore", "health")
 
 def fresh_modules():
 

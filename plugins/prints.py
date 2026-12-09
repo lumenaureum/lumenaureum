@@ -732,12 +732,28 @@ td.r,th.r{text-align:right}.mute{color:#6b6157}.tot td{font-weight:700;border-bo
                                 qty=l_["qty"], each=P.dollars(l_["each_cents"]), amount=P.dollars(l_["each_cents"] * l_["qty"]))
                            for l_ in lines],
                     ship_label=ship_label, ship=P.dollars(f_["ship"] or 0),
+
+                    ship_rule="hand" if o.get("ship_by_hand") else (rule.get("rule") or ""),
                     tax_line=(f"{f_['tax_name']} ({f_['rate']:g}%)" if f_["tax"] else ""), tax_name=f_["tax_name"],
                     tax=P.dollars(f_["tax"]),
                     total=f_["total"], total_s=P.dollars(f_["total"]), sub=f_["sub"], ship_cents=f_["ship"] or 0,
                     tax_cents=f_["tax"], rate=f_["rate"], policy=POLICY_LINE,
                     arrive=(setting("prints_arrive", ARRIVE_DEFAULT) if sh.get("how") == "other" else ""),
                     pay_words=pay_methods, pay_details=" ".join((setting("pay_details") or "").split()))
+
+    def invoiced_rule_words(o):
+
+        try:
+            data = json.loads(o["invoice_data"] or "{}")
+        except ValueError:
+            data = {}
+        k_ = data.get("ship_rule")
+        if k_ is None:
+            lab_ = (data.get("ship_label") or "").lower()
+            k_ = "cost_plus" if lab_.endswith("at cost plus handling") else "cost" if lab_.endswith("at cost") else ""
+        if k_ == "hand":
+            return "set by hand"
+        return RULE_LABEL[k_].lower() if k_ in RULE_LABEL else ""
 
     def issue_invoice(o):
         f_ = figures(o)
@@ -869,8 +885,10 @@ td.r,th.r{text-align:right}.mute{color:#6b6157}.tot td{font-weight:700;border-bo
     app.config["prints_pass"] = daily
 
     def loop():
+        import jobs
         time.sleep(90)
         while True:
+            jobs.beat("print orders", 3600)
             if ctx.unlocked():
                 try:
                     with app.app_context():
@@ -1393,7 +1411,7 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
 <div class="card f" style="max-width:980px"><h2 style="margin:0">Money</h2>
   <table class="r" style="max-width:640px"><tbody>
   <tr><td>Prints</td><td class="r">{{ dollars(f.sub) }}</td>{% if cost_lines is not none %}<td class="mute">your lab cost {{ dollars(cost_lines) }}</td>{% endif %}</tr>
-  <tr><td>Shipping charged ({{ rule_words }})</td><td class="r">{% if f.ship is none %}<span style="color:var(--warn)">type the lab's shipping</span>{% else %}{{ dollars(f.ship) }}{% endif %}</td><td class="mute">{% if o.ship_lab_cents is not none %}the lab's shipping {{ dollars(o.ship_lab_cents) }}{% endif %}</td></tr>
+  <tr><td>Shipping charged{% if rule_words %} ({{ rule_words }}){% endif %}</td><td class="r">{% if f.ship is none %}<span style="color:var(--warn)">type the lab's shipping</span>{% else %}{{ dollars(f.ship) }}{% endif %}</td><td class="mute">{% if o.ship_lab_cents is not none %}the lab's shipping {{ dollars(o.ship_lab_cents) }}{% endif %}</td></tr>
   <tr><td>{{ f.tax_name }}{% if f.rate %} ({{ '%g' % f.rate }}%){% elif f.exempt %} (client tax exempt){% endif %}</td><td class="r">{{ dollars(f.tax) }}</td><td class="mute"></td></tr>
   <tr><td><b>Total</b></td><td class="r"><b>{{ dollars(f.total) }}</b></td>{% if profit is not none %}<td class="mute">profit {{ dollars(profit) }}</td>{% endif %}</tr>
   <tr><td>Paid</td><td class="r">{{ dollars(f.paid) }}</td><td></td></tr><tr><td>Balance</td><td class="r">{{ dollars(f.balance) }}</td><td></td></tr></tbody></table>
@@ -1547,7 +1565,8 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
             ship_lines=P.label_lines(sh, who[0]), rel=rel, dollars=P.dollars, cents=cents_s, nice=ctx.nice,
             editable=o["state"] in ("new", "unmatched"), can_check=o["state"] not in P.FINAL,
             photos=[(f, it.get("n") or f) for f, it in (files or {}).items()],
-            rule_words=RULE_LABEL.get(rule.get("rule"), "at cost").lower(), profit=profit,
+            rule_words=(invoiced_rule_words(o) if o["invoice_number"] else RULE_LABEL.get(rule.get("rule"), "at cost").lower()),
+            profit=profit,
             cost_lines=cost_total if all_costed and ls else None,
             lab_cost_words=", ".join(f"{n_} {P.dollars(c_)}" for n_, c_ in zip(("products", "shipping", "the lab's tax", "other"), costs)
                                      if c_ is not None) or "none typed",
@@ -1658,8 +1677,8 @@ and once paid, Prepare for the lab gives you the files and an order sheet for an
                     addr = "\n".join(P.label_lines(dict(sh, name=""))) if sh.get("how") == "me" and not sh.get("reduced") else ""
                     note = (f"Ordered prints from the gallery of {fam['name']} ({what}) on "
                             f"{ctx.nice((o['collected_at'] or '')[:10])}." if fam["name"] else "Ordered prints from a client's gallery.")
-                    hid = x("INSERT INTO households (id, name, source, notes, address, referred_by) VALUES (?,?,?,?,?,?)",
-                            (ctx.next_id("households"), o["bill_name"], "Print order", note, addr, fam["id"]))
+                    hid = x("INSERT INTO households (id, name, source, notes, address, referred_by, created) VALUES (?,?,?,?,?,?,?)",
+                            (ctx.next_id("households"), o["bill_name"], "Print order", note, addr, fam["id"], ctx.now_utc()))
                     pid = x("INSERT INTO people (household_id, name, role, email, phone) VALUES (?,?,?,?,?)",
                             (hid, o["bill_name"], "adult", o["bill_email"], (payload_of(o).get("who") or {}).get("phone", "")))
                     x("UPDATE print_orders SET contact_id=? WHERE id=?", (pid, oid_))

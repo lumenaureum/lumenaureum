@@ -138,8 +138,8 @@ def register(ctx):
                   download=bool(app.config.get("gallery_download") and app.config["gallery_download"](sid)))
         if not draft:
             first = not q("SELECT 1 FROM letters_printed WHERE session_id=?", (sid,), one=True)
-            x("""INSERT INTO letters_printed (session_id, at) VALUES (?, date('now','localtime'))
-                 ON CONFLICT(session_id) DO UPDATE SET at=excluded.at""", (sid,))
+            x("""INSERT INTO letters_printed (session_id, at) VALUES (?,?)
+                 ON CONFLICT(session_id) DO UPDATE SET at=excluded.at""", (sid, ctx.now_local()[:10]))
             if first:
                 ctx.audit("Printed the QR letter", sid=sid)
         return out

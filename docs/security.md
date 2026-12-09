@@ -40,7 +40,11 @@ After any restart the app holds no key: it is **locked**, and every page asks yo
 the data key; it stays in memory only after your two-factor code is accepted (a key waiting for the code is dropped
 after five minutes, and at once whenever the password, the master key, or the recovery codes change, or you sign out
 every other device, so a sign-in started before the change can't finish after it). Recovery codes stand in for the two-factor code only; they never unlock the data without your
-password. `/healthz` reports `"locked": true` so a NAS can show it.
+password. `/healthz` reports `"locked": true` so a NAS can show it, and still answers healthy: a NAS that restarted a
+locked studio would only lock it again, in a loop. `/healthz` needs no sign-in on purpose (the container's own probe
+and your monitor ask it). It says whether the studio is locked and, when the database, the data or photos folder, or
+background work is in trouble, which of those, in plain words; never a path, an error, or anything about a client. A
+failing check never makes the container unhealthy: the alert bell tells you instead.
 
 **A wrong email answers like a wrong password, in the same time.** If the sign-in page checked the email by opening
 the database, a right password with a wrong email would take measurably longer than a wrong password, and that
@@ -253,10 +257,15 @@ though the upgrade gives them new keys (below).
     notice asks for it, and typing it later moves them);
   - anything the upgrade named as missing, damaged, or sealed to an earlier post-quantum key: left exactly as it was;
   - a photo you chose to leave on its key because it couldn't be given a new one (named in the summary).
-- The app uses the official `age` program (v1.4.0; recovery needs age 1.3.0 or later) for the new kind. It is
-  checked by SHA-256 at build and again before
-  first use, and it gets your key through a pipe, never on a command line or on disk. The password wrap and reading of
-  older files stay on the pyrage library.
+- The app uses the `age` program (v1.4.0; recovery needs age 1.3.0 or later) for the new kind. The image builds it
+  from the age project's v1.4.0 source with the project's own release recipe and Go 1.27.5 (newer than the release used), so the program
+  carries the Go standard library's security fixes that the official v1.4.0 download (built with Go 1.27.0) lacks.
+  The recipe is reproducible: with Go 1.27.0 it gives the official programs byte for byte, so anyone can check the
+  build. The programs are checked by SHA-256 at build and again before first use, and age gets your key through a
+  pipe, never on a command line or on disk. Since 1.8.3 it also reads and writes the older kind (X25519), so one age
+  implementation handles every key: two implementations means two sets of parsing code that could each have a flaw.
+  Files made by every earlier release are kept as tests and must open. Only the password wrap stays on the pyrage
+  library, because the age program reads a passphrase only from a terminal.
 
 ## Notices while locked
 While the app is locked, backups and gallery checks wait, so a restart while you are away (a power cut, a NAS update)
@@ -368,8 +377,10 @@ from home, over a VPN for example, or notices arrive only at home.
 - **The ntfy settings** (server, topic, access token, time zone), in `ntfy.json` in the data folder, so the locked
   studio can send its notice, and `lock-state.json` beside it: when the studio locked and when the last notice went,
   times only. See [Notices while locked](#notices-while-locked).
-- **Added plugins' files**, in `plugins/` in the data folder: each plugin's code and files as Lumen Aureum published
-  them, so they can load before you sign in. They hold nothing of yours. See [Plugins](#plugins).
+- **Added plugins' files that are not code** (pictures, styles, browser scripts, data tables), while the studio is
+  unlocked and only for a plugin that is on: written at sign-in to a folder only the running app can read, in memory
+  where the system offers it (`/dev/shm`), and removed when the app stops. Their code is never on disk in the clear;
+  it stays in the encrypted database. They hold nothing of yours. See [Plugins](#plugins).
 - **Kept copies of web host files.** When the studio page replaces files of yours on the web host (Replace these
   files), a copy of each old file is kept in `data/site-kept/` as it was on the host, so it can be put back. They are
   the public files of your website.
@@ -1061,6 +1072,45 @@ when it is known. **Apply these deletions** deletes them through the normal Dele
 signed with the current key. **Keep them** leaves the clients as they are and marks those entries dismissed in
 `deletions.unverified.json`, so the notice doesn't come back. Both are ordinary signed-in forms.
 
+## Private notes
+Any note on a client or a session can be marked private: a note in the Notes list (one tap, Make private, or the
+Private note tick when it is written), or the Notes box in a client's or a session's details. A private note shows as
+"Private note, hidden" until the studio password is typed again (Show private notes). Then private notes show on that
+one sign-in for 5 minutes and hide again, on the page too; Hide private notes ends it sooner, and so does signing out
+or a restart.
+
+What it protects against: someone at a screen where the studio was left signed in. They can open every page, search
+and print, but they cannot read a private note without the password. Typing it goes through the same check as signing
+in, with the same limits: wrong passwords count against the address as wrong sign-ins do (five in 15 minutes lock it
+out), and the next sign-in reports them. Showing private notes is recorded under Account activity.
+
+How it is hidden everywhere: the note's text leaves the place the rest of the app reads. The note itself holds only
+the words "Private note, hidden", and the text sits in a column only the show path reads. So search, History, printed
+documents and PDFs, letters, Today and every plugin see the placeholder, without each needing its own check. Search
+never matches a private note's words, even while they show. A History line that quoted a logged call or text when it
+was written stops quoting it once the note is private. The one place the text goes is the client's own data export
+(Edit client details), which holds everything kept about that client.
+
+Erase when the session ends (for a private note on a session, such as a lockbox or gate code; off unless ticked):
+when the session is closed, canceled, or not booked, the note is deleted, and the database overwrites what it
+deletes. Never without a warning first: moving a session to one of those by hand stops and says how many private notes
+will be erased, with Erase them and continue, Keep them and continue (the marks come off, the notes stay private), or
+leaving the session where it is. A session that ends with no one there to ask (it closes by itself once delivered and
+paid, or moves with its event) erases nothing: its page then asks, Erase them now or Keep them. History says how many
+were erased, never what they said.
+
+What it is not:
+- Not more encryption. A private note is in the same encrypted database as every other note, under the same key. Anyone
+  who can open the database (your password, or the master key with a backup) can read it. Encrypting it again to a key
+  only the password opens would add nothing against the person at the open screen, who still needs the password, and
+  would put the notes at risk of loss if the password is reset through the master key.
+- Not removed from backups. Backups made while a note was there still hold it until they age out, as for any deleted
+  record.
+- Not hidden from the person who types the password. Once shown, the text is on the page for those minutes, and in
+  anything they copy from it.
+- Only the notes you mark. Other text (the place of the shoot, intake answers, a call sheet's notes for the crew) is
+  never private.
+
 ## Clients in a file
 **Import clients from a file** treats the file as untrusted. It refuses a file over 2 MB, more than 5,000 rows or more
 than 60 columns, and anything that is not text. It reads UTF-8 (with or without the mark spreadsheets put first),
@@ -1179,13 +1229,13 @@ A plugin runs inside Lumen Aureum with full access: once you sign in, it can rea
 keys. So adding one is held to these rules:
 - **The signature is the boundary.** Settings, Plugins adds a plugin only when it carries Lumen Aureum's signature: an
   ML-DSA-87 signature (FIPS 204, post-quantum) over its name, its version, the oldest app version it runs on, and the
-  size and SHA-256 of every file in it. A package may also carry the older Ed25519 signature over the same bytes (a
-  second, separate signature, so one package still installs on 1.7); when it does, that one must verify too. From 1.8
-  a package signed only with Ed25519 is refused, and a plugin added earlier with only that signature stops loading
-  until an updated package is added (Settings, Plugins says so). The public keys are part of the app. There is no
-  setting to add another key or to skip the check. A plugin that is unsigned, signed with any other key, has one bad
-  signature of two, or holds a file the signature doesn't cover is refused whole. A
-  signature says who published a plugin; it can't make a plugin harmless.
+  size and SHA-256 of every file in it. It is the only signature that counts. The older Ed25519 key, used beside it
+  in 1.7 and 1.8, is retired from 1.8.3: the app no longer carries it, and an Ed25519 signature still in a package is
+  not read (the package installs on its ML-DSA-87 signature alone). A package signed only with Ed25519 is refused,
+  and a plugin added with only that signature doesn't load until an updated package is added (Settings, Plugins says
+  so). The public key is part of the app. There is no setting to add another key or to skip the check. A plugin that
+  is unsigned, signed with any other key, or holds a file the signature doesn't cover is refused whole. A signature
+  says who published a plugin; it can't make a plugin harmless.
 - **Owner only, and confirmed.** Adding or removing a plugin asks for your current password and a two-factor code, as
   a new master key does, and wrong ones count toward the sign-in limits.
 - **One download, nothing about you.** Add from the link fetches the link's small manifest, checks its signature, and
@@ -1194,23 +1244,29 @@ keys. So adding one is held to these rules:
   nothing about your clients or your studio. Add from the file downloads nothing. A package is read with limits on its
   size, the number of files, and each file's unpacked size, and a file that would land outside the plugin's own
   folder, or a link, is refused.
-- **Checked again at every start.** An added plugin is kept in two places: its package in the encrypted database, so
-  every backup carries it and a restore brings it back, and a copy in `plugins/` in the data folder, which is what
-  loads (the studio starts locked, so the database can't be read then). At every start that copy is checked again:
-  the signature, every file's size and SHA-256, and nothing in its folder the signature doesn't list. The code that
-  runs is the very bytes that were checked. A plugin that fails isn't loaded: Settings, Plugins says it didn't load,
-  and the next sign-in puts its folder back from the database's copy, to load at the next start.
+- **Kept only in the encrypted database, checked again at every sign-in.** An added plugin's package is kept in the
+  encrypted database and nowhere else, so every backup carries it, a restore brings it back, and its code is never on
+  disk in the clear. The studio starts locked, so added plugins wait: at sign-in, each one is checked again from the
+  database's copy (the signature, every file's size and SHA-256, nothing the signature doesn't list, its name, the
+  app version it needs), and its code runs from memory, the very bytes that were checked. Its files that are not code
+  are written to a folder only the running app can read (see [What is not encrypted by the app](#what-is-not-encrypted-by-the-app)), so the
+  plugin can serve them; a file ending in `.py` is never written. A plugin that fails isn't run: Settings, Plugins
+  says it didn't load. Up to 1.8.2, a plain copy of each added plugin was kept in `plugins/` in the data folder so it
+  could be checked before sign-in; from 1.8.3 nothing there is read, and that folder is removed at the first sign-in.
 - **No updates on their own.** The studio never fetches a plugin by itself or looks for a newer one. A newer signed
   version replaces the one you have only when you add it; an older one is refused.
 - **Off until you turn it on.** An added plugin stays off until you turn it on in Settings, Plugins. While it is off,
-  none of it runs: the app doesn't execute its code at all. The switch is kept in the database, and mirrored by an
-  empty `.on` file in the plugin's folder so it can be read at start, before you sign in. That file is the only one
-  the start-time check allows beyond the signed list, and it can only start a plugin that passes every check; at
-  sign-in it is put back in line with the switch in the database. Turning a plugin on or off restarts the studio.
+  none of it runs: the app doesn't execute its code at all, and none of its files are written out. The switch is kept
+  only in the encrypted database, so nothing in the data folder can turn a plugin on. Turning a plugin on or off
+  restarts the studio.
 - **Its name is its own.** An added plugin can't take the name of a plugin built into Lumen Aureum, or of one loaded
   from `CRM_PLUGIN_DIRS`.
 - `CRM_PLUGIN_DIRS` stays the developer's way in: plugins in those folders load unsigned, as before, because whoever
   can change the container's mounts and settings already controls the app.
+- **Where it came from is the app's to say.** Settings, Plugins shows each plugin's origin on a line of its own:
+  built into Lumen Aureum; added from Lumen Aureum, signed; or your own plugin, not signed, with its folder. A plugin
+  sets its own name and description, so one from a `CRM_PLUGIN_DIRS` folder could call itself anything; the origin
+  line is never taken from the plugin, so it can't pass itself off as one of Lumen Aureum's.
 
 ## Post-quantum readiness
 Quantum computers able to break today's public-key encryption do not exist yet, but encrypted data can be copied now
@@ -1222,7 +1278,7 @@ library does it is listed in [crypto-inventory.md](crypto-inventory.md).
 - Your photos, the database and both kinds of client delivery (online galleries and sealed files) use AES-256, which
   quantum computers do not meaningfully weaken.
 - Your master key, each photo's key record, each session's key and your backups are sealed with ML-KEM-768 (NIST FIPS
-  203) combined with X25519, in the standard `age` format, by the official `age` program (v1.4.0).
+  203) combined with X25519, in the standard `age` format, by the `age` program (v1.4.0).
 - Sealed files use no public-key cryptography at all: a passphrase of ten words or more, PBKDF2-SHA-512, AES-256-GCM,
   and a SHA-384 fingerprint.
 - Picks, drafts and a client closing their gallery are sealed under the gallery's link key alone (symmetric).
@@ -1259,7 +1315,6 @@ library does it is listed in [crypto-inventory.md](crypto-inventory.md).
   sessions and photos already sealed into the vault) stays on it until you type it.
 - **A photo that doesn't check out** at the end of the upgrade is named; you may finish the upgrade after saying you
   know it doesn't open, and every page names it until it does.
-- **Plugins** may carry an Ed25519 signature beside the required ML-DSA-87 one, so one package still installs on 1.7.
 
 ### Where we stand (1.8)
 
@@ -1269,7 +1324,7 @@ library does it is listed in [crypto-inventory.md](crypto-inventory.md).
 | Sealed files | AES-256, PBKDF2-SHA-512, SHA-384; no public keys | same | Up to date |
 | Master key, key records, backups | ML-KEM-768 + X25519 (`age`) | same | Up to date |
 | Picks, drafts, a client closing their gallery | the link key only (symmetric) | same | Up to date |
-| Plugin signatures | ML-DSA-87, Ed25519 optional beside it | ML-DSA-87 | Up to date |
+| Plugin signatures | ML-DSA-87 | ML-DSA-87 | Up to date |
 | Connections to your studio | TLS 1.3, post-quantum key exchange preferred; ECDSA P-384 certificate | same; browsers do not accept post-quantum certificates yet | Key exchange up to date; certificate waiting on browsers |
 | Messages sealed to your studio key (inquiries, print orders, private plugins) | ECDH P-384 (print orders also mix in the link key) | browsers offer no post-quantum encryption in WebCrypto yet | Interim: waiting on browsers |
 | SFTP to your web host | post-quantum key exchange offered first | same | Depends on your web host |
@@ -1292,7 +1347,7 @@ records and backups are covered under "Quantum computers, and the master key's k
 | Print orders (LAS2 mode 03) | an order's details | P-384 **and** the gallery's 256-bit link key, mixed into one key | safe while the link stays private (the link key is symmetric) | LAS3 with inquiries |
 | Picks, drafts, a client closing their gallery (LAS2 mode 01) | the client's choices | the link key only, HKDF-SHA384 | safe (symmetric) | none needed |
 | Plugin packages sealed to one studio (LAS2 mode 02) | a private plugin's code, on whatever host carries it | P-384 | broken (code, not client data) | LAS3; the sealer is a Python tool, so it need not wait for browsers |
-| Plugin signatures | which code may run inside the studio | **ML-DSA-87** required; Ed25519 optional beside it | safe (ML-DSA-87, FIPS 204) | drop Ed25519 once no studio runs 1.7 |
+| Plugin signatures | which code may run inside the studio | **ML-DSA-87** required; from 1.8.3 the only one | safe (ML-DSA-87, FIPS 204) | none needed |
 
 **P-384 is a short-term measure, not post-quantum protection.** Browsers offer no post-quantum key exchange in their
 built-in cryptography yet, and Lumen Aureum ships no homemade or script-library cryptography, so the inquiry form
@@ -1310,11 +1365,44 @@ key's ID. Gallery pages get the new script at the release's refit, without anyth
 scripts the web host refuses any new LAS1 message, whatever its purpose (the refit puts the 1.8 pages and scripts up
 together); the app still opens the LAS1 messages it already kept.
 
-**Plugin signing is a parallel key, not a combined signature.** Two independent signatures over the same bytes, each
-checked on its own: ML-DSA-87 (required) and Ed25519 (optional, must hold when present). Not a composite: the new
-algorithm stands beside the old one, and the old one is retired later. Packages carry both through 1.8 so they still
-install on studios that have not updated; Ed25519 is dropped in a later release. A studio that has not updated to 1.8
-still accepts Ed25519-only packages, which is why staying current matters.
+**Plugin signing moved to one post-quantum key.** In 1.8 a package carried two independent signatures over the same
+bytes, ML-DSA-87 (required) and Ed25519 (optional, checked when present), so one package still installed on 1.7.
+From 1.8.3 the Ed25519 key is retired: the app carries only the ML-DSA-87 key, and new packages are signed with it
+alone, so they no longer install on 1.7. A studio still on 1.7 accepts Ed25519-only packages, which is why staying
+current matters.
+
+## The demo studio
+A fresh install's first page offers **Try the demo** beside **Set up my studio** (added in 1.8.3). The demo opens a
+studio of made-up clients, sessions, and a gallery without the setup walk. It is never a real studio, and nothing in
+it can become one.
+
+**What we do.** The demo has no owner account, password, two-factor, master key, or keyring file. Its data key is
+random, made when the demo starts, and held in memory only; the database, photos, and gallery files it writes are
+encrypted with it as a real studio's are, so once the app stops nothing the demo wrote can be read. A plain marker
+file beside the data (`demo.json`, holding only what each data folder held before the demo started, and no secrets)
+says a demo is open; at the next start the app erases what the demo left, since its key is gone. The demo's sample
+photos are drawn by the app itself (skies and hills, no people) and its clients are made up.
+
+**Who can open it.** Only the browser that started it: a random token (256 bits) in a cookie that scripts can't read,
+sent only over HTTPS and only to this site, compared with its SHA-256 hash in memory. We chose this over a one-time
+password shown on screen: a NAS install is on the network, and a password on a screen is a thing someone nearby can
+read and type; the cookie never shows. Any other browser on the network gets a page saying a demo is open; it can't
+see the demo, and it can erase it only with the **setup code** (from the app's log, or `SETUP-CODE.txt` in the data
+folder), the same proof the owner account asks for, with the same limit on tries. So a demo started by someone else
+on the network never keeps the owner out, and the setup code stays required to set up the studio. A browser whose
+cookie was cleared uses the same page.
+
+**What we require.** Nothing leaves a demo studio: no backup location, web host, or second copy can be set up (and
+every backup or web host connection is refused underneath, whatever asks for it); no phone notices; no sending to a
+calendar; no studio page; no plugin added; no settings file or client list brought in; no restore. There are no
+backups, since there is no master key to seal them to. Gallery emails and letters open in your own mail program, as
+always; the demo's addresses are all at example.com, which no one receives.
+
+**Leaving it.** **Set up my studio for real**, on every page of the demo, erases it entirely: the key leaves memory,
+every sign-in ends, and every file and folder that appeared after the demo started is removed (what was there before
+is left as it was). Then normal setup starts, with the setup code, password, two-factor, and master key. A demo is
+never converted into a studio: real client data never lives in a studio that skipped setup. The erase refuses to run
+once an owner's keyring exists, so a real studio is never erased as a demo.
 
 ## One process
 The data key lives in the memory of one process. Run the app as a single process (threads are fine); several worker

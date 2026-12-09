@@ -1,0 +1,25 @@
+
+{%- set pe_back_ = request.full_path.rstrip('?') -%}
+{%- set pe_ask_ = private_ask_for(s.id) -%}
+{%- set pe_n_ = private_to_erase(s.id) if (pe_ask_ or s.stage in ('closed', 'lost')) else 0 -%}
+<div id="private-erase" data-ui-part>
+{%- if pe_ask_ %}
+{% call ui.section(pe_ask_.n ~ ' private note' ~ ('s' if pe_ask_.n != 1 else '') ~ ' will be erased', id='private-erase-ask') %}
+  <p>Moving this session to {{ pe_ask_.label }} erases the private notes marked "Erase when the session ends". They can't be brought back.</p>
+  <div class="ui-btnrow">
+    {{ ui.action(pe_ask_.url, 'Erase them and move to ' ~ pe_ask_.label, {'private_erase': 'erase'}, none, 'primary', inplace=false, extra=hidden_fields(pe_ask_.fields)) }}
+    {{ ui.action(pe_ask_.url, 'Keep them and move to ' ~ pe_ask_.label, {'private_erase': 'keep'}, none, 'quiet', inplace=false, extra=hidden_fields(pe_ask_.fields)) }}
+    {{ ui.button_link(pe_back_, 'Leave it where it is') }}
+  </div>
+{% endcall %}
+{%- elif pe_n_ %}
+{% call ui.section(pe_n_ ~ ' private note' ~ ('s' if pe_n_ != 1 else '') ~ ' marked to be erased', id='private-erase-ask') %}
+  <p>This session has ended. Erase the private notes marked "Erase when the session ends", or keep them.</p>
+  <div class="ui-btnrow">
+    {{ ui.action(url_for('session_private_erase', sid=s.id), 'Erase them now', {'choice': 'erase'}, pe_back_, 'primary', inplace=false, confirm='Erase them? They can\'t be brought back.') }}
+    {{ ui.action(url_for('session_private_erase', sid=s.id), 'Keep them', {'choice': 'keep'}, pe_back_, 'quiet', inplace=false) }}
+  </div>
+{% endcall %}
+{%- endif %}
+</div>
+

@@ -339,8 +339,8 @@ Backups from before settings were included have only `crm.db` and `keyring.json`
    `ls -ln <data folder>`; 568 on TrueNAS, 10001 with the example compose file), for example
    `sudo chown 10001:10001 <data folder>/*.db <data folder>/*.json`.
 8. **Start and sign in.** `docker compose up -d`, then sign in with the password that was current when the backup
-   was made (or reset it with the master key). Plugins added in Settings, Plugins are kept in `crm.db`: at this
-   sign-in they are put back in the data folder, and Settings, Plugins asks for one more restart to load them.
+   was made (or reset it with the master key). Plugins added in Settings, Plugins are kept in `crm.db` and run from
+   it at this sign-in.
 9. **Tidy up.** Delete the `restored` folder.
 
 After restoring:
@@ -456,7 +456,15 @@ can't tell you the app has stopped, or that the whole machine is off. A monitor 
 `/healthz` address every minute or so, and sends a notice when the app doesn't answer or answers locked.
 
 `/healthz` answers without signing in: `{"locked":false,"ok":true}` while the studio is unlocked, and
-`{"locked":true,"ok":true}` while it is locked. It carries nothing else. Like every page, it answers only the networks
+`{"locked":true,"ok":true}` while it is locked. A locked studio is healthy: it is waiting for you to sign in, and a
+restart would only lock it again. Behind that answer the app checks that its database opens (while locked, that the
+file is there and readable), that the data and photos folders take a new file, and that no background work (the
+backup, the gallery check, a long job) has gone a day without moving on (a week for a first backup or photo copy).
+When one of those fails, the app tells you on the alert bell, in plain words. `/healthz` still answers
+200, so the container stays healthy and the NAS does not restart it (a restart would lock the studio and fix none of
+these); its answer says `"ok":false` and which checks failed, for example
+`{"failing":["photos folder"],"locked":false,"ok":false}`. It carries nothing else: no paths, no errors, nothing
+about your clients. It looks at most every 10 seconds, however often it is asked. Like every page, it answers only the networks
 the app allows (every private network, unless `CRM_ALLOW_ONLY` says otherwise). Never open it to the internet.
 
 Run the monitor on a different machine from the app if you can (a small computer that stays on), so a machine that is
@@ -471,7 +479,8 @@ off is noticed too; for the same reason, a notice server on that same machine go
 5. Under notifications, set up ntfy: the server address, a topic, and an access token if the server takes one. Give
    the monitor a name that says nothing about your clients, such as "Studio": the notice shows it.
 
-That one monitor goes down both when the app stops answering and when it answers locked. To tell the two apart, add a
+That one monitor goes down both when the app stops answering and when it answers locked. To hear of a failing check
+too, use the keyword `"ok":true` in a second monitor. To tell the two apart, add a
 second monitor of type **HTTP(s)** with the same address and no keyword: it goes down only when the app stops
 answering. After a restart you may hear twice, from the monitor and from the app's own locked-studio notice.
 

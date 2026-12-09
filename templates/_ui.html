@@ -36,6 +36,33 @@
 <a class="ui-btn ui-btn-{{ kind }} {{ cls }}" href="{{ here_with(edit=id, saved=None) }}#{{ id }}-dlg" data-ui-dlg="{{ id }}-dlg" aria-haspopup="dialog">{{ label }}</a>
 {%- endmacro %}
 
+
+{% macro private_bar(id, back) -%}
+{%- set left_ = private_left() -%}
+<div class="ui-btnrow ui-private-bar"{% if left_ %} data-private-left="{{ left_ }}"{% endif %}>
+{%- if left_ %}<span class="ui-mute" data-private-state>Private notes show for a few minutes, then hide again.</span>{{ action(url_for('private_hide'), 'Hide private notes', back=back, inplace=false) }}
+{%- else %}{{ dialog_button(id, 'Show private notes') }}
+{% call dialog(id, 'Show private notes') %}
+  <form method="post" action="{{ url_for('private_show') }}"><input type="hidden" name="back" value="{{ back }}">
+    {% from "_macros.html" import help with context %}
+    <label><span>Your studio password{{ help("Private notes show on this device for a few minutes, then hide again. Wrong passwords count as wrong sign-ins do.") }}</span>
+      <input type="password" name="current" autocomplete="current-password" required></label>
+    <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Show private notes</button></div>
+  </form>
+{% endcall %}{% endif -%}
+</div>
+{%- endmacro %}
+
+
+{% macro private_acts(r, back) -%}
+{%- if not r.private %}{{ action(url_for('note_private', lid=r.lid), 'Make private', {'set': 'on'}, back, kind='quiet ui-btn-small') }}
+{%- elif r.shown is not none %}{{ action(url_for('note_private', lid=r.lid), 'Make not private', {'set': 'off'}, back, kind='quiet ui-btn-small') }}
+{%- endif %}
+{%- if r.private and r.sid and not r.gone %}<form method="post" action="{{ url_for('note_erase', lid=r.lid) }}" class="ui-action" data-ui-autosave><input type="hidden" name="back" value="{{ back }}">
+  <label class="ui-check"><input type="checkbox" name="erase" value="1" id="erase-{{ r.lid }}"{{ ' checked' if r.erase }} data-no-keep>Erase when the session ends</label>
+  <noscript><button class="ui-btn ui-btn-quiet ui-btn-small">Save</button></noscript></form>{% endif %}
+{%- endmacro %}
+
 {% macro card(title, id, facts=[], form_id='', icon='', help_text='', empty='Not set up yet.', edit='Edit', add='Set up',
               wide=false, show='', cls='', part=false, dialog_title='', open=false) -%}
 {%- set body_ = caller() -%}

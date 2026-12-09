@@ -142,8 +142,11 @@ def step(is_unlocked, connect, settings, now=None, backup_problem=None, problems
 
 def start_loop(is_unlocked, connect, settings, applog, backup_problem=None, problems=None):
 
+    import jobs
+
     def loop():
         while True:
+            jobs.beat("inbox notice", TICK)
             try:
                 step(is_unlocked, connect, settings, backup_problem=backup_problem, problems=problems)
             except Exception:

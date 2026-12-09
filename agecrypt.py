@@ -20,6 +20,14 @@ PINS = {
 }
 RELEASE_URL = "https://github.com/FiloSottile/age/releases/download/{v}/age-{v}-linux-{arch}.tar.gz"
 
+BUILT_GO = "go1.27.5"
+BUILT_PINS = {
+    "amd64": {"age": "4824e9f7f50d69d3ee760e2ef5bb9bcfad9ce8bf1f723feae0db6f8cc366ee0f",
+              "age-keygen": "84bf561d6137e29893ad0245dc55a7d39c8d03666181afe55d63b1afd200c503"},
+    "arm64": {"age": "c183785ca177cc151179663e9b9202bfb30dd8cc15f9cbafd570bdf5643c1de8",
+              "age-keygen": "17c55df879c0a386fd111a4f1597dd043090b65a45f4b6d155af9e7ffb3ac6d9"},
+}
+
 PQ_SECRET = "AGE-SECRET-KEY-PQ-1"
 CLASSIC_SECRET = "AGE-SECRET-KEY-1"
 PQ_PUBLIC = "age1pq1"
@@ -93,15 +101,14 @@ def _sha(path):
             h.update(piece)
     return h.hexdigest()
 
-def verified_dir(d):
+def verified_dir(d, *sets):
 
-    pins = PINS.get(arch())
-    if not pins:
-        return False
+    want = [t.get(arch()) for t in (sets or (PINS, BUILT_PINS))]
     try:
-        return all(_sha(Path(d) / n) == pins[n] for n in ("age", "age-keygen"))
+        got = {n: _sha(Path(d) / n) for n in ("age", "age-keygen")}
     except OSError:
         return False
+    return any(p and all(got[n] == p[n] for n in got) for p in want)
 
 _BIN = {}
 _BIN_LOCK = threading.Lock()
@@ -166,12 +173,51 @@ def _age(*a):
 def _keygen(*a):
     return [os.path.join(bin_dir(), "age-keygen"), *a]
 
+def _bech32_data(text, hrp):
+
+    if text != text.lower() and text != text.upper():
+        return None
+    t = text.lower()
+    pos = t.rfind("1")
+    if t[:pos] != hrp or pos < 1 or len(t) - pos < 7:
+        return None
+    vals = [_BECH32.find(c) for c in t[pos + 1:]]
+    if -1 in vals:
+        return None
+    gen = (0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3)
+    chk = 1
+    for v in [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + vals:
+        top, chk = chk >> 25, (chk & 0x1ffffff) << 5 ^ v
+        for i in range(5):
+            chk ^= gen[i] if (top >> i) & 1 else 0
+    if chk != 1:
+        return None
+    acc = bits = 0
+    out = bytearray()
+    for v in vals[:-6]:
+        acc, bits = (acc << 5) | v, bits + 5
+        if bits >= 8:
+            bits -= 8
+            out.append((acc >> bits) & 0xff)
+    if bits >= 5 or (acc << (8 - bits)) & 0xff:
+        return None
+    return bytes(out)
+
+def _classic_secret(text):
+
+    data = _bech32_data(text, "age-secret-key-")
+    return text.upper() if data is not None and len(data) == 32 else None
+
+def _classic_public(text):
+    data = _bech32_data(text, "age")
+    return text.lower() if data is not None and len(data) == 32 else None
+
 class Identity:
 
-    __slots__ = ("kind", "secret", "_pub", "_py")
+    __slots__ = ("kind", "secret", "_pub")
 
-    def __init__(self, kind, secret, pub=None, py=None):
-        self.kind, self.secret, self._pub, self._py = kind, secret, pub, py
+    def __init__(self, kind, secret, pub=None):
+        self.kind, self.secret, self._pub = kind, secret, pub
 
     def __repr__(self):
         return f"<age {self.kind} identity>"
@@ -179,21 +225,19 @@ class Identity:
     __str__ = __repr__
 
     def public(self):
+
         if self._pub is None:
-            if self.kind == "pq":
-                p = _run(_keygen("-y"), (self.secret + "\n").encode())
-                if p.returncode:
-                    raise AgeError("That is not a master key.")
-                self._pub = p.stdout.decode().strip()
-            else:
-                self._pub = str(self._py.to_public())
+            p = _run(_keygen("-y"), (self.secret + "\n").encode())
+            if p.returncode:
+                raise AgeError("That is not a master key.")
+            self._pub = p.stdout.decode().strip()
         return self._pub
 
 class Recipient:
-    __slots__ = ("kind", "text", "_py")
+    __slots__ = ("kind", "text")
 
-    def __init__(self, kind, text, py=None):
-        self.kind, self.text, self._py = kind, text, py
+    def __init__(self, kind, text):
+        self.kind, self.text = kind, text
 
     def __repr__(self):
         return f"<age {self.kind} recipient {self.text[:16]}...>"
@@ -220,12 +264,10 @@ def parse_identity(secret):
         ident.public()
         return ident
     if t.startswith(CLASSIC_SECRET):
-        from pyrage import x25519
-        try:
-            py = x25519.Identity.from_str(t)
-        except Exception as e:
-            raise AgeError("That is not an age secret key (it starts AGE-SECRET-KEY-PQ-1 or AGE-SECRET-KEY-1).") from e
-        return Identity("x25519", t, py=py)
+        canon = _classic_secret(t)
+        if canon is None:
+            raise AgeError("That is not an age secret key (it starts AGE-SECRET-KEY-PQ-1 or AGE-SECRET-KEY-1).")
+        return Identity("x25519", canon)
     raise AgeError("That is not an age secret key (it starts AGE-SECRET-KEY-PQ-1 or AGE-SECRET-KEY-1).")
 
 def parse_recipient(pub):
@@ -237,11 +279,10 @@ def parse_recipient(pub):
         if not _PQ_PUBLIC_RE.fullmatch(t):
             raise AgeError("That is not an age public key.")
         return Recipient("pq", t)
-    from pyrage import x25519
-    try:
-        return Recipient("x25519", t, x25519.Recipient.from_str(t))
-    except Exception as e:
-        raise AgeError("That is not an age public key.") from e
+    canon = _classic_public(t)
+    if canon is None:
+        raise AgeError("That is not an age public key.")
+    return Recipient("x25519", canon)
 
 def check_recipient(pub):
 
@@ -267,9 +308,12 @@ def generate_pq():
 
 def generate_classic():
 
-    from pyrage import x25519
-    i = x25519.Identity.generate()
-    return str(i), str(i.to_public())
+    p = _run(_keygen("-pq=false"), None)
+    if p.returncode:
+        raise AgeError("age-keygen failed: " + _words(p.stderr))
+    secret = next((ln.strip() for ln in p.stdout.decode().splitlines() if ln.startswith(CLASSIC_SECRET)), "")
+    ident = parse_identity(secret)
+    return ident.secret, ident.public()
 
 def stanza_types(blob):
 
@@ -313,9 +357,6 @@ def _identities(identities):
 def encrypt(data, recipients, floor=True):
 
     rs, kind = _recipients(recipients, floor)
-    if kind == "x25519":
-        import pyrage
-        return pyrage.encrypt(bytes(data), [r._py for r in rs])
     args = _age("-e")
     for r in rs:
         args += ["-r", r.text]
@@ -344,13 +385,6 @@ def decrypt(blob, identities):
     if not ids:
         raise DecryptError("No matching keys: this was sealed to the other kind of master key "
                            f"({'post-quantum' if kind == 'pq' else 'classic'}).", wrong_key=True)
-    if kind == "x25519":
-        import pyrage
-        try:
-            return pyrage.decrypt(bytes(blob), [i._py for i in ids])
-        except Exception as e:
-            raise DecryptError("Could not decrypt: " + (str(e) or e.__class__.__name__),
-                               wrong_key=_no_match(str(e))) from e
     p = _run(_age("-d"), bytes(blob), identities=ids, timeout=max(SMALL_TIMEOUT, len(blob) // (4 << 20)))
     if p.returncode:
         w = _words(p.stderr)
@@ -449,9 +483,6 @@ def _stream(args, reader, writer, identities=()):
 def encrypt_io(reader, writer, recipients, floor=True):
 
     rs, kind = _recipients(recipients, floor)
-    if kind == "x25519":
-        import pyrage
-        return pyrage.encrypt_io(reader, writer, [r._py for r in rs])
     args = _age("-e")
     for r in rs:
         args += ["-r", r.text]
@@ -463,13 +494,6 @@ def decrypt_io(reader, writer, identities):
     if not ids:
         raise DecryptError("No matching keys: this was sealed to the other kind of master key "
                            f"({'post-quantum' if kind == 'pq' else 'classic'}).", wrong_key=True)
-    if kind == "x25519":
-        import pyrage
-        try:
-            return pyrage.decrypt_io(whole, writer, [i._py for i in ids])
-        except Exception as e:
-            raise DecryptError("Could not decrypt: " + (str(e) or e.__class__.__name__),
-                               wrong_key=_no_match(str(e))) from e
     _stream(_age("-d"), whole, writer, identities=ids)
 
 def passphrase_encrypt(data, password):

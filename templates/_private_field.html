@@ -1,0 +1,14 @@
+
+{%- from "_macros.html" import help with context -%}
+{%- set priv_ = h.notes_private is not none -%}
+{%- if priv_ and not private_left() %}
+      <div class="ui-span-all"><span class="ui-label">Notes</span><p class="ui-mute">{{ PRIVATE_HIDDEN }}</p></div>
+{%- else %}
+      <div class="ui-span-all" {% if priv_ %}data-private-field{% endif %}><input type="hidden" name="notes_shown" value="1">
+        <label><span>Notes</span><textarea name="notes" rows="3">{{ h.notes_private if priv_ else h.notes }}</textarea></label>
+        <label class="ui-check"><input type="checkbox" name="notes_private" value="1"{{ ' checked' if priv_ }}>Private note{{ help("Shows as Private note, hidden until your studio password is typed again. Use it for lockbox and gate codes.") }}</label>
+        {%- if erase_tick is defined and erase_tick %}
+        <label class="ui-check"><input type="checkbox" name="notes_erase" value="1"{{ ' checked' if h.notes_erase }}>Erase when the session ends{{ help("Only for a private note: when the session is closed, canceled, or not booked, the app warns first, then erases it.") }}</label>{% endif %}
+      </div>
+{%- endif %}
+

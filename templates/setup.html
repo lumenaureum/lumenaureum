@@ -29,9 +29,9 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; } .tbtn { width: auto; display: inline-block; margin-top: 4px; } .ok-msg { color: var(--gold); font-size: 13px; }</style>
 {% if complete %}<div class="auth">{% else %}<ol class="stepper" aria-label="Setup steps">
   <li class="done"><span class="dot">&#10003;</span><span class="lab">Owner and master key</span></li>
-  {% for s, t, req in steps %}<li class="{{ 'cur' if s == step else ('done' if s in done else 'ahead') }}"><a href="{{ url_for('setup_step', step=s) }}"{% if s == step %} aria-current="step"{% endif %}><span class="dot">{{ '&#10003;'|safe if s in done and s != step else loop.index + 1 }}</span><span class="lab">{{ t }}{% if not req %} <small>optional</small>{% endif %}</span></a></li>{% endfor %}
+  {% for s, t, req in walk %}<li class="{{ 'cur' if s == step else ('done' if s in done else 'ahead') }}"><a href="{{ url_for('setup_step', step=s) }}"{% if s == step %} aria-current="step"{% endif %}><span class="dot">{{ '&#10003;'|safe if s in done and s != step else loop.index + 1 }}</span><span class="lab">{{ t }}</span></a></li>{% endfor %}
 </ol>{% endif %}
-{% for s, t, req in steps %}{% if s == step and not embed %}{% if not complete %}<p class="stepper-cap">Step {{ loop.index + 1 }} of {{ steps|length + 1 }}{% if not req %}, optional{% endif %}</p><h1>{{ t }}</h1>
+{% for s, t, req in steps %}{% if s == step and not embed %}{% if not complete %}{% for w_ in walk %}{% if w_[0] == s %}<p class="stepper-cap">Step {{ loop.index + 1 }} of {{ walk|length + 1 }}</p>{% endif %}{% endfor %}<h1>{{ t }}</h1>
   {%- else %}{% set here_ = settings_here() %}<h1>{{ here_.label if here_ else t }}</h1>{% if here_ and here_.what %}<p class="sui-what">{{ here_.what }}</p>{% endif %}{% endif %}{% endif %}{% endfor %}
 {% if err and not (complete and not embed and step in ('money', 'tax')) %}<div class="err">{{ err.replace('SAME-DISK: ', '').replace('ONE-DISK: ', '') }}</div>{% endif %}{% if saved %}<div class="ok-msg">Saved.</div>{% endif %}
 {% include "_import_msg.html" %}
@@ -118,20 +118,19 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
 {% if step == 'business' %}
   {% if not complete %}<div class="row" style="margin-bottom:8px"><label for="imp" class="btn quiet" style="cursor:pointer">Import a settings file</label></div>{% endif %}
   {% if not complete %}  <div class="two"><div><label class="l" for="f-business_name">Business name</label><input id="f-business_name" name="business_name" maxlength="200" value="{{ fv('business_name', get('business_name')) }}" required></div>
-    <div><label class="l" for="f-photographer_name">Your name</label><input id="f-photographer_name" name="photographer_name" maxlength="200" value="{{ fv('photographer_name', get('photographer_name')) }}" required></div></div>
-  <label class="l" for="f-studio_name">Brand name, if different</label><input id="f-studio_name" name="studio_name" maxlength="200" value="{{ fv('studio_name', get('studio_name')) }}">
-  <div class="two"><div><label class="l" for="f-business_email">Business email</label><input type="email" id="f-business_email" name="business_email" maxlength="200" value="{{ fv('business_email', get('business_email')) }}">
-      <label class="l" for="f-business_phone">Business phone</label><input type="tel" id="f-business_phone" name="business_phone" maxlength="40" value="{{ fv('business_phone', get('business_phone')) }}"></div>
-    <div><label class="l" for="f-business_address">Mailing address</label><textarea id="f-business_address" name="business_address" rows="2" maxlength="400">{{ fv('business_address', get('business_address')) }}</textarea></div></div>
+    <div><label class="l" for="f-photographer_name">Your name</label><input id="f-photographer_name" name="photographer_name" maxlength="200" value="{{ fv('photographer_name', get('photographer_name') or owner_name) }}" required></div></div>
+  
+  <input type="hidden" name="browser_tz" value="" data-tz-fill>
   {% elif not embed %}<div class="hint">Your names, email, phone and address are on <a class="ui-go" href="{{ url_for('settings_view', tab='profile') }}">Profile</a>.</div>{% endif %}
   
-  {% if embed and not tz_saved %}<p class="hint" id="f-timezone">Time zone: not set yet. <a class="ui-go" href="#tz">Set your time zone</a></p>
+  {% if not complete %}
+  {% elif embed and not tz_saved %}<p class="hint" id="f-timezone">Time zone: not set yet. <a class="ui-go" href="#tz">Set your time zone</a></p>
   {% else %}  <label class="l" for="f-timezone">Time zone <b class="hardtag">hard to change later</b>{{ help(("Filled in from this device's time zone: change it if your business keeps a different one. " if not tz_saved else "") ~ "Every date and deadline is stored in this time zone. Changing it later moves due dates and the sunset times already worked out.") }}</label>
   {% set tz_ = fv('timezone', tz) %}<select name="timezone" id="f-timezone" required{% if tz_saved or request.method == 'POST' %} data-keep="1"{% endif %}><option value="">Pick one</option>{% for z in zones %}<option{{ ' selected' if z == tz_ }}>{{ z }}</option>{% endfor %}</select>
   <input type="hidden" name="browser_tz" value="">{% endif %}
-  <label class="l" for="f-home_zip">Home ZIP code{{ help("Where you work from. Sunset times are for this place, and the free travel distance in your terms is counted from here.") }}</label><input id="f-home_zip" name="home_zip" value="{{ fv('home_zip', get('home_zip')) }}" inputmode="numeric" maxlength="5" style="width:120px">
+  {% if complete %}<label class="l" for="f-home_zip">Home ZIP code{{ help("Where you work from. Sunset times are for this place, and the free travel distance in your terms is counted from here.") }}</label><input id="f-home_zip" name="home_zip" value="{{ fv('home_zip', get('home_zip')) }}" inputmode="numeric" maxlength="5" style="width:120px">
   <div class="hint">Or latitude and longitude:</div>
-  <div class="two two-keep"><input name="home_lat" placeholder="Latitude, e.g. 39.83" value="{{ fv('home_lat', get('home_lat') if not get('home_zip')) }}"><input name="home_lon" placeholder="Longitude, e.g. -98.58" value="{{ fv('home_lon', get('home_lon') if not get('home_zip')) }}"></div>
+  <div class="two two-keep"><input name="home_lat" placeholder="Latitude, e.g. 39.83" value="{{ fv('home_lat', get('home_lat') if not get('home_zip')) }}"><input name="home_lon" placeholder="Longitude, e.g. -98.58" value="{{ fv('home_lon', get('home_lon') if not get('home_zip')) }}"></div>{% endif %}
 
 {% elif step == 'storage' %}
   {% macro backend(p, cur, label, optional=False, hard='') %}
@@ -404,7 +403,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
   {% elif not (step == 'network' and complete) %}<div class="sbar">
     {% if not required and not complete %}<button name="skip" value="1" class="quiet" formnovalidate>Use the defaults</button>{% endif %}
     <span class="fill"></span>
-    {% if step in ('storage', 'galleries') and not (scard_ or gcard_) %}{{ help(("Each location" if step == 'storage' else "The web host") ~ " is tested first: a small file is written, read back, and removed. Nothing is saved unless it works.") }}{% endif %}<button class="primary">{% if step in ('storage', 'galleries') and (scard_ or gcard_) %}Save{% elif step in ('storage', 'galleries') %}{{ 'Test and save' if complete else 'Test and continue' }}{% else %}{{ 'Save' if complete else ('Finish' if step == 'network' else 'Next') }}{% endif %}</button>
+    {% if step in ('storage', 'galleries') and not (scard_ or gcard_) %}{{ help(("Each location" if step == 'storage' else "The web host") ~ " is tested first: a small file is written, read back, and removed. Nothing is saved unless it works.") }}{% endif %}<button class="primary">{% if step in ('storage', 'galleries') and (scard_ or gcard_) %}Save{% elif step in ('storage', 'galleries') %}{{ 'Test and save' if complete else 'Test and continue' }}{% else %}{{ 'Save' if complete else ('Open my studio' if step == 'business' else 'Next') }}{% endif %}</button>
     
     {% if step == 'galleries' %}{{ sui.unsaved() }}{% endif %}
   </div>{% endif %}

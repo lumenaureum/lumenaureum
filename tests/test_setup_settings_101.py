@@ -78,13 +78,11 @@ def test_a_valid_default_is_kept(fresh):
     assert r.status_code == 302, r.get_data(as_text=True)
 
 def test_use_the_defaults_on_the_last_step_finishes_setup(fresh):
+
     A, c, tmp = fresh
     r = post(c, "/setup/network", skip="1")
-    assert r.status_code == 200 and "Still needed before you can start" in r.get_data(as_text=True)
-    post(c, "/setup/business", business_name="North Light", photographer_name="Sam", timezone="America/New_York")
-    r = post(c, "/setup/storage", primary_type="local", primary_path=str(tmp / "vault"), primary_init="1", backup_time="02:40")
-    assert r.status_code == 302
-    r = post(c, "/setup/network", skip="1")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/setup/business")
+    r = post(c, "/setup/business", business_name="North Light", photographer_name="Sam", timezone="America/New_York")
     assert r.status_code == 302 and "/setup/" not in r.headers["Location"]
     con = A.connect()
     try:
@@ -96,7 +94,7 @@ def test_use_the_defaults_on_the_last_step_finishes_setup(fresh):
 def test_use_the_defaults_on_an_earlier_step_still_moves_on(fresh):
     A, c, _ = fresh
     r = post(c, "/setup/shoot", skip="1")
-    assert r.status_code == 302 and r.headers["Location"].endswith("/setup/money")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/setup/business")
 
 def test_the_step_menu_names_itself_and_its_choices(done):
     A, c, _ = done
@@ -240,14 +238,12 @@ def test_the_machine_time_zone_is_used_and_offered_first(tmp_path, monkeypatch):
     assert A.TZ.key == "America/Denver" and setup.host_tz() == "America/Chicago"
 
 def test_the_wizard_takes_the_browser_zone(fresh):
+
     A, c, _ = fresh
     page = c.get("/setup/business", environ_base=E).get_data(as_text=True)
-    assert 'name="browser_tz"' in page and "Filled in from this device" in page
-    assert 'data-keep' not in re.search(r'<select name="timezone"[^>]*>', page).group(0)
-    r = post(c, "/setup/business", business_name="B", photographer_name="P", timezone="", browser_tz="America/Denver")
+    assert 'name="browser_tz"' in page and 'name="timezone"' not in page
+    r = post(c, "/setup/business", business_name="B", photographer_name="P", browser_tz="America/Denver")
     assert r.status_code == 302 and A.TZ.key == "America/Denver"
-    page = c.get("/setup/business", environ_base=E).get_data(as_text=True)
-    assert 'data-keep="1"' in re.search(r'<select name="timezone"[^>]*>', page).group(0)
     js = (Path(ROOT) / "static" / "setup.js").read_text()
     assert "resolvedOptions().timeZone" in js and "browser_tz" in js
 

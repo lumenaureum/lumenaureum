@@ -75,8 +75,6 @@ def test_h1_picks_long_after_the_gallery_opened_start_the_clock_on_the_move_day(
     d_ = _due(A, 2)
     assert d_ is not None and d_ >= A.today() + timedelta(days=keep)
 
-@pytest.mark.real_clock("needs an app change: stage_log.at defaults to SQLite's date('now','localtime'), which no pin "
-                        "reaches, so the move is dated on the real day")
 def test_h1_gallery_opened_after_the_move_dates_the_clock_from_the_visit(env):
 
     A, c = env
@@ -121,8 +119,6 @@ def test_h2_a_database_marked_by_row_number_is_marked_once_at_unlock(env):
     assert all(e == "1.4" for i, e in rows if i <= mark) and rows[-1][1] is None
     assert _due(A) is not None and (_due(A) - A.d(_day(A, -50))).days > 0
 
-@pytest.mark.real_clock("needs an app change: stage_log.at defaults to SQLite's date('now','localtime'), which no pin "
-                        "reaches, so the pass's moves are dated on the real day")
 def test_h2_moves_an_earlier_1_5_pass_made_are_marked_as_its_own_at_unlock(env):
 
     A, c = env

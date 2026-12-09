@@ -30,10 +30,11 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT 
 MAX_FAILS, LOCK_MIN = 5, 15
 IP_FAILS_PER_HOUR = 20
 OPEN = {"static", "about", "login", "login_2fa", "setup_owner", "setup_owner_verify", "setup_owner_key", "unlock_master", "healthz",
-        "calendar_feed"}
+        "calendar_feed", "demo_start"}
 MIN_PASSWORD = 16
 SUGGEST_WORDS = 6
 
+DEMO_OPEN = {"demo_elsewhere", "demo_start"}
 SESSIONS = {}
 LAST_SEEN = {}
 SETUP = {}
@@ -641,6 +642,20 @@ def register(app, connect, allowed, audit, on_unlock):
             abort(403)
         if not netsec.secure_request(request) and ep != "healthz":
             return "Lumen Aureum only answers over HTTPS. Use https:// in the address.\n", 403
+        import demo
+        if demo.on():
+            here_ = demo.this_browser(request)
+            if ep in DEMO_OPEN or ep == "static" or ep == "healthz" or ep == "about":
+                return None
+            if not here_:
+                return redirect(url_for("demo_elsewhere"))
+            if ep in OPEN or ep.startswith("setup_owner") or ep.startswith("login") or ep == "setup_restore":
+                return redirect(url_for("home"))
+            if not session.get("uid") or SESSIONS.get(session.get("sid")) != session.get("uid"):
+                session.clear()
+                session["uid"] = demo.DEMO_UID
+                session["sid"] = start_session(demo.DEMO_UID)
+            return None
         if ep in OPEN:
             return None
         if not has_owner():
@@ -710,6 +725,11 @@ def register(app, connect, allowed, audit, on_unlock):
 
     @app.get("/healthz", endpoint="healthz")
     def healthz():
+
+        import health
+        bad = health.failing()
+        if bad:
+            return {"ok": False, "locked": not datakey.is_unlocked(), "failing": bad}
         return {"ok": True, "locked": not datakey.is_unlocked()}
 
     def setup_state():
@@ -754,6 +774,75 @@ def register(app, connect, allowed, audit, on_unlock):
         return _no_store(app, render_template(
             "auth_setup_owner.html", err=err, min_pw=MIN_PASSWORD, blocked=th.ip_blocked(request.remote_addr), keep=keep,
             pw_err=pw_err, suggestion=suggest_password(keep.get("email", "")) if request.args.get("suggest") else ""))
+
+    @app.post("/demo/start", endpoint="demo_start")
+    def demo_start():
+
+        import demo
+        if has_owner():
+            abort(404)
+        if demo.on():
+            return redirect(url_for("home") if demo.this_browser(request) else url_for("demo_elsewhere"))
+        try:
+            tok = demo.start()
+        except demo.Refused:
+            return redirect(url_for("demo_elsewhere"))
+        try:
+            on_unlock()
+            app.config["demo_fill"]()
+        except Exception:
+            app.logger.exception("the demo did not start")
+            try:
+                demo.erase()
+            except demo.Refused:
+                pass
+            app.config.get("demo_forget", lambda: None)()
+            session.clear()
+            return redirect(url_for("setup_owner", demo="failed"))
+        session.clear()
+        session["uid"] = demo.DEMO_UID
+        session["sid"] = start_session(demo.DEMO_UID)
+        r = redirect(url_for("home"))
+        r.set_cookie(demo.COOKIE, tok, max_age=demo.COOKIE_DAYS * 86400, secure=True, httponly=True, samesite="Strict",
+                     path="/")
+        return r
+
+    def _demo_gone(r):
+        import demo
+        app.config.get("demo_forget", lambda: None)()
+        session.clear()
+        r.delete_cookie(demo.COOKIE, path="/", secure=True, httponly=True, samesite="Strict")
+        return r
+
+    @app.post("/demo/real", endpoint="demo_real")
+    def demo_real():
+
+        import demo
+        if not demo.on():
+            return redirect(url_for("home"))
+        demo.erase()
+        return _demo_gone(redirect(url_for("setup_owner")))
+
+    @app.route("/demo/elsewhere", methods=["GET", "POST"], endpoint="demo_elsewhere")
+    def demo_elsewhere():
+
+        import demo
+        if not demo.on():
+            return redirect(url_for("setup_owner") if not has_owner() else url_for("home"))
+        if demo.this_browser(request):
+            return redirect(url_for("home"))
+        err = None
+        if request.method == "POST":
+            if th.ip_blocked(request.remote_addr):
+                err = "slow"
+            elif not hmac.compare_digest(re.sub(r"[^0-9A-Z]", "", request.form.get("claim", "").upper()),
+                                         re.sub(r"[^0-9A-Z]", "", netsec.claim_code())):
+                th.fail(request.remote_addr, "claim code")
+                err = "claim"
+            else:
+                demo.erase()
+                return _demo_gone(redirect(url_for("setup_owner")))
+        return _no_store(app, render_template("demo_elsewhere.html", err=err))
 
     @app.route("/setup/owner/verify", methods=["GET", "POST"], endpoint="setup_owner_verify")
     def setup_owner_verify():

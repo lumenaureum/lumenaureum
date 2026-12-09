@@ -485,8 +485,10 @@ def register(ctx):
                     kick(force=True)
 
     def loop():
+        import jobs
         time.sleep(90)
         while True:
+            jobs.beat("calendar send", LOOP_EVERY)
             try:
                 if ctx.unlocked():
                     with app.app_context():

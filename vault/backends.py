@@ -578,9 +578,17 @@ def host_key_fingerprint(line):
     raw = base64.b64decode(line.split()[1])
     return "SHA256:" + base64.b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
 
+def _no_demo(what):
+    import sys
+    d_ = sys.modules.get("demo")
+    if d_ is not None:
+        d_.refuse(what)
+
 def from_config(cfg):
 
     t = cfg.get("type")
+    if t != "local" or cfg.get("public"):
+        _no_demo("a backup or web host connection")
     if t == "local":
         return LocalBackend(cfg["path"], public=bool(cfg.get("public")))
     if t == "sftp":

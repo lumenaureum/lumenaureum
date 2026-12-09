@@ -1,0 +1,5 @@
+
+{% import "_ui.html" as ui_demo_ with context %}
+<div class="ui-demo" role="note" id="demo-banner"><span><b>Demo studio.</b> The clients and photos are made up, and nothing here leaves this computer. Setting up your studio erases the demo.</span>
+  {{ ui_demo_.action(url_for('demo_real'), 'Set up my studio for real', {}, None, 'primary', inplace=false, confirm='This erases the demo and starts setting up your studio.') }}</div>
+

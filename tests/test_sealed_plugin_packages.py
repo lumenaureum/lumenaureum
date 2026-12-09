@@ -10,7 +10,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_300_plugin_install import (E, NAME, _serve, add_file, build, confirm, keyed, new_key, notice,
+from test_300_plugin_install import (E, NAME, _serve, add_file, build, confirm, keyed, new_mldsa_key, notice,
                                      recorded, studio)
 
 import sealed as S
@@ -114,7 +114,7 @@ def test_the_seal_never_stands_in_for_the_signature(keyed):
 
     P = keyed
     keys, pub = a_studio_key()
-    for data, words in ((build(sign=False)[1], P.UNSIGNED), (build(key=new_key()[0])[1], P.BAD_SIG),
+    for data, words in ((build(sign=False)[1], P.UNSIGNED), (build(mlkey=new_mldsa_key()[0])[1], P.BAD_SIG),
                         (build(after=lambda m: m.update(version="9.9"))[1], P.BAD_SIG), (b"not a zip", P.NOT_PLUGIN)):
         with pytest.raises(P.Refused) as e:
             P.verify_any(P.seal_package(pub, data), keys)

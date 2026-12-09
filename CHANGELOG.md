@@ -2,6 +2,20 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.8.3 (2026-12-09)
+
+### New
+- Setup asks only for your account and your name. The rest of your studio settings appear on Today, and each can be skipped.
+- A fresh install offers a demo studio with made-up clients. Setting up your own studio erases the demo.
+- Any note on a client or session can be marked private. Private notes stay hidden until you type your studio password, and a session's private notes can be erased when it ends.
+- Gallery, More... has Preview as the client opens it, which asks for the passphrase.
+
+### Changed
+- Until you choose a backup location, backups go to a folder beside your studio's data. Today reminds you to choose another disk.
+
+### Security
+- Security updates to the bundled encryption program and the base image.
+
 ## 1.8.2 (2026-12-05)
 
 ### Changed

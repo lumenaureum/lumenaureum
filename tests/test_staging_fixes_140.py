@@ -69,12 +69,11 @@ def test_the_web_host_certificate_is_trusted_inside_first_run_setup(fresh, self_
     assert webtls.pins() == {}
     r = c.post("/setup/web-cert/trust", data={"cert": f"{addr} {sha_of(cert)}"}, environ_base=E)
     assert webtls.pins()[addr]["sha256"] == sha_of(cert)
-    assert r.status_code == 302 and "/setup/galleries" in r.headers["Location"] and "#hostcaps" in r.headers["Location"]
+
+    assert r.status_code == 302 and "/setup/galleries" in r.headers["Location"]
     page = c.get(r.headers["Location"].split("#")[0].replace("https://localhost", ""), environ_base=E).get_data(as_text=True)
     assert "What this host can do" in page
-    assert 'href="/setup/network">Go on to the next step' in page
     assert _q(A, "SELECT COUNT(*) FROM audit WHERE action LIKE 'Trusted the web host''s certificate at %'")[0][0] == 1
-    r = c.post("/setup/network", data={}, environ_base=E)
     assert _q(A, "SELECT value FROM settings WHERE key='setup_complete'")[0][0] == "1"
     today = c.get("/", environ_base=E).get_data(as_text=True)
     assert "isn&#39;t trusted" not in today and "#webcert" not in today

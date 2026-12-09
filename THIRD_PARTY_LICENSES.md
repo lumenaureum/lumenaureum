@@ -29,7 +29,7 @@ AGPL. Versions are those in the published container image; each package's full l
 ## Programs in the container
 | Program | License |
 |---|---|
-| age v1.4.0 (`age`, `age-keygen`; post-quantum master keys), the official release build from github.com/FiloSottile/age, its SHA-256 pinned in `agecrypt.py`; built with Go and the Go modules filippo.io/edwards25519, filippo.io/hpke, filippo.io/nistec, golang.org/x/crypto, golang.org/x/sys, golang.org/x/term (all BSD-3-Clause). License text: `/usr/local/share/doc/age/LICENSE` | BSD-3-Clause |
+| age v1.4.0 (`age`, `age-keygen`; post-quantum master keys), built from the v1.4.0 source at github.com/FiloSottile/age with the project's release recipe and Go 1.27.5, its SHA-256 pinned in `agecrypt.py`; built with Go and the Go modules filippo.io/edwards25519, filippo.io/hpke, filippo.io/nistec, golang.org/x/crypto, golang.org/x/sys, golang.org/x/term (all BSD-3-Clause). License text: `/usr/local/share/doc/age/LICENSE` | BSD-3-Clause |
 
 ## System packages in the container (Debian)
 Python 3.13 (PSF-2.0), Pango and HarfBuzz (LGPL-2.0+ / MIT), Liberation fonts (OFL-1.1), DejaVu fonts (Bitstream

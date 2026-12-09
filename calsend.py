@@ -105,6 +105,9 @@ def fetch(method, url, headers=None, body=None, lan_http=False, *, max_body=None
           too_big="the answer was far larger than a calendar's should be", peer_ok=None):
 
     max_body = MAX_BODY if max_body is None else max_body
+    import sys
+    if sys.modules.get("demo") is not None:
+        sys.modules["demo"].refuse("sending to your calendar")
     try:
         u = urllib.parse.urlsplit(url)
         scheme, host, port = origin(url)

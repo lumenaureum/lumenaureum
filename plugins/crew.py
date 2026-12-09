@@ -274,8 +274,8 @@ def register(ctx):
             call = time_in(request.form.get("call_time"))
             if request.form.get("new"):
                 p = person_in(request.form)
-                cid = x("INSERT INTO crew (name, role, phone, email) VALUES (?,?,?,?)",
-                        (p["name"], p["role"], p["phone"], p["email"]))
+                cid = x("INSERT INTO crew (name, role, phone, email, created) VALUES (?,?,?,?,?)",
+                        (p["name"], p["role"], p["phone"], p["email"], ctx.now_utc()))
                 role = p["role"]
             else:
                 c = q("SELECT id, role FROM crew WHERE id=?", (request.form.get("crew_id", type=int),), one=True)
@@ -431,8 +431,8 @@ def register(ctx):
             p = person_in(request.form)
         except ValueError as e:
             return refuse(str(e), back)
-        cid = x("INSERT INTO crew (name, role, phone, email, rate_cents) VALUES (?,?,?,?,?)",
-                (p["name"], p["role"], p["phone"], p["email"], p["rate_cents"]))
+        cid = x("INSERT INTO crew (name, role, phone, email, rate_cents, created) VALUES (?,?,?,?,?,?)",
+                (p["name"], p["role"], p["phone"], p["email"], p["rate_cents"], ctx.now_utc()))
         return redirect(f"{back}#crew-{cid}")
 
     words["crew_add"] = lambda f: f"Added {one_line(f.get('name'), MAX_NAME)} to the crew list"

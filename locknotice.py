@@ -131,7 +131,10 @@ def locked_text(since, tz=""):
 def _post(url, body, headers):
 
     import ssl
+    import sys
     import urllib.request
+    if sys.modules.get("demo") is not None:
+        sys.modules["demo"].refuse("phone notices")
     if not url.lower().startswith("https://") and not (plain_http(url) and own_network(url)):
         raise ValueError("not HTTPS")
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -237,8 +240,11 @@ def tick(is_unlocked, log=None, now=None):
 
 def start_loop(is_unlocked, log):
 
+    import jobs
+
     def loop():
         while True:
+            jobs.beat("locked notice", TICK)
             try:
                 tick(is_unlocked, log)
             except Exception:

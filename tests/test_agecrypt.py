@@ -136,8 +136,8 @@ def test_only_the_pinned_program_is_used(tmp_path):
 
 def test_the_image_and_ci_fetch_the_pinned_build():
     docker = (ROOT / "Dockerfile").read_text()
-    assert "tools/fetch_age.py /opt/age" in docker and "COPY --from=age /opt/age/age /opt/age/age-keygen /usr/local/bin/" in docker
-    assert "!tools/fetch_age.py" in (ROOT / ".dockerignore").read_text()
+    assert "COPY --from=age /opt/age/age /opt/age/age-keygen /usr/local/bin/" in docker
+    assert "verified_dir('/usr/local/bin', A.BUILT_PINS)" in docker
     assert "python tools/fetch_age.py" in (ROOT / ".github/workflows/ci.yml").read_text()
     lic = (ROOT / "THIRD_PARTY_LICENSES.md").read_text()
     assert "age " + AC.AGE_VERSION in lic and "BSD-3-Clause" in lic

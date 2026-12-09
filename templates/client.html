@@ -67,9 +67,10 @@
 
 {%- set ref_by_ = (households|selectattr('id', 'equalto', h.referred_by)|map(attribute='name')|first) if h.referred_by else '' -%}
 {%- set dfacts_ = [('Name', h.name), ('Company', h.company), ('Mailing address', h.address), ('Source', h.source), ('Referred by', ref_by_),
-                   ('They referred', referred|map(attribute='name')|join(', ') if referred else ''), ('Notes', h.notes),
+                   ('They referred', referred|map(attribute='name')|join(', ') if referred else ''), ('Notes', (private_span(h.notes_private) if private_left() else PRIVATE_HIDDEN) if h.notes_private is not none else h.notes),
                    ('Business client', 'Yes' if is_business_client(h.id) else 'No')]
                   + ([('Tax exempt', ('Yes' ~ (', certificate ' ~ h.tax_cert if h.tax_cert else '')) if h.tax_exempt else 'No')] if taxes_list() else []) -%}
+{% if h.notes_private is not none %}{{ ui.private_bar('private-show', url_for('client_view', hid=h.id) ~ '#details') }}{% endif %}
 {% call ui.card('Details', 'details', facts=dfacts_, icon='client', wide=true, dialog_title='Edit details') %}
   {% include "_edit_clash.html" %}
   <form method="post" action="{{ url_for('client_save', hid=h.id) }}" id="details-form"><input type="hidden" name="seen" value="{{ edit_stamp('households', h.id) }}">
@@ -79,7 +80,7 @@
       <label><span>Mailing address</span><textarea name="address" rows="3">{{ h.address }}</textarea></label>
       <label><span>Source</span><input name="source" value="{{ h.source }}"></label>
       <label><span>Referred by</span><select name="referred_by"><option value="">Not referred</option>{% for o in households %}<option value="{{ o.id }}"{{ ' selected' if o.id == h.referred_by }}>{{ o.name }}</option>{% endfor %}</select></label>
-      <label><span>Notes</span><textarea name="notes" rows="3">{{ h.notes }}</textarea></label>
+      {% include "_private_field.html" %}
     </div>
     <input type="hidden" name="business_posted" value="1">
     <label class="ui-check"><input type="checkbox" name="business" value="1"{{ ' checked' if is_business_client(h.id) }}>Business client{{ help("Shows the business options on their sessions: a PO number on the invoice, and license terms with the quote. Ticked for a company or a business session type; change it either way.") }}</label>

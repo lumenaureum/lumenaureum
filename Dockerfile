@@ -1,9 +1,11 @@
-FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS age
-COPY agecrypt.py /build/agecrypt.py
-COPY tools/fetch_age.py /build/tools/fetch_age.py
-RUN python /build/tools/fetch_age.py /opt/age
+FROM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS age
+RUN git clone --quiet --depth 1 --branch v1.4.0 https://github.com/FiloSottile/age /src \
+ && test "$(git -C /src rev-parse HEAD)" = 27282b6f4feedd127d810e21e119d1ca61fcbadb \
+ && cd /src \
+ && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly go build -o /opt/age/ -trimpath ./cmd/age ./cmd/age-keygen \
+ && cat LICENSE .github/workflows/LICENSE.suffix.txt > /opt/age/LICENSE
 
-FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
@@ -27,6 +29,7 @@ RUN pip install --require-hashes --no-deps -r requirements.lock \
 COPY --from=age /opt/age/age /opt/age/age-keygen /usr/local/bin/
 COPY --from=age /opt/age/LICENSE /usr/local/share/doc/age/LICENSE
 COPY . .
+RUN python -c "import sys, agecrypt as A; sys.exit(0 if A.verified_dir('/usr/local/bin', A.BUILT_PINS) else 'age: not the pinned build')"
 RUN python -m compileall -q /usr/local/lib/python3.13 /app \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin lumenaureum \
  && mkdir -p /data /photos && chown lumenaureum:lumenaureum /data /photos

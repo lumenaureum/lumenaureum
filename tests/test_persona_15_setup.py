@@ -78,12 +78,13 @@ def test_compose_names_the_same_version_as_VERSION():
 
 def test_compose_desktop_keeps_its_two_settings_together():
 
-    t = (ROOT / "compose-desktop.yaml").read_text()
-    assert re.findall(r'^\s*- "([^"]*:8780:8780)"', t, re.M) == ["127.0.0.1:8780:8780"]
-    gw = re.search(r"^\s*gateway:\s*(\S+)", t, re.M).group(1)
-    assert re.search(r'^\s*CRM_ALLOW:\s*"([^"]+)"', t, re.M).group(1) == f"{gw}/32"
-    assert re.search(r"^\s*networks:\s*\[lumenaureum\]", t, re.M)
-    assert re.search(r"^\s*- \./vault:/vault\b", t, re.M)
+    text = "\n".join(ln.split("#", 1)[0].rstrip() for ln in (ROOT / "compose-desktop.yaml").read_text().splitlines())
+    ports = re.search(r"\n    ports:\n((?:      - .*\n)+)", text).group(1)
+    assert re.findall(r'- "?([^"\n]+)"?', ports) == ["127.0.0.1:8780:8780"]
+    gw = re.search(r"\n {10}gateway: (\S+)", text).group(1)
+    assert re.search(r'\n      CRM_ALLOW: "?([^"\s]+)"?', text).group(1) == f"{gw}/32"
+    assert re.search(r"\n    networks: \[(.*)\]", text).group(1) == "lumenaureum"
+    assert "\n      - ./vault:/vault\n" in text + "\n"
 
 def _note(A, **kw):
     _sql(A, "INSERT OR REPLACE INTO settings (key, value) VALUES ('update_notice', ?)",
@@ -150,7 +151,7 @@ def test_setup_documents_says_approve_where_used(fresh):
 def test_setup_explanations_are_bubbles_not_lines(fresh):
     A, c = fresh
     biz, store = _get(c, "/setup/business"), _get(c, "/setup/storage")
-    assert '<div class="hint">Filled in from this device' not in biz and "Filled in from this device" in biz
+    assert 'name="timezone"' not in biz and 'name="browser_tz"' in biz
     assert '<div class="hint">Each location is tested' not in store and "Each location is tested first" in store
     assert "Backups (encrypted)" not in store and "Backups are encrypted before they are written" in store
 
@@ -208,12 +209,12 @@ def test_setup_stepper_never_breaks_a_word_on_a_phone(browser, fresh):
     A, c = fresh
     ctx, p = _tab(browser, c)
     try:
-        for step in ("storage", "money", "galleries"):
+        for step in ("business",):
             p.goto(f"{BASE}/setup/{step}")
             assert p.evaluate(NO_SIDEWAYS)
             assert p.locator(".stepper .lab:visible").count() == 0
             cap = p.locator(".stepper-cap")
-            assert cap.is_visible() and re.match(r"Step \d of 9", cap.inner_text())
+            assert cap.is_visible() and re.match(r"Step \d of 2", cap.inner_text())
             assert p.evaluate(WORD_FITS, ".stepper-cap, h1")
     finally:
         ctx.close()
@@ -270,7 +271,7 @@ def test_payments_and_terms_reads_on_a_phone(browser, fresh):
 def test_setup_step_one_heading_matches_the_later_steps(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     src = (ROOT / "templates" / "auth_setup_owner.html").read_text()
-    assert "<h1>Step 1 of 3: you</h1>" in src and "<h2>Step 1" not in src
+    assert re.search(r"<h1( [^>]*)?>Step 1 of 3: you</h1>", src) and "<h2>Step 1" not in src
     for f in ("auth_setup_verify.html", "auth_setup_key.html"):
         assert re.search(r"<h1>Step [23] of 3", (ROOT / "templates" / f).read_text())
 

@@ -1,0 +1,831 @@
+{
+ "about": "Classic (X25519) age files made by every released version's own code, frozen for tests/test_346_19.py.",
+ "master_secret": "AGE-SECRET-KEY-1AVZA68HJX76P0STHXCJCXJT009KM4R90ZL4HUJRCZ5HAQW4QAY9Q29NQWT",
+ "master_pub": "age1dgq70fpmcg9jg63608kddfst05ycpdmhtjjenfps28dnhm6gryusx0vwc8",
+ "releases": {
+  "1.0.0": {
+   "session_pub": "age19q0el9xdh0xkmvthwpgw97hj96364f4yjsryltet8cyzzze32pkqwtnuk8",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "chunk-0": {
+    "plain_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plain_len": 0
+   },
+   "chunk-131072": {
+    "plain_sha256": "feb1e4409d009e0ec502eaabe321f86b5197a881e9b765252ec8a75d6957596d",
+    "plain_len": 131072
+   },
+   "chunk-131073": {
+    "plain_sha256": "dd84db969f4ff2abb79c8c2fbc06e8d8e02c46d6481c958e057f7ad7a24c58a7",
+    "plain_len": 131073
+   },
+   "commit": "a0966c9492d6f6fb1bd8a7e63fdce035d6475b55",
+   "pyrage_writes": [
+    "126:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "239:    ring[\"password\"] = _b64(passphrase.encrypt(key, new_password))",
+    "283:    ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "321:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "322:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "328:    return _b64(passphrase.encrypt(key, password))",
+    "339:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "348:    ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "33ed792568f13a81beee3c85b98987541a5f919dd44c1e0677a3863896a68a69",
+    "backup.age": "25bd31a2a976481ead3baa1d7a317782fdcdcbb808bb63a0911f5abd28dd618d",
+    "chunk-0.age": "bbefea75762b32f8b496c9ed2072076d9fe4fdd49bf8660acfb963afeb5ea8a6",
+    "chunk-131072.age": "bc2ad8b8e8226835fc6b840108f6faa685ba0fec841acce8c7d3affcabe0ccb5",
+    "chunk-131073.age": "28bf3867d6a91fe617797523565ea4a3e1f306d6cdac4ca83cb262906d4086b4",
+    "wrap.age": "a9d8db5e78baca0d052c01f2c7485d762aaa6ac6e9a2a4abd2191ac64aeae7f0"
+   }
+  },
+  "1.0.1": {
+   "session_pub": "age123qhvdavs0lef0z73n0g0ukj0fn6km8z9chlptatmyyyqgshppdsedyxqa",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "af70748a36196c43a484b5f42fd27ea09f472f4e",
+   "pyrage_writes": [
+    "150:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "239:    ring[\"password\"] = _b64(passphrase.encrypt(key, new_password))",
+    "283:    ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "321:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "322:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "328:    return _b64(passphrase.encrypt(key, password))",
+    "339:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "348:    ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "feeb0425775d5db0be1e61dd5c4a35d33ed06add513734ce9d4fc3035bd7870e",
+    "backup.age": "3150214ea152b217fef63fbab3e6cee08bcca7f07f7a8fdfa549eb031a42325d",
+    "wrap.age": "f85f9ed04ac33376639f9c1cd60b2b0f0e7a11cf6c1377eb294c8e44cae4370b"
+   }
+  },
+  "1.1.0": {
+   "session_pub": "age1tvn3ugf3ef66v0zwr8g0hvrga99fvr9a5hy5lv43khea7kst75ps7rjz6c",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "a821c8fea23a218644d81381dd8b0e46e82980a7",
+   "pyrage_writes": [
+    "150:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "239:    ring[\"password\"] = _b64(passphrase.encrypt(key, new_password))",
+    "283:    ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "321:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "322:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "328:    return _b64(passphrase.encrypt(key, password))",
+    "339:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "348:    ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "54acc6ff07ee2120d661e816a6afcae5d53e6f7f1f10809feaf4973436ebc673",
+    "backup.age": "677f99bd6a1b14fdcf517c7f1ccf088b1e7c89a26596bac2c60f90d3f73ce8df",
+    "wrap.age": "7dba900295bfb3b2029a0367ba633df1956a4c3502a7fb2c244675d8bd0565d1"
+   }
+  },
+  "1.1.1": {
+   "session_pub": "age16h67ul9a8ff7eehw8nymy9hr0ncjpr9sf2j0w4aweahq6w946deq7s7l0t",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "9e0e79941570773691fac01a25e28fcf026578be",
+   "pyrage_writes": [
+    "150:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "239:    ring[\"password\"] = _b64(passphrase.encrypt(key, new_password))",
+    "283:    ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "321:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "322:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "328:    return _b64(passphrase.encrypt(key, password))",
+    "339:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "348:    ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "c5994dc30fc2589f82e8111b7be9b5dde907e1059e637a1df39ba1976b70ef4c",
+    "backup.age": "0271dfd62ca2dcc6fabdf968d7602aa964b3918af71487bfffc68b02c2770fcb",
+    "wrap.age": "b948e6033a3437e24bf7500910d23d5947018da169558076ee11353449f1763b"
+   }
+  },
+  "1.2.0": {
+   "session_pub": "age168uqzsj7mk2w5n44xpgdrds6l22270rwzfmzw65pput9klq77ytq3lq2cq",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "e37c6e6533e0cad9cfd08038d4c47bb41f93cff1",
+   "pyrage_writes": [
+    "150:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "239:    ring[\"password\"] = _b64(passphrase.encrypt(key, new_password))",
+    "283:    ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "321:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "322:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "328:    return _b64(passphrase.encrypt(key, password))",
+    "339:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "348:    ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "ac2b46fb9334d402534f171fa80a65948914c7f354153f8a3a6ffbd2d7fb9c9a",
+    "backup.age": "b866e3f74bb286c698e6ff9289b3d2806e780fe9f49cddaab7e37925f25310b9",
+    "wrap.age": "5774843fdb5bcf9e1edf12b4af67a2ebe8c1da092ca97e627970d418c0228c63"
+   }
+  },
+  "1.3.0": {
+   "session_pub": "age1q9wrsg0ljaydq0y3s0rwattarxry9z7ypphgm8k95xtn8n8fmvuslxdrx6",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "58a774b02a908edd845f41c04c4bc9f68b0240e4",
+   "pyrage_writes": [
+    "161:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "253:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "390:        ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "451:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "452:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "458:    return _b64(passphrase.encrypt(key, password))",
+    "469:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "479:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "eeb93528818731872abbdd3cef5c4367332be292b40746da7da3890b15da16be",
+    "backup.age": "b50efc92ff7034cd5c8cd12b81540693558f591f36cf66eb4b9f8d02e8d38c64",
+    "wrap.age": "8d59e74150915209464206e5defd9f1f958397dd1bef92aeeee0b70f8741523a"
+   }
+  },
+  "1.3.1": {
+   "session_pub": "age19tfdsxl4yl9hkf3y3dzpp6nf2l0apgj9ve86mnkkseuuk88ln4hstuwnqz",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "40adae689657c98a5cf937bdc10bdedb12e3b1f1",
+   "pyrage_writes": [
+    "161:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "278:    wrap = _b64(passphrase.encrypt(key, password))",
+    "309:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "446:        ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "507:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "508:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "514:    return _b64(passphrase.encrypt(key, password))",
+    "525:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "535:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "512d7887511ceaed18154293cdefc8f9b24c27022d0e2d1bc46f8991be097d96",
+    "backup.age": "04f86db042fcbdd55978226a5142eefac118e33b1990b33a54174db2817fa478",
+    "wrap.age": "3424d1fa7487fcbe2d37671f258e5277e82fe27130647a32120e7e55c7bfde2e"
+   }
+  },
+  "1.4.0": {
+   "session_pub": "age1qma9hxsc0l09hsxn9plstcmv2slyqmfe7cjjvj5t8kqlwgp3kuxs3djp26",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "c45ce75f8299a744657d1039a066673f7501e79a",
+   "pyrage_writes": [
+    "161:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "280:    wrap = _b64(passphrase.encrypt(key, password))",
+    "312:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "450:        ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "511:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "512:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "518:    return _b64(passphrase.encrypt(key, password))",
+    "529:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "539:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "7a2ce63e9b596d26ef2e5441d1983d6a6b6e28e185eb079fe602615164ab20ee",
+    "backup.age": "395e582304db59563391c7a991000fc04830b7069365bd8bceccff975777ad82",
+    "wrap.age": "8629de268c69bb6e94b299ffeb1a7f22b76933e3a3e282fba3352a7d95f705b5"
+   }
+  },
+  "1.4.1": {
+   "session_pub": "age1kmp5042rh4ug0gg2jw40kfhd5pqppxlwy0ln4xfqvwtk7rn3tqcs2pcpef",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "879c2b00679f744a4f97a21dc71c658f0b4f8407",
+   "pyrage_writes": [
+    "161:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "280:    wrap = _b64(passphrase.encrypt(key, password))",
+    "312:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "450:        ring[\"auto\"] = _b64(pyrage.encrypt(key, [ident.to_public()]))",
+    "511:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "512:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "518:    return _b64(passphrase.encrypt(key, password))",
+    "529:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "539:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "05963aa80b1ccf7964f0b2d91578667d204913b6d6d464aa108834e437acd1d4",
+    "backup.age": "5d9a93fe205766252ab4a46a9094accbc7072ff88d1247fcbb9855cbdd071b15",
+    "wrap.age": "e160330081f3dcbb7acfd7d99626697ed0b1a9b1c6a7d3f94f6890d917a94f8b"
+   }
+  },
+  "1.5.0": {
+   "session_pub": "age1vehhgu7cx2uppaj9marg2dvhahlqjjurjyuwlgwvyn3l2ym4aq4s6zp76a",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "48507a618f9a247a6dd367aeefac6c73475ebc65",
+   "pyrage_writes": [
+    "161:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "281:    wrap = _b64(passphrase.encrypt(key, password))",
+    "313:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "369:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "370:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "376:    return _b64(passphrase.encrypt(key, password))",
+    "387:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "397:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "71ad8fb0c722526fae26acadd2286f629e8d7a6e93027388ffce404fa5150350",
+    "backup.age": "85c12ce97963153d608239fb5851d38d9ab62110fcf8d5a5f8acc7c002ab001b",
+    "wrap.age": "403cb01b005799dc7b5ab093edbdb8f0de07e504fd2632efb0cd58e93e823597"
+   }
+  },
+  "1.5.1": {
+   "session_pub": "age1046amz2rn0d2e4cj2ed8yq7t0gsefdn6xjja8u94m8dvgluvsggs28kx32",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "64ba58423024f1b6dbeeff0f7eb2691bb41872d6",
+   "pyrage_writes": [
+    "161:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "281:    wrap = _b64(passphrase.encrypt(key, password))",
+    "313:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "369:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "370:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "376:    return _b64(passphrase.encrypt(key, password))",
+    "387:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "397:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "8221190142f211dc931067c300d86bad884955b0f75e33702b0a787cadddc1a1",
+    "backup.age": "49a1175557a00d2d1bad1e0a8eb940b78ce189c84f351c8eff71b4e77b9d3f6d",
+    "wrap.age": "e0ce658aff02904eca6f7edddb4af29542ad64661e3f197ecc16f9457d6f4817"
+   }
+  },
+  "1.5.2": {
+   "session_pub": "age1e5jl0w4wv4und7p7cnt2nhaccryh53fm0r979xkw0qg0tts0md4q7wxyff",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "09fc583d9446025464e2391efbb50aa08508dcf9",
+   "pyrage_writes": [
+    "161:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "281:    wrap = _b64(passphrase.encrypt(key, password))",
+    "313:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "369:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "370:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "376:    return _b64(passphrase.encrypt(key, password))",
+    "387:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "397:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "9ae52b83993c621a750f630fa5c3fb2d2f137fe14143f0e49fcb8d084379c4a8",
+    "backup.age": "062ded039146738739ca5a7945dddeb0891e51ff21b60d98d9f40cb759d57c22",
+    "wrap.age": "3d774084198bd5499976a26fcf031856b89cf3a91ac5dd95a6606081d1433314"
+   }
+  },
+  "1.5.3": {
+   "session_pub": "age1gedkvjegc8pauu5p0al0d4vq3vkdkrzd38n206ngxn8ndspv5yeqw0v5zf",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "16ff5cee0ec3ddd2d7586d1025e725d82a7eb28b",
+   "pyrage_writes": [
+    "161:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "281:    wrap = _b64(passphrase.encrypt(key, password))",
+    "313:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "369:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "370:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "376:    return _b64(passphrase.encrypt(key, password))",
+    "387:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "397:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "54:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "62:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "92:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "7c58d20aa68dd3335099ce8edd81908cc62f78682321040c6d5cf934f7dd4254",
+    "backup.age": "75ca7b2dec27d77f98e40df2bc38c803aff4478b3bd7983f5a02359f23781fb2",
+    "wrap.age": "0a3b804c2f1563695bd4872013a427a4c33c658058c08ae8d9bcd89833c19466"
+   }
+  },
+  "1.5.4": {
+   "session_pub": "age194p23quvu80sp47s22vm2x4af0ja0p9h7y4zwmgrwcc3y3zze44q6cd73p",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "3a819a6490d8a3fdd0d14b0956f155c438627e91",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "164:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "f77c8c55eb11e486cb9abaee424c4abf7fbb36cd20d92cd8f4ed1b4fb222b527",
+    "backup.age": "026c9e37dd4c635747d0cb33956d428a6c6af8bada815768043e8b1758feb5da",
+    "wrap.age": "2f51cb701dc49c7641e7f7d03c3dd66a3ff39efd75d815c2ba982142c63da129"
+   }
+  },
+  "1.6.0": {
+   "session_pub": "age1l6nq5jl9a60jxla7lqylkwttcszxqnxx36eensck9dexkscu03zsj37l4t",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "8fbc440c1bc1a152af3d85b35a777178c5724407",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "164:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "6619bb623c39d1bf1eea5966e69775166ea678b6f566cb33391f03a3b5cd6c6c",
+    "backup.age": "d7ce0f94eba738d678751c1efa72328173927591ca777dc7974ad4ecda2f88bc",
+    "wrap.age": "1fee96faeb9cb2a1a11af370ad58d3060f25b7fca8ee1a248afa4c86c72cf4e0"
+   }
+  },
+  "1.6.1": {
+   "session_pub": "age1v3z4ywcx7nmne0vn9mqmgmn8490y7lwdy69r92hdn3809jl7wcws29z9mx",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "7845a698169c774383a3d17589b6ad1b8f965a1a",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "164:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "c3e61dcd49cc0c3e3bfec379d4b5917e8bc02d84c7076bb2575a539040b8692c",
+    "backup.age": "483c12d743f9621aefe27fa1d2823c65a0746b6c919c4acd4465cffda469f9b3",
+    "wrap.age": "564db2878984c6006c31abfa2bab91668d974407c7a3b813bdac1650e47dbade"
+   }
+  },
+  "1.6.2": {
+   "session_pub": "age1wvgy2tt9jq9rjt5cgy68vxgkpqvles9qvsf9r7y436a5ewm6gfzs7tnc9f",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "d81e0d9ee4353018d63725b1e5339a1aa50880dc",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "164:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "94784025fc86cdd81bf235697ea02916dacfc3f60894af34fa18461a1c9bde3f",
+    "backup.age": "3926645879f568aaa8d324c983920330c5392a43aa1af60568466a97f3dbdfa6",
+    "wrap.age": "bca5589f9a8ef3297adc7d89c891502581ef9fbc99fecd48dbf88f82a3a2c960"
+   }
+  },
+  "1.6.3": {
+   "session_pub": "age1ws6gdt65ylyteu6twl90hcnrzhv3ang3d8us0k20qrc7aze09quq7vnupk",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "11be3ea9b3c4600c1dd7d453bd539d4c35cd1543",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "179:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "4f947769c6938218538e578a24e9988ccef1a8e1f4dc53a73588d883d36696a7",
+    "backup.age": "65b0755b18f44aef3bebd102a7566e5e23de184b494e0aece70614022632d087",
+    "wrap.age": "44e50163e2ba431e700553dfa7884dbead128d510ec00282d22ff33ce0bf6809"
+   }
+  },
+  "1.6.4": {
+   "session_pub": "age1xp5jf0zhnf4vlqve9d97rvgx58v7hyy90c6g2rm4snr0mhppypjsf8pnfy",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "4c45eeb5f994a4e8570e2cc711ad6cea17a0051f",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "179:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "a392f2b0bff54796ee9dc78e29566aa799e53371108805dbc0718b681fb7dd84",
+    "backup.age": "1dcd9243d3d8bea4840a975d3bae5dffa3f987642688a5734165816737fa3b6b",
+    "wrap.age": "3470fb90ddc2d14daa7e3c6459d7d1404405416a6dea5e92a9ee0924b457102c"
+   }
+  },
+  "1.6.5": {
+   "session_pub": "age17aspmna98vd4cce0y6fedh8xqwyr6ugwxues45p68m2k5epta5kq8va7as",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "821b9f4de5bda13727fc4f1bee55ace4c189c8b7",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "179:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "6c16878921936e5f70a1294f6927f3762cb0841a2e668e62512eddff5e889a28",
+    "backup.age": "b12f96af44026f5b4e8f73dd3f8f3118af36b26ba74ab30d421f0ca441fcd3ad",
+    "wrap.age": "210c9a7a25576ff1ccc87c01d191d95ba21d94e89647d08f6245b6416f369b94"
+   }
+  },
+  "1.6.6": {
+   "session_pub": "age19xmprw60qwfe660nwx2mqcrkx5lh969ugjm25nww3wumll2pgu3q8000f9",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "4bf292a15910640817629284d4b975471b736e50",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "179:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "a51319841af6f6c1524e4e1603dc3a274c0c47967494e10e3d5903b85684f0a4",
+    "backup.age": "1c722874d3b5cedd7ac5704e8f00d1ac68c7dbb9137585204c08720f11b94143",
+    "wrap.age": "f6619beeffaaa9cb5cd63a6d81a7206bc5f5fc43b3a595b59a6b4b2d0bb719e2"
+   }
+  },
+  "1.6.7": {
+   "session_pub": "age1s3g3r506qx8mavlchenj46m35w73udjurrm0ue6a6vjxw72yp5uq9fmv3x",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "cebd625cd20c6d3e16ed12768acca0f1e19aed91",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "179:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "7418a9767c96bab41f0c217991a971200e9558c468403c71d52e57e7392f63d3",
+    "backup.age": "1f5a6a40775881565cec0e039fab0bf24ae838f9eb0f886c7a98255da98cdec8",
+    "wrap.age": "d971e29db9dd37c09a4a290ac08e92334c63a0b09703ecde76aadf0ca24d5b0a"
+   }
+  },
+  "1.7.0": {
+   "session_pub": "age15ly589xkshx5qkevc66rk6rxvqkrzl3jlk273hdltksrfd45fcwsflte2d",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "chunk-0": {
+    "plain_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plain_len": 0
+   },
+   "chunk-131072": {
+    "plain_sha256": "feb1e4409d009e0ec502eaabe321f86b5197a881e9b765252ec8a75d6957596d",
+    "plain_len": 131072
+   },
+   "chunk-131073": {
+    "plain_sha256": "dd84db969f4ff2abb79c8c2fbc06e8d8e02c46d6481c958e057f7ad7a24c58a7",
+    "plain_len": 131073
+   },
+   "commit": "f58cac7fedb3a55490dd8b2a214f231a1f1becc7",
+   "pyrage_writes": [
+    "124:                        (str(ident.to_public()), base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(new_pub)])).decode(),",
+    "193:    tmp.write_bytes(pyrage.encrypt(body, [VK.recipient(master_pub)]))",
+    "284:    wrap = _b64(passphrase.encrypt(key, password))",
+    "316:    wrap = _b64(passphrase.encrypt(key, new_password))   # the slow part, outside the lock",
+    "365:            ct = pyrage.encrypt(plain, [rcpt])",
+    "417:    ring = {\"v\": 1, \"password\": _b64(passphrase.encrypt(new_key, password)),",
+    "418:            \"master\": _b64(pyrage.encrypt(new_key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "426:    return _b64(passphrase.encrypt(key, password))",
+    "437:            \"master\": _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(master_pub_)])), \"master_pub\": master_pub_}",
+    "449:        ring[\"master\"] = _b64(pyrage.encrypt(key, [x25519.Recipient.from_str(new_pub)]))",
+    "65:    wrapped = base64.b64encode(pyrage.encrypt(str(ident).encode(), [recipient(mp)])).decode()",
+    "95:    return _pipe_thread(lambda wf: pyrage.encrypt_io(reader, wf, recipients))",
+    "96:        out.append((base64.b64encode(pyrage.encrypt(plain, [recipient(new_pub)])).decode(), sid))"
+   ],
+   "files": {
+    "archive.age": "8ec52863320be73ef67ce6b08f9569cf5bfb282dd05e83d90c97df0a4eb4380c",
+    "backup.age": "052202413dfabba7e17e7c997a76cf73554dba4cc48633dc8bb1c0e638c8f41f",
+    "chunk-0.age": "d61551c4e29d5ac75e97d88ac20c8612377fa9ea8077abbbe1c442b1edbf1c81",
+    "chunk-131072.age": "3605200434d68f06ffb04f607432ba998019dfc2f459480eac2eca0173c48d26",
+    "chunk-131073.age": "edb5c8b97fb63b743bf66205602aa116a6bcae03efd6abf8694370811b689d06",
+    "wrap.age": "421ecac1d0ceb4e707f5c14169db267d93e4fa61fea11a888168b438b1e88f3c"
+   }
+  },
+  "1.8.0": {
+   "session_pub": "age1vtmk4futhk0sjdkwtpz0rplgkp7xepzzegu7250h37ur39urxfqqdjcw7s",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "1f5f2defcfd7720298ec968fa60ff404604e5e96",
+   "pyrage_writes": [
+    "394:        return pyrage.encrypt(bytes(data), [r._py for r in rs])",
+    "540:        return pyrage.encrypt_io(reader, writer, [r._py for r in rs])",
+    "567:    return passphrase.encrypt(bytes(data), password)"
+   ],
+   "files": {
+    "archive.age": "32b5d4cd0addc3b1f54e1c919c573e8d51c22bd74f8aea527ff836aa7de2c810",
+    "backup.age": "1410176db6fc654249c58d72ad520a3508d171c61fb52e789ab525a71eb844cc",
+    "wrap.age": "3196f8e380629567f8de1d9c683ec3d210deb1d635a2f3fc0203476a8829eb09"
+   }
+  },
+  "1.8.1": {
+   "session_pub": "age1u53ncrkhhgpdxepc5efl72nt4w7p00ar5wc4sucjxp8dz0u45pyq5a09ur",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "commit": "056a993d452c6cb9f1afa157c0be8ca4a578d631",
+   "pyrage_writes": [
+    "397:        return pyrage.encrypt(bytes(data), [r._py for r in rs])",
+    "543:        return pyrage.encrypt_io(reader, writer, [r._py for r in rs])",
+    "570:    return passphrase.encrypt(bytes(data), password)"
+   ],
+   "files": {
+    "archive.age": "4cc241582bb6f724db19bdf2d6facdb89a83f8bdb47d0d12b310aed73a7bbfea",
+    "backup.age": "2b2ae33eaa03509e840846887bd4422bede8487c9137fbd2764281404ac1ad4a",
+    "wrap.age": "572b51072b51f29da5350bbe373233bc2afccd4308160a08dacd29a621d5592a"
+   }
+  },
+  "1.8.2": {
+   "session_pub": "age1wfz8q7pnres398zvl8ndgugcnt0h9y6hzt4xtwz7e5k0v47vqd9qh2jash",
+   "backup": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "archive": {
+    "plain_sha256": "6cd08c8c835b4e59e3293c19d922aca5ed66a7a6650a5a5aed9d02059232ded2",
+    "plain_len": 10240
+   },
+   "chunk-0": {
+    "plain_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plain_len": 0
+   },
+   "chunk-131072": {
+    "plain_sha256": "feb1e4409d009e0ec502eaabe321f86b5197a881e9b765252ec8a75d6957596d",
+    "plain_len": 131072
+   },
+   "chunk-131073": {
+    "plain_sha256": "dd84db969f4ff2abb79c8c2fbc06e8d8e02c46d6481c958e057f7ad7a24c58a7",
+    "plain_len": 131073
+   },
+   "commit": "3c5f2fade37c22f565e6a60fd00e8d3d194ee031",
+   "pyrage_writes": [
+    "397:        return pyrage.encrypt(bytes(data), [r._py for r in rs])",
+    "543:        return pyrage.encrypt_io(reader, writer, [r._py for r in rs])",
+    "570:    return passphrase.encrypt(bytes(data), password)"
+   ],
+   "files": {
+    "archive.age": "d2edb29faa3fc620c7592cfac02bca1d67e89fc374bf2ab9133d3808e6c3a88f",
+    "backup.age": "372f1a2b91b0ae99b95bc4de8e3a5d9901f3e1b5637d923b7dc8aabbaf0ea3ca",
+    "chunk-0.age": "7cdcfc98b51a47b48a6e9f7c13a0e7353f5e382d663e36ca943130e9649dbd40",
+    "chunk-131072.age": "01dde0dff4374bc63b5ffb193dce5018b2a8612d7f8d9a3e52f36f991775f0d2",
+    "chunk-131073.age": "a76d0e980c089239885f55e9e1f6e30278f175445662ac68186400d05b9f58a9",
+    "wrap.age": "d436e34cb0e52f9ad2f82c4959b07994d2a17376a0229573b23ab0932a2082d7"
+   }
+  }
+ }
+}

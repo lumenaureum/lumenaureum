@@ -120,8 +120,10 @@ def start_scheduler(app, connect, db_path, faces_dir):
     PATHS.update(db=Path(db_path), faces=Path(faces_dir))
 
     def loop():
+        import jobs
         time.sleep(90)
         while True:
+            jobs.beat("backup", 60, longest=7 * 24 * 3600)
             try:
                 run_if_due(connect, db_path, faces_dir)
             except Exception:

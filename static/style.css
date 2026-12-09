@@ -1953,8 +1953,9 @@ a.ui-thumb-file .ms { font-size: 36px; }
 .sui-theme-sw::after { content: ""; position: absolute; left: 6px; right: 6px; top: 13px; height: 14px; border-radius: 3px; background: #1b1815; }
 .sui-theme-light { background: linear-gradient(#2b2620 0 8px, #efe8da 8px); }
 .sui-theme-light::after { background: #f8f3e9; box-shadow: 0 0 0 1px #ddd3c1; }
-.sui-theme-auto { background: linear-gradient(#2b2620 0 8px, transparent 8px), linear-gradient(110deg, #12100e 50%, #efe8da 50%); }
-.sui-theme-auto::after { background: linear-gradient(110deg, #1b1815 50%, #f8f3e9 50%); }
+
+.sui-theme-auto { background: linear-gradient(90deg, #12100e 50%, #f8f3e9 50%); }
+.sui-theme-auto::after { display: none; }
 .sui-unsaved:not([hidden]) { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--gold); }
 .sui-upload { margin: 0 0 14px; }
 .sui-upload-now { margin: 4px 0 8px; font-size: 13px; }
@@ -2141,4 +2142,10 @@ form > .sui-sec.sui-card, .sui-sec.sui-card + form, form + .sui-sec.sui-card { m
 form.sui-form:has(> .sui-card) { margin: 0; }
 .sui-head + .sui-card, .sui-head + form > .sui-card { margin-top: 18px; }
 .ui-sec-head > .ui-sec-acts { margin: 0; gap: 8px; flex-wrap: nowrap; }
+
+
+.ui-demo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 14px; padding: 10px 14px;
+  border: 1px solid var(--gold); border-radius: 8px; font-size: 14px; }
+.ui-demo > span { flex: 1 1 260px; }
+.ui-demo .ui-action { margin: 0; }
 

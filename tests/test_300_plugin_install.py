@@ -58,7 +58,6 @@ def use_test_keys(monkeypatch, P=None):
 
     if P is None:
         import plugin_install as P
-    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY", PUB)
     monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY_MLDSA87", MLPUB)
     return P
 
@@ -72,7 +71,9 @@ def build(key=KEY, name=NAME, version="1.0.0", min_app="1.0", files=None, sign=T
     if sign == "ed":
         m["signature"] = base64.b64encode(key.sign(P.signed_bytes(m))).decode()
     elif sign:
-        m = P.sign_manifest(m, mlkey, None if sign == "ml" else key)
+        m = P.sign_manifest(m, mlkey)
+        if sign == "both":
+            m["signature"] = base64.b64encode(key.sign(P.signed_bytes(m))).decode()
     if package:
         m["package"] = package
     if after:
@@ -135,13 +136,36 @@ def on(A, name=NAME):
 
 def turn_on(A, name=NAME):
 
-    import plugin_install as P
     con = A.connect()
     con.execute("INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value='1'",
                 (f"plugin_on_{name}",))
     con.commit()
     con.close()
-    P.set_on(name, True)
+
+def plant_folder(root, m, files, on=True):
+
+    folder = root / "plugins" / m["name"]
+    folder.mkdir(parents=True, exist_ok=True)
+    for p_, b_ in files.items():
+        (folder / p_).parent.mkdir(parents=True, exist_ok=True)
+        (folder / p_).write_bytes(b_)
+    (folder / "manifest.json").write_text(json.dumps(m, sort_keys=True, indent=1) + "\n")
+    if on:
+        (folder / ".on").touch()
+    return folder
+
+def switch(A, name=NAME):
+
+    con = A.connect()
+    try:
+        r = con.execute("SELECT value FROM settings WHERE key=?", (f"plugin_on_{name}",)).fetchone()
+        return r[0] if r else None
+    finally:
+        con.close()
+
+def P_stored(con):
+    import plugin_install as P
+    return P.stored(con)
 
 def text(r):
     import html
@@ -158,13 +182,13 @@ def test_the_signed_bytes_are_pinned(keyed):
     m, data = build()
     assert P.verify_package(data)[0]["name"] == NAME
     spaced = json.dumps(m, indent=4).encode()
-    assert P.parse_manifest(spaced)["signature"] == m["signature"]
+    assert P.parse_manifest(spaced)["signature_mldsa87"] == m["signature_mldsa87"]
 
 @pytest.mark.parametrize("case", ["bad_hash", "bad_signature", "unsigned", "wrong_key", "extra_file", "missing_file",
                                   "traversal", "symlink", "outside_assets"])
 def test_a_package_that_does_not_check_out_is_refused(keyed, case):
     P = keyed
-    other, _pub = new_key()
+    other, _pub = new_mldsa_key()
     if case == "bad_hash":
         _m, data = build()
         m = json.loads(zipfile.ZipFile(io.BytesIO(data)).read("manifest.json"))
@@ -181,7 +205,7 @@ def test_a_package_that_does_not_check_out_is_refused(keyed, case):
         _m, data = build(sign=False)
         words = P.UNSIGNED
     elif case == "wrong_key":
-        _m, data = build(key=other)
+        _m, data = build(mlkey=other)
         words = P.BAD_SIG
     elif case == "extra_file":
         _m, data = build(extra=lambda z: z.writestr(f"{NAME}_assets/more.txt", b"not signed"))
@@ -249,22 +273,22 @@ def test_with_no_key_set_every_plugin_is_refused(monkeypatch):
     with pytest.raises(P.Refused) as e:
         P.verify_package(data)
     assert e.value.words == P.NO_KEY
-    assert open(os.path.join(ROOT, "plugin_install.py")).read().count('\nPLUGIN_SIGNING_KEY = "uT2STQ03ZoKPNb3Tdb4V5IDffJuTvYtTsCB30rFnpvU="\n') == 1
 
 def test_the_mldsa_key_is_shipped():
     import plugin_install as P
     from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PublicKey
     MLDSA87PublicKey.from_public_bytes(base64.b64decode(P.PLUGIN_SIGNING_KEY_MLDSA87, validate=True))
 
-def test_both_signatures_valid_installs(keyed):
+def test_a_package_with_the_old_second_signature_still_installs(keyed):
+
     P = keyed
-    m, data = build()
+    m, data = build(sign="both")
     assert m["signature"] and m["signature_mldsa87"] and P.verify_package(data)[0]["name"] == NAME
     assert len(base64.b64decode(m["signature_mldsa87"])) == 4627
 
 def test_mldsa_alone_installs(keyed):
     P = keyed
-    m, data = build(sign="ml")
+    m, data = build()
     assert not m.get("signature") and P.verify_package(data)[0]["signature_mldsa87"] == m["signature_mldsa87"]
 
 def test_ed25519_only_is_refused_with_plain_words(keyed):
@@ -275,16 +299,18 @@ def test_ed25519_only_is_refused_with_plain_words(keyed):
         P.verify_package(data)
     assert e.value.words == P.OLD_SIGNATURE and "Ask whoever made it for an updated package" in e.value.words
 
-@pytest.mark.parametrize("which", ["ed25519", "mldsa87"])
-def test_one_bad_signature_of_two_is_refused(keyed, which):
+def test_the_old_second_signature_is_not_read(keyed):
+
     P = keyed
-    if which == "ed25519":
-        _m, data = build(key=new_key()[0])
-    else:
-        _m, data = build(mlkey=new_mldsa_key()[0])
+    for sig in (base64.b64encode(new_key()[0].sign(b"x")).decode(), "not a signature"):
+        _m, data = build(after=lambda m, s_=sig: m.__setitem__("signature", s_))
+        assert P.verify_package(data)[0]["name"] == NAME
+    _m, data = build(sign="both", mlkey=new_mldsa_key()[0])
     with pytest.raises(P.Refused) as e:
         P.verify_package(data)
     assert e.value.words == P.BAD_SIG
+    assert not hasattr(P, "PLUGIN_SIGNING_KEY")
+    assert "asymmetric.ed25519" not in open(os.path.join(ROOT, "plugin_install.py")).read()
 
 def test_a_swapped_or_altered_mldsa_signature_is_refused(keyed):
     P = keyed
@@ -339,7 +365,7 @@ def test_from_a_link_follows_redirects_on_https_and_refuses_http(keyed, tmp_path
         with pytest.raises(P.Refused, match="isn't https://"):
             P.from_link(srv.url + "/to-http.json")
         n = len(srv.requests)
-        bad, _d = build(key=new_key()[0], package="pkg/sample_tool-1.0.0.zip")
+        bad, _d = build(mlkey=new_mldsa_key()[0], package="pkg/sample_tool-1.0.0.zip")
         srv_routes["/bad.json"] = json.dumps(bad).encode()
         with pytest.raises(P.Refused) as e:
             P.from_link(srv.url + "/bad.json")
@@ -401,9 +427,7 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     assert "Added sample_tool 1.0.0. It stays off until you turn it on." in notice(c)
     assert "Restart the studio for it to take effect." in notice(c)
     assert recorded(A) == ["plugin_package_sample_tool"]
-    folder = tmp_path / "plugins" / NAME
-    assert (folder / f"{NAME}_assets" / "note.txt").read_bytes() == b"from the assets folder"
-    assert sorted(os.listdir(folder)) == ["manifest.json", f"{NAME}.py", f"{NAME}_assets", f"{NAME}_data.json"]
+    assert not (tmp_path / "plugins").exists()
     page = text(c.get("/settings/plugins", environ_base=E))
     assert "Version 1.0.0. It loads at the next start." in page and "Restart the studio for the plugin changes" in page
     con = A.connect()
@@ -420,11 +444,11 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     assert c.get("/sample-tool", environ_base=E).status_code == 404
     assert "Sample tool reminder" not in text(c.get("/", environ_base=E))
     page = text(c.get("/settings/plugins", environ_base=E))
-    assert "Added from Lumen Aureum, version 1.0.0. While it is off, nothing of it runs." in page
+    assert "Added from Lumen Aureum, signed. Version 1.0.0." in page and "While it is off, nothing of it runs." in page
     assert "Version 1.0.0. Off: nothing of it runs until you turn it on." in page
     r = c.post("/settings/plugins", data={"name": NAME, "turn": "on"}, environ_base=E)
     assert r.status_code == 302 and "Turned sample_tool on. Restart the studio for it to take effect." in notice(c)
-    assert (tmp_path / "plugins" / NAME / ".on").is_file() and A.PLUGIN_CHANGES
+    assert switch(A) == "1" and A.PLUGIN_CHANGES and not (tmp_path / "plugins").exists()
     assert "On at the next start" in text(c.get("/settings/plugins", environ_base=E))
 
     A, c = studio(tmp_path, monkeypatch)
@@ -440,8 +464,10 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     _m, older = build(version="0.9.0")
     add_file(A, c, older)
     assert "already has sample_tool 1.1.0" in notice(c)
-    assert json.loads((tmp_path / "plugins" / NAME / "manifest.json").read_text())["version"] == "1.1.0"
-    assert (tmp_path / "plugins" / NAME / ".on").is_file()
+    con = A.connect()
+    assert P_stored(con)[NAME]["manifest"]["version"] == "1.1.0"
+    con.close()
+    assert switch(A) == "1"
 
     import plugin_install as P
     asked = []
@@ -449,7 +475,7 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     r = c.post("/settings/plugins", data={"name": NAME}, environ_base=E)
     assert asked and "Turned Sample tool off. The studio restarts now for it to take effect" in notice(c)
     monkeypatch.setattr(P, "restart_soon", lambda: False)
-    assert not (tmp_path / "plugins" / NAME / ".on").exists() and not on(A)
+    assert not on(A)
     assert c.get("/sample-tool", environ_base=E).status_code == 404
     monkeypatch.delenv("LA_SAMPLE_TOOL_REGISTERED")
     A, c = studio(tmp_path, monkeypatch)
@@ -457,7 +483,7 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
 
     r = c.post("/settings/plugins/remove", data=dict(confirm(A), name=NAME), environ_base=E)
     assert r.status_code == 302 and "Removed sample_tool." in notice(c)
-    assert recorded(A) == [] and not (tmp_path / "plugins" / NAME).exists()
+    assert recorded(A) == [] and not (tmp_path / "plugins").exists()
     con = A.connect()
     assert con.execute("SELECT COUNT(*) FROM settings WHERE key='plugin_on_sample_tool'").fetchone()[0] == 0
     con.close()
@@ -487,7 +513,7 @@ def test_add_from_a_link_in_the_studio(keyed, tmp_path, monkeypatch):
 
 def test_refusals_in_the_studio_add_nothing(keyed, tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)
-    for data, words in ((build(sign=False)[1], "isn't signed"), (build(key=new_key()[0])[1], "signature doesn't match"),
+    for data, words in ((build(sign=False)[1], "isn't signed"), (build(mlkey=new_mldsa_key()[0])[1], "signature doesn't match"),
                         (build(name="gallery", files={"gallery.py": CODE})[1], "already part of Lumen Aureum"),
                         (build(name="print_core", files={"print_core.py": CODE})[1], "already part of Lumen Aureum"),
                         (build(min_app="99.0")[1], "needs Lumen Aureum 99.0"), (b"not a zip", "isn't a Lumen Aureum")):
@@ -519,30 +545,41 @@ def test_owner_only_and_confirmed_with_password_and_two_factor(keyed, tmp_path, 
     r = stranger.post("/settings/plugins/remove", data=dict(confirm(A), name=NAME), environ_base=E)
     assert "/login" in r.headers["Location"] and recorded(A) == ["plugin_package_sample_tool"]
 
-def test_a_changed_folder_is_refused_at_start_and_put_back_at_sign_in(keyed, tmp_path, monkeypatch):
+def _swap_package(A, data, manifest=None):
+
+    con = A.connect()
+    rec = json.loads(con.execute("SELECT value FROM settings WHERE key='plugin_package_sample_tool'").fetchone()[0])
+    rec["package"] = base64.b64encode(data).decode()
+    if manifest is not None:
+        rec["manifest"] = manifest
+    con.execute("UPDATE settings SET value=? WHERE key='plugin_package_sample_tool'", (json.dumps(rec),))
+    con.commit()
+    con.close()
+
+def test_the_database_copy_is_checked_again_at_every_unlock(keyed, tmp_path, monkeypatch):
+
     A, c = studio(tmp_path, monkeypatch)
-    add_file(A, c, build()[1])
+    m, good = build()
+    add_file(A, c, good)
     assert "Added sample_tool" in notice(c), notice(c)
-    folder = tmp_path / "plugins" / NAME
     turn_on(A)
-    for change in ("code", "extra", "link"):
-        if change == "code":
-            (folder / f"{NAME}.py").write_bytes(CODE + b"\n# changed\n")
-        elif change == "extra":
-            (folder / f"{NAME}_assets" / "planted.txt").write_bytes(b"x")
-        else:
-            os.symlink("/etc/hostname", folder / f"{NAME}_assets" / "planted")
-        fresh_modules()
-        import app as A
-        assert NAME not in A.LOADED, change
+    m = json.loads(zipfile.ZipFile(io.BytesIO(good)).read("manifest.json"))
+    for change in ("code", "extra"):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for p_, b_ in FILES.items():
+                z.writestr(p_, b_ + b"\n# changed\n" if change == "code" and p_.endswith(".py") else b_)
+            if change == "extra":
+                z.writestr(f"{NAME}_assets/planted.txt", b"x")
+        _swap_package(A, buf.getvalue())
+        monkeypatch.delenv("LA_SAMPLE_TOOL_RAN", raising=False)
+        A, c = studio(tmp_path, monkeypatch)
+        assert NAME not in A.LOADED and "LA_SAMPLE_TOOL_RAN" not in os.environ, change
         assert A.PLUGIN_ERRORS == [f"{NAME} (added): its files changed since it was added"], change
-        c = signed_in_client(A)
-        assert A.PLUGIN_CHANGES
         page = text(c.get("/settings/plugins", environ_base=E))
         assert "Didn't load at the last start: its files changed since it was added." in page
-        assert "Plugins that didn't load at the last start" in page
-        assert sorted(os.listdir(folder / f"{NAME}_assets")) == ["note.txt"]
-        assert (folder / f"{NAME}.py").read_bytes() == CODE
+        assert not (tmp_path / "plugins").exists()
+    _swap_package(A, good)
     A, c = studio(tmp_path, monkeypatch)
     assert NAME in A.LOADED and not A.PLUGIN_ERRORS
 
@@ -554,8 +591,6 @@ def test_a_plugin_added_before_1_8_with_only_the_older_signature_stops_loading(k
     assert "Added sample_tool" in notice(c), notice(c)
     turn_on(A)
     old_m, old_zip = build(sign="ed")
-    folder = tmp_path / "plugins" / NAME
-    (folder / "manifest.json").write_text(json.dumps(P.parse_manifest(json.dumps(old_m).encode())))
     con = A.connect()
     rec = json.loads(con.execute("SELECT value FROM settings WHERE key='plugin_package_sample_tool'").fetchone()[0])
     rec["manifest"] = P.parse_manifest(json.dumps(old_m).encode())
@@ -590,7 +625,6 @@ def test_with_no_key_nothing_is_added_and_nothing_added_before_loads(tmp_path, m
 RUN_ENV = """
 import sys; sys.path.insert(0, 'tests')
 import plugin_install as P
-P.PLUGIN_SIGNING_KEY = PUBKEY
 P.PLUGIN_SIGNING_KEY_MLDSA87 = MLPUBKEY
 """
 
@@ -598,7 +632,7 @@ def _run(code, data):
     env = dict(os.environ, CRM_TESTING="1", CRM_PLUGIN_ADD="1", CRM_DB=str(data / "crm.db"), CRM_STORAGE_CFG=str(data / "storage.json"),
                CRM_PHOTOS_ROOT=str(data.parent / "photos"), CRM_GALLERY_ROOT=str(data / "galleries"),
                CRM_GALLERY_SYNC="0")
-    r = subprocess.run([sys.executable, "-c", (RUN_ENV + code).replace("MLPUBKEY", repr(MLPUB)).replace("PUBKEY", repr(PUB))], cwd=ROOT, env=env,
+    r = subprocess.run([sys.executable, "-c", (RUN_ENV + code).replace("MLPUBKEY", repr(MLPUB))], cwd=ROOT, env=env,
                        capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-4000:]
     return r.stdout
@@ -644,10 +678,10 @@ r = c.post('/setup/restore', data={'go': 'check', 'source': 'folder:' + names[0]
 print('checked', r.status_code)
 r = c.post('/setup/restore', data={'go': 'restore'}, **ip)
 print('restored', r.status_code)
-print('folder', sorted(os.listdir(A.DB_PATH.parent / 'plugins' / 'sample_tool')))
+print('folder', (A.DB_PATH.parent / 'plugins').exists())
 """.replace("VAULT", repr(str(vault))).replace("SECRET", repr(secret)), new)
     assert "checked 302" in out and "restored 200" in out, out
-    assert "folder ['.on', 'manifest.json', 'sample_tool.py', 'sample_tool_assets', 'sample_tool_data.json']" in out, out
+    assert "folder False" in out, out
     out = _run("""
 from helpers import signed_in_client
 import app as A
@@ -659,11 +693,13 @@ with A.app.test_request_context():
 """, new)
     assert "before False" in out and "loaded True []" in out and "on True" in out, out
 
-def test_a_restore_sets_the_plugins_folder_aside_and_follows_the_restored_database(keyed, tmp_path, monkeypatch):
+def test_a_restore_sets_an_old_plugins_folder_aside_and_writes_nothing(keyed, tmp_path, monkeypatch):
 
     P = keyed
     A, c = studio(tmp_path, monkeypatch)
     add_file(A, c, build()[1])
+    m, data = build()
+    plant_folder(tmp_path, m, P.verify_package(data)[1])
     (tmp_path / "plugins" / "stale_one").mkdir()
     aside = tmp_path / "set-aside" / "now"
     aside.mkdir(parents=True)
@@ -672,30 +708,17 @@ def test_a_restore_sets_the_plugins_folder_aside_and_follows_the_restored_databa
     assert P.after_restore in restore.AFTER_APPLY
     P.after_restore(datakey.dk(), aside)
     assert sorted(os.listdir(aside / "plugins")) == ["sample_tool", "stale_one"]
-    assert sorted(os.listdir(tmp_path / "plugins")) == [NAME]
-    assert P.check_folder(NAME)[0]["version"] == "1.0.0"
+    assert not (tmp_path / "plugins").exists()
 
-def test_a_planted_marker_only_turns_on_a_signed_plugin_and_sign_in_takes_it_back(keyed, tmp_path, monkeypatch):
+def test_a_planted_folder_never_runs_and_goes_at_unlock(keyed, tmp_path, monkeypatch):
 
+    P = keyed
     A, c = studio(tmp_path, monkeypatch)
-    add_file(A, c, build()[1])
-    folder = tmp_path / "plugins" / NAME
-    (folder / ".on").touch()
-    A, c = studio(tmp_path, monkeypatch)
-    assert NAME not in A.LOADED and NAME in A.ADDED_OFF and not on(A)
-    assert c.get("/sample-tool", environ_base=E).status_code == 404
-    assert not (folder / ".on").exists() and A.PLUGIN_CHANGES
-    (folder / ".on").touch()
-    (folder / f"{NAME}.py").write_bytes(CODE + b"\nprint('not signed')\n")
+    m, data = build()
+    plant_folder(tmp_path, m, P.verify_package(data)[1], on=True)
     monkeypatch.delenv("LA_SAMPLE_TOOL_RAN", raising=False)
-    fresh_modules()
-    import app as A
-    assert NAME not in A.LOADED and "LA_SAMPLE_TOOL_RAN" not in os.environ
-    assert A.PLUGIN_ERRORS == [f"{NAME} (added): its files changed since it was added"]
-    (folder / f"{NAME}.py").write_bytes(CODE)
-    (folder / ".on").unlink()
-    os.symlink("/etc/hostname", folder / ".on")
-    fresh_modules()
-    import app as A
-    assert NAME not in A.LOADED and A.PLUGIN_ERRORS
+    A, c = studio(tmp_path, monkeypatch)
+    assert NAME not in A.LOADED and NAME not in A.ADDED_OFF and "LA_SAMPLE_TOOL_RAN" not in os.environ
+    assert not A.PLUGIN_ERRORS and not (tmp_path / "plugins").exists()
+    assert c.get("/sample-tool", environ_base=E).status_code == 404
 

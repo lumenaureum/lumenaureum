@@ -16,7 +16,7 @@ one of the libraries listed at the end.
 | The database | SQLCipher 4: AES-256-CBC with an HMAC-SHA-512 check on every page, under a raw 256-bit key made from the data key (HKDF-SHA-256, salt `lumen-aureum`, info `sqlcipher`) | SQLCipher, with its own built-in OpenSSL | Yes (symmetric) |
 | The data key | 256 random bits; never written in the clear (see the next two rows) | Python `secrets` | Yes (symmetric) |
 | The data key, wrapped by your sign-in password | age passphrase mode (scrypt, about one second of work); unwrapping it is the password check | pyrage | Yes (symmetric) |
-| The data key, wrapped by your master key | age, sealed to the master key: ML-KEM-768 + X25519 hybrid (`mlkem768x25519`) | age v1.4.0, the official program, pinned by SHA-256 | Yes |
+| The data key, wrapped by your master key | age, sealed to the master key: ML-KEM-768 + X25519 hybrid (`mlkem768x25519`) | age v1.4.0, built from its release source, pinned by SHA-256 | Yes |
 | The keyring's check value, and the keyed hash of your email in it | HMAC-SHA-256 under subkeys of the data key (HKDF-SHA-256) | cryptography (pyca) | Yes (symmetric) |
 | Face photos, storage settings, calendar sign-ins | AES-256-GCM under subkeys of the data key (HKDF-SHA-256), each with its own label | cryptography (pyca) | Yes (symmetric) |
 | Your photos | AES-256-GCM in 1 MiB records, one random 256-bit key per photo ([photo-format.md](photo-format.md)) | cryptography (pyca) | Yes (symmetric) |
@@ -27,7 +27,7 @@ one of the libraries listed at the end.
 | Photos sealed into the vault (delivered sessions) | the same AES-256-GCM file as on upload, under its own 256-bit key; that key only in the vault's key record (row above) | cryptography (pyca) | Yes (symmetric). The 1.8 upgrade gives each one a new key, so a key record or database backup from before it opens none of the current copies, with these exceptions, each named in the upgrade's summary: a photo the owner chose to keep on its old key (it didn't check out under a new one), a photo left on the old master key because that key wasn't given ("left"), a missing or damaged one, and a copy on a second vault location the upgrade couldn't bring onto the new key (a copy finished from the checked new copy beside it is not one) |
 | Each backup's fingerprint, checked before a restore | SHA-256 of the sealed file | Python standard library | Yes |
 | The deletion list (`deletions.json`) | each entry signed with HMAC-SHA-256, under a key kept in the database | Python standard library | Yes (symmetric) |
-| Older records and backups from before the 1.8 upgrade | age, X25519: read only once the upgrade has run, never written again | pyrage | No: read only |
+| Older records and backups from before the 1.8 upgrade | age, X25519: read only once the upgrade has run, never written again | age v1.4.0 (pyrage before 1.8.3; files made by every earlier release are tested to open) | No: read only |
 
 The 1.8 upgrade also replaces the data key: every photo here is encrypted again under a new key, every photo sealed
 into the vault gets a new key, every plain-folder session archive is sealed again to a new post-quantum session key,
@@ -94,7 +94,7 @@ bytes of its SHA-384. The older P-256 key is kept only to open LAS1 messages.
 
 | What | Signed with | Post-quantum |
 |---|---|---|
-| Plugin packages | ML-DSA-87 (FIPS 204), required; Ed25519 alongside, optional (must verify when present); every file listed by size and SHA-256 | Yes (ML-DSA) |
+| Plugin packages | ML-DSA-87 (FIPS 204), the only signature checked; every file listed by size and SHA-256 | Yes (ML-DSA) |
 | Release images | cosign keyless signatures and GitHub build attestations (Sigstore, ECDSA) | No: Sigstore's to upgrade |
 
 ## Connections
@@ -130,8 +130,8 @@ program's own. Passphrases are drawn word by word with `secrets`, never typed or
 |---|---|---|
 | cryptography (pyca) | 50.0.2, with its own built-in OpenSSL 4.0.3 | AES-256-GCM, HKDF, ECDH P-384 and P-256, ECDSA P-384 certificates, ML-DSA-87, Ed25519, RSA (calendar tokens), and ML-KEM inside SSH |
 | SQLCipher (the `sqlcipher3` package) | 0.6.5 (SQLCipher 4), with its own built-in OpenSSL 3.6.0 | the database |
-| age (the official Go program) | v1.4.0, checked by SHA-256 at build and before first use; its releases carry Sigsum transparency-log proofs, checked when the pin was set | ML-KEM-768 + X25519 keys and files |
-| pyrage | 1.4.0 | the password wrap (scrypt), and reading older X25519 files |
+| age (the Go program) | v1.4.0, from the release commit, built with the age project's release recipe and Go 1.27.5 (reproducible: Go 1.27.0 gives the official programs byte for byte, and those carry Sigsum transparency-log proofs); checked by SHA-256 at build and before first use | ML-KEM-768 + X25519 keys and files, and the older X25519 ones |
+| pyrage | 1.4.0 | the password wrap (scrypt) only |
 | paramiko | 5.1.0 | SFTP (SSH) |
 | Python's `ssl`, `hashlib`, `hmac`, `secrets` | Python 3.13, with Debian's OpenSSL 3.5 | TLS, SHA-256/384/512, PBKDF2, HMAC, random numbers |
 | Werkzeug | 3.1.9 | recovery code hashes |

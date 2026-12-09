@@ -10,7 +10,7 @@ from helpers import fresh_modules, signed_in_client
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "db-1.7.0"
 FILES = ("crm.db", "keyring.json", "deletions.json", "doc-numbers.json", "ntfy.json")
-SCHEMA, NOW = 11, 12
+SCHEMA, NOW = 11, 13
 ARCA_COLS = ["id", "session_id", "part", "parts", "set_id", "made_at", "photo_count", "bytes", "fingerprint",
              "host_path", "collect_state", "collected_at", "host_fp", "host_name", "host_gone"]
 
@@ -51,19 +51,20 @@ def test_the_fixture_is_a_1_7_0_database():
 
 def test_the_update_adds_sealed_file_delivery_and_keeps_every_record(tmp_path, monkeypatch):
     A, c, seen = _open(tmp_path, monkeypatch)
-    assert A.SCHEMA_VERSION == NOW == SCHEMA + 1
+    assert A.SCHEMA_VERSION == NOW > SCHEMA
     assert seen["kinds"] == ["upgrade"] and seen["schema"] == SCHEMA
     con = A.connect()
     try:
         assert con.execute("PRAGMA user_version").fetchone()[0] == NOW
         cols = [r[1] for r in con.execute("PRAGMA table_info(sessions)")]
-        assert cols[-3:] == ["delivery", "arca_since", "arca_word_ref"]
+        i_ = cols.index("delivery")
+        assert cols[i_:i_ + 3] == ["delivery", "arca_since", "arca_word_ref"]
         assert [r[1] for r in con.execute("PRAGMA table_info(arca_files)")] == ARCA_COLS
         assert con.execute("SELECT COUNT(*) FROM arca_files").fetchone()[0] == 0
 
         assert con.execute("SELECT COUNT(*) FROM sessions WHERE delivery IS NOT NULL OR arca_since IS NOT NULL "
                            "OR COALESCE(arca_word_ref, '') != ''").fetchone()[0] == 0
-        after = [tuple(r)[:-3] for r in con.execute("SELECT * FROM sessions ORDER BY id")]
+        after = [tuple(r)[:i_] for r in con.execute("SELECT * FROM sessions ORDER BY id")]
         for t, n in seen["counts"].items():
 
             if t not in ("audit", "settings", "log", "photo_orphans"):

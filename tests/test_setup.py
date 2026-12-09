@@ -38,7 +38,7 @@ def test_business_step_sets_time_zone_and_sun(env):
     A, c, _ = env
     r = post(c, "/setup/business", business_name="North Light Photo", photographer_name="Sam Rivera",
              timezone="America/Chicago", home_zip="66952")
-    assert r.headers["Location"].endswith("/setup/storage")
+    assert r.headers["Location"].endswith("/")
     import sun
     assert A.TZ.key == "America/Chicago" and sun.TZ.key == "America/Chicago"
     assert sun.HOME and abs(sun.HOME[0] - 39.8) < 0.3
@@ -106,11 +106,8 @@ def test_rules_survive_a_restart(env, monkeypatch):
 def test_cannot_finish_without_required_steps_then_finishes(env):
     A, c, tmp = env
     r = post(c, "/setup/network")
-    assert b"Still needed" in r.data and b"Your business" in r.data
-    post(c, "/setup/business", business_name="B", photographer_name="P", timezone="UTC")
-    vault = tmp / "vault"; vault.mkdir()
-    post(c, "/setup/storage", primary_type="local", primary_path=str(vault), primary_init="1", backup_time="02:40")
-    r = post(c, "/setup/network")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/setup/business")
+    r = post(c, "/setup/business", business_name="B", photographer_name="P", timezone="UTC")
     assert r.status_code == 302 and r.headers["Location"].endswith("/")
     assert c.get("/", environ_base=E).status_code == 200
     assert b'aria-label="Settings"' in c.get("/setup/money", environ_base=E).data
@@ -127,24 +124,23 @@ def test_storage_settings_are_encrypted_on_disk(env):
 def test_optional_step_can_use_defaults(env):
     A, c, _ = env
     r = post(c, "/setup/money", skip="1")
-    assert r.headers["Location"].endswith("/setup/tax")
+    assert r.headers["Location"].endswith("/setup/business")
     r = post(c, "/setup/business", skip="1")
     assert r.status_code == 200 and b"business name" in r.data
 
 def test_finish_setting_up_list_is_in_the_alert_bell(env):
 
     A, c, tmp = env
-    post(c, "/setup/business", business_name="B", photographer_name="P", timezone="UTC")
     vault = tmp / "vault"; vault.mkdir()
     post(c, "/setup/storage", primary_type="local", primary_path=str(vault), primary_init="1", backup_time="02:40")
-    post(c, "/setup/network")
+    post(c, "/setup/business", business_name="B", photographer_name="P", timezone="UTC")
     today = c.get("/", environ_base=E).get_data(as_text=True)
-    assert "Setting up" not in today and "starter prices" not in today and "business email" not in today
+    assert "Setting up" not in today and "starter prices" not in today
+    assert "Finish your studio: contact details" in today and "Finish your studio: online galleries" in today
     page = c.get("/alerts", environ_base=E).get_data(as_text=True)
-    for line in ("approve each where you use it", "starter prices", "business email", "second backup location",
-                 "online galleries"):
+    for line in ("approve each where you use it", "starter prices", "second backup location"):
         assert line in page, line
-    assert "first client" not in page
+    assert "first client" not in page and "business email" not in page and "Set up online galleries" not in page
     post(c, "/settings/review/agreement")
     page = c.get("/alerts", environ_base=E).get_data(as_text=True)
     assert "approve each where you use it" not in page
@@ -329,7 +325,6 @@ def test_second_copy_on_the_same_disk_is_a_warning_you_can_accept(env, monkeypat
     A, c, tmp = env
     import setup
     monkeypatch.setattr(setup, "same_disk", lambda x_, y_: "va" in str(x_) + str(y_) and "vb" in str(x_) + str(y_))
-    post(c, "/setup/business", business_name="B", photographer_name="P", timezone="UTC")
     a, b = tmp / "va", tmp / "vb"
     a.mkdir(); b.mkdir()
     form = dict(primary_type="local", primary_path=str(a), primary_init="1", secondary_type="local",

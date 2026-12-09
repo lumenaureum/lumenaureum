@@ -129,8 +129,8 @@ Then open `https://<that machine's address>:8780` from a device on your network.
 doesn't know the certificate: check that the fingerprint it shows matches the one in the log, then accept it. Setup
 asks for the setup code (in the log, `docker compose logs lumenaureum`, and in the file `SETUP-CODE.txt` in your `data`
 folder: on a Mac or Windows PC open it; on Linux or a NAS only the app's user can read it, so use
-`sudo cat data/SETUP-CODE.txt`), then your account, two-factor, your master key, your business details, where
-backups go, your terms and prices. If you reach it by a name (for example `nas.local`) rather than an address, add
+`sudo cat data/SETUP-CODE.txt`), then your account, two-factor, your master key, and your business name and your
+own name. The rest (where backups go, your terms and prices) waits on Today as Finish your studio lines. If you reach it by a name (for example `nas.local`) rather than an address, add
 that name to `CRM_HOSTNAMES` in compose.yaml.
 [docs/getting-started.md](docs/getting-started.md) walks through it and marks the choices that are hard to change later.
 

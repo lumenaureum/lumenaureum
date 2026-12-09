@@ -16,9 +16,12 @@
   <div class="ui-btnrow">{% for st_ in ('inquiry', 'quoted', 'booked') %}{{ ui.action(url_for('session_stage', sid=s.id), 'Reopen at ' ~ stage_label[st_], dict(stage=st_), here, 'quiet', inplace=false) }}{% endfor %}</div>
 {% endcall %}{% endif %}
 
+{% include "_private_erase.html" %}
+
 
 {% call ui.section('Session', id='shoot') %}
   {% include "_edit_clash.html" %}
+  {% if s.notes_private is not none %}{{ ui.private_bar('private-show', url_for('session_edit', sid=s.id) ~ '#shoot') }}{% endif %}
   <form method="post" action="{{ url_for('session_save', sid=s.id) }}"><input type="hidden" name="seen" value="{{ edit_stamp('sessions', s.id) }}">{% if back_details_ %}<input type="hidden" name="back" value="{{ back_details_ }}">{% endif %}
     <div class="ui-form-grid">
       <label><span>Title</span><input name="title" maxlength="200" value="{{ s.title }}"{% if C.is_place(s.type) %} placeholder="Property address"{% endif %}></label>
@@ -44,7 +47,7 @@
     <div class="ui-form-row" role="group" aria-labelledby="subjects-l">{% for m in members %}<label class="ui-check"><input type="checkbox" name="subjects" value="{{ m.id }}"{{ ' checked' if m.id in subj_ids }}>{{ m.name }}{% if minor_on(m, s.shoot_date) %} (minor){% endif %}</label>{% else %}<small class="ui-mute">No one on this client yet.</small>{% endfor %}</div>
     <div class="ui-form-grid">
       <label><span>Place{{ help("One place per line, the meeting place first.") }}</span><textarea name="stops" id="f-stops" rows="3">{{ s.stops }}</textarea></label>
-      <label><span>Notes</span><textarea name="notes" rows="3">{{ s.notes }}</textarea></label>
+      {% with h=s, erase_tick=true %}{% include "_private_field.html" %}{% endwith %}
       <label><span>Event</span><select name="event_id"><option value="">None</option>{% for e in events %}<option value="{{ e.id }}"{{ ' selected' if e.id == s.event_id }}>{{ e.name }}</option>{% endfor %}</select></label>
     </div>
     <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save details</button></div>

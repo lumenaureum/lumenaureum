@@ -2929,6 +2929,17 @@ def register(ctx):
             return dict(label="Deliver without picks", merge=False, post=url_for("gallery_no_picks", sid=s["id"]),
                         confirm="Make the next build the download gallery, without the client's picks?")
         if may_skip_picks(s) or may_share(s):
+            g_ = gal(s["id"])
+            if g_ and g_["built_at"] and not is_download(s["gallery_id"] or ""):
+
+                up_ = (g_["upload_state"] or "") == "up"
+                if uploaded(s["id"]) or uploaded(s["id"], "final"):
+                    ask_ = ("Build a download gallery in place of the proofing gallery?"
+                            + (" It goes online in place of the proofs once it is built." if up_ and has_host() else ""))
+                else:
+                    ask_ = "Make the next build a download gallery, in place of the proofing gallery?"
+                return dict(label="Share a download gallery", merge=True, confirm=ask_,
+                            post=url_for("gallery_no_picks", sid=s["id"]))
             return dict(label="Share a gallery", merge=True, confirm=None, post=url_for("gallery_no_picks", sid=s["id"]))
         return None
 
@@ -3257,6 +3268,8 @@ def register(ctx):
         OWN_FONT = lambda: own_
         brand["logo"] = settings_io.gallery_logo(look["gallery_bg"], brand.get("logo") or "", setting_("logo_dark_png"))
         return look
+
+    app.config["gallery_build_now"] = lambda sid: start_build(sid, "uploads", "", "1", sync=True)
 
     @app.post("/session/<int:sid>/gallery/build", endpoint="build_gallery")
     def build_gallery(sid):
@@ -5626,8 +5639,10 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
 
     def sync_loop():
         import time
+        import jobs
         time.sleep(20)
         while True:
+            jobs.beat("gallery check", SYNC_MIN * 60)
             if not ctx.unlocked():
                 time.sleep(60)
                 continue
@@ -6607,6 +6622,9 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         preview = None
         if g and g["built_at"]:
             preview = url_for("gallery_preview", gid=gid) + "#k=" + (g["ekey"] or g["key"])
+
+        preview_asks = (url_for("gallery_preview", gid=gid) + "#k=" + g["key"] + "&c=1"
+                        if preview and g["ekey"] and g["ekey"] != g["key"] else None)
         pct = round(100 * job["done"] / job["total"]) if job and job.get("total") else 0
         n_fin_ = len(uploaded(s["id"], "final"))
         left_ = []
@@ -6629,7 +6647,7 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
                                       n_new=new_photos(s, g, use_fin_),
                                       checked=last_checked(s["id"]),
                                       prints=offer_(s) if callable(offer_) else None,
-                                      preview=preview, expires=expires, exp_status=exp_status, ext_date=ext_date,
+                                      preview=preview, preview_asks=preview_asks, expires=expires, exp_status=exp_status, ext_date=ext_date,
                                       days=days, nice=ctx.nice, money=ctx.money, has_host=has_host(),
                                       can_restore=bool(g and g["upload_state"] == "removed" and has_host() and GID_OK.match(gid)
                                                        and not being_deleted(s)

@@ -448,9 +448,8 @@ def _agreement(A, sid, signed):
     con.execute("UPDATE documents SET status='signed', signed=? WHERE session_id=? AND kind='agreement'", (signed, sid))
     con.commit(); con.close()
 
-@pytest.mark.real_clock("needs an app change: the booked day comes from SQLite's date('now') (stage_log.at's default), "
-                        "a clock freeze_clock cannot reach")
 def test_the_deposit_is_due_on_the_signing_day(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     t0 = date.today()
     sid = _new(A, c, "family", subject_name="Ava", shoot_date=(t0 + timedelta(days=3)).isoformat())
@@ -520,9 +519,8 @@ def test_the_deposit_is_never_due_before_there_is_a_price(tmp_path, monkeypatch)
     con.commit(); con.close()
     assert _deposit_due(A, sid) == (t0 - timedelta(days=2)).isoformat()
 
-@pytest.mark.real_clock("needs an app change: the booked day comes from SQLite's date('now') (stage_log.at's default), "
-                        "a clock freeze_clock cannot reach")
 def test_a_type_with_no_agreement_keeps_the_booking_rule(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
     A, c = _app(tmp_path, monkeypatch)
     t0 = date.today()
     sid = _new(A, c, "family", subject_name="Ava", shoot_date=(t0 + timedelta(days=30)).isoformat())

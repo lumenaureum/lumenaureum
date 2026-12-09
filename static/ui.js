@@ -1021,3 +1021,25 @@ function uiSepFit() {
   }, { passive: true });
 })();
 
+(() => {
+  const bar = document.querySelector('[data-private-left]'); if (!bar) return;
+  const secs = parseInt(bar.dataset.privateLeft, 10); if (!(secs > 0)) return;
+  const HIDDEN = 'Private note, hidden';
+  setTimeout(() => {
+    document.querySelectorAll('[data-private-text]').forEach(el => { el.textContent = HIDDEN; });
+    document.querySelectorAll('[data-private-field]').forEach(box => {
+      const typed = [...box.querySelectorAll('textarea, input[type=checkbox]')].some(i => i.type === 'checkbox'
+        ? i.checked !== i.defaultChecked : i.value !== i.defaultValue);
+      if (typed) return;
+      const p = document.createElement('div'); p.className = 'ui-span-all';
+      const l = document.createElement('span'); l.className = 'ui-label'; l.textContent = 'Notes';
+      const t = document.createElement('p'); t.className = 'ui-mute'; t.textContent = HIDDEN;
+      p.append(l, t); box.replaceWith(p);
+    });
+    document.querySelectorAll('[data-private-left]').forEach(b => {
+      const s = document.createElement('span'); s.className = 'ui-mute'; s.textContent = 'Private notes are hidden again.';
+      b.replaceChildren(s); b.removeAttribute('data-private-left');
+    });
+  }, secs * 1000);
+})();
+

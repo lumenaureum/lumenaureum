@@ -41,6 +41,7 @@ USAGE = """Command line for the vault. The master key is read from the terminal 
 import getpass
 import os
 import sys
+from datetime import date
 
 from . import backup as BK
 
@@ -273,8 +274,8 @@ def main(argv):
         try:
             n = K.replace_master(con, old, pub)
 
-            con.execute("INSERT INTO settings (key, value) VALUES ('rotate_due', date('now')) "
-                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            con.execute("INSERT INTO settings (key, value) VALUES ('rotate_due', ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (date.today().isoformat(),))
 
             waiting = con.execute("DELETE FROM settings WHERE key='master_pending'").rowcount
             con.commit()

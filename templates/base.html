@@ -39,7 +39,7 @@
   {% if jobs_|selectattr('state', 'equalto', 'running')|list %}<span hidden data-poll="{{ url_for('jobs_state') }}"></span>{% endif %}</aside>{% endif %}
 
 {% set notice = take_notice() %}{% if notice %}{% if g.get("notice_refused") %}<div class="toast ui-refused" role="alert"{% if g.notice_refused != 'warn' %} data-refused{% else %} data-warn{% endif %}{% if take_refill() %} data-refill="{{ take_refill() }}"{% endif %}><span>{{ notice }}</span><button type="button" class="toast-x" aria-label="Dismiss this message" title="Dismiss" data-dismiss>&times;</button></div>
-{%- else %}<div class="toast ui-said" role="status">{{ notice }}</div>{% endif %}{% endif %}{% set sp_ = ep in SETTINGS_ENDPOINTS %}{% if sp_ %}<div class="setwrap">{% include "_settings_nav.html" %}<div class="setmain">{% endif %}{% block body %}{% endblock %}{% if sp_ %}</div></div>{% endif %}</main>
+{%- else %}<div class="toast ui-said" role="status">{{ notice }}</div>{% endif %}{% endif %}{% set sp_ = ep in SETTINGS_ENDPOINTS %}{% if sp_ %}<div class="setwrap">{% include "_settings_nav.html" %}<div class="setmain">{% endif %}{% if demo_on() %}{% include "_demo_banner.html" %}{% endif %}{% block body %}{% endblock %}{% if sp_ %}</div></div>{% endif %}</main>
 
 <dialog class="ui-dialog" aria-labelledby="idle-warn-t" aria-describedby="idle-warn-d" data-idle-warn data-idle="{{ idle_hours() * 3600 }}" data-idle-left="{{ url_for('idle_left') }}">
   <h2 id="idle-warn-t" class="ui-dialog-title">Signing out soon</h2>

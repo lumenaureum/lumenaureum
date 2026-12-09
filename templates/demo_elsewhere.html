@@ -1,0 +1,14 @@
+{% extends "auth_base.html" %}{% block title %}A demo is open - Lumen Aureum{% endblock %}{% block body %}
+
+<h1>A demo is open in another browser</h1>
+<p>Lumen Aureum is running a demo studio, which only the browser that started it can open.</p>
+<form method="post" class="card f">
+  {% if err == 'slow' %}<div class="err">Too many tries. Wait 15 minutes.</div>{% endif %}
+  {% if err == 'claim' %}<div class="err">Wrong setup code. A restart makes a new one.</div>{% endif %}
+  <p>To set up your studio here instead, type the setup code. This erases the demo.</p>
+  <p class="help">The setup code is in the app's log (<code>docker compose logs lumenaureum</code>) and in the file SETUP-CODE.txt in its data folder.</p>
+  <label class="l" for="claim">Setup code</label>
+  <input id="claim" name="claim" placeholder="1A2B-3C4D-5E6F" autocomplete="off" required spellcheck="false">
+  <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Erase the demo and set up my studio</button></div>
+</form>{% endblock %}
+

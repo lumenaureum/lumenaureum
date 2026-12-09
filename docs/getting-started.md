@@ -1,8 +1,9 @@
 # Getting started
 
-The first time Lumen Aureum starts, it opens a short setup. Nothing else works until the required steps are done,
-so a fresh install can't be claimed by someone else or used half-configured. Every answer can be changed later in
-Settings, but a few are hard to change once real clients exist. The app tags those **hard to change later**; here
+The first time Lumen Aureum starts, it opens a short setup: the owner account and master key, then your business
+name and your own name. Nothing else works until those are done, so a fresh install can't be claimed by someone else.
+Everything else waits on Today as **Finish your studio** lines, each opening its page in Settings. Every answer can be
+changed later in Settings, but a few are hard to change once real clients exist. The app tags those **hard to change later**; here
 they are marked **Decide carefully**.
 
 ## What you need
@@ -12,7 +13,8 @@ they are marked **Decide carefully**.
   [where-it-runs.md](where-it-runs.md) for installing it. Working alone on one Mac or Windows PC? It runs there
   too, with Docker Desktop: see [On a Mac or Windows](where-it-runs.md#on-a-mac-or-windows-docker-desktop).
 - **A phone with an authenticator app**, for two-factor sign-in.
-- **Somewhere for backups**: a second disk, a share on another machine, or an SFTP or S3 account. Setup checks it.
+- **Somewhere for backups**: a second disk, a share on another machine, or an SFTP or S3 account. Backups start on
+  their own in a folder beside your data; Today asks you to move them somewhere safer.
 - **For online galleries (optional)**: a web hosting plan. Lumen Aureum uploads only encrypted gallery files to it,
   over SFTP, to an S3-compatible bucket, or to a folder a web server on your network serves. Galleries stay online
   when your computer is off. Give galleries a folder of their own on your web host, such as `/g/` (Setup fills that in from
@@ -28,9 +30,16 @@ they are marked **Decide carefully**.
 
 The software is free.
 
-## The setup steps (in order)
-The first three steps are required. The rest are marked optional: **Use the defaults** skips one, and you can come
-back to it in Settings.
+## Trying the demo first
+The first page also offers **Try the demo**: a studio of made-up clients, sessions, and a gallery, open in a few
+seconds, on that browser only. Nothing you do in it leaves your computer, and nothing in it is kept: **Set up my
+studio for real**, on every page, erases the demo and starts the setup below. See
+[The demo studio](security.md#the-demo-studio).
+
+## The setup steps
+Setup asks only for the owner account and master key (step 1) and the two names on Your business (step 2), then opens
+Today. The other pages below are not asked in order: each is a **Finish your studio** line on Today until you save it
+or press **Skip** (the defaults stay), and each stays in Settings.
 
 ### 1. Owner account and master key
 The **setup code** comes first. It shows you are the person who installed the app, and it stops working once setup is
@@ -60,8 +69,10 @@ it links to (also under Settings, Security) and the app tells you whether it is 
 The key is checked in memory and forgotten; only the date of the check is kept. "Not now" asks again in a week.
 
 ### 2. Your business
-- Your name, the business name that appears on contracts and invoices, and a brand name if it is different.
-- Business email, phone, and mailing address, printed on your documents. Your website, if you add one in Settings,
+- Setup asks two things: the business name that appears on contracts and invoices, and your own name (filled in from
+  the owner account). The time zone is taken from the device you set up on.
+- The rest is in Settings, Profile (Today's line: **Finish your studio: contact details and home location**): a brand
+  name if it is different, business email, phone, and mailing address, printed on your documents. Your website, if you add one in Settings,
   is linked from your client galleries. On a web host that runs PHP, the client's
   picks come back to the app by themselves. On any other host, the client's picks arrive by email at this address: paste
   the email on the client page with "Paste their picks email" (on the Gallery block) and the app records them.
@@ -69,9 +80,16 @@ The key is checked in memory and forgotten; only the date of the check is kept. 
   place names a US state and ZIP (Moab, UT 84532) gets that place's times, in its local time; any other shoot says
   the times are for home.
 
-**Decide carefully: time zone.** Every due date, shoot time, and deadline is stored in it.
+**Decide carefully: time zone.** Every due date, shoot time, and deadline is stored in it. Check it in Settings,
+Profile, if your business keeps a different one from the device you set up on.
 
 ### 3. Backups
+Backups are on from the first minute, without a question: in `/vault` when the container mounts one, else in a
+`vault` folder beside your data, encrypted as always. A folder on the same disk as your data protects you from
+mistakes and a bad update, not from that disk failing, so Today says **Your backups are on the same disk as your
+studio. Move them somewhere safer.** until you choose another place in Settings, Backups. While they share that disk,
+photos are not copied into them (that would keep every photo twice on one disk); they are copied once the backups
+are somewhere safer. The choices on that page:
 - **Backups**: a folder on this machine or a mounted share (the usual choice), a drive you plug in, your NAS, cloud
   storage (Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, or another S3-compatible service), or another server you
   sign in to over SFTP. This is the vault: sealed backups and photo archives go here, encrypted. Use a different disk
@@ -82,7 +100,7 @@ The key is checked in memory and forgotten; only the date of the check is kept. 
   the rest. Port, sign-in key file, region, folder prefix, and bucket addressing wait under **Advanced**; the app tries
   both ways of addressing a bucket itself and keeps the one your storage answers.
 - **Daily backup time.**
-- **Test and continue** tests each location (write, read, delete) before it is accepted; nothing is saved unless it
+- **Test and save** tests each location (write, read, delete) before it is accepted; nothing is saved unless it
   works. It is the one test: there is no separate test button.
 - An SFTP server the app hasn't connected to before isn't tested yet: the step shows the server's key fingerprint
   and a **Trust this server** box. Check the fingerprint matches the one your host gives, tick the box, and press Test
@@ -174,7 +192,7 @@ Signed documents keep the wording they were signed with.
 and two lines say where its control panel shows the rest), a web server at home (a folder a web server on this
 machine serves), or something else: another web host's login (SFTP), or cloud storage with a public web address.
 Then **Where your galleries live online**: the folder's public web address. The port and a mounted key file wait
-under **Advanced**. **Test and continue** uploads a small test file to confirm it works;
+under **Advanced**. **Test and save** uploads a small test file to confirm it works;
 for an SFTP host the app hasn't connected to before, it first shows the server's key fingerprint and a **Trust this
 server** box, as on the Backups step. An SFTP host signs in with the app's own key, or with a password if the host
 has no way to add a key (Online galleries then offers **Switch to the app's own key**). Then how long a gallery stays up after
@@ -226,15 +244,16 @@ for example after a system update, sign in once to unlock. To hear about it when
 locked-studio notice (see [Notices while locked](security.md#notices-while-locked)).
 
 ## After setup
-Today ends with a **Setting up** section: review your prices, check you still have your master key, walk through your
-session types, add a second backup location and online galleries if you skipped them, and add your first client. Each
-line goes away once it is done. **Dismiss** hides the section for good; anything in it that later becomes urgent
-shows on Today as its own line. Settings holds every answer from this setup, grouped in tabs down the left, with a
+Today shows **Finish your studio**: one line for each page setup didn't ask (contact details and home location, what
+you shoot, payments and terms, taxes, documents, online galleries), each with a button that opens it and **Skip**,
+and the backups line until they are somewhere safer. A line goes once its page is saved or skipped. The rest of what
+is left (review your prices, check you still have your master key, walk through your session types) is in the alert
+bell. Settings holds every answer from this setup, grouped in tabs down the left, with a
 search box at the top that finds a setting by its name or a common word ("tax", "mileage", "checks") and opens it.
 
 ## Today
 Today lists what needs you, in this order: **Shooting today**; the **Inbox**; the filter chips; **Tasks**; and
-**Setting up** last.
+**Finish your studio** last (only until your studio is finished).
 
 The **Inbox** holds website inquiries not yet filed under a client, one line each like an email list: who, how it came,
 the kind of session, when, and the first words of the message, bold while new. Tap a line to open it in place: the
