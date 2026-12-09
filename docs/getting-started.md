@@ -34,9 +34,10 @@ back to it in Settings.
 
 ### 1. Owner account and master key
 The **setup code** comes first. It shows you are the person who installed the app, and it stops working once setup is
-done. It is in the file `SETUP-CODE.txt` in your `data` folder, which only the app's user can read: use
-`sudo cat data/SETUP-CODE.txt`, or find it in the container log with `docker compose logs lumenaureum` (from the
-TrueNAS app catalog: Apps, lumenaureum, Logs, or `SETUP-CODE.txt` in the data dataset). Then your name,
+done. It is in the container log: `docker compose logs lumenaureum` (from the TrueNAS app catalog: Apps,
+lumenaureum, Logs). It is also in the file `SETUP-CODE.txt` in your `data` folder. On a Mac or Windows PC, open the
+file; on Linux or a NAS only the app's user can read it, so use `sudo cat data/SETUP-CODE.txt` (on TrueNAS it is in
+the data dataset). Then your name,
 email, password, and two-factor (an authenticator app), then your **master key**, shown once with a QR code: save it in
 a password manager and print it, then paste or type the whole key back from your saved copy (it must match exactly).
 You also get recovery codes to print.
