@@ -9,8 +9,8 @@ they are marked **Decide carefully**.
 
 - **A computer you own that is always on:** a TrueNAS (install it from the app catalog), or any NAS or home server
   that runs Docker on a 64-bit Intel, AMD, or ARM processor. You use Lumen Aureum from a web browser on any computer in your home or studio. See
-  [where-it-runs.md](where-it-runs.md) for installing it. Working alone on one Mac? It runs there too, with Docker
-  Desktop: see [On a Mac](where-it-runs.md#on-a-mac-docker-desktop).
+  [where-it-runs.md](where-it-runs.md) for installing it. Working alone on one Mac or Windows PC? It runs there
+  too, with Docker Desktop: see [On a Mac or Windows](where-it-runs.md#on-a-mac-or-windows-docker-desktop).
 - **A phone with an authenticator app**, for two-factor sign-in.
 - **Somewhere for backups**: a second disk, a share on another machine, or an SFTP or S3 account. Setup checks it.
 - **For online galleries (optional)**: a web hosting plan. Lumen Aureum uploads only encrypted gallery files to it,

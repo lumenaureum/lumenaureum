@@ -1,0 +1,39 @@
+# Lumen Aureum on Docker Desktop (Mac or Windows), for one person using it on this computer.
+# Nothing to edit. Next to this file, make three folders (data, photos, vault), then: docker compose up -d
+# and open https://127.0.0.1:8780 on this computer (type the https:// part).
+#
+# Why it differs from compose.yaml: Docker Desktop passes every connection to the app from one address, so the app
+# can't tell who is connecting. This file opens the app to this computer alone (127.0.0.1 below) and tells the app to
+# accept that one address (CRM_ALLOW). The two go together: never publish the port on a network address with this
+# file. To use Lumen Aureum from other devices, run it on an always-on machine with compose.yaml instead.
+# See docs/where-it-runs.md, On a Mac (Docker Desktop).
+services:
+  lumenaureum:
+    image: ghcr.io/lumenaureum/lumenaureum:1.8.2     # a fixed version; change it deliberately to upgrade
+    restart: unless-stopped
+    user: "10001:10001"
+    ports:
+      - "127.0.0.1:8780:8780"                        # this computer only: keep it so while CRM_ALLOW is set
+    volumes:
+      - ./data:/data                                 # database, keyring, settings
+      - ./vault:/vault                               # backups: same disk here, so add a second backup copy elsewhere
+      - ./photos:/photos                             # uploaded RAWs and exports, stored encrypted
+    environment:
+      CRM_ALLOW: "10.87.241.1/32"                    # the address Docker Desktop passes connections from (network below)
+    networks: [lumenaureum]
+    ulimits:
+      core: 0                                        # no core dumps: a crash never writes memory (keys, client data) to disk
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+# A fixed network, so the address in CRM_ALLOW is known in advance. If Docker says this range overlaps one already in
+# use (a VPN, say), change 10.87.241 in all three places to another unused range.
+networks:
+  lumenaureum:
+    ipam:
+      config:
+        - subnet: 10.87.241.0/24
+          gateway: 10.87.241.1

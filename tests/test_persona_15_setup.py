@@ -72,8 +72,18 @@ def test_the_update_note_about_and_the_year_summary_all_read_VERSION(calm_day, e
 def test_compose_names_the_same_version_as_VERSION():
 
     want = (ROOT / "VERSION").read_text().strip()
-    tag = re.search(r"image:\s*\S+:(\S+)", (ROOT / "compose.yaml").read_text()).group(1)
-    assert tag == want
+    for name in ("compose.yaml", "compose-desktop.yaml"):
+        tag = re.search(r"image:\s*\S+:(\S+)", (ROOT / name).read_text()).group(1)
+        assert tag == want, name
+
+def test_compose_desktop_keeps_its_two_settings_together():
+
+    t = (ROOT / "compose-desktop.yaml").read_text()
+    assert re.findall(r'^\s*- "([^"]*:8780:8780)"', t, re.M) == ["127.0.0.1:8780:8780"]
+    gw = re.search(r"^\s*gateway:\s*(\S+)", t, re.M).group(1)
+    assert re.search(r'^\s*CRM_ALLOW:\s*"([^"]+)"', t, re.M).group(1) == f"{gw}/32"
+    assert re.search(r"^\s*networks:\s*\[lumenaureum\]", t, re.M)
+    assert re.search(r"^\s*- \./vault:/vault\b", t, re.M)
 
 def _note(A, **kw):
     _sql(A, "INSERT OR REPLACE INTO settings (key, value) VALUES ('update_notice', ?)",
