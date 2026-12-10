@@ -24,6 +24,11 @@ def photo(path, size, color):
 class Env:
     pass
 
+def prints_here():
+
+    return any(os.path.isfile(os.path.join(d_, "prints.py"))
+               for d_ in os.environ.get("CRM_PLUGIN_DIRS", "").split(os.pathsep) if d_)
+
 @pytest.mark.real_clock("seeds its dates from whatever clock the calling test set: the print tests pin the calm day "
                         "before calling it, and a time zone test keeps its own")
 def make(tmp_path, monkeypatch, caps="ok", saved=True, on=True, plugin=True, proofs=False):
@@ -55,7 +60,7 @@ def make(tmp_path, monkeypatch, caps="ok", saved=True, on=True, plugin=True, pro
     con.execute("INSERT INTO settings (key, value) VALUES ('gallery_base_url', 'https://gallery.test/g/')")
     con.execute("INSERT INTO settings (key, value) VALUES ('business_email', 'studio@example.com')")
     con.execute("INSERT INTO settings (key, value) VALUES ('business_name', 'Sample Studio')")
-    if plugin:
+    if plugin and prints_here():
         con.execute("INSERT INTO settings (key, value) VALUES ('plugin_on_prints', '1')")
     con.execute("INSERT INTO settings (key, value) VALUES ('gallery_host_caps', ?)", (json.dumps({"now": {"kind": caps}}),))
     con.execute("INSERT INTO households (id, name, address) VALUES (1, 'The Sample Family', '12 Elm St\nSpringfield, IL 62704')")
@@ -71,6 +76,10 @@ def make(tmp_path, monkeypatch, caps="ok", saved=True, on=True, plugin=True, pro
     G.mark_online(GID)
     e = Env()
     e.A, e.c, e.G, e.host, e.key, e.tmp = A, c, G, host, key, tmp_path
+
+    e.prints = prints_here()
+    if not e.prints:
+        return e
     if saved:
         save_prices(e)
     if on:

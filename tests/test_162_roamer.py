@@ -2,6 +2,8 @@ import os
 import re
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -31,6 +33,7 @@ def test_all_type_settings_link_on_the_walk_does_not_lead_back_to_the_walk(tmp_p
     assert r.status_code == 200, "All Family settings › redirects back to the walk-through page it was clicked on"
     assert c.get("/settings/type/family", environ_base=E).status_code == 302
 
+@pytest.mark.needs_plugin("prints")
 def test_offer_prints_note_that_asks_for_a_build_has_the_rebuild_action(tmp_path, monkeypatch):
 
     import prints_env as PE

@@ -81,8 +81,7 @@ MUST_NOT_MISS = [
     ("app.py", "so the discount stays, as the agreement says", "agreement + money: the removal asked for did not happen"),
     ("app.py", "more than the balance, so the session now", "money: a credit owed back"),
     ("app.py", "This is the public ntfy server, where anyone who learns the topic", "privacy: notices readable by anyone"),
-    ("plugins/prints.py", "The issued invoice stays as issued", "money: the lab charged more shipping than invoiced"),
-    ("plugins/prints.py", "more than the balance, so the order now", "money: a credit owed back"),
+
     ("plugins/gallery.py", "The web host could not be told", "a gallery coming down: the host was not told"),
     ("setup.py", "warn_ = \" \".join(w_ for w_ in (netsec.only_here_words(base)", "clients can't open galleries there"),
 ]

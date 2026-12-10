@@ -201,6 +201,7 @@ def _wait_thread(name):
 def _row(A, sql, *a):
     return _q(A, sql, a)[0]
 
+@pytest.mark.needs_plugin("prints")
 def test_replacing_a_leaked_link_kills_the_old_one_and_builds_a_new_one(tmp_path, monkeypatch):
     freeze_clock(monkeypatch)
     import shutil

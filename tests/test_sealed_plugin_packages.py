@@ -292,39 +292,17 @@ def test_a_sealed_file_too_large_is_refused_before_it_is_opened(keyed, tmp_path,
     add_file(A, c, io.BytesIO(b"x" * (P.MAX_PACKAGE + 10)).getvalue())
     assert "larger than a plugin can be" in notice(c) and recorded(A) == []
 
-def test_adding_is_hidden_by_default_and_its_routes_refuse(keyed, tmp_path, monkeypatch):
+def test_adding_is_shown_to_every_owner_with_no_server_switch(keyed, tmp_path, monkeypatch):
 
-    monkeypatch.delenv("CRM_PLUGIN_ADD", raising=False)
-    A, c = studio(tmp_path, monkeypatch)
-    page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
-    assert "Add from the link" not in page and "Add from the file" not in page and "plugin key" not in page
-    assert 'id="add"' not in page and "Added plugins" not in page
-    assert 'id="plg-gallery"' in page
-    assert c.get("/settings/plugins/plugin-key.txt", environ_base=E).status_code == 404
-    _m, data = build()
-    add_file(A, c, data)
-    assert "isn't turned on for this install" in notice(c) and recorded(A) == []
-    assert not (tmp_path / "plugins").exists()
-
-def test_adding_is_shown_with_the_switch(keyed, tmp_path, monkeypatch):
-    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
+    monkeypatch.setenv("CRM_PLUGIN_ADD", "0")
     A, c = studio(tmp_path, monkeypatch)
     page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
     assert "Add from the link" in page and "Add from the file" in page and "plugin key" in page
+    assert 'id="browse"' in page and 'id="tab-installed"' in page
     assert c.get("/settings/plugins/plugin-key.txt", environ_base=E).status_code == 200
-
-def test_adding_stays_shown_once_a_plugin_was_added(keyed, tmp_path, monkeypatch):
-
-    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
-    A, c = studio(tmp_path, monkeypatch)
     _m, data = build()
     add_file(A, c, data)
     assert recorded(A) == ["plugin_package_sample_tool"]
-    monkeypatch.delenv("CRM_PLUGIN_ADD")
-    A, c = studio(tmp_path, monkeypatch)
-    page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
-    assert "Added plugins" in page and 'id="added-sample_tool"' in page and "Remove sample_tool" in page
-    assert "Add from the link" in page and "plugin key" in page
     add_file(A, c, build(version="1.1.0")[1])
     assert "Updated sample_tool to 1.1.0." in notice(c)
 

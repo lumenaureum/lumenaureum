@@ -142,7 +142,7 @@ def test_no_code_path_seals_p256():
         assert S.seal_link(purpose, GID, bytes(32), b"x")[:4] == b"LAS2"
     assert isinstance(S._ephemeral().curve, ec.SECP384R1)
     for f in ("sealed.py", "studiokey.py", "plugin_install.py", "printorders.py", "plugins/print_core.py",
-              "plugins/studio_page.py", "plugins/prints.py", "plugins/gallery.py"):
+              "plugins/studio_page.py", "plugins/gallery.py"):
         src = (ROOT / f).read_text()
         hits = [m.start() for m in re.finditer(r"SECP256R1|P-256\"", src)]
         if f == "sealed.py":

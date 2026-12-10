@@ -155,6 +155,7 @@ def eq_env(tmp_path, monkeypatch):
     freeze_clock(monkeypatch)
     return _raw(T155.env)(tmp_path, monkeypatch)
 
+@pytest.mark.needs_plugin("equipment")
 def test_renewal_stays_until_updated_and_is_late_from_the_day(eq_env):
     import test_155_155 as T155
     A, c = eq_env[0], eq_env[1]

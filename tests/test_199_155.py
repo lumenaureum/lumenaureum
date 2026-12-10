@@ -36,6 +36,7 @@ def _two_days_ago():
 def check_forms(p):
     return re.findall(r'<form method="post" action="/client/1/check"[^>]*>(?:(?!</form>).)*?<button[^>]*>([^<]*)</button>', p, re.S)
 
+@pytest.mark.needs_plugin("prints")
 def test_check_now_reads_the_clients_gallery_and_print_orders_and_says_what_came_in(e):
     (e.host / PE.GID / "seen.txt").write_text(_two_days_ago())
     PE.send(e, PE.payload(e, OID))
@@ -46,6 +47,7 @@ def test_check_now_reads_the_clients_gallery_and_print_orders_and_says_what_came
     assert not [p_ for p_ in (e.host / PE.GID / "orders").iterdir() if p_.name != "index.html"]
     assert check(e) == "Checked: nothing new from the client."
 
+@pytest.mark.needs_plugin("prints")
 def test_check_now_reads_only_that_clients_sessions(e):
     con = e.A.connect()
     con.execute("INSERT INTO households (id, name) VALUES (2, 'Other Family')")

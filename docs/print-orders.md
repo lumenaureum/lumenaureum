@@ -8,8 +8,14 @@ itself.
 
 ## Turning it on
 
-Print orders are **off** until you turn them on: on a new install, and after the update to 1.4. Turn them on in
-**Settings, Plugins** (Print orders, Turn on); Settings then shows **Print prices**, and the steps below set them up.
+Print orders is a plugin: it is not built into Lumen Aureum. Add it in **Settings, Plugins**, from **Browse plugins**
+(or, without internet access, with **Add from a file**; see [Adding a plugin](getting-started.md#adding-a-plugin)).
+Once added it is **off** until you turn it on (Print orders, Turn on); Settings then shows **Print prices**, and the
+steps below set them up. A studio that had print orders on in an earlier version, when they were built in, keeps every
+order and price, and has the plugin on again as soon as it is added.
+
+The part that collects orders and keeps print money in Finances is built in and always on, so nothing a client sends
+is lost while the plugin isn't added or is off.
 
 Turning print orders **off** again (Settings, Plugins, Turn off):
 

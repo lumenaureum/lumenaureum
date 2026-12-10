@@ -356,7 +356,6 @@ Set these under `environment:` in `compose.yaml`; leave out any you don't need.
 | `CRM_THREADS` | Request threads (default 8) |
 | `CRM_GALLERY_SYNC` | `0` turns off the gallery check that runs every 30 minutes (first visits, picks, expiry) |
 | `CRM_PLUGIN_DIRS`, `CRM_PLUGINS_OFF` | Folders of plugins you write yourself, and plugins to turn off (see `plugins/README.md`) |
-| `CRM_PLUGIN_ADD` | `1` for an install that adds signed plugins: Settings, Plugins then shows Add a plugin and the studio's plugin key. Off by default; once a plugin has been added, its controls stay shown either way |
 
 ## On a TrueNAS (Install via YAML)
 To run the compose file yourself on a TrueNAS instead of installing from the catalog, use these steps.

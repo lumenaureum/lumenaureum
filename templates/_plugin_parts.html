@@ -1,0 +1,64 @@
+
+{% from "_macros.html" import help with context %}{% import "_ui.html" as ui with context %}
+
+{% macro owner_check(id_) -%}
+<div><label class="l" for="pl-cur-{{ id_ }}">Current password</label><input type="password" id="pl-cur-{{ id_ }}" name="current" autocomplete="current-password" required></div>
+<div><label class="l" for="pl-code-{{ id_ }}">Two-factor code{{ help("The code from your phone's authenticator app, or one of your recovery codes.") }}</label><input id="pl-code-{{ id_ }}" name="code" inputmode="numeric" autocomplete="one-time-code" required></div>
+{%- endmacro %}
+
+{% macro buttons(label, id_) -%}
+<div class="sui-save ui-btnrow"><a class="ui-btn ui-btn-quiet" href="{{ here_with(edit=None) }}" data-ui-dlg-close>Cancel</a><button class="ui-btn ui-btn-primary" id="{{ id_ }}-go">{{ label }}</button></div>
+{%- endmacro %}
+
+
+{% macro get_dialog(e) -%}
+{% call ui.dialog('get-' ~ e.name, e.dlg_title) %}
+<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" autocomplete="off" data-busy-says="Adding...">
+  <input type="hidden" name="how" value="catalog"><input type="hidden" name="name" value="{{ e.name }}"><input type="hidden" name="back" value="{{ e.back }}">
+  <p class="sub" id="get-{{ e.name }}-says">Version {{ e.version }}. Adding restarts the studio, so you sign in again.</p>
+  {{ owner_check('get-' ~ e.name) }}
+  {{ buttons('Update' if e.act == 'update' else 'Add', 'get-' ~ e.name) }}
+</form>
+{% endcall %}
+{%- endmacro %}
+
+{% macro add_dialog(keep_link, plugin_key) -%}
+{% call ui.dialog('add', 'Add a plugin from a file') %}
+<p class="sub">A plugin you add stays off until you turn it on. Adding one restarts the studio, so you sign in again.{{ help("A plugin runs inside Lumen Aureum with full access to your records. The studio checks Lumen Aureum's signature on every file before it adds a plugin, and again at every start. It never updates a plugin by itself: to get a newer version, use Discover or add it again.") }}</p>
+<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" enctype="multipart/form-data" autocomplete="off" data-busy-says="Adding..."><input type="hidden" name="how" value="file">
+  <div><label class="l" for="pl-file">Add from a file{{ help("A plugin file from Lumen Aureum (a .zip, from lumenaureum.org or its GitHub releases, downloaded on a computer that has internet access), or a plugin file sealed to this studio. Nothing is downloaded.") }}</label><input type="file" id="pl-file" name="package" accept=".zip,.bin,application/zip,application/octet-stream" required style="width:auto"></div>
+  {{ owner_check('file') }}
+  {{ buttons('Add from the file', 'file') }}
+</form>
+<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" autocomplete="off" data-busy-says="Adding..." style="margin-top:18px"><input type="hidden" name="how" value="link">
+  <div><label class="l" for="pl-link">Add from a link{{ help("The link Lumen Aureum gives for the plugin, or a link to a plugin file sealed to this studio. The studio downloads it once, over https, opens and checks it itself before anything is added.") }}</label><input type="url" id="pl-link" name="link" value="{{ keep_link }}" placeholder="https://" inputmode="url" required></div>
+  {{ owner_check('link') }}
+  {{ buttons('Add from the link', 'link') }}
+</form>
+{% if plugin_key %}<div style="margin-top:18px" id="plugin-key"><label class="l" for="pl-key">This studio's plugin key{{ help("Someone who makes a plugin just for you can seal it to this key, so only this studio can open it, wherever the file is kept. It is safe to share: it opens nothing by itself, and a sealed plugin still needs Lumen Aureum's signature. Add a sealed plugin from its link or its file, as any other.") }}</label>
+  <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><input id="pl-key" value="{{ plugin_key }}" readonly spellcheck="false" style="font-family:monospace;font-size:12px;flex:1;min-width:0"> {{ ui.button_link(url_for('plugin_key_file'), 'Save the key as a file', attrs='download') }}</div></div>{% endif %}
+{% endcall %}
+{%- endmacro %}
+
+{% macro remove_dialog(name, label) -%}
+{% call ui.dialog('rm-' ~ name, 'Remove ' ~ label) %}
+<form method="post" action="{{ url_for('plugin_remove') }}" class="f sui-form" autocomplete="off" data-busy-says="Removing..."><input type="hidden" name="name" value="{{ name }}">
+  <p class="sub">What it recorded stays in your studio's records. Removing it restarts the studio, so you sign in again.</p>
+  {{ owner_check('rm-' ~ name) }}
+  {{ buttons('Remove ' ~ name, 'rm-' ~ name) }}
+</form>
+{% endcall %}
+{%- endmacro %}
+
+
+{% macro switch(p) -%}
+{%- if p.switch %}<form method="post" action="{{ url_for('plugins_settings') }}" class="inline" data-busy-says="{{ 'Turning off...' if p.on else 'Turning on...' }}"><input type="hidden" name="name" value="{{ p.name }}"><input type="hidden" name="back" value="{{ url_for('plugins_settings', tab='installed') }}">{% if p.on %}<button class="ui-btn ui-btn-quiet">Turn off</button>{% else %}<input type="hidden" name="turn" value="on"><button class="ui-btn ui-btn-primary">Turn on</button>{% endif %}</form>{% endif -%}
+{%- endmacro %}
+
+{% macro origin(name, words, status='', p=none) -%}
+{%- if words %}<p class="mute plugin-origin" id="origin-{{ name }}">{{ words }}</p>{% endif %}
+{%- if status and status not in words %}<p class="ui-item-sub">{{ status }}</p>{% endif %}
+{%- if p and p.about %}<p class="ui-item-sub">{{ p.about }}</p>{% endif %}
+{%- if p and p.next %}<p class="ui-item-sub" style="border-left:3px solid var(--gold);padding:2px 10px">{{ p.next }}{% for w_, href_ in p.links %} {{ ui.go(href_, w_) }}{% endfor %}</p>{% endif %}
+{%- endmacro %}
+

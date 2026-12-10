@@ -15,7 +15,6 @@ E = {"REMOTE_ADDR": "127.0.0.1"}
 CROSS = {"Sec-Fetch-Site": "cross-site"}
 
 def studio(tmp_path, monkeypatch):
-    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
@@ -205,6 +204,7 @@ def pe(tmp_path, monkeypatch):
     import prints_env as PE
     return PE.make(tmp_path, monkeypatch)
 
+@pytest.mark.needs_plugin("prints")
 def test_an_email_of_another_client_is_only_a_suggestion(pe):
     import prints_env as PE
     con = pe.A.connect()
@@ -225,6 +225,7 @@ def test_an_email_of_another_client_is_only_a_suggestion(pe):
     pid = PE.q(pe, "SELECT id FROM people WHERE email='pat.other@example.org'")[0]["id"]
     assert o["state"] == "new" and o["contact_id"] == pid
 
+@pytest.mark.needs_plugin("prints")
 def test_unopenable_order_files_have_a_budget_and_one_history_line(pe):
     import prints_env as PE
     from prints_env import GID
@@ -240,6 +241,7 @@ def test_unopenable_order_files_have_a_budget_and_one_history_line(pe):
     assert lines == ["25 files in the gallery's orders folder could not be opened and were removed from the host; "
                      "20 set aside; 5 not kept (over the 20 files or 2 MB set aside per gallery)"]
 
+@pytest.mark.needs_plugin("prints")
 def test_prepare_for_the_lab_writes_nothing_on_a_get(pe):
     import prints_env as PE
     PE.send(pe, PE.payload(pe, "e" * 32))

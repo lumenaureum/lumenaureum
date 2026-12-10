@@ -466,3 +466,60 @@
 </div>
 {%- endmacro %}
 
+
+
+
+{% macro tabs(items, current, label='Views') -%}
+<nav class="ui-tabs" aria-label="{{ label }}">{% for k_, l_, href_ in items %}<a class="ui-tab" id="tab-{{ k_ }}" href="{{ href_ }}"{% if k_ == current %} aria-current="page"{% endif %}>{{ l_ }}</a>{% endfor %}</nav>
+{%- endmacro %}
+
+
+{% macro crumbs(items) -%}
+<nav class="ui-crumbs" aria-label="You are here">{% for l_, href_ in items %}{% if not loop.last %}<a href="{{ href_ }}">{{ l_ }}</a><span aria-hidden="true"> &rsaquo; </span>{% else %}<span aria-current="page">{{ l_ }}</span>{% endif %}{% endfor %}</nav>
+{%- endmacro %}
+
+
+{% macro app_icon(src='', fallback='extension', size='') -%}
+<span class="ui-appic{{ ' ui-appic-' ~ size if size }}" aria-hidden="true"><span class="ms">{{ fallback }}</span>{% if src %}<img src="{{ src }}" alt="" loading="lazy">{% endif %}</span>
+{%- endmacro %}
+
+
+{% macro tile(href, title, by='', text='', icon='', chip='', id='', attrs='') -%}
+<li class="ui-tile"{% if id %} id="{{ id }}"{% endif %} {{ attrs }}>
+  <a class="ui-tile-head" href="{{ href }}">{{ app_icon(icon) }}<span><b class="ui-tile-title">{{ title }}</b>{% if by %}<small>{{ by }}</small>{% endif %}</span></a>
+  {% if text %}<p class="ui-tile-text">{{ text }}</p>{% endif %}
+  <div class="ui-tile-foot">{{ chip }}<span class="ui-tile-act">{{ caller() if caller is defined }}</span></div>
+</li>
+{%- endmacro %}
+
+
+{% macro shots(srcs, label='Pictures') -%}
+{% if srcs %}<div class="ui-shots" role="group" aria-label="{{ label }}">{% for s_ in srcs %}<img src="{{ s_ }}" alt="" loading="lazy">{% endfor %}</div>{% endif %}
+{%- endmacro %}
+
+
+{% macro line_item(title, status='', sub='', id='', more='', tip='') -%}
+{%- if tip %}{% from "_macros.html" import help with context %}{% set tip_html_ = help(tip) %}{% endif -%}
+<li class="ui-item"{% if id %} id="{{ id }}"{% endif %}><div class="ui-item-main"><b>{{ title }}</b>{% if status %} <span class="ui-item-status">{{ status }}</span>{% endif %}{{ tip_html_ if tip }}
+  {% if sub %}<p class="ui-item-sub">{{ sub }}</p>{% endif %}{{ more }}</div>
+  <div class="ui-item-acts">{{ caller() if caller is defined }}</div></li>
+{%- endmacro %}
+
+
+{% macro notes(items, id='') -%}
+<ul class="ui-notes"{% if id %} id="{{ id }}"{% endif %}>{% for t_, w_, tone_ in items %}<li><span class="ui-notes-dot ui-notes-{{ tone_ or 'neutral' }}" aria-hidden="true"></span><span><b>{{ t_ }}</b><small>{{ w_ }}</small></span></li>{% endfor %}</ul>
+{%- endmacro %}
+
+
+{% macro factbox(facts, id='') -%}
+<div class="ui-factbox"{% if id %} id="{{ id }}"{% endif %}>{% for k_, v_ in facts if v_ %}{{ fact(k_, v_) }}{% endfor %}</div>
+{%- endmacro %}
+
+
+{% macro store_head(title, tagline='', icon='', meta='', note='') -%}
+<header class="ui-head ui-store-head" id="ui-head">{{ app_icon(icon, size='lg') }}
+  <div class="ui-head-text"><h1>{{ title }}</h1>{% if tagline %}<p class="ui-store-tag">{{ tagline }}</p>{% endif %}{% if meta %}<div class="ui-store-meta">{{ meta }}</div>{% endif %}</div>
+  <div class="ui-store-act">{{ caller() if caller is defined }}{% if note %}<small>{{ note }}</small>{% endif %}</div>
+</header>
+{%- endmacro %}
+

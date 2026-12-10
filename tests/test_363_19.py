@@ -12,7 +12,7 @@ from test_300_plugin_install import add_file, build, keyed, studio, turn_on
 E = {"REMOTE_ADDR": "127.0.0.1"}
 
 POSER = '''def register(ctx):
-    ctx.switchable(default=True, label="Online galleries", about="Added from Lumen Aureum, signed. Built into Lumen Aureum.")
+    ctx.switchable(default=True, label="Online galleries", about="Added from Lumen Aureum. Built into Lumen Aureum.")
 '''
 
 def origin(page, name):
@@ -38,19 +38,23 @@ def test_a_folder_plugin_cannot_claim_to_be_built_in_or_signed(tmp_path, monkeyp
     (mine / "quiet_one.py").write_text("def register(ctx):\n    pass\n")
     A, c = _studio(tmp_path, monkeypatch, plugin_dirs=mine)
     assert "poser" in A.LOADED and "quiet_one" in A.LOADED
-    page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
+    page = c.get("/settings/plugins?tab=installed", environ_base=E).get_data(as_text=True)
     assert origin(page, "poser") == f"Your own plugin, not signed, from {mine}."
     assert origin(page, "quiet_one") == f"Your own plugin, not signed, from {mine}."
 
+    assert page.index('id="own"') < page.index('id="plg-poser"') < page.index('id="built-in"')
     block = page[page.index('id="plg-poser"'):]
-    assert block.index('id="origin-poser"') < block.index("Added from Lumen Aureum, signed. Built into")
+    assert block.index('id="origin-poser"') < block.index("Added from Lumen Aureum. Built into")
     assert "CRM_PLUGIN_DIRS" in html.unescape(page)
 
 def test_built_in_plugins_say_built_in_on_or_off_for_the_install(tmp_path, monkeypatch):
     A, c = _studio(tmp_path, monkeypatch, off="letters")
-    page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
+    page = c.get("/settings/plugins?tab=installed", environ_base=E).get_data(as_text=True)
+    built = page[page.index('id="built-in"'):]
+    assert ">Built in<" in built.split("</h2>", 1)[0] + "</h2>"
     for name in ("gallery", "retention", "studio_page", "letters"):
-        assert origin(page, name) == "Built into Lumen Aureum.", name
+        assert f'id="plg-{name}"' in built and f'id="origin-{name}"' not in page, name
+    assert "Built into Lumen Aureum." not in page
 
 def test_an_added_plugin_says_added_and_signed_off_and_on(keyed, tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)
@@ -58,12 +62,12 @@ def test_an_added_plugin_says_added_and_signed_off_and_on(keyed, tmp_path, monke
     add_file(A, c, data)
     A, c = studio(tmp_path, monkeypatch)
     assert "sample_tool" in A.ADDED_OFF
-    page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
-    assert origin(page, "sample_tool") == "Added from Lumen Aureum, signed. Version 1.0.0."
+    page = c.get("/settings/plugins?tab=installed", environ_base=E).get_data(as_text=True)
+    assert origin(page, "sample_tool") == "Added from Lumen Aureum. Version 1.0.0."
     turn_on(A)
     A, c = studio(tmp_path, monkeypatch)
     assert "sample_tool" in A.LOADED
-    page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
-    assert origin(page, "sample_tool") == "Added from Lumen Aureum, signed. Version 1.0.0."
+    page = c.get("/settings/plugins?tab=installed", environ_base=E).get_data(as_text=True)
+    assert origin(page, "sample_tool") == "Added from Lumen Aureum. Version 1.0.0."
     assert "A plugin for the tests." in page
 

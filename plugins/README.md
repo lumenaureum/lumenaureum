@@ -6,11 +6,13 @@ which can lead to harm including, but not limited to, exposure or loss of data, 
 
 A plugin is one Python file with a `register(ctx)` function. It can add pages, steps to a session's workflow,
 sections to the client screen, items on Today, search results, and more, without changing Lumen Aureum's own code.
-The plugins in this folder (galleries, letters, retention, the studio page, equipment, crew, sending sessions to a calendar) are built the same way and are good examples.
+The plugins in this folder (galleries, letters, retention, the studio page) are built the same way and are good
+examples. So are the optional plugins Lumen Aureum publishes (Print orders, Equipment, Crew, and Send to your calendar):
+they are not part of the image, and live in their own repository, `lumenaureum/plugins`.
 
 ## Where your plugins live
-Plugins that Lumen Aureum publishes need no folder: on an install that sets `CRM_PLUGIN_ADD=1`, the owner adds them in
-**Settings, Plugins**, from a link or a file (see "Adding a plugin" in `docs/getting-started.md`). Only plugins signed by Lumen Aureum are accepted
+Plugins that Lumen Aureum publishes need no folder: the owner adds them in **Settings, Plugins**, from Browse plugins,
+a link, or a file (see "Adding a plugin" in `docs/getting-started.md`). Only plugins signed by Lumen Aureum are accepted
 there. A signed package can also travel sealed to one studio's plugin key (shown in Settings, Plugins): the zip sealed in
 the LAS1 format, purpose `plugin` (`docs/sealed-format.md`; `plugin_install.seal_package` makes one), so it can be kept
 on any host unread. The studio opens it itself, then checks it as any other package. The folder below is the developer's way in, for plugins you write yourself, and it works as it always has.
@@ -35,7 +37,7 @@ To switch a plugin off without deleting it, list its file name (without `.py`) i
 commas. That works for the built-in ones too, except the core ones, which always run: `retention` (sealing the
 unedited files and deleting them on the day the agreement names is a promise to clients) and `print_core` (whatever a
 client sent to a gallery is collected before any gallery folder is deleted, and print money stays in Finances,
-statements and the accountant export). Online galleries (`gallery`) and print orders (`prints`) can be switched off.
+statements and the accountant export). Online galleries (`gallery`) can be switched off.
 
 **Settings, Plugins** lists every plugin and its state. A plugin that calls `ctx.switchable(default=..., label=...,
 about=..., before_off=fn)` gets an on/off switch there, stored as the setting `plugin_on_<name>` and read at each use
@@ -45,12 +47,10 @@ under the switch while the plugin is on (where its work shows up, what to set up
 endpoint)]` beside them. Optional `on_off=fn` runs in the same request once it is turned off (to forget a sign-in it
 kept, say). `ctx.plugin_on(name)` tells any plugin
 whether another is on. `CRM_PLUGINS_OFF` always wins: a plugin it names is not loaded, and its switch can't turn it on.
-Print orders (`prints`) are switchable and **off by default**: on a new install and after the 1.4 update.
 
-**Added plugins** (Settings, Plugins, Add a plugin) are kept in `plugins/<name>/` in the data folder, laid out as
-here: `<name>.py`, its `<name>_assets/` folder, and any data files beside it, so
-`Path(__file__).with_name("<name>_assets")` finds its files wherever the plugin is loaded from. Their files are
-checked against Lumen Aureum's signature at every start. An added plugin always gets a switch in Settings, Plugins,
+**Added plugins** (Settings, Plugins) are kept only in the encrypted database, packaged as here: `<name>.py`, its
+`<name>_assets/` folder, and any data files beside it, so `Path(__file__).with_name("<name>_assets")` finds its files
+wherever the plugin is loaded from. Their files are checked against Lumen Aureum's signature at every start. An added plugin always gets a switch in Settings, Plugins,
 and starts off whatever default it asks for. While it is off, the app doesn't run it at all: its file isn't executed
 and `register(ctx)` is never called, so it adds no pages and no hooks. Turning it on or off restarts the studio (or
 asks for a restart) for the change to take effect. Its name can't be the name of a plugin built into Lumen Aureum or
@@ -58,11 +58,46 @@ of one loaded from `CRM_PLUGIN_DIRS`.
 
 If a plugin needs a Python package the image doesn't have, build your own image on top of this one:
 ```dockerfile
-FROM ghcr.io/lumenaureum/lumenaureum:1.8.3     # the version you run
+FROM ghcr.io/lumenaureum/lumenaureum:1.8.4     # the version you run
 USER root
 RUN pip install some-package
 USER lumenaureum
 ```
+
+## The plugin list (Browse plugins, Discover)
+**Browse plugins** in Settings, Plugins fetches Lumen Aureum's signed plugin list (`plugin_catalog.py`), only when the
+owner presses it, from two fixed addresses tried in order: Lumen Aureum's GitHub release
+(`https://github.com/lumenaureum/plugins/releases/latest/download/catalog.json`), then
+`https://lumenaureum.org/plugins/catalog.json`. For reference, its format:
+
+```json
+{"format": "lumenaureum-catalog/1", "serial": 7, "issued": "2026-12-09T00:00:00Z", "expires": "2027-12-09T00:00:00Z",
+ "plugins": [{"name": "equipment", "title": "Equipment", "about": "What your studio owns, and packing lists.",
+              "version": "1.0.0", "min_app": "1.8.4",
+              "links": ["https://github.com/.../equipment.json", "https://lumenaureum.org/plugins/equipment.json"],
+              "sha256": "<SHA-256 of the package zip>", "price": "free", "size": 98304,
+              "tagline": "Know what you own, and pack it every time.", "category": "Shoot day",
+              "released": "2026-12-15", "license": "AGPL-3.0", "source": "https://github.com/...",
+              "adds": ["A list of your equipment", "..."], "reach": [{"what": "Nothing else", "why": "..."}],
+              "whatsnew": "...", "icon": {"path": "equipment.png", "sha256": "<SHA-256>"},
+              "screenshots": [{"path": "equipment-1.png", "sha256": "<SHA-256>"}]}],
+ "signature_mldsa87": "<base64>"}
+```
+
+Discover (the store) and each plugin's own page show the optional fields: `tagline`, `category` (one of Clients, Shoot
+day, Money, Connections: the filter chips), `released`, `size` (bytes), `license`, `source` (an https address), up to 8
+`adds` lines, up to 6 `reach` rows (each page adds "Your studio's records" itself), `whatsnew`, an `icon` (PNG, up to
+256 KB) and up to 4 `screenshots` (PNG or JPEG, up to 2 MB each). A picture's `path` is a plain file name, published
+beside `catalog.json` on both hosts. The studio fetches a picture only when Discover or that plugin's page is open,
+from the same two hosts in order, keeps it only if its SHA-256 is the one listed and it is the kind its name says, and
+serves it from its own address: a page never shows a picture from another site.
+
+The signature covers the JSON, in one fixed form, of everything but `signature_mldsa87` (keys sorted, no spaces, ASCII), made
+with Lumen Aureum's plugin key under its own context string, `lumenaureum-catalog` (a plugin's is
+`lumenaureum-plugin`), so neither can pass for the other. The studio refuses a list whose `serial` is lower than one
+it has seen, marks a list past `expires` as out of date, and adds a plugin from it only when the manifest names that
+plugin and version and the package's SHA-256 is the one listed. `plugin_withdrawn.json`, shipped with the app, names
+versions Lumen Aureum withdrew: they are never added and stop loading.
 
 ## A complete example
 `my-plugins/thank_you.py`: a "Send a thank-you card" step two days after every session, and a Today reminder.
@@ -180,12 +215,12 @@ Append functions to these (`ctx.hooks.<name>.append(fn)`):
   web host"), and `action_id` (random, new for every ask, even two asks that read the same). `n_files` is always
   present (0 for a removal counted in hosts or folders). A guard written before these fields existed keeps working.
 - `type_panels` - `fn(type_dict) -> html or None`: a section of a session type's page (Settings, Session types), below
-  the type's own form. Give it its own form posting to your own route (the packing list in `equipment.py` does).
+  the type's own form. Give it its own form posting to your own route (the Equipment plugin's packing list does).
 - `settings_parts` (a dict, set a key) - `{name: dict(export=fn(con), check=fn(raw), apply=fn(cleaned))}`: your part of
   the settings file (Settings, Export and Import, and the copy in each backup), under `"plugins": {name: ...}`.
   `export` returns a JSON value, or None to leave it out; `check` cleans what a file brings (raise ValueError with the
   words to show: nothing in the file is applied); `apply` writes it, after the file's rules (session types included),
-  and returns notice lines. Settings only: never client records or secrets. Packing lists in `equipment.py` use it.
+  and returns notice lines. Settings only: never client records or secrets. The Equipment plugin's packing lists use it.
 - `settings_tabs` - `(label, endpoint, sub)`: a page of your plugin's own settings, listed under Plugins in Settings.
   Add the endpoint to `ctx.app.jinja_env.globals["SETTINGS_ENDPOINTS"]` so it opens beside the Settings list.
 - `tax_rules` - `fn(sale, taxes) -> {tax key: dict(on=, rate=, note=)}`: when a tax applies, and at what rate, for a

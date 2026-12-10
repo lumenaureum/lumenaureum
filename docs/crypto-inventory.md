@@ -95,6 +95,7 @@ bytes of its SHA-384. The older P-256 key is kept only to open LAS1 messages.
 | What | Signed with | Post-quantum |
 |---|---|---|
 | Plugin packages | ML-DSA-87 (FIPS 204), the only signature checked; every file listed by size and SHA-256 | Yes (ML-DSA) |
+| The plugin list (Browse plugins) | ML-DSA-87 (FIPS 204) over its JSON in one fixed form (sorted keys, no spaces), its own context string; each package by SHA-256 | Yes (ML-DSA) |
 | Release images | cosign keyless signatures and GitHub build attestations (Sigstore, ECDSA) | No: Sigstore's to upgrade |
 
 ## Connections

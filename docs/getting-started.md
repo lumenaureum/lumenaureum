@@ -153,7 +153,7 @@ No taxes, or a list of them. Each tax has a name as your invoices show it (Sales
 charged: **Added on top of the price** (its own line on the quote and invoice) or **Included in the price** (no line;
 the quote and invoice say "Includes" with its name and amount). **Applies to every session** is ticked to start with;
 untick it for a tax that applies only to the sessions you switch it on for. Tax is counted when payments are received.
-With print orders on (Settings, Plugins) and at least one tax: whether to charge tax on prints and on shipping (your
+With the Print orders plugin added and on (Settings, Plugins) and at least one tax: whether to charge tax on prints and on shipping (your
 decision with your accountant). After setup this page is Settings, Taxes.
 
 - **Per fee.** The price list (Settings, Prices) has a tick for each fee, one column per tax when you have several:
@@ -226,7 +226,7 @@ asks you here again (see [The web host's certificate](where-it-runs.md#the-web-h
 letters already sent stop working. Use a domain you control and intend to keep.
 
 Moving to another host later is covered in [If your web host goes away](#if-your-web-host-goes-away), and prints
-in [Print orders](#print-orders).
+in [Print orders](print-orders.md).
 
 ### 9. Who can reach this (optional)
 By default, devices on your local network, over HTTPS, using an address or a name listed in `CRM_HOSTNAMES`. Every
@@ -523,18 +523,16 @@ is recorded as collected, not replaced, and while the client is downloading one 
 you can). What a sealed file protects, and what it doesn't, is in
 [Security](security.md#sealed-file-delivery).
 
-## Print orders
-Print orders are off until you turn them on in **Settings, Plugins**. Then clients can order prints from their
-download gallery on a host that runs PHP: in Settings, Print prices, check the sample price list and your shipping,
-press Save, then turn prints on. To sell prints without giving the files away, a proofing gallery can offer prints
-from its proofs (**Offer prints from these proofs** in its Gallery block): the full-size files stay on your computer.
-Turning print orders off later keeps everything recorded (and print money stays in Finances). See
-[Print orders](print-orders.md).
+## Print orders, Equipment, Crew, and Send to your calendar
+These four are plugins you add when you want them: they are not part of Lumen Aureum itself. Add one from **Settings,
+Plugins, Browse plugins** (see [Adding a plugin](#adding-a-plugin)). A studio that used one in an earlier version keeps
+everything it recorded, and the alert bell says how to add it again until you add it or dismiss the notice.
 
-## Equipment and Crew (optional)
-Two more parts are off until you turn them on in **Settings, Plugins**. Turning one off again hides it and keeps
-everything recorded.
-
+- **Print orders.** Clients order prints from their download gallery on a host that runs PHP: in Settings, Print
+  prices, check the sample price list and your shipping, press Save, then turn prints on. To sell prints without giving
+  the files away, a proofing gallery can offer prints from its proofs (**Offer prints from these proofs** in its Gallery
+  block): the full-size files stay on your computer. Without the plugin, or with it off, orders clients already sent
+  are still collected and print money stays in Finances. See [Print orders](print-orders.md).
 - **Equipment and packing lists.** Equipment, in the top bar, lists what your studio owns (serial numbers, prices,
   receipts). A session type's page gets a **Packing list**; booked sessions of that type show it in The shoot, to tick
   off on the shoot day.
@@ -546,20 +544,35 @@ everything recorded.
   a wedding's timeline, and your **Notes for the crew**. The client's phone and email are on it only when you tick
   **Put the client's phone and email on the call sheet** for that session. The app never sends the call sheet: you
   print it or share the PDF. The crew list is kept in the encrypted database and its backups, not in the settings file.
+- **Send to your calendar.** Adds each session to your Google, Outlook, or iCloud calendar (or any CalDAV calendar) as
+  you book or change it, as "Session" with its day, start time, and length. Set it up in Settings, Calendar.
+
+Turning a plugin off later hides it and keeps everything it recorded.
 
 ## Adding a plugin
-Lumen Aureum publishes some plugins on their own. Adding one is for installs that use them: it shows in Settings,
-Plugins once the install sets `CRM_PLUGIN_ADD=1` (see `docs/where-it-runs.md`), and stays shown once a plugin has been
-added. To add one, open **Settings, Plugins** and go to **Add a plugin**:
-paste the link Lumen Aureum gives and press **Add from the link**, or choose the plugin file you downloaded and press
-**Add from the file** (nothing is downloaded then). Both ask for your current password and a two-factor code. Only
-plugins signed by Lumen Aureum are accepted: anything else is refused, and nothing changes.
+Open **Settings, Plugins**. Three ways to add a plugin, all for plugins signed by Lumen Aureum only: anything else is
+refused, and nothing changes. Each asks for your current password and a two-factor code.
 
-The studio then restarts to load the plugin, so sign in again. The plugin stays off until you turn it on in the list,
-and none of it runs while it is off. Turning it on or off restarts the studio again, so sign in once more.
-It is kept in your studio's database, so your backups carry it and a restore brings it back. It never updates itself:
-to get a newer version, add it again the same way. To remove one, open **Remove** under it in **Added plugins**; what
-it recorded stays in your records.
+- **Discover.** Press **Browse plugins** and the studio gets Lumen Aureum's list of plugins, then shows it as a store:
+  a card for each plugin, with a search box and a chip for each kind of plugin. Each card opens the plugin's own page:
+  what it adds, what it can reach, pictures of it, its version and license, and a link to its code. **Get** adds it
+  (or **Update**, once a newer version is out); a plugin you have shows **Open**. The studio asks for the
+  list only when you press the button: never at start, never on its own, and never again by itself if it fails. It
+  asks two places, in this order, and nowhere else: `https://github.com/lumenaureum/plugins/releases/latest/download/catalog.json`,
+  then `https://lumenaureum.org/plugins/catalog.json` if the first can't be reached. The list is signed by Lumen Aureum,
+  and the studio checks that signature before it shows anything; a list past its date still shows, marked out of
+  date. Adding from it downloads the plugin from the address the list gives, GitHub first, then lumenaureum.org.
+- **Add a plugin from a file.** For a studio without internet access: under Discover, **No internet on this computer?
+  Add a plugin from a file** opens a dialog. Choose the plugin file (a .zip) you downloaded elsewhere and press **Add
+  from the file**. Nothing is downloaded. The same dialog has **Add from a link**: paste the link Lumen Aureum gives.
+
+The studio then restarts to load the plugin, so sign in again. The plugin stays off until you turn it on in **Installed**
+(a plugin that was built into an earlier version and on there is on again at once), and none of it runs while it is
+off. Turning it on or off restarts the studio again, so sign in once more. It is kept in your studio's database, so
+your backups carry it and a restore brings it back. It never updates itself: to get a newer version, use Discover or
+add it again. A version Lumen Aureum has withdrawn is refused and stops loading, with a line in Settings, Plugins
+saying to update it. To remove one, press **Remove** on its line in **Installed**; what it recorded stays in your
+records.
 
 **A plugin made just for you** can come sealed to your studio, so nobody else can read it, wherever the file is kept.
 Under **Add a plugin** you'll find **This studio's plugin key**: give it (or the file **Save as a file** makes) to

@@ -3,6 +3,8 @@ import os
 import re
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -220,6 +222,7 @@ def test_today_says_last_year_closes_in_its_last_week(env):
     post(c, "/money/close-year", year="2026")
     assert words not in text(c.get("/", environ_base=E).get_data(as_text=True))
 
+@pytest.mark.needs_plugin("prints")
 def test_a_print_order_payment_follows_the_same_rule(tmp_path, monkeypatch):
     import prints_env as PE
     import test_print_orders as TP

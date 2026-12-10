@@ -16,7 +16,7 @@ from db import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import Flask, abort, g, has_request_context, redirect, render_template, render_template_string, request, session, url_for
+from flask import Flask, abort, g, has_request_context, make_response, redirect, render_template, render_template_string, request, session, url_for
 from markupsafe import Markup
 
 import config as C
@@ -103,14 +103,20 @@ app.jinja_env.globals["books_open_from"] = lambda: books_open_from()
 app.jinja_env.globals["year_closed"] = lambda y_: year_closed(y_)
 app.jinja_env.globals["correction_words"] = lambda t_, r_: correction_words(t_, r_)
 
+def _found_url_for(ep_, **args_):
+
+    if ep_ == "plugin_page" and not plugin_present(args_.get("name") or ""):
+        raise LookupError("not part of this studio")
+    return url_for(ep_, **args_)
+
 def settings_find_entries():
 
     import settings_index
-    return settings_index.entries(C.SESSION_TYPES, url_for, settings_index.help_words())
+    return settings_index.entries(C.SESSION_TYPES, _found_url_for, settings_index.help_words())
 
 def settings_find(term):
     import settings_index
-    return settings_index.find(term or "", C.SESSION_TYPES, url_for, settings_index.help_words())
+    return settings_index.find(term or "", C.SESSION_TYPES, _found_url_for, settings_index.help_words())
 
 app.jinja_env.globals["settings_find_entries"] = settings_find_entries
 app.jinja_env.globals["settings_find"] = settings_find
@@ -123,10 +129,16 @@ def _settings_page_href(p_):
         return url_for("plugin_page", name=p_["plugin"])
     return url_for(p_["ep"], **p_["args"])
 
+def plugin_present(name):
+
+    return name in DISABLED_PLUGINS or name in ADDED_OFF or any(x_["name"] == name for x_ in PLUGINS_LOADED)
+
+app.jinja_env.globals["plugin_present"] = lambda n_: plugin_present(n_)
+
 def _settings_page_shown(p_, here):
     if p_.get("plugin"):
 
-        return p_["plugin"] in DISABLED_PLUGINS or any(x_["name"] == p_["plugin"] for x_ in PLUGINS_LOADED)
+        return plugin_present(p_["plugin"])
     if p_.get("show") == "transfer":
         return bool([t_ for t_ in C.SESSION_TYPES if t_ not in C.LICENSE_TYPES]) or here
     return True
@@ -7282,7 +7294,7 @@ def search():
                                  people=q("SELECT name, phone, email FROM people WHERE household_id=?", (hid_,))))
     extra = []
     import settings_index
-    found_settings = settings_index.find(term, C.SESSION_TYPES, url_for, settings_index.help_words())
+    found_settings = settings_index.find(term, C.SESSION_TYPES, _found_url_for, settings_index.help_words())
     for fn in hooks.search:
         try:
             extra += [sec for sec in (fn(term) or []) if sec.get("rows")]
@@ -14058,71 +14070,29 @@ def statement_pdf(hid):
     v = statement_ctx(hid, request.args.get("m") or today().strftime("%Y-%m"))
     return html_pdf(render_template("statement.html", v=v, pdf=True), file_slug("statement", v["bill_to"], v["month"]) + ".pdf")
 
-PLUGINS_PAGE = """{% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_settings_ui.html" as sui with context %}{% block title %}Plugins - Lumen Aureum{% endblock %}{% block body %}
-{{ sui.head('Plugins') }}
-<p class="sui-tip" style="max-width:760px">Turning one off keeps everything it recorded; turning it on again brings it all back.{{ help("An administrator can keep a plugin off for this whole install with the CRM_PLUGINS_OFF setting. Then the switch here can't turn the plugin on.") }}</p>
-{% macro restart_now() %}{% if changed and can_restart %} <form method="post" action="{{ url_for('studio_restart') }}" class="inline" data-confirm="Restart now? You'll sign in again." data-busy-says="Restarting..."><button class="ui-btn ui-btn-primary" id="restart-now">Restart now</button></form>{% endif %}{% endmacro %}
-{% if plugin_errors %}<div class="err" id="plugin-errors" style="max-width:760px">Plugins that didn't load at the last start: {{ plugin_errors|join(', ') }}. Fix or remove each one, then restart Lumen Aureum.{{ restart_now() }}</div>{% endif %}
-{% if ask %}<div class="card f" style="max-width:760px;border-left:3px solid var(--warn)" role="alert"><p style="margin:0">{{ ask.words }}</p>
-  <div class="row" style="gap:8px;margin-top:8px"><a class="go" href="{{ ask.finish }}">Finish them first &rsaquo;</a>
-  <form method="post" action="{{ url_for('plugins_settings') }}" class="inline"><input type="hidden" name="name" value="{{ ask.name }}"><input type="hidden" name="anyway" value="1"><button class="danger">Turn off anyway</button></form></div></div>{% endif %}
-{% for p in rows %}<div class="card f" style="max-width:760px" id="plg-{{ p.name }}">
-  <div class="row" style="gap:10px;align-items:center"><span class="grow"><b>{{ p.label }}</b> <span class="mute" style="font-size:13px">{{ p.status }}</span>{{ help(p.tech) }}</span>
-  {% if p.switch %}<form method="post" action="{{ url_for('plugins_settings') }}" class="inline" data-busy-says="{{ 'Turning off...' if p.on else 'Turning on...' }}"><input type="hidden" name="name" value="{{ p.name }}">{% if p.on %}<button class="quiet">Turn off</button>{% else %}<input type="hidden" name="turn" value="on"><button class="primary">Turn on</button>{% endif %}</form>{% endif %}</div>
-  <p class="mute plugin-origin" style="margin:2px 0 0;font-size:13px" id="origin-{{ p.name }}">{{ p.origin }}</p>
-  {% if p.about %}<p class="sub" style="margin:4px 0 0">{{ p.about }}</p>{% endif %}
-  {% if p.next %}<p style="margin:8px 0 0;border-left:3px solid var(--gold);padding:2px 10px">{{ p.next }}{% for w_, href_ in p.links %} <a class="go" href="{{ href_ }}">{{ w_ }} &rsaquo;</a>{% endfor %}</p>{% endif %}
-</div>{% endfor %}
-{% macro owner_check(id_) %}<div><label class="l" for="pl-cur-{{ id_ }}">Current password</label><input type="password" id="pl-cur-{{ id_ }}" name="current" autocomplete="current-password" required></div>
-    <div><label class="l" for="pl-code-{{ id_ }}">Two-factor code{{ help("The code from your phone's authenticator app, or one of your recovery codes.") }}</label><input id="pl-code-{{ id_ }}" name="code" inputmode="numeric" autocomplete="one-time-code" required></div>{% endmacro %}
-{% if changed %}<p class="sui-tip" style="max-width:760px;border-left:3px solid var(--gold);padding:2px 10px">Restart the studio for the plugin changes made since it started to take effect.{% if not plugin_errors %}{{ restart_now() }}{% endif %}</p>{% endif %}
-{% if adding_shown %}<h2 class="ui-sec-title" id="added" style="max-width:760px;margin-top:24px">Added plugins</h2>
-{% for a in added %}<div class="card f" style="max-width:760px" id="added-{{ a.name }}">
-  <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><span class="grow"><b>{{ a.name }}</b> <span class="mute" style="font-size:13px">{{ a.status }}</span></span></div>
-  <details style="margin-top:6px"><summary>Remove</summary>
-  <form method="post" action="{{ url_for('plugin_remove') }}" class="f" autocomplete="off" data-busy-says="Removing..."><input type="hidden" name="name" value="{{ a.name }}">
-    <p class="sub" style="margin:4px 0 8px">What it recorded stays in your studio's records. Removing it restarts the studio, so you sign in again.</p>
-    {{ owner_check('rm-' ~ a.name) }}
-    <div class="sui-save"><button class="ui-btn ui-btn-quiet">Remove {{ a.name }}</button></div></form></details>
-</div>{% else %}<p class="sub" style="max-width:760px">None yet.</p>{% endfor %}
-<div class="card f" style="max-width:760px" id="add">
-  <h2 class="ui-sec-title" style="margin-top:0">Add a plugin</h2>
-  <p class="sub" style="margin:0 0 10px">Only plugins signed by Lumen Aureum can be added. A plugin you add stays off until you turn it on here. Adding one restarts the studio, so you sign in again.{{ help("A plugin runs inside Lumen Aureum with full access to your records. The studio checks Lumen Aureum's signature on every file before it adds a plugin, and again at every start. It never updates a plugin by itself: to get a newer version, add it again.") }}</p>
-  {% if not can_add %}<p class="mute" style="margin:0">Plugins can't be added yet: this version of Lumen Aureum has no key to check them with.</p>{% else %}
-  <form method="post" action="{{ url_for('plugin_add') }}" class="f" autocomplete="off" data-busy-says="Adding..."><input type="hidden" name="how" value="link">
-    <div><label class="l" for="pl-link">Add from a link{{ help("The link Lumen Aureum gives for the plugin, or a link to a plugin file sealed to this studio. The studio downloads it once, over https, opens and checks it itself before anything is added.") }}</label><input type="url" id="pl-link" name="link" value="{{ keep_link }}" placeholder="https://" inputmode="url" required></div>
-    {{ owner_check('link') }}
-    <div class="sui-save"><button class="ui-btn ui-btn-primary">Add from the link</button></div></form>
-  <form method="post" action="{{ url_for('plugin_add') }}" class="f" enctype="multipart/form-data" autocomplete="off" data-busy-says="Adding..." style="margin-top:14px"><input type="hidden" name="how" value="file">
-    <div><label class="l" for="pl-file">Add from a file{{ help("A plugin file from Lumen Aureum (a .zip), or a plugin file sealed to this studio. Nothing is downloaded.") }}</label><input type="file" id="pl-file" name="package" accept=".zip,.bin,application/zip,application/octet-stream" required style="width:auto"></div>
-    {{ owner_check('file') }}
-    <div class="sui-save"><button class="ui-btn ui-btn-primary">Add from the file</button></div></form>
-  {% if plugin_key %}<div style="margin-top:14px" id="plugin-key"><label class="l" for="pl-key">This studio's plugin key{{ help("Someone who makes a plugin just for you can seal it to this key, so only this studio can open it, wherever the file is kept. It is safe to share: it opens nothing by itself, and a sealed plugin still needs Lumen Aureum's signature. Add a sealed plugin from its link or its file, as any other.") }}</label>
-    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><input id="pl-key" value="{{ plugin_key }}" readonly spellcheck="false" style="font-family:monospace;font-size:12px;flex:1;min-width:0"> <a class="go" href="{{ url_for('plugin_key_file') }}" download>Save as a file &rsaquo;</a></div></div>{% endif %}{% endif %}
-</div>{% endif %}
-{% endblock %}"""
-
 PLUGIN_WORDS = {
     "gallery": ("Online galleries", "Builds each client's private gallery and puts it on your web host."),
     "letters": ("Delivery letters", "Prints the gallery letter with its QR code, the copyright transfer, and SD card labels."),
     "print_core": ("Print order safekeeping", "Collects every print order a client sends and keeps print money in "
-                                              "Finances, even while Print orders is off."),
+                                              "Finances, even while Print orders is off or not added."),
     "retention": ("Keeping and deleting shoot files", "Deletes a shoot's unedited files on the day your agreement names, "
                                                       "with a reminder on Today a week before."),
     "studio_page": ("Studio page", "A small public website for your studio, with home, about, and contact pages."),
 }
 
+BUILT_IN = "Built into Lumen Aureum."
+
 def _plugin_origin(name, got=None):
 
     if name in ADDED or name in ADDED_OFF or (got and got.get("added")):
         version_ = (got or {}).get("version") or (ADDED_OFF.get(name) or {}).get("version") or ""
-        return "Added from Lumen Aureum, signed." + (f" Version {version_}." if version_ else "")
+        return "Added from Lumen Aureum." + (f" Version {version_}." if version_ else "")
     if got:
         built_in_ = got["built_in"]
     else:
         built_in_ = (ROOT / "plugins" / f"{name}.py").is_file()
     if built_in_:
-        return "Built into Lumen Aureum."
+        return BUILT_IN
     folder_ = (got or {}).get("folder") or next((str(d_) for d_ in PLUGIN_DIRS[1:] if (d_ / f"{name}.py").is_file()), "")
     return "Your own plugin, not signed" + (f", from {folder_}." if folder_ else ".")
 
@@ -14138,7 +14108,7 @@ def _plugin_rows():
     for n_ in names:
         if n_ in ADDED_OFF:
             a_ = ADDED_OFF[n_]
-            rows.append(dict(name=n_, label=_added_label(n_), about="While it is off, nothing of it runs.", origin=_plugin_origin(n_),
+            rows.append(dict(name=n_, label=_added_label(n_), built_in=False, about="While it is off, nothing of it runs.", origin=_plugin_origin(n_),
                              status="On at the next start" if added_switch(n_) else "Off",
                              tech=f"Added in Settings, Plugins. Version {a_['version']}. {ADDED_KEPT}",
                              switch=True, on=added_switch(n_), next="", links=[]))
@@ -14170,8 +14140,9 @@ def _plugin_rows():
             except Exception:
                 app.logger.exception("plugin %s: when_on failed", n_)
                 nxt, links = "", []
-        rows.append(dict(name=n_, label=(sw or {}).get("label") or label,
-                         about=(sw or {}).get("about") or about, origin=_plugin_origin(n_, got),
+        origin_ = _plugin_origin(n_, got)
+        rows.append(dict(name=n_, label=(sw or {}).get("label") or label, built_in=origin_ == BUILT_IN,
+                         about=(sw or {}).get("about") or about, origin=origin_,
                          status=status, tech=tech, switch=switch, on=on, next=nxt, links=links))
     return rows
 
@@ -14226,7 +14197,7 @@ def plugins_settings():
             if words:
                 g.refused = True
                 ask = dict(name=name, words=words, finish=url_for("home"))
-                return render_template_string(PLUGINS_PAGE, rows=_plugin_rows(), ask=ask, plugin_errors=PLUGIN_ERRORS, **_added_page())
+                return _plugins_page(ask)
         if not on and sw.get("before_off") and request.form.get("anyway") == "1":
             words = sw["before_off"]() or ""
             if words:
@@ -14245,39 +14216,37 @@ def plugins_settings():
             _plugins_changed(f"Turned {sw.get('label') or name} {'on' if on else 'off'}.")
             return redirect(url_for("plugins_settings"))
         return redirect(safe_back(request.form.get("back")) or url_for("plugins_settings"))
-    return render_template_string(PLUGINS_PAGE, rows=_plugin_rows(), ask=ask, plugin_errors=PLUGIN_ERRORS, **_added_page())
+    return _plugins_page(ask)
 
 @app.get("/settings/plugin/<name>")
 def plugin_page(name):
 
     import settings_registry as R_
     p_ = next((p_ for p_ in R_.pages() if p_.get("plugin") == name), None)
-    loaded = any(x_["name"] == name for x_ in PLUGINS_LOADED)
+    loaded = any(x_["name"] == name for x_ in PLUGINS_LOADED) or name in ADDED_OFF
     if not p_ or not (loaded or name in DISABLED_PLUGINS):
         abort(404)
     if plugin_on(name) and p_["ep"] in app.view_functions:
         return redirect(url_for(p_["ep"], **p_["args"]))
     sw = SWITCHES.get(name) or {}
     label = sw.get("label") or PLUGIN_WORDS.get(name, (p_["label"], ""))[0]
-    about = sw.get("about") or PLUGIN_WORDS.get(name, ("", ""))[1]
-    can = bool(sw) and loaded and name not in DISABLED_PLUGINS
+    about = sw.get("about") or PLUGIN_WORDS.get(name, ("", ""))[1] or p_.get("what", "")
+    can = (bool(sw) or name in ADDED_OFF) and loaded and name not in DISABLED_PLUGINS
     return render_template("plugin_off.html", page=p_, label=label, about=about, name=name, can=can,
                            back=url_for("plugin_page", name=name))
 
 app.config.setdefault("ep_words", {})["plugins_settings"] = lambda f: (
     f"Turned {(SWITCHES.get(f.get('name')) or {}).get('label') or f.get('name')} {'on' if f.get('turn') == 'on' else 'off'}")
 
-def plugin_adding_shown():
+def _plugins_page(ask=None):
 
-    if os.environ.get("CRM_PLUGIN_ADD", "").strip() == "1":
-        return True
-    import plugin_install as P_
-    try:
-        if P_.stored(db()):
-            return True
-    except Exception:
-        pass
-    return bool(ADDED or ADDED_OFF)
+    rows = _plugin_rows()
+    tab = "installed" if ask or request.args.get("tab") == "installed" else "discover"
+    page = _added_page()
+    return render_template("plugins.html", tab=tab, rows=rows, rows_by={r_["name"]: r_ for r_ in rows},
+                           added_names={a_["name"] for a_ in page["added"]},
+                           installed_n=len({r_["name"] for r_ in rows} | {a_["name"] for a_ in page["added"]}), ask=ask,
+                           plugin_errors=PLUGIN_ERRORS, publisher=__import__("plugin_catalog").PUBLISHER, **page)
 
 def _added_page():
 
@@ -14307,23 +14276,19 @@ def _added_page():
         else:
             st_ = f"Version {want_ or '?'}. It loads at the next start."
         added.append(dict(name=n_, status=st_))
-    shown = plugin_adding_shown()
     pkey = ""
-    if shown:
-        try:
-            pkey = P_.plugin_key(db(), create=True)
-        except Exception:
-            app.logger.exception("plugin key")
+    try:
+        pkey = P_.plugin_key(db(), create=True)
+    except Exception:
+        app.logger.exception("plugin key")
     return dict(added=added, can_add=bool(P_.PLUGIN_SIGNING_KEY_MLDSA87), changed=bool(PLUGIN_CHANGES), can_restart=P_.can_restart(),
-                keep_link=__import__("sidestore").take("plugin_link", ""), plugin_key=pkey, adding_shown=shown)
+                keep_link=__import__("sidestore").take("plugin_link", ""), plugin_key=pkey, **_browse_page(rec))
 
 @app.get("/settings/plugins/plugin-key.txt")
 def plugin_key_file():
 
     import plugin_install as P_
     from flask import Response
-    if not plugin_adding_shown():
-        abort(404)
     pkey = P_.plugin_key(db(), create=True)
     return Response(pkey + "\n", mimetype="text/plain",
                     headers={"Content-Disposition": 'attachment; filename="studio-plugin-key.txt"'})
@@ -14406,12 +14371,9 @@ def plugin_add():
         session["notice_refused"] = True
         if f.get("how") != "file":
             __import__("sidestore").put("plugin_link", (f.get("link") or "").strip()[:2000])
-        return redirect(url_for("plugins_settings") + "#add")
-    if not plugin_adding_shown():
-        g.refused = True
-        session["notice"] = "Adding plugins isn't turned on for this install, so nothing was added."
-        session["notice_refused"] = True
-        return redirect(url_for("plugins_settings"))
+        if f.get("how") == "catalog":
+            return redirect(url_for("plugins_settings", edit="get-" + (f.get("name") or "")))
+        return redirect(url_for("plugins_settings", edit="add") + "#add")
     th = app.config.get("auth_throttle")
     if th is not None and th.ip_blocked(request.remote_addr or ""):
         return refuse("Too many wrong tries. Try again later. Nothing was changed.")
@@ -14423,8 +14385,28 @@ def plugin_add():
         if why:
             return refuse(why)
         taken = taken_plugin_names()
+        listed = None
         try:
-            if f.get("how") == "file":
+            if f.get("how") == "catalog":
+                import plugin_catalog as K_
+                listed = K_.entry(db(), f.get("name") or "")
+                if not listed:
+                    return refuse("That plugin isn't on the plugin list this studio has. Browse plugins again, then "
+                                  "add it from the list. Nothing was added.")
+                if P_.is_withdrawn(listed["name"], listed["version"]):
+                    raise P_.Refused(P_.WITHDRAWN.format(name=listed["name"], version=listed["version"]))
+                m = None
+                for link_ in listed["links"]:
+                    try:
+                        m, data, files = P_.from_link(link_, taken=taken, keys=P_.studio_keys(db()), listed=listed)
+                    except P_.Refused as e:
+                        last_ = e
+                        continue
+                    source = "Browse plugins, " + P_.link_for_history(link_)
+                    break
+                if m is None:
+                    raise last_
+            elif f.get("how") == "file":
                 up = request.files.get("package")
                 if not up or not up.filename:
                     return refuse("Choose the plugin's file first. Nothing was added.")
@@ -14454,6 +14436,12 @@ def plugin_add():
                                   "newer version replaces it.")
                 con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
                             "value=excluded.value", (P_.SETTING + name, P_.record(m, data, source)))
+                if listed:
+                    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING",
+                                (f"plugin_label_{name}", listed["title"][:80]))
+                if name in MOVED_PLUGINS:
+                    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING",
+                                (f"plugin_moved_seen_{name}", datetime.now().isoformat(timespec="seconds")))
                 con.commit()
             finally:
                 con.close()
@@ -14464,9 +14452,11 @@ def plugin_add():
             locks.WRITES.release()
     finally:
         _ADDING.release()
-    _plugins_changed(f"Added {name} {version}. It stays off until you turn it on." if not had else
-                     f"Updated {name} to {version}.")
-    return redirect(url_for("plugins_settings") + "#added")
+    was_on = setting(f"plugin_on_{name}") == "1"
+    _plugins_changed(f"Updated {name} to {version}." if had else
+                     f"Added {name} {version}. It is on, as it was before." if was_on else
+                     f"Added {name} {version}. It stays off until you turn it on.")
+    return redirect(url_for("plugins_settings", tab="installed") + "#added")
 
 @app.post("/settings/plugins/remove")
 def plugin_remove():
@@ -14478,18 +14468,210 @@ def plugin_remove():
     if not known:
         session["notice"] = "That plugin isn't one added here, so nothing was removed."
         g.refused = True
-        return redirect(url_for("plugins_settings") + "#added")
+        return redirect(url_for("plugins_settings", tab="installed") + "#added")
     why = _owner_confirms(f, "Plugins")
     if why:
         session["notice"] = why.replace("Nothing was changed.", "Nothing was removed.")
         g.refused = True
-        return redirect(url_for("plugins_settings") + "#added")
+        return redirect(url_for("plugins_settings", tab="installed") + "#added")
     for k_ in (P_.SETTING + name, f"plugin_on_{name}"):
         x("DELETE FROM settings WHERE key=?", (k_,))
     db().commit()
     audit(f"Removed the plugin {name}")
     _plugins_changed(f"Removed {name}.")
-    return redirect(url_for("plugins_settings") + "#added")
+    return redirect(url_for("plugins_settings", tab="installed") + "#added")
+
+STORE_CATEGORIES = ["Clients", "Shoot day", "Money", "Connections"]
+STUDIO_RECORDS = ("Your studio's records", "Like every plugin, it runs inside your studio and can read what the studio "
+                                           "holds.")
+
+def _open_link(name):
+
+    sw_ = SWITCHES.get(name) or {}
+    if plugin_on(name) and any(p_["name"] == name for p_ in PLUGINS_LOADED):
+        for w_, ep_ in sw_.get("links") or []:
+            if ep_ in app.view_functions:
+                return url_for(ep_), w_
+    return url_for("plugins_settings", tab="installed") + f"#plg-{name}", "Turn on"
+
+def _size_words(n):
+    return f"{max(1, round(n / 1024))} KB" if n < 1024 * 1024 else f"{n / (1024 * 1024):.1f} MB"
+
+def _store_entry(e_, rec, taken, have_app):
+
+    import plugin_install as P_
+    name_, ver_ = e_["name"], e_["version"]
+    had_ = ((rec.get(name_) or {}).get("manifest") or {}).get("version")
+    needs_ = bool(P_.VERSION_RE.fullmatch(have_app or "")) and P_.newer(e_["min_app"], have_app)
+    if name_ in taken:
+        chip_, tone_, act_, st_ = "Installed", "done", "open", "Already part of this studio."
+    elif P_.is_withdrawn(name_, ver_):
+        chip_, tone_, act_, st_ = "Withdrawn", "attention", "", f"Version {ver_} was withdrawn."
+    elif had_ and not P_.newer(ver_, had_):
+        chip_, tone_, act_, st_ = "Installed", "done", "open", f"Added. Version {had_}."
+    elif needs_:
+        chip_, tone_, act_ = f"Needs {e_['min_app']}", "attention", ""
+        st_ = f"Version {ver_} needs Lumen Aureum {e_['min_app']} or newer."
+    elif had_:
+        chip_, tone_, act_, st_ = f"Update to {ver_}", "attention", "update", f"Version {had_} added. Update to {ver_}."
+    else:
+        chip_, tone_, act_, st_ = "Free", "neutral", "get", f"Version {ver_}, free."
+    pic_ = lambda x_: url_for("plugin_picture", sha=x_["sha256"])
+    released_ = ""
+    if e_.get("released"):
+        try:
+            released_ = datetime.strptime(e_["released"], "%Y-%m-%d").strftime("%b %Y")
+        except ValueError:
+            released_ = ""
+    reach_ = [(r_["what"], r_["why"], "done" if r_["what"].lower().startswith("nothing") else "attention")
+              for r_ in e_.get("reach") or []] + [STUDIO_RECORDS + ("info",)]
+    return dict(name=name_, title=e_["title"], line=e_["about"], tagline=e_.get("tagline") or e_["about"],
+                version=ver_, category=e_.get("category") if e_.get("category") in STORE_CATEGORIES else "",
+                chip=chip_, tone=tone_, state=st_, act=act_, act_label={"get": "Get", "update": "Update"}.get(act_, ""),
+                dlg_title=f"Update {e_['title']} to {ver_}" if act_ == "update" else f"Add {e_['title']}",
+                open=_open_link(name_) if act_ == "open" else ("", ""),
+                href=url_for("plugin_detail", name=name_), back=url_for("plugins_settings", tab="installed") + "#added",
+                icon=pic_(e_["icon"]) if e_.get("icon") else "", shots=[pic_(x_) for x_ in e_.get("screenshots") or []],
+                adds=e_.get("adds") or [], reach=reach_, whatsnew=e_.get("whatsnew") or "",
+                facts=[("Version", ver_), ("Released", released_), ("Needs", f"Lumen Aureum {e_['min_app']} or newer"),
+                       ("Size", _size_words(e_["size"]) if e_.get("size") else ""),
+                       ("License", f"{e_['license']}, free" if e_.get("license") else "")], source=e_.get("source") or "")
+
+def _browse_page(rec):
+
+    import plugin_catalog as K_
+    import plugin_install as P_
+    try:
+        cat, checked = K_.kept(db())
+    except Exception:
+        app.logger.exception("plugin list")
+        cat, checked = None, ""
+    if not cat:
+        return dict(catalog=None)
+    taken, have_app = taken_plugin_names(), P_.app_version()
+    rows = [_store_entry(e_, rec, taken, have_app) for e_ in cat["plugins"] if e_["price"] == "free"]
+    try:
+        at_ = datetime.strptime(checked, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(TZ)
+        when_ = ("today" if at_.date() == today() else nice(at_.strftime("%Y-%m-%d"))) if checked else ""
+    except (TypeError, ValueError):
+        when_ = ""
+    return dict(catalog=dict(rows=rows, checked=when_, old=K_.expired(cat), serial=cat["serial"],
+                             categories=[c_ for c_ in STORE_CATEGORIES if any(r_["category"] == c_ for r_ in rows)]))
+
+@app.get("/settings/plugins/catalog/<name>")
+def plugin_detail(name):
+
+    import plugin_catalog as K_
+    import plugin_install as P_
+    try:
+        cat, _checked = K_.kept(db())
+    except Exception:
+        app.logger.exception("plugin list")
+        cat = None
+    e_ = next((x_ for x_ in (cat or {}).get("plugins") or [] if x_["name"] == name and x_["price"] == "free"), None)
+    if not e_:
+        session["notice"] = "That plugin isn't on the plugin list. Press Browse plugins to get the list again."
+        return redirect(url_for("plugins_settings"))
+    try:
+        rec = P_.stored(db())
+    except Exception:
+        rec = {}
+    return render_template("plugin_detail.html", e=_store_entry(e_, rec, taken_plugin_names(), P_.app_version()),
+                           old=K_.expired(cat))
+
+SETTINGS_ENDPOINTS.add("plugin_detail")
+app.config.setdefault("quiet_endpoints", set()).add("plugin_picture")
+
+@app.get("/settings/plugins/picture/<sha>")
+def plugin_picture(sha):
+
+    import plugin_catalog as K_
+    got = K_.picture(db(), sha, Path(DB_PATH).parent / "plugin-pictures")
+    if not got:
+        abort(404)
+    r_ = make_response(got[0])
+    r_.headers["Content-Type"] = got[1]
+    r_.headers["X-Content-Type-Options"] = "nosniff"
+    r_.headers["Cache-Control"] = "private, max-age=86400, immutable"
+    r_.headers["Content-Security-Policy"] = "default-src 'none'"
+    return r_
+
+UNLOCKED_POSTS.add("plugin_browse")
+app.config.setdefault("quiet_endpoints", set()).add("plugin_browse")
+
+@app.post("/settings/plugins/browse")
+def plugin_browse():
+
+    import locks
+    import plugin_catalog as K_
+    import plugin_install as P_
+    def refuse(words):
+        g.refused = True
+        session["notice"] = words
+        session["notice_refused"] = True
+        return redirect(url_for("plugins_settings"))
+    try:
+        cat = K_.fetch(db())
+    except P_.Refused as e:
+        return refuse(e.words)
+    if not locks.WRITES.acquire(timeout=45):
+        return refuse("Busy finishing another change. Try again in a moment. Nothing changed.")
+    try:
+        con = connect()
+        try:
+            K_.save(con, cat)
+            con.commit()
+        except P_.Refused as e:
+            con.rollback()
+            return refuse(e.words)
+        finally:
+            con.close()
+        audit("Checked Lumen Aureum's plugin list")
+        db().commit()
+    finally:
+        locks.WRITES.release()
+    return redirect(url_for("plugins_settings"))
+
+MOVED_PLUGINS = {
+    "equipment": ("Equipment", "Your equipment records and packing lists are kept."),
+    "crew": ("Crew", "Your crew list and call sheets are kept."),
+    "calendar_send": ("Send sessions to your calendar", "Your calendar settings are kept."),
+    "prints": ("Print orders", "Your print orders and print prices are kept; galleries offer prints again once it is "
+                               "added and on."),
+}
+
+def _moved_alerts():
+
+    import plugin_install as P_
+    out = []
+    try:
+        rec = P_.stored(db())
+    except Exception:
+        return out
+    loaded_ = {p_["name"] for p_ in PLUGINS_LOADED}
+    for n_, (label_, kept_) in MOVED_PLUGINS.items():
+        if setting(f"plugin_on_{n_}") != "1" or n_ in rec or n_ in loaded_ or setting(f"plugin_moved_seen_{n_}"):
+            continue
+        out.append(_alert(f"{label_}: now a plugin you add in Settings, Plugins, from Browse plugins, or with Add from a "
+                          f"file when the studio has no internet access. {kept_}",
+                          url_for("plugins_settings") + "#browse", "fix", post=url_for("plugin_moved_dismiss"),
+                          verb="Dismiss", fields={"name": n_}))
+    return out
+
+@app.post("/settings/plugins/moved-dismiss")
+def plugin_moved_dismiss():
+
+    n_ = request.form.get("name") or ""
+    if n_ not in MOVED_PLUGINS:
+        g.refused = True
+        return redirect(url_for("alerts_view"))
+    x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      (f"plugin_moved_seen_{n_}", datetime.now().isoformat(timespec="seconds")))
+    db().commit()
+    return redirect(safe_back(request.form.get("back")) or url_for("alerts_view"))
+
+app.config.setdefault("ep_words", {})["plugin_moved_dismiss"] = lambda f: (
+    f"Dismissed the notice that {MOVED_PLUGINS.get(f.get('name'), (f.get('name'),))[0]} is added from Settings, Plugins")
 
 def issue_bill(sid, receipt=False):
 
@@ -17021,6 +17203,7 @@ def system_alerts():
             out += _backup_alerts() + _connection_alerts() + _health_alerts()
             out += [_alert(f"A plugin of yours did not load at the last start: {e_}.", url_for("plugins_settings"), "fix")
                     for e_ in PLUGIN_ERRORS]
+            out += _moved_alerts()
             for fn in hooks.alerts:
                 try:
                     out += [dict(it_, level=it_.get("level") or "look") for it_ in (fn() or [])]
@@ -17794,6 +17977,35 @@ def _fill_refund_release(con):
         con.execute("UPDATE sessions SET refund_release=? WHERE id=? AND refund_release IS NULL",
                     (after_refund_default(paid), sid_))
 
+KEPT_PLUGIN_TABLES = """
+CREATE TABLE IF NOT EXISTS packing_lists (type_key TEXT PRIMARY KEY, lines TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS equipment (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, serial TEXT DEFAULT '', bought TEXT, price_cents INTEGER,
+    receipt_fid TEXT, renews TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS packing_ticks (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, line TEXT NOT NULL,
+    PRIMARY KEY (session_id, line));
+CREATE TABLE IF NOT EXISTS crew (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '', rate_cents INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS session_crew (
+    id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    crew_id INTEGER NOT NULL REFERENCES crew(id) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT '',
+    call_time TEXT NOT NULL DEFAULT '', expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
+    UNIQUE (session_id, crew_id));
+CREATE TABLE IF NOT EXISTS call_sheets (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    notes TEXT NOT NULL DEFAULT '', client_contact INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS calsend_secret (name TEXT PRIMARY KEY, value BLOB NOT NULL, at REAL);
+CREATE TABLE IF NOT EXISTS calsend_events (ident TEXT PRIMARY KEY, rid TEXT NOT NULL DEFAULT '',
+    etag TEXT NOT NULL DEFAULT '', digest TEXT NOT NULL DEFAULT '', day TEXT NOT NULL DEFAULT '');"""
+
+def _kept_plugin_tables(con):
+
+    con.executescript(KEPT_PLUGIN_TABLES)
+    if "renews" not in dbmod.columns(con, "equipment"):
+        dbmod.add_column(con, "equipment", "renews", "TEXT")
+
 def init_db():
     con = connect()
     have = _schema_version(con)
@@ -17831,6 +18043,7 @@ DROP TABLE write_offs_one;""")
     import photostore
     photostore.migrate(con)
     _schema_11_buckets(con)
+    _kept_plugin_tables(con)
     pcols = [r[1] for r in con.execute("PRAGMA table_info(people)")]
     for col, decl in (("relation", "TEXT DEFAULT ''"), ("gender", "TEXT DEFAULT ''"), ("birth_year", "INTEGER")):
         if col not in pcols:

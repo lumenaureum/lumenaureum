@@ -58,7 +58,7 @@ def test_a_1_8_2_studio_upgrades_folder_gone_plugins_run_switches_kept(keyed, tm
     assert oct(here.parent.stat().st_mode & 0o777) == "0o700"
     assert not str(here).startswith(str(tmp_path))
     from test_300_plugin_install import text
-    page = text(c.get("/settings/plugins", environ_base=E))
+    page = text(c.get("/settings/plugins?tab=installed", environ_base=E))
     assert "Version 1.0.0. Off: nothing of it runs until you turn it on." in page
 
     A, c = studio(tmp_path, monkeypatch)

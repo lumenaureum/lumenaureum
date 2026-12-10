@@ -1,6 +1,8 @@
 import html
 import os
 import sys
+
+import pytest
 import threading
 import time
 
@@ -173,6 +175,7 @@ def _build(e, monkeypatch):
     assert st["state"] == "done", st
     return PE.manifest(e)
 
+@pytest.mark.needs_plugin("prints")
 def test_selling_prints_from_proofs_builds_nothing_to_pick_and_switching_off_brings_picks_back(tmp_path, monkeypatch):
     import prints_env as PE
     from prints_env import E as PEE

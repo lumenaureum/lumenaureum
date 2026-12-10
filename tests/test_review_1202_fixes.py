@@ -182,6 +182,7 @@ def test_add_a_kind_of_shoot_from_new_inquiry_leads_back_to_it(tmp_path, monkeyp
 
     assert "Back to New inquiry" not in c.get("/setup/shoot", environ_base=E).get_data(as_text=True)
 
+@pytest.mark.needs_plugin("prints")
 def test_a_pick_up_order_is_never_headed_shipped(tmp_path, monkeypatch):
     import prints_env as PE
     from test_print_orders import OID1

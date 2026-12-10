@@ -17,7 +17,6 @@ def env(tmp_path, monkeypatch):
                  ("CRM_GALLERY_ROOT", "galleries")):
         monkeypatch.setenv(k, str(tmp_path / v))
     monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
-    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     fresh_modules()
     import app as A
     import setup
@@ -87,8 +86,12 @@ def test_the_settings_list_is_the_registry_in_order(env):
     nav = _page(c, "/settings").split('<nav class="settabs', 1)[1].split("</nav>", 1)[0]
     titles = re.findall(r'<h2 class="ui-sec-title">([^<]+)</h2>', nav)
     assert titles == [g_["title"] for g_ in R.GROUPS]
-    assert 'href="/settings/plugin/prints"' in nav
-    assert "Print orders is off." in _page(c, "/settings/plugin/prints")
+    if A.plugin_present("prints"):
+        assert 'href="/settings/plugin/prints"' in nav
+        assert "Print orders is off." in _page(c, "/settings/plugin/prints")
+    else:
+        assert 'href="/settings/plugin/prints"' not in nav
+        assert c.get("/settings/plugin/prints", environ_base=E).status_code == 404
     assert 'href="/settings/type/family"' in nav and "sui-child" in nav
     assert "data-ui-find" not in nav
 

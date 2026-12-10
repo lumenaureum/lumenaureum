@@ -109,13 +109,15 @@ def test_every_publishing_route_is_guarded_or_exempt_with_a_reason(arca_env):
     A, c = arca_env
     import arca_session
     eps = {r.endpoint for r in A.app.url_map.iter_rules()}
-    assert not set(arca_session.ROUTES) - eps, "arca_session.ROUTES names a route that no longer exists"
+    assert not set(arca_session.ROUTES) - eps - PLUGIN_ROUTES, "arca_session.ROUTES names a route that no longer exists"
     assert not set(EXEMPT) & set(arca_session.ROUTES)
     missing = sorted(f"{r.endpoint} {r.rule}" for r in A.app.url_map.iter_rules()
                      if PUBLISHING.search(r.rule) and r.endpoint not in arca_session.ROUTES and r.endpoint not in EXEMPT)
     assert not missing, ("a route that may publish for a session is neither guarded (arca_session.ROUTES) nor exempt here "
                          "with a reason: " + ", ".join(missing))
     assert set(arca_session.ROUTES.values()) <= set(arca_session.WHAT)
+
+PLUGIN_ROUTES = {"prints_gallery_switch", "prints_act", "prints_line", "prints_crop_save", "prints_prepare_zip"}
 
 def _url_and_method(A, ep, sid, oid):
     rule = next(r for r in A.app.url_map.iter_rules() if r.endpoint == ep)
@@ -135,10 +137,12 @@ def test_every_guarded_route_is_refused_for_a_sealed_file_session_before_it_runs
                       (f"o{s_}", s_)) for s_ in (plain, sealed_)}
     run(A, "INSERT OR REPLACE INTO settings (key, value) VALUES ('plugin_on_prints', '1')")
     ran = []
-    for ep in arca_session.ROUTES:
+    routes = {ep: w for ep, w in arca_session.ROUTES.items() if ep in A.app.view_functions}
+    assert set(arca_session.ROUTES) - set(routes) <= PLUGIN_ROUTES
+    for ep in routes:
         monkeypatch.setitem(A.app.view_functions, ep, lambda _ep=ep, **kw: (ran.append(_ep), "ran")[1])
     lines_before = one(A, "SELECT COUNT(*) FROM audit WHERE session_id=?", (sealed_,))[0]
-    for ep, what in sorted(arca_session.ROUTES.items()):
+    for ep, what in sorted(routes.items()):
         url, method = _url_and_method(A, ep, sealed_, orders[sealed_])
         r = c.open(url, method=method, data={"sure": "1"} if method == "POST" else None, environ_base=E)
         assert ep not in ran, f"{ep} ran for a sealed file session"
@@ -199,7 +203,7 @@ def test_only_the_session_save_sets_a_sessions_event():
                     found.append((path.name, fn.name))
     assert sorted(set(found)) == [("app.py", "session_save")], found
 
-MODULES = ["plugins/studio_page.py", "plugins/prints.py", "plugins/print_core.py", "printorders.py", "refit.py",
+MODULES = ["plugins/studio_page.py", "plugins/print_core.py", "printorders.py", "refit.py",
            "plugins/gallery.py", "plugins/letters.py"]
 PICKS_SESSIONS = re.compile(r"\b(FROM|JOIN)\s+sessions\s+s\b", re.I)
 READS = "reads for the photographer, or by one session or gallery ID: publishes nothing"
@@ -207,8 +211,6 @@ REVIEWED = {
     ("plugins/studio_page.py", "session_row"): "the one session's row; why_not refuses a sealed file session",
     ("plugins/studio_page.py", "collect_picks"): "collects what clients sent to galleries online; none for a sealed file session",
     ("plugins/studio_page.py", "inquiry_items"): "inquiries from the studio page form: no photos",
-    ("plugins/prints.py", "invoice_data"): READS, ("plugins/prints.py", "today_items"): READS,
-    ("plugins/prints.py", "client_of"): READS, ("plugins/prints.py", "invoice_mail_lines"): READS,
     ("plugins/gallery.py", "folder_proof"): READS, ("plugins/gallery.py", "check_gallery"): READS,
     ("plugins/gallery.py", "flag_new_words"): "flags galleries online for a new passphrase: publishes nothing",
     ("plugins/gallery.py", "arca_problem"): "finds a sealed file session's gallery ID, to refuse it",
@@ -234,7 +236,7 @@ REVIEWED = {
 }
 
 MUST_FILTER = {("plugins/studio_page.py", "eligible_sessions"), ("plugins/studio_page.py", "studio_page"),
-               ("plugins/prints.py", "refresh_offers"), ("plugins/print_core.py", "gallery_row"),
+               ("plugins/print_core.py", "gallery_row"),
                ("plugins/print_core.py", "collect_all"), ("plugins/print_core.py", "offers_down"),
                ("refit.py", "run_all"), ("plugins/gallery.py", "move_rows"), ("plugins/gallery.py", "new_link_rows"),
                ("plugins/gallery.py", "sync_once"), ("plugins/gallery.py", "gallery_link")}

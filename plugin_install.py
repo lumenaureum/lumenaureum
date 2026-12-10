@@ -46,6 +46,11 @@ MISMATCH = "That plugin's files don't match what its signature covers, so it was
 NOT_SAFE = ("That plugin holds something a plugin never may (a link, or a file outside its own folder), so it wasn't "
             "added.")
 TOO_BIG = "That plugin is larger than a plugin can be, so it wasn't added."
+WITHDRAWN = ("Lumen Aureum withdrew {name} {version}, so it wasn't added. Add a newer version from Browse plugins, or "
+             "from a newer file.")
+NOT_LISTED = ("That plugin isn't the one the plugin list names, so it wasn't added. Browse plugins again, then add it "
+              "from the list.")
+WITHDRAWN_FILE = Path(__file__).resolve().with_name("plugin_withdrawn.json")
 
 class Refused(Exception):
 
@@ -173,8 +178,43 @@ def sign_manifest(m, mldsa_key):
     mldsa_key.public_key().verify(_b64(m["signature_mldsa87"]), data, MLDSA_CONTEXT)
     return m
 
+def withdrawn_list():
+
+    try:
+        raw = json.loads(WITHDRAWN_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+    out = []
+    for e in (raw.get("withdrawn") if isinstance(raw, dict) else None) or []:
+        if not isinstance(e, dict) or not NAME_RE.fullmatch(str(e.get("name") or "")):
+            continue
+        v, sha = e.get("version"), e.get("sha256")
+        if isinstance(v, str) and VERSION_RE.fullmatch(v):
+            out.append(dict(name=e["name"], version=v))
+        elif isinstance(sha, str) and SHA_RE.fullmatch(sha):
+            out.append(dict(name=e["name"], sha256=sha))
+    return out
+
+def is_withdrawn(name, version=None, package=None):
+
+    sha = hashlib.sha256(package).hexdigest() if package is not None else None
+    for e in withdrawn_list():
+        if e["name"] != name:
+            continue
+        if "version" in e and version is not None and not newer(e["version"], version) and not newer(version, e["version"]):
+            return True
+        if "sha256" in e and sha is not None and e["sha256"] == sha:
+            return True
+    return False
+
+def check_withdrawn(m, package=None):
+    if is_withdrawn(m["name"], m["version"], package):
+        raise Refused(WITHDRAWN.format(name=m["name"], version=m["version"]),
+                      f"Lumen Aureum withdrew version {m['version']}: update it from Browse plugins")
+
 def check_fits(m, taken):
 
+    check_withdrawn(m)
     if m["name"] in taken:
         raise Refused(f"A plugin named {m['name']} is already part of Lumen Aureum, so this one wasn't added.",
                       "its name belongs to another plugin")
@@ -247,6 +287,7 @@ def verify_package(data, manifest=None, taken=()):
     verify_signature(manifest)
     check_files(manifest, files)
     check_fits(manifest, taken)
+    check_withdrawn(manifest, data)
     return manifest, files
 
 SEALED_PURPOSE = "plugin"
@@ -341,18 +382,19 @@ def verify_any(data, keys, taken=()):
     m, files = verify_package(data, taken=taken)
     return m, data, files
 
-def _get(url, cap, deadline):
+def _get(url, cap, deadline, what="The plugin", nothing="Nothing was added."):
 
     import calsend
+    low = nothing[:1].lower() + nothing[1:].rstrip(".")
     for _ in range(MAX_REDIRECTS + 1):
         try:
             st, hd, body = calsend.fetch("GET", url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"},
                                          max_body=cap, deadline=deadline, too_big="it was larger than a plugin can be",
                                          peer_ok=LINK_PEER_OK or calsend.not_this_machine)
         except calsend.SendError as e:
-            raise Refused(f"The plugin couldn't be downloaded: {e.words}. Nothing was added.") from None
+            raise Refused(f"{what} couldn't be downloaded: {e.words}. {nothing}") from None
         except ValueError:
-            raise Refused("That plugin link isn't a complete address. Nothing was added.") from None
+            raise Refused(f"That {what.split(' ', 1)[-1]} link isn't a complete address. {nothing}") from None
         if st in (301, 302, 303, 307, 308) and hd.get("location"):
             try:
                 url = urllib.parse.urljoin(url, hd["location"])
@@ -360,13 +402,12 @@ def _get(url, cap, deadline):
             except ValueError:
                 https = False
             if not https:
-                raise Refused("The plugin link sent the studio to an address that isn't https://, so nothing was "
-                              "added.")
+                raise Refused(f"{what} link sent the studio to an address that isn't https://, so {low}.")
             continue
         if st != 200:
-            raise Refused("The plugin couldn't be downloaded: the server answered with an error. Nothing was added.")
+            raise Refused(f"{what} couldn't be downloaded: the server answered with an error. {nothing}")
         return url, body
-    raise Refused("The plugin link sent the studio on to other addresses too many times, so nothing was added.")
+    raise Refused(f"{what} link sent the studio on to other addresses too many times, so {low}.")
 
 def link_for_history(url):
 
@@ -380,7 +421,7 @@ def link_for_history(url):
         return "a link"
     return f"{u.scheme.lower()}://{host}{port}{u.path}"[:300] if host else "a link"
 
-def from_link(url, taken=(), keys=None):
+def from_link(url, taken=(), keys=None, listed=None):
 
     url = (url or "").strip()
     try:
@@ -392,9 +433,13 @@ def from_link(url, taken=(), keys=None):
     deadline = time.monotonic() + DEADLINE
     final, raw = _get(url, max(MAX_MANIFEST, max_sealed()), deadline)
     if is_sealed(raw):
+        if listed:
+            raise Refused(NOT_LISTED)
         return verify_any(raw, keys, taken)
     m = parse_manifest(raw)
     verify_signature(m)
+    if listed and (m["name"] != listed["name"] or m["version"] != listed["version"]):
+        raise Refused(NOT_LISTED)
     check_fits(m, taken)
     if not m.get("package"):
         raise Refused(NOT_PLUGIN)
@@ -406,6 +451,8 @@ def from_link(url, taken=(), keys=None):
     if not https:
         raise Refused("A plugin's package must be at an https:// address, so nothing was added.")
     _final, data = _get(purl, MAX_PACKAGE, deadline)
+    if listed and hashlib.sha256(data).hexdigest() != listed["sha256"]:
+        raise Refused(NOT_LISTED)
     m, files = verify_package(data, manifest=m, taken=taken)
     return m, data, files
 

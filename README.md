@@ -55,8 +55,8 @@ Lumen Aureum keeps your studio on your own machine, but it isn't cut off:
 - **Backups** go to a folder, another machine over SFTP, or S3-compatible storage.
 - **Galleries and your studio page** upload to your web host over SFTP, to an S3-compatible bucket, or to a folder a
   web server serves. Clients' picks, inquiries, and print orders come back from there.
-- **Plugins** add features you can switch on or off. Print orders are the first. More plugins from Lumen Aureum can be
-  added in Settings, Plugins, from a link or a file; only plugins Lumen Aureum signed are accepted.
+- **Plugins** add features you can switch on or off: Print orders, Equipment, Crew, and Send to your calendar are added
+  in Settings, Plugins, from Browse plugins, a link, or a file; only plugins Lumen Aureum signed are accepted.
 - **Notices** (optional): a short ntfy notice to your phone when the studio restarts and stays locked.
 
 Some things it leaves to you on purpose, for now: it records payments rather than taking cards, and it doesn't send
@@ -145,13 +145,18 @@ Public License as published by the Free Software Foundation, either version 3 of
 later version. See [LICENSE](LICENSE). Third-party components are listed in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
+"Lumen Aureum" and its logo are trademarks of Walk Up Web LLC. The AGPL license covers the code, not the name or
+logo. A modified version you distribute must use a different name and logo.
+
+Lumen Aureum itself stays free under the AGPL. Walk Up Web LLC also offers optional plugins under their own license.
+
 ## Help
 Ask questions and share ideas in [Discussions](https://github.com/lumenaureum/lumenaureum/discussions). Report bugs in
 [Issues](https://github.com/lumenaureum/lumenaureum/issues). Report security problems privately to
 contact@lumenaureum.org, not in public.
 
 ## Contributing
-Issues and ideas are welcome. Code contributions are not accepted. This repository gets one commit per release; the changes in each
+Issues and ideas are welcome. Code contributions are not accepted, and code posted in issues or discussions isn't used either. This repository gets one commit per release; the changes in each
 release are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## If the project stops

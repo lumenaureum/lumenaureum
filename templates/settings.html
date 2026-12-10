@@ -338,7 +338,8 @@
   <div class="ui-form-row"><span class="ui-grow">Your studio adds each session to your Google, Outlook, or iCloud calendar as soon as you book or change it.{{ help("Your studio adds each session to a calendar you choose and keeps it up to date. It connects to that calendar service to do it, and sends only 'Session' with each session's day, start time, and length.") }}
     {%- if plugin_on('calendar_send') and setting('calsend_kind') %} {{ ui.chip('On', 'done') }}{% endif %}</span>
     {%- if plugin_on('calendar_send') %}{{ ui.button_link(url_for('calendar_send_settings'), 'Open' if setting('calsend_kind') else 'Set up') }}
-    {%- else %}{{ ui.button_link(url_for('plugin_page', name='calendar_send'), 'Set up') }}{% endif %}</div>
+    {%- elif plugin_present('calendar_send') %}{{ ui.button_link(url_for('plugin_page', name='calendar_send'), 'Set up') }}
+    {%- else %}{{ ui.button_link(url_for('plugins_settings') ~ '#browse', 'Browse plugins') }}{% endif %}</div>
 {% endcall %}
 
 {% elif tab == 'system' %}

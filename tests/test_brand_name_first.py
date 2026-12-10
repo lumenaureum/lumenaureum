@@ -1,3 +1,5 @@
+from pathlib import Path
+import pytest
 import os
 import sys
 
@@ -22,9 +24,17 @@ def test_the_gallery_header_and_print_pickup_name_the_brand_not_the_llc(tmp_path
         s = e.A.q("SELECT * FROM sessions WHERE id=1", one=True)
         assert e.A.app.config["gallery_brand"](s)["studio"] == "Lark & Pine LLC"
 
+@pytest.mark.needs_plugin("prints")
 def test_print_orders_pickup_reads_the_brand_first():
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins", "prints.py")).read()
+    src = _plugin_file("prints").read_text()
     i = src.index("    def studio_name():")
     body = src[i:src.index("\n\n", i)]
     assert body.index('"studio_name"') < body.index('"business_name"')
+
+def _plugin_file(name):
+
+    for d in os.environ.get("CRM_PLUGIN_DIRS", "").split(os.pathsep):
+        if d.strip() and (Path(d.strip()) / f"{name}.py").is_file():
+            return Path(d.strip()) / f"{name}.py"
+    raise FileNotFoundError(f"{name}.py is in no CRM_PLUGIN_DIRS folder")
 

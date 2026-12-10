@@ -60,6 +60,7 @@ def test_a_gallery_made_from_finals_since_deleted_is_not_rebuilt_from_the_proofs
     assert FLAG not in text(c, f"/c/{hid}?s={sid}")
     assert FLAG not in text(c, "/galleries")
 
+@pytest.mark.needs_plugin("equipment", "crew")
 def test_equipment_price_and_crew_pay_typed_as_nan_are_refused_not_a_server_error(env):
 
     A, c, hid, sid = env
@@ -70,6 +71,7 @@ def test_equipment_price_and_crew_pay_typed_as_nan_are_refused_not_a_server_erro
     r = c.post("/crew/add", data={"name": "Alex Assistant", "rate": "NaN"}, environ_base=E)
     assert r.status_code == 302, f"Add to the crew answered {r.status_code}"
 
+@pytest.mark.needs_plugin("equipment", "crew")
 def test_equipment_price_and_crew_pay_round_half_up_like_the_rest_of_the_app(env):
 
     A, c, hid, sid = env

@@ -231,8 +231,17 @@ def test_the_studio_page_puts_an_empty_index_in_the_inquiries_folder():
 def test_orders_folder_holds_an_empty_index():
     src = (ROOT / "plugins" / "gallery_assets" / "orders.php").read_text()
     assert "index.html" in src
-    from plugins import prints
-    assert "orders/index.html" in (ROOT / "plugins" / "prints.py").read_text()
+
+@pytest.mark.needs_plugin("prints")
+def test_print_orders_put_an_empty_index_in_the_orders_folder():
+    assert "orders/index.html" in _plugin_file("prints").read_text()
+
+def _plugin_file(name):
+
+    for d in os.environ.get("CRM_PLUGIN_DIRS", "").split(os.pathsep):
+        if d.strip() and (Path(d.strip()) / f"{name}.py").is_file():
+            return Path(d.strip()) / f"{name}.py"
+    raise FileNotFoundError(f"{name}.py is in no CRM_PLUGIN_DIRS folder")
 
 def _inquiry_site(tmp_path, shared):
 

@@ -278,6 +278,7 @@ def test_taking_back_a_waived_balance_leaves_the_closed_year_it_was_written_off_
     assert [(r_["at"], r_["amount"]) for r_ in rows(A, "SELECT at, amount FROM write_offs ORDER BY id")] == [
         ("2026-11-10", 400.0), ("2027-02-10", -400.0)]
 
+@pytest.mark.needs_plugin("prints")
 def test_changing_a_print_order_leaves_a_closed_years_print_figures_as_they_were(tmp_path, monkeypatch):
 
     import prints_env as PE
@@ -323,6 +324,7 @@ def test_changing_a_print_order_leaves_a_closed_years_print_figures_as_they_were
     assert before["received"] + now_["received"] == inv["total"]
     assert before["tax"] + now_["tax"] == inv["tax_cents"] and before["shipping"] + now_["shipping"] == inv["ship_cents"]
 
+@pytest.mark.needs_plugin("crew")
 def test_crew_pay_corrected_in_a_closed_year_reads_as_corrected_on_the_session(env):
 
     A, c, freeze = env
@@ -564,6 +566,7 @@ def test_reopening_a_lost_booking_leaves_a_closed_years_export_as_it_was(env):
     pay(c, 1, "balance", 50, "2026-03-01")
     assert all(r_["counted as"] != "kept deposit" for r_ in get_zip(c, 2026)["sales-tax.csv"])
 
+@pytest.mark.needs_plugin("prints")
 def test_a_print_payment_with_no_date_typed_is_dated_today_in_the_studios_time_zone(tmp_path, monkeypatch):
 
     import prints_env as PE

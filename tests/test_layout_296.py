@@ -66,6 +66,7 @@ def test_event_facts_strip_has_no_overlap_and_no_hole(browser, demo):
         finally:
             ctx.close()
 
+@pytest.mark.needs_plugin("equipment")
 def test_equipment_has_no_sideways_scroll(browser, demo):
     A, c = demo
     for w in (390, 820, 1024):

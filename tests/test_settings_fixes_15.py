@@ -180,6 +180,7 @@ def test_who_can_reach_this_is_a_named_fold_with_nothing_to_save(env):
     assert '<label class="l">Who can reach it</label>' not in main
     assert ">Save</button>" not in main.split("</form>", 1)[0]
 
+@pytest.mark.needs_plugin("prints")
 def test_print_prices_cells_carry_their_labels(env):
     A, c = env
     _sql(A, "INSERT OR REPLACE INTO settings (key, value) VALUES ('plugin_on_prints', '1')")
@@ -275,6 +276,7 @@ def test_url_fields_look_like_every_other_field(browser, env, width):
     finally:
         ctx.close()
 
+@pytest.mark.needs_plugin("prints")
 @pytest.mark.parametrize("width", [390, 768])
 def test_print_prices_fit_a_phone_and_a_tablet(browser, env, width):
     A, c = env

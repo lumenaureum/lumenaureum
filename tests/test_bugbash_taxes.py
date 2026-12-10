@@ -103,6 +103,7 @@ def test_finances_and_the_event_form_name_the_studios_own_tax(env):
     t_ = text(page(c, "/event/1"))
     assert "Includes VAT" in t_ and "Includes sales tax" not in t_
 
+@pytest.mark.needs_plugin("prints")
 def test_a_print_invoice_names_the_studios_own_tax(tmp_path, monkeypatch):
 
     import json

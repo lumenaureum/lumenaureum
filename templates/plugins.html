@@ -1,0 +1,68 @@
+
+{% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_settings_ui.html" as sui with context %}{% import "_ui.html" as ui with context %}{% import "_ui_filter.html" as uf with context %}{% import "_plugin_parts.html" as pp with context %}
+{% block title %}Plugins - Lumen Aureum{% endblock %}{% block body %}
+{{ sui.head('Plugins', what="Add features to your studio. Every plugin is signed by " ~ publisher ~ " and checked before it runs, every time.") }}
+{{ ui.tabs([('discover', 'Discover', url_for('plugins_settings')), ('installed', 'Installed (' ~ installed_n ~ ')', url_for('plugins_settings', tab='installed'))], tab, label='Plugins') }}
+{% macro restart_now() %}{% if changed and can_restart %} <form method="post" action="{{ url_for('studio_restart') }}" class="inline" data-confirm="Restart now? You'll sign in again." data-busy-says="Restarting..."><button class="ui-btn ui-btn-primary" id="restart-now">Restart now</button></form>{% endif %}{% endmacro %}
+{% if plugin_errors %}<div class="err" id="plugin-errors">Plugins that didn't load at the last start: {{ plugin_errors|join(', ') }}. Fix or remove each one, then restart Lumen Aureum.{{ restart_now() }}</div>{% endif %}
+{% if changed %}<p class="sui-tip" id="restart-tip">Restart the studio for the plugin changes made since it started to take effect.{% if not plugin_errors %}{{ restart_now() }}{% endif %}</p>{% endif %}
+
+{% if tab == 'discover' %}
+<section class="ui-sec" id="browse">
+{% if catalog %}
+  {{ uf.filter_bar('plugins', iso_today(), status=false, groups=[dict(key='cat', label='Category', values=catalog.categories, order=catalog.categories)], placeholder='Search plugins', noun='plugins') }}
+  <div class="ui-mute ui-store-checked" id="browse-checked">{% if catalog.old %}<b id="browse-old">This list is out of date.</b> Lumen Aureum has not published a newer one, or the studio could not reach it. {% endif %}{% if catalog.checked %}Checked {{ catalog.checked }} &middot; {% endif %}{% if can_add %}{{ ui.action(url_for('plugin_browse'), 'Check again', kind='inline', inplace=false, id='browse-now') }}{% endif %}</div>
+  <ul class="ui-tiles" id="store">
+  {%- for e in catalog.rows %}
+    {% call ui.tile(e.href, e.title, text=e.line, icon=e.icon, chip=ui.chip(e.chip, e.tone, tip=e.state), id='cat-' ~ e.name, attrs=uf.item(groups={'cat': e.category})) -%}
+      {%- if e.act == 'open' %}{{ ui.button_link(e.open[0], e.open[1]) }}
+      {%- elif e.act %}{{ ui.dialog_button('get-' ~ e.name, e.act_label, kind='primary') }}{% endif -%}
+    {%- endcall %}
+  {%- else %}<li class="ui-mute">The list has no plugins for this studio yet.</li>{% endfor %}
+  </ul>
+  {% for e in catalog.rows if e.act and e.act != 'open' %}{{ pp.get_dialog(e) }}{% endfor %}
+{% else %}
+  <div class="ui-empty" id="browse-first">
+    <p>See the plugins Lumen Aureum publishes, free to add.{{ help("The studio asks for the list only when you press Browse plugins: never at start, and never on its own. The list is signed, and the studio checks that signature before it shows anything. Adding a plugin from it checks the plugin's own signature too, and asks for your password and two-factor code.") }}</p>
+    {% if can_add %}{{ ui.action(url_for('plugin_browse'), 'Browse plugins', kind='primary', inplace=false, id='browse-now') }}{% else %}<p class="ui-mute">Plugins can't be added yet: this version of Lumen Aureum has no key to check them with.</p>{% endif %}
+  </div>
+{% endif %}
+  <p class="ui-mute" id="add">No internet on this computer? {% if can_add %}{{ ui.dialog_button('add', 'Add a plugin from a file', kind='inline') }}{% else %}Plugins can't be added yet.{% endif %}</p>
+  {% if can_add %}{{ pp.add_dialog(keep_link, plugin_key) }}{% endif %}
+</section>
+
+{% else %}
+{% if ask %}<div class="card f" style="border-left:3px solid var(--warn)" role="alert"><p style="margin:0">{{ ask.words }}</p>
+  <div class="ui-btnrow">{{ ui.go(ask.finish, 'Finish them first') }}
+  {{ ui.action(url_for('plugins_settings'), 'Turn off anyway', fields={'name': ask.name, 'anyway': '1'}, kind='danger', inplace=false) }}</div></div>{% endif %}
+<p class="sui-tip">Turning one off keeps everything it recorded; turning it on again brings it all back.{{ help("An administrator can keep a plugin off for this whole install with the CRM_PLUGINS_OFF setting. Then the switch here can't turn the plugin on.") }}</p>
+{% call sui.section('Added', id='added') %}
+<ul class="ui-items">
+{%- for a in added %}{% set p = rows_by.get(a.name) %}
+  {% call ui.line_item(p.label if p else a.name, status=(p.status if p else ''), id='plg-' ~ a.name if p else 'added-' ~ a.name,
+                       tip=(p.tech if p else ''), more=pp.origin(a.name, p.origin if p else 'Added from Lumen Aureum.', a.status, p)) -%}
+    {%- if p %}{{ pp.switch(p) }}{% endif %}{{ ui.dialog_button('rm-' ~ a.name, 'Remove') }}
+  {%- endcall %}
+{%- else %}<li class="ui-mute" style="list-style:none">None yet. Find plugins on the {{ ui.go(url_for('plugins_settings'), 'Discover') }} tab.</li>{% endfor %}
+</ul>
+{% for a in added %}{{ pp.remove_dialog(a.name, (rows_by.get(a.name) or {}).get('label') or a.name) }}{% endfor %}
+{% endcall %}
+{% set own_ = rows|rejectattr('name', 'in', added_names)|rejectattr('built_in')|list %}
+{% if own_ %}{% call sui.section('Your own', id='own') %}
+<ul class="ui-items">
+{%- for p in own_ %}
+  {% call ui.line_item(p.label, status=p.status, id='plg-' ~ p.name, tip=p.tech, more=pp.origin(p.name, p.origin, '', p)) -%}{{ pp.switch(p) }}{%- endcall %}
+{%- endfor %}
+</ul>
+{% endcall %}{% endif %}
+{% call sui.section('Built in', id='built-in') %}
+<ul class="ui-items">
+{%- for p in rows if p.name not in added_names and p.built_in %}
+  {% call ui.line_item(p.label, status=p.status, id='plg-' ~ p.name, tip=p.tech, more=pp.origin(p.name, '', '', p)) -%}{{ pp.switch(p) }}{%- endcall %}
+{%- endfor %}
+</ul>
+{% endcall %}
+{% endif %}
+{% if tab == 'discover' and catalog %}<script src="{{ url_for('static', filename='filters.js', v=static_v('filters.js')) }}"></script>{% endif %}
+{% endblock %}
+

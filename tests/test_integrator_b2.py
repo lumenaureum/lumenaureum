@@ -106,11 +106,22 @@ def _shown_text(p):
 def test_partial_payment_words_and_the_bubble():
     for p in list((ROOT / "templates").glob("*.html")) + [ROOT / "app.py"] + list((ROOT / "plugins").glob("*.py")):
         assert not re.search(r"\bpart (payment|paid)\b", _shown_text(p), re.I), p
-    src = (ROOT / "plugins" / "prints.py").read_text()
-    assert 'partially paid, the rest unpaid after' in src and 'help="A partial payment keeps the invoice from expiring."' in src
-    assert "(a part" not in src
     today_ = (ROOT / "templates" / "_today.html").read_text()
     assert "{% if do.help %}{{ help(do.help) }}{% endif %}" in today_
+
+@pytest.mark.needs_plugin("prints")
+def test_print_orders_partial_payment_words():
+    src = _plugin_file("prints").read_text()
+    assert not re.search(r"\bpart (payment|paid)\b", _shown_text(_plugin_file("prints")), re.I)
+    assert 'partially paid, the rest unpaid after' in src and 'help="A partial payment keeps the invoice from expiring."' in src
+    assert "(a part" not in src
+
+def _plugin_file(name):
+
+    for d in os.environ.get("CRM_PLUGIN_DIRS", "").split(os.pathsep):
+        if d.strip() and (Path(d.strip()) / f"{name}.py").is_file():
+            return Path(d.strip()) / f"{name}.py"
+    raise FileNotFoundError(f"{name}.py is in no CRM_PLUGIN_DIRS folder")
 
 def test_year_summary_says_its_basis_and_other_matches_the_payment_method(env):
     A, c = env

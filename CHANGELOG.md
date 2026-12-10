@@ -2,6 +2,22 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.8.4 (2026-12-10)
+
+### New
+- Settings, Plugins has two tabs. Discover shows the free plugins Lumen Aureum publishes, each with its own page: what it adds, what it can reach, and pictures. Installed lists what your studio has.
+- The studio asks for the plugin list only when you press Browse plugins.
+
+### Changed
+- Print orders, Equipment and packing lists, Crew and call sheets, and Send sessions to your calendar are plugins you add from Discover, or from a file without internet access. Their records are kept.
+- Galleries offer prints once Print orders is added. Orders already sent are kept.
+
+### Security
+- A plugin version Lumen Aureum withdraws is refused when added and stops running at the next sign-in.
+
+### Before you update
+- Using Print orders, Equipment, Crew, or Send to your calendar? Add it again after updating. A notice on the alert bell reminds you until you do.
+
 ## 1.8.3 (2026-12-09)
 
 ### New

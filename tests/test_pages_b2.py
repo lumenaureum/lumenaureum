@@ -139,7 +139,6 @@ def test_settings_search_finds_the_setting_itself_by_label_help_and_common_words
     assert "Nothing found." in _page(c, "/search?q=zzzz")
 
 def test_every_searched_anchor_is_on_its_page(tmp_path, monkeypatch):
-    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     A, c = _app(tmp_path, monkeypatch)
     con = A.connect()
     con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('site_on', '1')")

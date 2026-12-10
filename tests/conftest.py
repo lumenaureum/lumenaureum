@@ -64,6 +64,17 @@ def pytest_collection_modifyitems(config, items):
         name = os.path.basename(str(item.fspath))
         item.add_marker(pytest.mark.sanity if name in listed else pytest.mark.nightly)
 
+def _plugin_loadable(name):
+
+    return any(os.path.isfile(os.path.join(d.strip(), f"{name}.py"))
+               for d in os.environ.get("CRM_PLUGIN_DIRS", "").split(os.pathsep) if d.strip())
+
+def pytest_runtest_setup(item):
+
+    m = item.get_closest_marker("needs_plugin")
+    if m is not None and not all(_plugin_loadable(n) for n in m.args):
+        pytest.skip(f"needs the {', '.join(m.args)} plugin (runs from the plugins repo's tests)")
+
 @pytest.fixture(autouse=True)
 def _no_pinned_clock_outlives_its_test():
 

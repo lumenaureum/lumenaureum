@@ -123,6 +123,7 @@ def _equipment_on(A):
     finally:
         con.close()
 
+@pytest.mark.needs_plugin("equipment")
 @pytest.mark.parametrize("width", [1024, 1280, 1440])
 def test_a_plugin_section_never_spills_the_desktop_bar(browser, env, width):
 

@@ -180,6 +180,7 @@ def test_off_by_default_beside_the_locked_notice_and_on_only_with_ntfy_set_up(tm
     acts = [r["action"] for r in PE.q(e, "SELECT action FROM audit WHERE action LIKE '%studio inbox%' ORDER BY id")]
     assert acts == ["Turned on the studio inbox notice", "Turned off the studio inbox notice"]
 
+@pytest.mark.needs_plugin("prints")
 def test_a_print_order_taken_in_is_counted_and_told_without_who_or_what(tmp_path, monkeypatch):
     import prints_env as PE
     e = PE.make(tmp_path, monkeypatch)

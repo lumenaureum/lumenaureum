@@ -193,6 +193,7 @@ def test_the_upgraded_studio_page_has_every_file_a_fresh_1_4_one_has(tmp_path, m
         srv.terminate()
         srv.wait(timeout=10)
 
+@pytest.mark.needs_plugin("prints")
 def test_a_print_order_payment_over_the_balance_asks_and_says_so(tmp_path, monkeypatch):
     import prints_env as PE
     from test_print_orders import invoiced, orders, pay

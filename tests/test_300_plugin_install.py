@@ -91,7 +91,6 @@ def build(key=KEY, name=NAME, version="1.0.0", min_app="1.0", files=None, sign=T
 def keyed(monkeypatch):
     P = use_test_keys(monkeypatch)
     monkeypatch.setattr(P, "LINK_PEER_OK", lambda a: True)
-    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     return P
 
 def studio(tmp_path, monkeypatch):
@@ -419,7 +418,7 @@ def test_a_dripping_server_is_cut_off_by_the_overall_deadline(keyed, tmp_path, m
 
 def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove(keyed, tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)
-    page = text(c.get("/settings/plugins", environ_base=E))
+    page = text(c.get("/settings/plugins", environ_base=E)) + text(c.get("/settings/plugins?tab=installed", environ_base=E))
     assert "Add from a link" in page and "Add from a file" in page and "None yet." in page
     _m, data = build()
     r = add_file(A, c, data)
@@ -428,7 +427,7 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     assert "Restart the studio for it to take effect." in notice(c)
     assert recorded(A) == ["plugin_package_sample_tool"]
     assert not (tmp_path / "plugins").exists()
-    page = text(c.get("/settings/plugins", environ_base=E))
+    page = text(c.get("/settings/plugins?tab=installed", environ_base=E))
     assert "Version 1.0.0. It loads at the next start." in page and "Restart the studio for the plugin changes" in page
     con = A.connect()
     assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == \
@@ -443,19 +442,19 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     assert "sample_tool_page" not in A.app.view_functions and not on(A)
     assert c.get("/sample-tool", environ_base=E).status_code == 404
     assert "Sample tool reminder" not in text(c.get("/", environ_base=E))
-    page = text(c.get("/settings/plugins", environ_base=E))
-    assert "Added from Lumen Aureum, signed. Version 1.0.0." in page and "While it is off, nothing of it runs." in page
+    page = text(c.get("/settings/plugins?tab=installed", environ_base=E))
+    assert "Added from Lumen Aureum. Version 1.0.0." in page and "While it is off, nothing of it runs." in page
     assert "Version 1.0.0. Off: nothing of it runs until you turn it on." in page
     r = c.post("/settings/plugins", data={"name": NAME, "turn": "on"}, environ_base=E)
     assert r.status_code == 302 and "Turned sample_tool on. Restart the studio for it to take effect." in notice(c)
     assert switch(A) == "1" and A.PLUGIN_CHANGES and not (tmp_path / "plugins").exists()
-    assert "On at the next start" in text(c.get("/settings/plugins", environ_base=E))
+    assert "On at the next start" in text(c.get("/settings/plugins?tab=installed", environ_base=E))
 
     A, c = studio(tmp_path, monkeypatch)
     assert NAME in A.LOADED and not A.PLUGIN_ERRORS and os.environ.get("LA_SAMPLE_TOOL_REGISTERED") == "1"
     assert on(A) and "Sample tool reminder" in text(c.get("/", environ_base=E))
     assert c.get("/sample-tool", environ_base=E).get_data() == b"from the assets folder"
-    page = text(c.get("/settings/plugins", environ_base=E))
+    page = text(c.get("/settings/plugins?tab=installed", environ_base=E))
     assert "Sample tool" in page and "Version 1.0.0." in page
 
     _m, newer = build(version="1.1.0")
@@ -576,7 +575,7 @@ def test_the_database_copy_is_checked_again_at_every_unlock(keyed, tmp_path, mon
         A, c = studio(tmp_path, monkeypatch)
         assert NAME not in A.LOADED and "LA_SAMPLE_TOOL_RAN" not in os.environ, change
         assert A.PLUGIN_ERRORS == [f"{NAME} (added): its files changed since it was added"], change
-        page = text(c.get("/settings/plugins", environ_base=E))
+        page = text(c.get("/settings/plugins?tab=installed", environ_base=E))
         assert "Didn't load at the last start: its files changed since it was added." in page
         assert not (tmp_path / "plugins").exists()
     _swap_package(A, good)
@@ -608,7 +607,6 @@ def test_a_plugin_added_before_1_8_with_only_the_older_signature_stops_loading(k
 
 def test_with_no_key_nothing_is_added_and_nothing_added_before_loads(tmp_path, monkeypatch):
     import plugin_install as P
-    monkeypatch.setenv("CRM_PLUGIN_ADD", "1")
     use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     _m, data = build()
@@ -629,7 +627,7 @@ P.PLUGIN_SIGNING_KEY_MLDSA87 = MLPUBKEY
 """
 
 def _run(code, data):
-    env = dict(os.environ, CRM_TESTING="1", CRM_PLUGIN_ADD="1", CRM_DB=str(data / "crm.db"), CRM_STORAGE_CFG=str(data / "storage.json"),
+    env = dict(os.environ, CRM_TESTING="1", CRM_DB=str(data / "crm.db"), CRM_STORAGE_CFG=str(data / "storage.json"),
                CRM_PHOTOS_ROOT=str(data.parent / "photos"), CRM_GALLERY_ROOT=str(data / "galleries"),
                CRM_GALLERY_SYNC="0")
     r = subprocess.run([sys.executable, "-c", (RUN_ENV + code).replace("MLPUBKEY", repr(MLPUB))], cwd=ROOT, env=env,

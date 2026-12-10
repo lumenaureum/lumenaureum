@@ -1,0 +1,21 @@
+
+{% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_ui.html" as ui with context %}{% import "_plugin_parts.html" as pp with context %}
+{% block title %}{{ e.title }} - Plugins - Lumen Aureum{% endblock %}{% block body %}
+{{ ui.crumbs([('Settings', url_for('settings_view', tab='profile')), ('Plugins', url_for('plugins_settings')), (e.title, '')]) }}
+{% set meta_ %}{{ ui.chip(e.chip, e.tone, tip=e.state) }}{% endset %}
+{% call ui.store_head(e.title, tagline=e.tagline, icon=e.icon, meta=meta_, note=('Adds in about a minute' if e.act == 'get' else '')) -%}
+  {%- if e.act == 'open' %}{{ ui.button_link(e.open[0], e.open[1]) }}{% elif e.act %}{{ ui.dialog_button('get-' ~ e.name, e.act_label, kind='primary') }}{% endif -%}
+{%- endcall %}
+{% if old %}<p class="ui-mute" id="browse-old"><b>This list is out of date.</b> Lumen Aureum has not published a newer one, or the studio could not reach it.</p>{% endif %}
+{{ ui.shots(e.shots, label='Pictures of ' ~ e.title) }}
+<div class="ui-store-cols">
+  <div>
+    {% if e.adds %}{% call ui.section('What it adds', id='adds') %}<ul class="ui-store-adds">{% for a_ in e.adds %}<li>{{ a_ }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+    {% call ui.section('What it can reach', id='reach') %}{{ ui.notes(e.reach) }}{% endcall %}
+    {% if e.whatsnew %}{% call ui.section("What's new in " ~ e.version, id='whatsnew') %}<p>{{ e.whatsnew }}</p>{% endcall %}{% endif %}
+  </div>
+  <div>{% call ui.section('Details', id='details') %}{{ ui.factbox(e.facts + ([('Source', ui.go(e.source, 'Read the code', blank=true))] if e.source else [])) }}{% endcall %}</div>
+</div>
+{% if e.act and e.act != 'open' %}{{ pp.get_dialog(e) }}{% endif %}
+{% endblock %}
+

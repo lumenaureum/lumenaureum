@@ -787,7 +787,9 @@ the calendar app asks, the studio answers with a standard calendar file, and not
   would be data on disk the sign-in doesn't protect, for a calendar that is at most a few hours behind.
 
 ## Sending sessions to your calendar
-Optional, and off by default (Settings, Sessions, Send to your calendar; Settings, Plugins). With it on, the studio
+Optional: a plugin you add from Settings, Plugins (Browse plugins), off until you turn it on. While it isn't added,
+or is off, the studio connects to nothing for it; a sign-in kept from an earlier version, when it was built in, stays
+sealed in the encrypted database until the plugin is added again and you stop sending. With it on, the studio
 also connects to the calendar service you chose (Google Calendar, Microsoft Outlook, or a CalDAV service such as iCloud
 or Fastmail), sending only "Session" and each session's day, start time, and length. Off, it connects to nothing.
 
@@ -1255,6 +1257,47 @@ keys. So adding one is held to these rules:
   could be checked before sign-in; from 1.8.3 nothing there is read, and that folder is removed at the first sign-in.
 - **No updates on their own.** The studio never fetches a plugin by itself or looks for a newer one. A newer signed
   version replaces the one you have only when you add it; an older one is refused.
+- **Browse plugins asks only when you press it, and only two places.** The list of plugins Lumen Aureum publishes is
+  fetched only when the owner presses Browse plugins: never at start, never on a page load, never in the background,
+  and never retried by itself. That press contacts
+  `https://github.com/lumenaureum/plugins/releases/latest/download/catalog.json` (GitHub's release download, which sends
+  the studio on to GitHub's file host), and only if that fails, `https://lumenaureum.org/plugins/catalog.json`: no
+  other address, no setting to change them. The request carries nothing about your clients or your studio, over HTTPS
+  only, with the same size cap, timeouts, deadline and redirect rules as Add from the link. Adding a plugin from the
+  list fetches its manifest and package from the addresses the list gives, in order (GitHub, then lumenaureum.org), and
+  every check below is the same whichever host answers.
+- **Pictures in the store come from the same two places, and are checked too.** Discover and each plugin's page show
+  an icon and pictures of the plugin. Each is named in the signed list by its SHA-256. The studio fetches one only when
+  Discover or that plugin's page is open (the browser asks the studio, never another site: every picture is served
+  from the studio's own address), from the folder the list came from, on the same two hosts in order. It keeps a
+  picture only if its SHA-256 is the one listed, it is under its size cap (256 KB for an icon, 2 MB for another), and
+  it is the PNG or JPEG its name says; it is served as that type only, with `nosniff`. A picture the list no longer
+  names is never served. Kept pictures sit in `plugin-pictures/` beside the database: they are public.
+- **The list is signed, and can't be passed off as a plugin.** The list carries an ML-DSA-87 signature by the same
+  Lumen Aureum key that signs plugins, over everything in it written in one fixed form (sorted keys, no spaces), made
+  with its own context string
+  (`lumenaureum-catalog`, where a plugin's is `lumenaureum-plugin`; FIPS 204 domain separation). So a plugin's
+  signature never checks out as a list, nor a list's as a plugin. A list whose signature does not check out is shown
+  not at all.
+- **No going back, and an end date.** Each list has a serial number that grows with every publish; the studio keeps the
+  highest one it has seen and refuses a list with a lower one, so an old list (with old versions in it) can't be
+  served again in place of a newer one. Each list also has an expiry date, normally a year after it is issued: a list
+  past it still shows, marked out of date, so a host that keeps serving a stale list is noticed.
+- **The list and the plugin must agree.** Add and Update from the list go through the same add as a link: the plugin's
+  own signature, your password and two-factor code, History. On top of that, the manifest must name the plugin and
+  version the list names, and the package's SHA-256 must be the one the list gives.
+- **Withdrawn versions.** Each release of Lumen Aureum carries a list of plugin versions Lumen Aureum withdrew
+  (`plugin_withdrawn.json`). A withdrawn version is never added, and an added one stops loading at the next sign-in,
+  with a line in Settings, Plugins saying to update it.
+- **If Lumen Aureum's signing key were stolen.** Adding a plugin no longer depends on a server setting (the
+  `CRM_PLUGIN_ADD` switch is retired, with no replacement), so the signature, your password and two-factor code are
+  what stand in the way. Someone holding the key could sign a plugin, or a list naming it, that the studio accepts. They
+  still could not add it to your studio by themselves: adding needs you, signed in, with your password and a two-factor
+  code, and it is written to History. They could not change a plugin you already added (it is checked from the
+  database's own copy at every sign-in), turn one on (the switch is in the encrypted database), or make the studio fetch
+  anything on its own (it never does). A forged list could only offer a plugin under a believable name, with the same
+  serial rules, at Lumen Aureum's own two addresses or one they control by other means. The answer to a stolen key is
+  a release of Lumen Aureum with a new public key and the affected versions withdrawn.
 - **Off until you turn it on.** An added plugin stays off until you turn it on in Settings, Plugins. While it is off,
   none of it runs: the app doesn't execute its code at all, and none of its files are written out. The switch is kept
   only in the encrypted database, so nothing in the data folder can turn a plugin on. Turning a plugin on or off
@@ -1264,7 +1307,7 @@ keys. So adding one is held to these rules:
 - `CRM_PLUGIN_DIRS` stays the developer's way in: plugins in those folders load unsigned, as before, because whoever
   can change the container's mounts and settings already controls the app.
 - **Where it came from is the app's to say.** Settings, Plugins shows each plugin's origin on a line of its own:
-  built into Lumen Aureum; added from Lumen Aureum, signed; or your own plugin, not signed, with its folder. A plugin
+  built into Lumen Aureum; added from Lumen Aureum (every added plugin is signed); or your own plugin, not signed, with its folder. A plugin
   sets its own name and description, so one from a `CRM_PLUGIN_DIRS` folder could call itself anything; the origin
   line is never taken from the plugin, so it can't pass itself off as one of Lumen Aureum's.
 
@@ -1282,7 +1325,7 @@ library does it is listed in [crypto-inventory.md](crypto-inventory.md).
 - Sealed files use no public-key cryptography at all: a passphrase of ten words or more, PBKDF2-SHA-512, AES-256-GCM,
   and a SHA-384 fingerprint.
 - Picks, drafts and a client closing their gallery are sealed under the gallery's link key alone (symmetric).
-- Plugins are signed with ML-DSA-87 (NIST FIPS 204).
+- Plugins, and the list of plugins Browse plugins shows, are signed with ML-DSA-87 (NIST FIPS 204).
 - Connections to your studio use TLS 1.3 and prefer post-quantum key exchange (X25519MLKEM768, then
   SecP384r1MLKEM1024). The app's SFTP connections offer post-quantum key exchange first too.
 

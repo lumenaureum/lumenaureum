@@ -190,6 +190,7 @@ def test_d8_fetch_says_a_malformed_address_plainly():
             S.fetch("PROPFIND", url_)
         assert "isn't a web address" in e.value.words, url_
 
+@pytest.mark.needs_plugin("calendar_send")
 def test_d8_a_malformed_caldav_address_is_a_plain_refusal_not_a_500(env):
     A, c = env
     from test_calsend_plugin import _on, _page
