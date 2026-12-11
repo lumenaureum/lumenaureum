@@ -720,3 +720,21 @@ def test_a_planted_folder_never_runs_and_goes_at_unlock(keyed, tmp_path, monkeyp
     assert not A.PLUGIN_ERRORS and not (tmp_path / "plugins").exists()
     assert c.get("/sample-tool", environ_base=E).status_code == 404
 
+def test_adding_can_turn_it_on_in_the_same_restart_and_every_restart_is_asked_first(keyed, tmp_path, monkeypatch):
+
+    A, c = studio(tmp_path, monkeypatch)
+    page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
+    assert page.count('name="turn_on" value="1" checked') >= 2
+    assert page.count("Add this plugin? The studio restarts, so you'll sign in again.") == 2
+    _m, data = build()
+    add_file(A, c, data, turn_on="1")
+    assert "Added sample_tool 1.0.0 and turned it on." in notice(c) and switch(A) == "1"
+    con = A.connect()
+    assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == \
+        "Added the plugin sample_tool 1.0.0, from a file, and turned it on"
+    con.close()
+    page = c.get("/settings/plugins?tab=installed", environ_base=E).get_data(as_text=True)
+    assert "Remove sample_tool? The studio restarts, so you'll sign in again." in page
+    A, c = studio(tmp_path, monkeypatch)
+    assert NAME in A.LOADED and on(A) and not A.PLUGIN_ERRORS
+

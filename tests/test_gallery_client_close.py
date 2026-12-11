@@ -359,7 +359,7 @@ class CloseHost:
             self.posted, self.closed = (f["d"][0], f["g"][0]), True
             return route.fulfill(status=204, body=b"")
         if name.endswith(".php"):
-            return route.fulfill(status=204, body=b"")
+            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "1.9.0"})
         p = self.folder / name
         if not p.is_file():
             return route.fulfill(status=404, body=b"")

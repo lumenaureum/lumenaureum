@@ -81,7 +81,9 @@ def test_a_gallery_whose_session_lost_its_passphrase_goes_nowhere(tmp_path, monk
 
 def test_move_galleries_leaves_a_gallery_flagged_for_a_new_passphrase(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
-    _on_s3(A)
+    from vault import web as VW
+    VW.write_config(dict(VW.config(), gallery_host={"type": "sftp", "host": "web.example.com", "user": "u",
+                                                    "root": "example.com/g"}))
     G = A.app.view_functions["build_gallery"].__globals__
     gid = "g-galMovedSecxAAAAAAAAAA"
     _gallery(A, gid, "up", word="", uploaded="2026-11-17", fixed="word", host_fp="an-earlier-php-host")

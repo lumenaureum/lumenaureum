@@ -36,6 +36,8 @@ RUN python -m compileall -q /usr/local/lib/python3.13 /app \
 
 ARG LUMENAUREUM_BUILD=""
 ENV LUMENAUREUM_BUILD=${LUMENAUREUM_BUILD}
+ARG LUMENAUREUM_BUILT=""
+ENV LUMENAUREUM_BUILT=${LUMENAUREUM_BUILT}
 USER lumenaureum
 VOLUME ["/data", "/photos"]
 EXPOSE 8780

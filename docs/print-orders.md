@@ -72,8 +72,8 @@ Turning print orders **off** again (Settings, Plugins, Turn off):
    charge tax on prints and shipping, and at what rate, is your decision with your accountant;
    Lumen Aureum applies what you choose. The lab's own sales tax is your cost, not tax you collected.
 
-Print ordering needs a web host that runs PHP 7.4 or later (Setup checks it). On a plain bucket the gallery says
-"For prints, email" with your address instead.
+Print ordering needs a web host that runs PHP 7.4 or later (Setup checks it). On a host with PHP turned off the
+gallery says "For prints, email" with your address instead.
 
 ## What the client sees
 

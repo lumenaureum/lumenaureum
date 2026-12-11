@@ -62,7 +62,7 @@ class Host:
             name = name.split("=", 1)[1]
         if name.startswith("picks.php"):
             self.files["draft.las" if "kind=draft" in name else "picks.las"] = posted_envelope(req.post_data_buffer)
-            return route.fulfill(status=204, body=b"")
+            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "1.9.0"})
         if name == "seen.php":
             return route.fulfill(status=204, body=b"")
         if name in self.files:
@@ -253,5 +253,31 @@ def test_a_stale_proofs_page_never_claims_to_send_picks(gallery, browser):
     page.locator("#send").click()
     page.wait_for_timeout(300)
     assert "picks.las" not in host.files
+    ctx.close()
+
+class NoPhpHost(Host):
+
+    def __init__(self, folder, body, ctype):
+        super().__init__(folder)
+        self.body, self.ctype, self.posts = body, ctype, 0
+
+    def handle(self, route):
+        name = route.request.url.split("#")[0][len(BASE):]
+        if name.startswith("picks.php"):
+            self.posts += 1
+            return route.fulfill(status=200, body=self.body, headers={"content-type": self.ctype})
+        return super().handle(route)
+
+@pytest.mark.parametrize("body,ctype", [(b"", "text/plain"), (b"<html><body>It works!</body></html>", "text/html")])
+def test_a_200_from_a_server_without_php_is_never_sent(gallery, browser, body, ctype):
+
+    folder, key = gallery[0], gallery[1]
+    host = NoPhpHost(folder, body, ctype)
+    ctx, page = open_page(browser, host, key)
+    pick_retouch(page, 0)
+    page.locator("#send").click()
+    page.wait_for_function("document.body.innerText.includes(\"Couldn't send. Please tell your photographer.\")")
+    assert host.posts >= 1
+    assert not page.locator("#sent").inner_text().startswith("Sent.")
     ctx.close()
 

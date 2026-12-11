@@ -178,8 +178,9 @@ Details:
   visitor's browser (a few seconds on a phone, asked for by the host and done by the form). Behind a proxy or CDN that
   Setup's host check saw, senders aren't counted at all and every inquiry needs that work; a full folder there refuses
   more rather than drop an inquiry already waiting.
-- The form needs a host that runs PHP (SFTP web hosting, or a folder a PHP web server serves). On a host that doesn't,
-  such as an S3 bucket, the Contact page shows your email and phone instead.
+- The form needs a host that runs PHP (SFTP web hosting, or a folder a PHP web server serves). If PHP is turned off
+  there, the form can't send and shows your email instead. The studio page doesn't go to S3 storage (see
+  [Galleries on S3 storage](where-it-runs.md#galleries-on-s3-storage)).
 - No captcha, nothing from other sites.
 
 ## The inquiry form on another website

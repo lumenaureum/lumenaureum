@@ -6,10 +6,10 @@
 // LAS2 (what pages seal) has the same modes as LAS1; its one-time key is a 97-byte P-384 point where LAS1's is 65.
 // sealed_check reads both (shape); sealed_host_check, what the scripts accept, takes only LAS2.
 
-// code, mode, largest envelope, the link kinds it may be sealed for ('' for an inquiry: it has no link ID)
+// code, mode, largest envelope, the link kinds it may be sealed for ('' for a studio-mode purpose: it has no link ID)
 const SEALED_PURPOSES = ['picks' => [1, 1, 262144, 'g'], 'draft' => [2, 1, 262144, 'g'],
                          'inquiry' => [3, 2, 16384, ''], 'print-order' => [4, 3, 65536, 'g'],
-                         'close' => [6, 1, 1024, 'g']];
+                         'close' => [6, 1, 1024, 'g'], 'reply' => [7, 3, 16384, 's'], 'receipt' => [8, 2, 2048, '']];
 
 // The header's length (everything before the nonce): version ('1' or '2'), mode, the link ID's length.
 function sealed_head_len($ver, $mode, $n) {

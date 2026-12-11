@@ -307,65 +307,10 @@ def test_an_imported_file_keeps_the_saved_password_only_for_the_same_account(tmp
     with pytest.raises(settings_io.ImportProblem):
         settings_io._storage({"gallery_host": dict(type="sftp", host="h", user="u", root="r", auth="agent")}, {})
 
-def test_a_passphrase_gallery_goes_up_on_an_s3_host_before_any_check(tmp_path, monkeypatch):
-
-    monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
-    monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
-    monkeypatch.setenv("CRM_GALLERY_SYNC", "0")
-    fresh_modules()
-    import app as A
-    c = signed_in_client(A)
-    from vault import web as VW
-    VW.write_config(dict(VW.config(), gallery_host=dict(type="s3", bucket="galleries", access_key="AK", secret_key="SK",
-                                                        endpoint="https://s3.example.com")))
-    G = A.app.view_functions["build_gallery"].__globals__
-    key = G["new_key"]()
-    gid = "g-galStatic207xAAAAAAAAA"
-    word = G["suggest_codeword"]()
-    con = A.connect()
-    con.execute("INSERT INTO households (id, name) VALUES (1, 'Lane')")
-    con.execute("INSERT INTO sessions (id, household_id, type, gallery_id, gallery_codeword) VALUES (1, 1, 'family', ?, ?)",
-                (gid, word))
-    con.execute("INSERT INTO galleries (session_id, key, ekey, built_at, upload_state, n_files) "
-                "VALUES (1, ?, ?, '2026-11-17', 'built', 3)", (key, "e" + key[1:]))
-    con.commit()
-    con.close()
-    started = []
-
-    class _T:
-        def __init__(self, *a, **kw):
-            started.append(kw)
-
-        def start(self):
-            pass
-    monkeypatch.setitem(G, "codeword_key", lambda k, i, w: "e" + key[1:] if w else k)
-    monkeypatch.setitem(G, "host_check_now", lambda: {})
-    monkeypatch.setattr(G["threading"], "Thread", _T)
-    c.post("/session/1/gallery/upload", environ_base=E)
-    assert started
-    con = A.connect()
-    con.execute("UPDATE sessions SET gallery_codeword='maple lantern' WHERE id=1")
-    con.execute("UPDATE galleries SET upload_state='built' WHERE session_id=1")
-    con.commit()
-    con.close()
-    started.clear()
-    c.post("/session/1/gallery/upload", environ_base=E)
-    con = A.connect()
-    st, err = con.execute("SELECT upload_state, upload_error FROM galleries WHERE session_id=1").fetchone()
-    con.close()
-    assert st == "error" and err == G["NO_WORD"] and not started
-
-def test_setup_says_what_a_static_host_cannot_do(env):
-    A, c, tmp = env
-    page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
-    m = re.search(r'<div class="be" data-be="gallery_s3"><div class="hint">([^<]*)', page)
-    assert m and "Print orders, the inquiry form, and clients closing their own gallery need a web host that runs PHP" in m.group(1)
-    assert "passphrase" not in m.group(1)
-
 def test_security_doc_names_every_method_and_why():
     text = open(os.path.join(ROOT, "docs", "security.md")).read()
     sec = text.split("### Reaching the web host", 1)[1].split("\n## ", 1)[0]
-    for words in ("SFTP with a key", "SFTP with a password", "S3-compatible storage as a static website",
+    for words in ("SFTP with a key", "SFTP with a password", "S3-compatible storage: backups only",
                   "plain FTP", "WebDAV", "FTPS"):
         assert words in sec, words
     assert "—" not in sec

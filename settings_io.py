@@ -611,7 +611,11 @@ def check_taxes(raw):
                         default=bool(t_.get("default", True))))
     return json.dumps(out)
 
-def _storage(raw, current):
+def _same_s3(a, b):
+
+    return all(str(a.get(k) or "") == str(b.get(k) or "") for k in ("type", "bucket", "endpoint", "prefix"))
+
+def _storage(raw, current, skipped=None):
     if not isinstance(raw, dict):
         raise ImportProblem("storage: not a list of locations")
     out = {}
@@ -621,6 +625,11 @@ def _storage(raw, current):
             continue
         if not isinstance(cfg, dict) or cfg.get("type") not in BACKEND_FIELDS:
             raise ImportProblem(f"storage.{part}: unknown kind of storage")
+
+        if part == "gallery_host" and cfg["type"] == "s3" and not _same_s3(cfg, current.get(part) or {}):
+            if skipped is not None:
+                skipped.append(SKIPPED_S3_GALLERIES)
+            continue
         clean = {}
         for k, v in cfg.items():
             if k not in BACKEND_FIELDS[cfg["type"]]:
@@ -682,7 +691,9 @@ LOGO_TEXT_MAX = 600_000
 
 FILE_MAX = 2 * FONT_TEXT_MAX + 2 * LOGO_TEXT_MAX + 4_000_000
 
-def parse(text, current_storage):
+SKIPPED_S3_GALLERIES = "Skipped: galleries on S3 storage. Connect a web host that runs PHP in Setup, Online galleries."
+
+def parse(text, current_storage, notes=None):
 
     try:
         data = json.loads(text)
@@ -753,6 +764,11 @@ def parse(text, current_storage):
         settings["business_website"] = site
     rules = _rules(data.get("rules") or {})
     fees = _fees(data["fees"]) if data.get("fees") else None
-    storage = _storage(data.get("storage") or {}, current_storage)
+    skipped = []
+    storage = _storage(data.get("storage") or {}, current_storage, skipped)
+    if skipped:
+        settings.pop("gallery_base_url", None)
+        if notes is not None:
+            notes.extend(skipped)
     return settings, rules, fees, storage
 

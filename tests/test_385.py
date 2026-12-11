@@ -127,6 +127,9 @@ def test_the_list_is_fetched_only_on_the_press_and_kept_for_the_page(shop, tmp_p
     assert all(set(q["headers"]) & {"cookie", "authorization"} == set() for q in shop.requests)
     p = text(c.get("/settings/plugins", environ_base=E))
     assert "Sample tool" in p and "Add Sample tool" in p and "Version 1.0.0. Adding restarts the studio, so you sign in again." in p
+    raw = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
+    assert "Add sample_tool? The studio restarts, so you'll sign in again." in raw
+    assert 'name="turn_on" value="1" checked' in raw.split('id="get-sample_tool-says"', 1)[1].split("</form>", 1)[0]
     assert tile(c, "sample_tool")[0] == "Free" and "Get" in tile(c, "sample_tool")[1]
     assert "Paid Tool" not in p
     assert setting(A, "plugin_catalog_serial") == "3"

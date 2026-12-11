@@ -12,11 +12,23 @@ they are marked **Decide carefully**.
   that runs Docker on a 64-bit Intel, AMD, or ARM processor. You use Lumen Aureum from a web browser on any computer in your home or studio. See
   [where-it-runs.md](where-it-runs.md) for installing it. Working alone on one Mac or Windows PC? It runs there
   too, with Docker Desktop: see [On a Mac or Windows](where-it-runs.md#on-a-mac-or-windows-docker-desktop).
+  You manage updates yourself on Docker Desktop: nothing updates on its own, and there is no Update button as in the
+  TrueNAS app catalog. You hear about a new version from the weekly check (if you turned it on), the **Check for
+  updates** button in Settings, Updates, or Today's note when your version is about four months old. To update with
+  `:1` in `compose-desktop.yaml`, run `docker compose pull`, then `docker compose up -d`; with an exact version,
+  change the tag to the new one first. The app still makes its backup before the update at your first sign-in. If you
+  have a NAS, the TrueNAS app catalog is the easier path. See [Upgrading](operations.md#upgrading).
+  Docker Desktop is for trying Lumen Aureum or light use, not a production setup: a laptop or desktop usually keeps
+  the studio's data on one disk, so if that disk fails with no backup elsewhere, the data is gone. A NAS usually has
+  redundant drives and snapshots. On a Mac or PC, choose a backup location on a different disk in Settings, Backups
+  (an external drive, a NAS share, or cloud storage), put the second copy somewhere else again, and check that backups
+  run. Today reminds you until the backups are off the studio's disk. See [3. Backups](#3-backups).
 - **A phone with an authenticator app**, for two-factor sign-in.
 - **Somewhere for backups**: a second disk, a share on another machine, or an SFTP or S3 account. Backups start on
   their own in a folder beside your data; Today asks you to move them somewhere safer.
 - **For online galleries (optional)**: a web hosting plan. Lumen Aureum uploads only encrypted gallery files to it,
-  over SFTP, to an S3-compatible bucket, or to a folder a web server on your network serves. Galleries stay online
+  over SFTP, or to a folder a web server on your network serves. It must run PHP for most gallery features (S3 storage
+  hosts backups, not galleries). Galleries stay online
   when your computer is off. Give galleries a folder of their own on your web host, such as `/g/` (Setup fills that in from
   the host you type, and warns if galleries are set at the top of a website); an address of
   their own (`photos.example.com`, say) works too, but isn't needed (see [Security](security.md)). A folder on this machine must also be mounted into the container: see
@@ -190,7 +202,8 @@ Signed documents keep the wording they were signed with.
 ### 8. Online galleries (optional)
 **Where are your galleries hosted?** DreamHost, SiteGround, or Bluehost (what is certain about each is filled in,
 and two lines say where its control panel shows the rest), a web server at home (a folder a web server on this
-machine serves), or something else: another web host's login (SFTP), or cloud storage with a public web address.
+machine serves), or something else: another web host's login (SFTP). Cloud storage (S3) is not offered here: it keeps
+backups, not galleries (see [Galleries on S3 storage](where-it-runs.md#galleries-on-s3-storage) if yours are there).
 Then **Where your galleries live online**: the folder's public web address. The port and a mounted key file wait
 under **Advanced**. **Test and save** uploads a small test file to confirm it works;
 for an SFTP host the app hasn't connected to before, it first shows the server's key fingerprint and a **Trust this
@@ -209,7 +222,7 @@ one in Settings, so set it before galleries go online. A folder on this machine 
 
 After saving, the step shows **What this host can do**: whether galleries there close on their last day by
 themselves, whether clients' picks come back by themselves, whether the studio page's inquiry form can work there, and
-whether clients can order prints from download galleries (see [Print orders](print-orders.md)). They all need a host that runs PHP 7.4 or later; a plain bucket gives none of them
+whether clients can order prints from download galleries (see [Print orders](print-orders.md)). They all need a host that runs PHP 7.4 or later; a host with PHP turned off gives none of them
 (see [Choosing a web host](where-it-runs.md#choosing-a-web-host)). It also says whether the host limits guesses at a
 gallery's passphrase (not on a host that hands out gallery files without asking for the key), and whether a proxy or CDN sits
 in front of it. **Check again** asks the host once more; the app also asks once a day, and Today says if anything
@@ -415,7 +428,7 @@ been closed"). At its next check Lumen Aureum takes the gallery off the web host
 here are kept, and print orders already sent are collected first and are not affected. The client page and Today say
 "<client> closed their gallery" with **Reopen** (only when they ask you: it goes back online for the days it had left,
 at least a week) or **Leave it closed**; the Gallery block keeps Reopen. A close sent before you reopened it never
-closes it again. Clients cannot close an S3 gallery themselves: there is no button on a host without PHP.
+closes it again. Clients cannot close a gallery themselves on a host with PHP turned off: the page shows no button there.
 
 A session delivered by Download link builds its download gallery straight away when the type has no picking round
 (real estate, products, food). A type with picks builds a proofing gallery first. When the picks come in, **Retouch 3
@@ -566,9 +579,11 @@ refused, and nothing changes. Each asks for your current password and a two-fact
   Add a plugin from a file** opens a dialog. Choose the plugin file (a .zip) you downloaded elsewhere and press **Add
   from the file**. Nothing is downloaded. The same dialog has **Add from a link**: paste the link Lumen Aureum gives.
 
-The studio then restarts to load the plugin, so sign in again. The plugin stays off until you turn it on in **Installed**
-(a plugin that was built into an earlier version and on there is on again at once), and none of it runs while it is
-off. Turning it on or off restarts the studio again, so sign in once more. It is kept in your studio's database, so
+Adding, updating, or removing a plugin restarts the studio to load it, so you sign in again; the studio asks before it
+does. **Turn it on now** is ticked when you add one, so the same restart turns it on and you sign in only once. Untick
+it and the plugin stays off until you turn it on in **Installed** (a plugin that was built into an earlier version and
+on there is on again at once), and none of it runs while it is off. Turning it on or off later restarts the studio
+again, so sign in once more. It is kept in your studio's database, so
 your backups carry it and a restore brings it back. It never updates itself: to get a newer version, use Discover or
 add it again. A version Lumen Aureum has withdrawn is refused and stops loading, with a line in Settings, Plugins
 saying to update it. To remove one, press **Remove** on its line in **Installed**; what it recorded stays in your

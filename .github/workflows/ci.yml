@@ -99,7 +99,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - name: Build (${{ matrix.arch }})
         run: |
-          docker build --build-arg LUMENAUREUM_BUILD=${GITHUB_SHA::7} -t lumenaureum:ci .
+          docker build --build-arg LUMENAUREUM_BUILD=${GITHUB_SHA::7} --build-arg LUMENAUREUM_BUILT=$(git log -1 --format=%cs) -t lumenaureum:ci .
           test "$(docker image inspect --format '{{.Architecture}}' lumenaureum:ci)" = "${{ matrix.arch }}"
       - name: Scan the image (${{ matrix.arch }})
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0 (the commit; a9c7b0f was the tag object)
@@ -128,7 +128,7 @@ jobs:
         run: |
           VERSION=${GITHUB_REF_NAME#v}
           test "$VERSION" = "$(cat VERSION)" || { echo "tag $VERSION does not match VERSION file"; exit 1; }
-          docker build --build-arg LUMENAUREUM_BUILD=${GITHUB_SHA::7} -t lumenaureum:release .
+          docker build --build-arg LUMENAUREUM_BUILD=${GITHUB_SHA::7} --build-arg LUMENAUREUM_BUILT=$(git log -1 --format=%cs) -t lumenaureum:release .
           test "$(docker image inspect --format '{{.Architecture}}' lumenaureum:release)" = "${{ matrix.arch }}"
       - name: Scan the exact image that will be published (${{ matrix.arch }})
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0 (the commit; a9c7b0f was the tag object)
@@ -196,3 +196,23 @@ jobs:
           docker buildx imagetools inspect $DIGEST
           cosign sign --yes --recursive "$DIGEST"
           echo "Published $DIGEST (linux/amd64, linux/arm64)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Move the major track tag (":1") to this version when it is the newest of its track
+        continue-on-error: true
+        env:
+          IMAGE: ghcr.io/lumenaureum/lumenaureum
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          MAJOR=${VERSION%%.*}
+          NEWEST=$(git ls-remote --tags --refs origin "v$MAJOR.*" | sed 's#.*refs/tags/v##' \
+                   | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          if [ "$NEWEST" != "$VERSION" ]; then
+            echo "$VERSION is not the newest $MAJOR.x ($NEWEST): :$MAJOR stays" >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          DIGEST=$IMAGE@sha256:$(docker buildx imagetools inspect --raw $IMAGE:$VERSION | sha256sum | cut -d' ' -f1)
+          docker buildx imagetools create -t $IMAGE:$MAJOR "$DIGEST"
+          MDIGEST=$IMAGE@sha256:$(docker buildx imagetools inspect --raw $IMAGE:$MAJOR | sha256sum | cut -d' ' -f1)
+          [ "$MDIGEST" = "$DIGEST" ] || cosign sign --yes --recursive "$MDIGEST"
+          cosign verify "$IMAGE:$MAJOR" --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "Moved :$MAJOR to $VERSION ($MDIGEST)" >> "$GITHUB_STEP_SUMMARY"

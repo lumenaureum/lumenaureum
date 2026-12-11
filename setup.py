@@ -144,6 +144,9 @@ PROVIDERS = {
         "IAM > Users > Security credentials makes an access key and its secret key.")),
 }
 GALLERY_HOSTS = ("sftp.dreamhost", "sftp.siteground", "sftp.bluehost")
+
+NO_S3_GALLERIES = ("Galleries need a web host or a web server at home. Cloud storage (S3) no longer hosts galleries; "
+                   "it can still keep your backups.")
 BACKUP_PLACES = ("local.drive", "sftp.nas")
 CLOUDS = ("s3.b2", "s3.r2", "s3.wasabi", "s3.aws")
 
@@ -1278,6 +1281,8 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
         cfg = VW.config()
         old = cfg.get({"primary": "primary", "secondary": "secondary", "gallery": "gallery_host"}.get(which, ""), {})
         c = backend_from_form(request.form, which + "_", old)
+        if which == "gallery" and (c or {}).get("type") not in ("sftp", "local"):
+            return {"ok": False, "message": NO_S3_GALLERIES}
         if unknown_host(c):
             why, got = first_contact(c)
             if why:
@@ -1594,6 +1599,8 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 return None
             if f.get("gallery_type"):
                 gh = backend_from_form(f, "gallery_", cfg.get("gallery_host") or cfg.get("gallery_host_off"))
+                if (gh or {}).get("type") not in ("sftp", "local"):
+                    return NO_S3_GALLERIES
                 from plugins.gallery import folder_names, studio_page_clash
                 clash = studio_page_clash(gh, f.get("gallery_base_url", ""), in_use=folder_names(
                     cfg.get("gallery_host") or cfg.get("gallery_host_off"), get("gallery_base_url", "")))

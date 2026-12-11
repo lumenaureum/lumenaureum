@@ -272,6 +272,8 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
                          test_url=url_for('setup_conn_test', which='gallery'), replace_href=replace_url('gallery'), plain_http=conn_plain_http(gallery_saved), in_form=true,
                          warn=gallery_only_here(get('gallery_base_url'))) }}
   
+  {% if gallery_saved.get('type') == 's3' %}<p class="notice" id="s3-galleries" style="font-size:13px">Cloud storage (S3) no longer hosts galleries. Yours stay online as they are, but nothing new goes up there. Press Replace and connect a web host that runs PHP: Move galleries then puts them up there, and Take the old copies down empties the bucket. Backups can stay on this storage.</p>{% endif %}
+  
   {% if gallery_saved.get('type') == 'sftp' and gallery_saved.get('auth') == 'password' %}<div id="app-key-offer" class="sui-cw">
   <p class="sui-hint">Signs in with a password. The app's own key is safer.{{ help("The app's own key is kept encrypted with your data and never leaves this computer; only its public line goes on the web host. If your web host's panel has no page for keys, the public line goes as one line in .ssh/authorized_keys in your home folder on the server.") }}</p>
   <ol class="sui-steps"><li>Copy the app's key: <span class="mono" id="pub_switch">{{ app_pub }}</span> <button type="button" class="ui-btn ui-btn-quiet" data-copy="#pub_switch">Copy</button></li>
@@ -290,7 +292,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
   <select id="f-gallery_type" name="gallery_type" data-be-select="gallery_">{% if not replace_ %}<option value="">No online galleries for now</option>{% endif %}
     {% for k_ in gallery_hosts %}{{ opt(k_, providers[k_].name, gt_) }}{% endfor %}
     {{ opt('local', 'A web server at home', gt_) }}
-    <optgroup label="Something else">{{ opt('sftp', "Another web host: your web host's login", gt_) }}{{ opt('s3', 'Cloud storage (Backblaze, Wasabi, AWS...)', gt_) }}</optgroup></select>
+    <optgroup label="Something else">{{ opt('sftp', "Another web host: your web host's login", gt_) }}</optgroup></select>
   {{ where_lines('gallery_', gallery_hosts) }}
   <div class="be" data-be="gallery_local"><div class="hint">Your galleries are served from this computer, so it must stay on for clients to open them.{{ help("The web server must serve a folder this app writes to, and run as this app's user (or share its group with write permission): it records the client's first visit and saves their picks in each gallery's folder. Without that, galleries still open, but stay up a year instead of their window. The folder must also be mounted into the app's container (for example - /srv/www/galleries:/galleries in compose.yaml, then type /galleries here): see docs/where-it-runs.md, Folders outside the container.") }}</div><input name="gallery_path" placeholder="e.g. /galleries" aria-label="Gallery folder path, as the app sees it" value="{{ fv('gallery_path', cur.path if cur.type == 'local') }}">
     <label class="choice"><input type="checkbox" name="gallery_init" value="1"{{ ' checked' if fc('gallery_init', not gallery_marked) }}><span>New empty folder: set it up</span></label></div>
@@ -308,9 +310,6 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     <div data-show-if="{{ p }}keymode=file">{{ lf(p ~ 'key_file', 'Private key file inside the container', fv(p ~ 'key_file', cur.key_file if cur.type == 'sftp'), 'e.g. /keys/id_ed25519') }}</div>
     {% endcall %}
     {{ trustbox(p, cur) }}</div>
-  {{ s3_fields(p, cur) }}
-  <div class="be" data-be="gallery_s3"><div class="hint">A static website: Lumen Aureum takes each gallery down on its last day, and clients send their picks by email. Print orders, the inquiry form, and clients closing their own gallery need a web host that runs PHP.{{ help("Every photo is sealed in this app before it goes up, so the bucket only ever holds files nobody can open without the client's link and passphrase. What a static website can't do is run the small scripts that ask for the key before handing out a file, close a gallery on its own, limit guesses at a passphrase, take picks, orders, and inquiries back, or let a client close their gallery themselves. Galleries here still ask for their passphrase: five words the app makes, which someone holding only the link can't guess in any useful time even with no limit on tries.") }}</div>
-</div>
   <div class="be" data-be="gallery_any">
     <label class="l" for="f-gallery_base_url">Where your galleries live online <b class="hardtag">hard to change later</b>{{ help("The web address of that folder. It must start with https://, so the web server needs a certificate. It is printed in every QR letter you mail. Letters already sent keep pointing at the old address.") }}</label><input id="f-gallery_base_url" name="gallery_base_url" placeholder="e.g. https://example.com/g/" value="{{ fv('gallery_base_url', '' if replace_ and request.method != 'POST' else get('gallery_base_url')) }}">
     

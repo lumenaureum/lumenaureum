@@ -151,11 +151,117 @@ def plugin_vectors(out):
     out.write_text(json.dumps(doc, indent=1, ensure_ascii=True) + "\n")
     print(out, hashlib.sha256(out.read_bytes()).hexdigest(), 1, len(invalid))
 
+SESSION_LINK = "s-ses123456789ABCDEFGHIJK"
+OTHER_SESSION = "s-ses987654321ABCDEFGHIJK"
+REPLY_PT = (b'{"v":2,"item":"0123456789abcdef0123456789abcdef","at":"2026-12-10T12:00:00.000Z",'
+            b'"name":"Ada Sample"}')
+RECEIPT_PT = (b'{"v":1,"for":"' + b"ab" * 32 + b'","from":"192.0.2.10","fwd":"","at":1797000000}')
+
+def reply_vectors(out):
+
+    names = ("reply", "receipt")
+    valid, envs = [], {}
+
+    def v(name, *a, **kw):
+        e, env = valid_entry(name, *a, **kw)
+        valid.append(e)
+        envs[name] = env
+    v("reply-typical", "reply", SESSION_LINK, REPLY_PT)
+    v("reply-utf8", "reply", SESSION_LINK, json.dumps({"v": 2, "name": "Zo\u00eb \u00c5ngstr\u00f6m"},
+                                                      ensure_ascii=False).encode())
+    v("reply-largest", "reply", SESSION_LINK, rule_pt(16384 - (HS + len(SESSION_LINK)) - 12 - 16), by_rule=True)
+    v("receipt-typical", "receipt", "", RECEIPT_PT)
+    v("receipt-largest", "receipt", "", rule_pt(2048 - HS - 12 - 16), by_rule=True)
+    reply, rec = envs["reply-typical"], envs["receipt-typical"]
+    kid = S.kid_of(RPK).hex()
+    HR = HS + len(SESSION_LINK)
+    invalid = []
+
+    def X(purpose="reply", gid=SESSION_LINK, kid_hex=None, gk="link_key_hex", recipient="recipient"):
+        if S.PURPOSES[purpose].mode == 2:
+            gk, gid = None, ""
+        return dict(purpose=purpose, gid=gid, kid_hex=kid_hex, link_key=gk, recipient=recipient)
+
+    def flip(b, i):
+        b = bytearray(b)
+        b[i] ^= 1
+        return bytes(b)
+
+    def bad(name, env, expect, check, open_, rule=None):
+        e = dict(name=name)
+        if rule:
+            e["envelope_rule"] = rule
+            env = bytes.fromhex(rule["prefix_hex"]) + bytes.fromhex(rule["fill_byte"]) * (
+                rule["total_len"] - len(rule["prefix_hex"]) // 2)
+        else:
+            e["envelope_hex"] = env.hex()
+        kidb = bytes.fromhex(expect["kid_hex"]) if expect["kid_hex"] else None
+        got_c = answer(lambda: S.check(env, expect["purpose"], expect["gid"], kidb))
+        got_h = answer(lambda: S.host_check(env, expect["purpose"], expect["gid"], kidb))
+        got_o = answer(open_with(env, expect))
+        assert (got_c, got_o) == (check, open_), (name, got_c, got_o)
+        e.update(expect=expect, check=got_c, host=got_h, open=got_o)
+        invalid.append(e)
+    bad("reply-for-another-session", reply, X(gid=OTHER_SESSION), "E_SCOPE", "E_SCOPE")
+    bad("reply-link-id-rewritten", reply[:7] + OTHER_SESSION.encode() + reply[7 + len(SESSION_LINK):],
+        X(gid=OTHER_SESSION), "", "E_AUTH")
+    bad("reply-for-a-gallery-link", reply[:7] + GID.encode() + reply[7 + len(GID):], X(gid=GID), "E_KIND", "E_KIND")
+    bad("reply-wrong-link-key", reply, X(gk="other_link_key_hex"), "", "E_AUTH")
+    bad("reply-other-studio", reply, X(recipient="other_recipient"), "", "E_KID")
+    bad("reply-other-kid-expected", reply, X(kid_hex=S.kid_of(OPK).hex(), recipient="other_recipient"), "E_KID", "E_KID")
+    bad("reply-last-tag-byte-changed", flip(reply, len(reply) - 1), X(), "", "E_AUTH")
+    bad("reply-first-ciphertext-byte-changed", flip(reply, HR + 12), X(), "", "E_AUTH")
+    order = seal("print-order", GID, b'{"v":1,"oid":"0123456789abcdef0123456789abcdef"}')
+    bad("print-order-checked-as-reply", order, X(gid=GID), "E_PURPOSE", "E_PURPOSE")
+    bad("reply-limit-plus-one", None, X(), "E_LONG", "E_LONG",
+        rule=dict(prefix_hex=reply[:HR].hex(), fill_byte="00", total_len=S.PURPOSES["reply"].max_len + 1))
+    bad("receipt-other-studio", rec, X("receipt", recipient="other_recipient"), "", "E_KID")
+    bad("receipt-last-tag-byte-changed", flip(rec, len(rec) - 1), X("receipt"), "", "E_AUTH")
+    inq = seal("inquiry", "", b'{"v":1,"name":"Ada"}')
+    bad("inquiry-checked-as-receipt", inq, X("receipt"), "E_PURPOSE", "E_PURPOSE")
+    bad("receipt-relabeled-as-inquiry", inq[:5] + bytes([S.PURPOSES["receipt"].code]) + inq[6:], X("receipt"), "",
+        "E_AUTH")
+    bad("receipt-limit-plus-one", None, X("receipt"), "E_LONG", "E_LONG",
+        rule=dict(prefix_hex=rec[:HS].hex(), fill_byte="00", total_len=S.PURPOSES["receipt"].max_len + 1))
+    transport = []
+    for pname in names:
+        lim = S.encoded_limit(S.PURPOSES[pname].max_len)
+        for tname, n, err in ((f"{pname}-one-character-too-long", lim + 1, "E_LONG"), (f"{pname}-at-the-limit", lim, "")):
+            d = "A" * n
+            assert answer(lambda: S.decode(d, pname)) == err
+            e = dict(name=tname, purpose=pname, d_rule=dict(char="A", len=n), error=err)
+            if not err:
+                raw = S.decode(d, pname)
+                e.update(bytes_len=len(raw), bytes_sha256=hashlib.sha256(raw).hexdigest())
+            transport.append(e)
+    doc = {
+        "format": "LAS2",
+        "label_hex": S.LABEL.hex(),
+        "notes": ("Purposes 07 (reply: a client's reply on a session link, s-) and 08 (receipt: what a host script "
+                  "noted on taking in a reply, sealed by that script) in LAS2, beside sealed-v2.json, whose keys they "
+                  "use by name and whose notes apply."),
+        "purposes": {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()
+                     if k in names},
+        "kinds": S.KINDS,
+        "link_len": S.LINK_LEN,
+        "keys": KEYS,
+        "valid": valid,
+        "invalid": invalid,
+        "transport": transport,
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, indent=1, ensure_ascii=True) + "\n")
+    print(out, hashlib.sha256(out.read_bytes()).hexdigest(), len(valid), len(invalid), len(transport))
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out")
     ap.add_argument("--plugin", action="store_true", help="the vectors of purpose 05 (plugin) instead")
+    ap.add_argument("--reply", action="store_true", help="the vectors of purposes 07 (reply) and 08 (receipt) instead")
     a = ap.parse_args()
+    if a.reply:
+        reply_vectors(Path(a.out or REPO / "tests" / "vectors" / "sealed-v2-reply.json"))
+        return
     if a.plugin:
         plugin_vectors(Path(a.out or REPO / "tests" / "vectors" / "sealed-v2-plugin.json"))
         return

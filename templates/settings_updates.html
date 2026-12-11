@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}{% import "_settings_ui.html" as sui with context %}
+
+{% block title %}Updates - Lumen Aureum{% endblock %}
+{% block body %}
+{% set st = news.st %}
+{{ sui.head('Updates') }}
+{% call sui.section('This version', id='check') %}
+  <p>You have Lumen Aureum {{ news.version }}.
+  {% if st and st.withdrawn_why %}<b class="crit">This version was withdrawn: {{ st.withdrawn_why }}</b>{% endif %}
+  {% if st and st.newer %}Lumen Aureum {{ st.latest }} is out.{% if st.whatsnew %} {{ st.whatsnew }}{% endif %}
+    {% if st.notes %}<a href="{{ st.notes }}" target="_blank" rel="noopener noreferrer">What changed</a>{% endif %}
+  {% elif st %}It is the newest version.{% endif %}</p>
+  {% if news.checked %}<p class="sui-hint">Last checked {{ news.checked[:10] }}.</p>{% endif %}
+  {% if news.months %}<p>This version is {{ news.months }} months old. Check for a newer one.</p>{% endif %}
+  <form method="post" action="{{ url_for('updates_check') }}"><button class="ui-btn">Check for updates</button></form>
+  <p class="sui-hint">Checking downloads Lumen Aureum's signed plugin list from GitHub (or lumenaureum.org if GitHub
+    doesn't answer). Nothing about your studio is sent.</p>
+{% endcall %}
+{% call sui.section('Check once a week', id='auto') %}
+  <p>{{ question }} {% if news.ask == '1' %}<b>On.</b>{% else %}<b>Off.</b>{% endif %}</p>
+  <form method="post" action="{{ url_for('updates_auto') }}">
+    {% if news.ask == '1' %}<button class="ui-btn" name="weekly" value="0">Turn it off</button>
+    {% else %}<button class="ui-btn" name="weekly" value="1">Turn it on</button>{% endif %}
+  </form>
+{% endcall %}
+{% call sui.section('How to update', id='how') %}
+  <p><a href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a>: the Upgrading page of the docs, for the TrueNAS app catalog,
+    Docker Desktop on Windows or Mac, and Docker Compose on a server.</p>
+{% endcall %}
+{% endblock %}
+

@@ -1,11 +1,33 @@
 # Running it: upgrades, rollback, and if something goes wrong
 
 ## Upgrading
-1. Read what changed in the new version on its release page.
-2. Make sure a recent backup exists (Settings, Backups shows the last one) and that you have your master key.
-3. In `compose.yaml`, change the image tag to the new version (from the old version number to the new one).
-4. `docker compose pull && docker compose up -d`, then sign in to unlock.
+Before any update, read what changed on its release page, and make sure a recent backup exists (Settings, Backups shows
+the last one) and that you have your master key. Then follow the steps for how you installed Lumen Aureum.
 
+### TrueNAS app catalog
+When the Apps screen shows an update for lumenaureum, press **Update**. Then open the app and sign in.
+The Update button usually appears a day or two after a release, once the TrueNAS catalog has run its own checks on
+the new version, so the app's "is out" note on Today may come first.
+
+### Docker Desktop on Windows or Mac
+Nothing updates on its own. In the folder with `compose-desktop.yaml`:
+1. If the `image:` line ends in an exact version (`:1.9.0`), change it to the new version. If it ends in `:1`, leave it.
+2. Run `docker compose pull`, then `docker compose up -d`.
+3. Open the app and sign in.
+
+### Docker Compose on a server
+In the folder with `compose.yaml`:
+1. If the `image:` line ends in an exact version, change it to the new version. If it ends in `:1`, leave it.
+2. Run `docker compose pull`, then `docker compose up -d`.
+3. Open the app and sign in.
+
+### Pinning a version, or following `:1`
+Each release is published under its exact version (`ghcr.io/lumenaureum/lumenaureum:1.9.0`) and, when it is the
+newest of its major version, also as `:1`; both name the same signed image. **An exact version is the careful
+choice:** nothing changes until you change the tag. With `:1`, updating is just `docker compose pull`, then
+`docker compose up -d`, and it never moves to 2.x on its own. Going back is a restore either way (Rolling back, below).
+
+### What happens at the first sign-in
 At the first sign-in after every update (any change of version, newer or older), the app makes an encrypted backup
 before it changes anything, listed under Settings, Backups as **Before the update**, with the version it came from (its
 kind is `upgrade`). If that backup can't be made, nothing is changed and sign-in says why. The database also records
@@ -13,6 +35,18 @@ which version of its layout it has; when a new version needs to change it, the c
 Today shows a note with the new version number, a link to what's new (also on About), and which backup was made
 before it. The note stays until you hide it or until the next day. An older
 version never opens a database whose layout number a newer one has moved on: it says so and points here.
+
+### Knowing when a new version is out
+Settings, Updates shows your version, a **Check for updates** button, and a link to this page. After your first
+sign-in, Today asks once: "Check for new versions once a week? This asks GitHub and nothing else." It is off unless you
+say yes; change it in Settings, Updates. A check downloads Lumen Aureum's signed plugin list (the same one Browse
+plugins uses, from GitHub, or lumenaureum.org if GitHub doesn't answer), which also names the newest version of the
+app. Nothing about your studio is sent.
+
+- When a newer version is out, Today says so, with links to what changed and to this page.
+- When the list says the version you run was withdrawn, Today shows a red notice with the reason and a link here.
+- With no checking at all, Today says when your version is about four months old ("This version is 4 months old"),
+  from the build date inside the image. It goes quiet for two months after a check finds you current.
 
 ### The master key upgrade (1.8)
 Lumen Aureum 1.8 moves every studio to a new kind of master key, one that resists quantum computers (the official

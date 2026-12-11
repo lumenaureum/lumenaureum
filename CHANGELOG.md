@@ -2,6 +2,25 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 1.9.0 (2026-12-11)
+
+### New
+- Settings, Updates shows your version, checks for a newer one, and links to how to update on a NAS, Windows, Mac, or a server.
+- Today asks once whether to check for new versions weekly. It is off unless you say yes, and a check sends nothing about your studio.
+- Today says when a newer version is out, warns if yours was withdrawn, and says when yours is about four months old, even with checking off.
+
+### Changed
+- The first page offers Set up my studio and Try the demo as two equal choices.
+- Adding, updating, or removing a plugin asks first, since the studio restarts. Adding one can turn it on in the same restart, so you sign in once.
+- S3 storage is for backups and the second copy. Galleries and the studio page go on a web host or a web server at home.
+
+### Fixed
+- On some web hosts with PHP turned off, a gallery could say picks were sent when they were not. It now offers email instead.
+
+### Before you update
+- Galleries already on S3 storage stay online until their last day. Nothing new goes there.
+- To move them, connect a web host that runs PHP in Setup, Online galleries, then use Move galleries and Take the old copies down.
+
 ## 1.8.4 (2026-12-10)
 
 ### New

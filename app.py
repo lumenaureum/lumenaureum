@@ -501,6 +501,10 @@ class Hooks:
         self.client_online = []
 
         self.on = {"session_created": [], "stage_changed": [], "gallery_window_changed": [], "records_deleted": []}
+
+        self.held_records = []
+
+        self.document_actions = []
         self.guards = {}
         self.detail_locations = []
         self.search = []
@@ -5981,6 +5985,7 @@ def home():
     t = today()
     paused = setting("clock_paused")
     upd_ = update_notice()
+    news_ = version_news()
     waited_, suggest_ = setting("locked_waited"), setting("ntfy_suggest") == "1"
     if waited_ or suggest_:
         x("DELETE FROM settings WHERE key IN ('locked_waited', 'ntfy_suggest')")
@@ -5998,6 +6003,7 @@ def home():
                  if (k_.startswith("client-check:") or k_ in watch_) and j_["state"] == "running"]
     return render_template("today.html", clock_paused=paused.split("|") if paused else None,
                            master_pending=owner_auth.master_pending(db()), updated=upd_, checking=checking_,
+                           news=news_, ask_updates=not news_['ask'] and setup_done() and not _demo.on(),
                            aside_expiring=_restore.expiring(t),
                            locked_waited=waited_, ntfy_suggest=suggest_ and not ntfy_settings(),
                            kinds=today_filter_kinds(board_), today_iso=t.isoformat(), unconfirmed=unconfirmed_deletions(),
@@ -9807,9 +9813,40 @@ def official_records(sid):
                 out.append(words_)
         except sqlite3.OperationalError:
             pass
+    out += [h_["what"] for h_ in held_records([sid])]
+    return out
+
+def held_records(sids):
+
+    out = []
+    for sid_ in sids:
+        for fn in hooks.held_records:
+            try:
+                got = fn(sid_) or []
+            except Exception:
+                app.logger.exception("held records %s", sid_)
+                continue
+            out += [dict(what=str(h_.get("what") or ""), verb=str(h_.get("verb") or ""), href=str(h_.get("href") or ""))
+                    for h_ in got if isinstance(h_, dict) and h_.get("what")]
     return out
 
 app.jinja_env.globals["official_records"] = official_records
+app.jinja_env.globals["held_records"] = held_records
+
+def document_actions(doc):
+
+    out = []
+    for fn in hooks.document_actions:
+        try:
+            got = fn(doc) or []
+        except Exception:
+            app.logger.exception("document actions %s", doc["id"] if doc else "")
+            continue
+        out += [dict(verb=str(a_["verb"]), href=str(a_["href"])) for a_ in got
+                if isinstance(a_, dict) and a_.get("verb") and safe_back(str(a_.get("href") or ""))]
+    return out
+
+app.jinja_env.globals["document_actions"] = document_actions
 
 def and_words(items):
     items = list(items)
@@ -12670,6 +12707,10 @@ def _advance_loop():
                 with app.app_context():
                     advance_all(force=True)
                     app.config["master_tick"](force=True)
+                    try:
+                        update_tick()
+                    except Exception:
+                        app.logger.exception("update check")
                     if clock_ok():
                         destroy_recently_deleted()
         except Exception:
@@ -14425,6 +14466,7 @@ def plugin_add():
         if why:
             return refuse(why)
         name, version = m["name"], m["version"]
+        turned_on = False
         if not locks.WRITES.acquire(timeout=45):
             return refuse("Busy finishing another change. Try again in a moment. Nothing was added.")
         try:
@@ -14436,6 +14478,10 @@ def plugin_add():
                                   "newer version replaces it.")
                 con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
                             "value=excluded.value", (P_.SETTING + name, P_.record(m, data, source)))
+                if f.get("turn_on") == "1" and not had:
+                    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
+                                "value=excluded.value", (f"plugin_on_{name}", "1"))
+                    turned_on = True
                 if listed:
                     con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING",
                                 (f"plugin_label_{name}", listed["title"][:80]))
@@ -14446,7 +14492,8 @@ def plugin_add():
             finally:
                 con.close()
             audit((f"Added the plugin {name} {version}" if not had else
-                   f"Updated the plugin {name} from {had.get('version')} to {version}") + f", from {source}")
+                   f"Updated the plugin {name} from {had.get('version')} to {version}") + f", from {source}"
+                  + (", and turned it on" if turned_on else ""))
             db().commit()
         finally:
             locks.WRITES.release()
@@ -14454,6 +14501,7 @@ def plugin_add():
         _ADDING.release()
     was_on = setting(f"plugin_on_{name}") == "1"
     _plugins_changed(f"Updated {name} to {version}." if had else
+                     f"Added {name} {version} and turned it on." if turned_on else
                      f"Added {name} {version}. It is on, as it was before." if was_on else
                      f"Added {name} {version}. It stays off until you turn it on.")
     return redirect(url_for("plugins_settings", tab="installed") + "#added")
@@ -16519,7 +16567,8 @@ def settings_import():
         if len(raw_) > settings_io.FILE_MAX:
             raise settings_io.ImportProblem("That file is too big to be a Lumen Aureum settings file.")
         raw_text = raw_.decode("utf-8", "replace")
-        new_settings, new_rules, fees, storage = settings_io.parse(raw_text, cur)
+        left_out = []
+        new_settings, new_rules, fees, storage = settings_io.parse(raw_text, cur, left_out)
         parts = {}
         for name_, raw_ in settings_io.plugin_parts(raw_text).items():
             if name_ in hooks.settings_parts:
@@ -16547,7 +16596,7 @@ def settings_import():
             gal["host"] = {k_: v_ for k_, v_ in storage.pop("gallery_host").items() if k_ not in settings_io.SECRET_FIELDS}
         if new_settings.get("gallery_base_url"):
             gal["url"] = new_settings.pop("gallery_base_url")
-    notices = []
+    notices = list(left_out)
     own_words = [d_ for d_ in ("agreement", "release", "transfer", "license") if (new_settings.get(f"{d_}_text") or "").strip()
                  or any((t_.get(f"{d_}_text") or "").strip() for t_ in (new_rules.get("TYPES") or []))]
     if own_words:
@@ -17012,6 +17061,99 @@ def update_notice_hide():
 
     x("DELETE FROM settings WHERE key='update_notice'")
     return redirect(safe_back(request.form.get("back")) or url_for("home"))
+
+def version_news(con=None):
+
+    import about as _ab
+    import plugin_catalog as K_
+    import updates as U_
+    cat_, checked_ = K_.kept(con or db())
+    v_ = _ab.version()
+    st_ = U_.status((cat_ or {}).get("core"), checked_, v_)
+    try:
+        cl_ = (_ab.ROOT / "CHANGELOG.md").read_text()
+    except OSError:
+        cl_ = ""
+    months_ = 0 if st_ and (st_["newer"] or st_["withdrawn_why"]) else U_.age_line(U_.built_on(v_, cl_), today(), st_)
+    return dict(st=st_, months=months_, how_to=U_.HOW_TO_URL, ask=setting(U_.ASK), version=v_, checked=checked_)
+
+def _update_check(con):
+
+    import locks
+    import plugin_catalog as K_
+    import plugin_install as P_
+    try:
+        cat_ = K_.fetch(con)
+    except P_.Refused as e:
+        return e.words
+    if not locks.WRITES.acquire(timeout=45):
+        return "Busy finishing another change. Try again in a moment."
+    try:
+        c2_ = connect()
+        try:
+            K_.save(c2_, cat_)
+            c2_.commit()
+        except P_.Refused as e:
+            c2_.rollback()
+            return e.words
+        finally:
+            c2_.close()
+    finally:
+        locks.WRITES.release()
+    return None
+
+def update_tick():
+
+    import updates as U_
+    if _demo.on():
+        return
+    con = connect()
+    try:
+        r_ = con.execute("SELECT key, value FROM settings WHERE key IN (?, ?)", (U_.ASK, U_.TRIED)).fetchall()
+        kv_ = {k_: v_ for k_, v_ in r_}
+        if not U_.due(kv_.get(U_.ASK, ""), kv_.get(U_.TRIED, "")):
+            return
+        why_ = _update_check(con)
+        con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (U_.TRIED, U_.tried_value(why_ is None)))
+        con.commit()
+    finally:
+        con.close()
+
+@app.get("/settings/updates")
+def updates_settings():
+    import updates as U_
+    return render_template("settings_updates.html", news=version_news(), question=U_.QUESTION)
+
+@app.post("/settings/updates/auto")
+def updates_auto():
+
+    import updates as U_
+    on_ = request.form.get("weekly") == "1"
+    _put_setting(U_.ASK, "1" if on_ else "0")
+    g.audit_note = "weekly check for new versions " + ("on" if on_ else "off")
+    if on_:
+        x("DELETE FROM settings WHERE key=?", (U_.TRIED,))
+    return redirect(safe_back(request.form.get("back")) or url_for("updates_settings"))
+
+UNLOCKED_POSTS.add("updates_check")
+app.config.setdefault("quiet_endpoints", set()).add("updates_check")
+
+@app.post("/settings/updates/check")
+def updates_check():
+
+    why_ = _update_check(db())
+    if why_:
+        g.refused = True
+        session["notice"] = why_
+        session["notice_refused"] = True
+        return redirect(url_for("updates_settings"))
+    audit("Checked for a new version of Lumen Aureum")
+    db().commit()
+    st_ = version_news()["st"]
+    session["notice"] = ("No version information in the list yet." if not st_ else
+                         f"Lumen Aureum {st_['latest']} is out." if st_["newer"] else "This is the newest version.")
+    return redirect(url_for("updates_settings"))
 
 import time as _time
 STARTED_AT = _time.monotonic()
@@ -18795,7 +18937,7 @@ app.config["demo_fill"] = demo_fill
 
 DEMO_REFUSED = ("/security", "/unlock/master", "/vault", "/setup/restore", "/settings/plugins/add",
                 "/settings/plugins/remove", "/settings/import", "/settings/reset", "/settings/calendar-send/",
-                "/settings/studio-page/", "/gallery/sync", "/galleries/move", "/setup/storage", "/setup/galleries",
+                "/settings/studio-page/", "/settings/updates/", "/gallery/sync", "/galleries/move", "/setup/storage", "/setup/galleries",
                 "/setup/test", "/setup/connection", "/setup/host-check", "/setup/web-cert", "/setup/gallery-app-key",
                 "/clients/import")
 

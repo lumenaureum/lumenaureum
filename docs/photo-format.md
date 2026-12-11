@@ -8,8 +8,8 @@ Formal name (in these format docs only): LAP = Lumen Aureum Perpetuum, files kep
 
 What it holds today: the photo store's kinds `raw` (Originals: every file from the shoot), `export` (the selection: the
 presented photos a gallery is built from) and `version` (a newer version of a selection photo: retouched, re-cropped or
-replaced; before 1.7 the kind `final`, retouched finals). Expected later, as new kinds with the format unchanged: signed agreements
-(the final PDF with its signature page), other documents worth keeping sealed (model releases, signed waivers), print
+replaced; before 1.7 the kind `final`, retouched finals). Expected later, as new kinds with the format unchanged:
+documents worth keeping sealed (agreements, model releases, waivers), print
 files kept for remakes, video clips, and files a client sends the studio (which arrive through the web host, then are
 kept at home in this format).
 

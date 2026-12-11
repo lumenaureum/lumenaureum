@@ -68,6 +68,14 @@ def test_link_kinds(studio):
         assert err(lambda: S.seal_link("picks", other, G, b"x")) == "E_KIND"
         assert err(lambda: S.seal_link("draft", other, G, b"x")) == "E_KIND"
         assert err(lambda: S.seal_studio("print-order", p, b"x", gid=other, link_key=G)) == "E_KIND"
+    for kind in "gect":
+        assert err(lambda: S.seal_studio("reply", p, b"x", gid=kind + GID[1:], link_key=G)) == "E_KIND"
+    sid_ = "s" + GID[1:]
+    reply = S.seal_studio("reply", p, b"x", gid=sid_, link_key=G)
+    assert S.open_studio("reply", km, reply, gid=sid_, link_key=G) == b"x"
+    assert err(lambda: S.open_studio("reply", km, reply[:7] + b"g" + reply[8:], gid=GID, link_key=G)) == "E_KIND"
+    assert err(lambda: S.seal_studio("receipt", p, b"x", gid=sid_, link_key=G)) == "E_KEY"
+    assert S.open_studio("receipt", km, S.seal_studio("receipt", p, b"x")) == b"x"
     assert err(lambda: S.seal_link("picks", "x" + GID[1:], G, b"x")) == "E_SCOPE"
     env = S.seal_link("picks", GID, G, b"x")
     relabeled = env[:7] + b"s" + env[8:]

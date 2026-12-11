@@ -14,12 +14,15 @@ from helpers_tools import need_tool
 ROOT = Path(__file__).resolve().parent.parent
 VFILE = ROOT / "tests" / "vectors" / "sealed-v2.json"
 PFILE = ROOT / "tests" / "vectors" / "sealed-v2-plugin.json"
+RFILE = ROOT / "tests" / "vectors" / "sealed-v2-reply.json"
 V = json.loads(VFILE.read_text())
 VP = json.loads(PFILE.read_text())
+VR = json.loads(RFILE.read_text())
 K = V["keys"]
 
 VECTORS_SHA256 = "d6399c7293b361bbb1bce906a57ca548fc1eea3c3d960414b22f74f68683fb95"
 PLUGIN_VECTORS_SHA256 = "864c94718dbb3a0d41c44ba2740c55fddf7c9ce2a8bdceac83db17f69d90f875"
+REPLY_VECTORS_SHA256 = "6ae19b7c51a38a939d96b5e7c9f22ae9ef35c22823436fb66916180340382673"
 GID = "g-Gal_xyz-123ABCDEFGHIJKL"
 
 def priv(name):
@@ -68,15 +71,18 @@ def open_x(env, x):
 def test_vectors_files_are_pinned():
     assert hashlib.sha256(VFILE.read_bytes()).hexdigest() == VECTORS_SHA256
     assert hashlib.sha256(PFILE.read_bytes()).hexdigest() == PLUGIN_VECTORS_SHA256
-    assert V["format"] == VP["format"] == "LAS2" and bytes.fromhex(V["label_hex"]) == S.LABEL
+    assert hashlib.sha256(RFILE.read_bytes()).hexdigest() == REPLY_VECTORS_SHA256
+    assert VR["keys"] == K and VR["label_hex"] == V["label_hex"]
+    assert V["format"] == VP["format"] == VR["format"] == "LAS2" and bytes.fromhex(V["label_hex"]) == S.LABEL
     assert len(bytes.fromhex(K["recipient_public_hex"])) == 97 and S.MAGIC == b"LAS2"
     assert K["kid_hex"] == hashlib.sha384(bytes.fromhex(K["recipient_public_hex"])).hexdigest()[:16]
 
 def test_purpose_table():
     t = {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()}
-    assert t == {**V["purposes"], **VP["purposes"]}
+    assert t == {**V["purposes"], **VP["purposes"], **VR["purposes"]}
+    assert list(t) == list(V["purposes"])[:4] + list(VP["purposes"]) + list(V["purposes"])[4:] + list(VR["purposes"])
 
-@pytest.mark.parametrize("v", V["valid"] + VP["valid"], ids=lambda v: v["name"])
+@pytest.mark.parametrize("v", V["valid"] + VP["valid"] + VR["valid"], ids=lambda v: v["name"])
 def test_valid_python(v, monkeypatch):
     fixed(monkeypatch, v["nonce_hex"])
     env, pt = seal_v(v)
@@ -96,7 +102,7 @@ def test_valid_python(v, monkeypatch):
                   bytes.fromhex(v["info_hex"])[len(S.LABEL):], hashes.SHA384).hex() == v["key_hex"]
     assert env[:len(bytes.fromhex(v["aad_hex"]))].hex() == v["aad_hex"]
 
-@pytest.mark.parametrize("v", V["invalid"], ids=lambda v: v["name"])
+@pytest.mark.parametrize("v", V["invalid"] + VR["invalid"], ids=lambda v: v["name"])
 def test_invalid_python(v):
     env = rule_env(v["envelope_rule"]) if "envelope_rule" in v else bytes.fromhex(v["envelope_hex"])
     x = v["expect"]
@@ -112,7 +118,7 @@ def test_invalid_plugin_python(v):
     assert code(lambda: S.check(env, v["purpose"], "")) == v["check"]
     assert code(open_x(env, dict(purpose=v["purpose"], gid="", link_key=None, recipient=v["recipient"]))) == v["open"]
 
-@pytest.mark.parametrize("t", V["transport"], ids=lambda t: t["name"])
+@pytest.mark.parametrize("t", V["transport"] + VR["transport"], ids=lambda t: t["name"])
 def test_transport_python(t):
     d = t["d_rule"]["char"] * t["d_rule"]["len"] if "d_rule" in t else t["d"]
     assert code(lambda: S.decode(d, t["purpose"])) == t["error"]
@@ -176,11 +182,15 @@ def _run(cmd):
 def test_vectors_javascript():
     res = _run([need_tool("node"), "tests/sealed_vectors.mjs", str(VFILE)])
     assert res["fail"] == [] and res["pass"] > 150
-    assert res["purposes"] == V["purposes"]
+    assert res["purposes"] == {**V["purposes"], **VR["purposes"]}
+    res = _run([need_tool("node"), "tests/sealed_vectors.mjs", str(RFILE)])
+    assert res["fail"] == [] and res["pass"] >= 30
 
 def test_vectors_php():
     res = _run([need_tool("php"), "tests/sealed_vectors.php", str(VFILE)])
     assert res["fail"] == [] and res["pass"] > 150
+    res = _run([need_tool("php"), "tests/sealed_vectors.php", str(RFILE)])
+    assert res["fail"] == [] and res["pass"] >= 60 and res["purposes"] == {**V["purposes"], **VR["purposes"]}
 
 def cross_job():
     g = bytes.fromhex(K["link_key_hex"])

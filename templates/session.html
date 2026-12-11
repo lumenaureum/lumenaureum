@@ -72,7 +72,8 @@
       {{ ui.chip(doc.status, 'done' if doc.status == 'signed' else ('neutral' if doc.status == 'sent' else 'attention')) }}
       {% if doc.signer %}<small class="ui-mute">Signer: {{ doc.signer }}</small>{% endif %}
       {{ ui.action(url_for('doc_save', did=doc.id), next_, {'cycle': '1', 'from': doc.status}, here ~ '#paperwork',
-                   confirm=('Mark this ' ~ doc.kind ~ ' not signed? It stays marked sent; mark it signed again once the new signed copy is back.') if doc.status == 'signed' else none) }}</div>
+                   confirm=('Mark this ' ~ doc.kind ~ ' not signed? It stays marked sent; mark it signed again once the new signed copy is back.') if doc.status == 'signed' else none) }}
+      {% for a_ in document_actions(doc) %}{{ ui.button_link(a_.href, a_.verb) }}{% endfor %}</div>
     <div class="ui-form-row">
       <form method="post" action="{{ url_for('doc_save', did=doc.id) }}" class="ui-action" data-ui-inplace><input type="hidden" name="back" value="{{ here }}#paperwork">
         <label class="ui-check">Signed on <input type="date" name="signed_on" value="{{ doc.signed or '' }}" aria-label="{{ doc.kind|capitalize }} signed on" data-autosubmit class="ui-input-date"></label></form>

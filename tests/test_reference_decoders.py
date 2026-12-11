@@ -129,7 +129,8 @@ def test_lap_cli_modes(tmp_path, monkeypatch, capsys):
     assert not (work / "q.bin").exists()
 
 LAS_FILES = {"sealed-v1.json": "sealed-v1.json", "sealed-v2.json": "sealed-v2.json",
-             "sealed-v1-plugin.json": "sealed-v1.json", "sealed-v2-plugin.json": "sealed-v2.json"}
+             "sealed-v1-plugin.json": "sealed-v1.json", "sealed-v2-plugin.json": "sealed-v2.json",
+             "sealed-v2-reply.json": "sealed-v2.json"}
 
 def las_cases(kind):
     for name, keys_from in LAS_FILES.items():

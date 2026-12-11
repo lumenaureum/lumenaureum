@@ -21,7 +21,7 @@ import arca_session as arca_rules
 ASSETS = Path(__file__).with_name("gallery_assets")
 SEALED_ASSETS = Path(__file__).with_name("sealed_assets")
 
-HOST_SCRIPTS_SET = "1.8.0"
+HOST_SCRIPTS_SET = "1.9.0"
 
 def by_photo(what, done, total, photos):
 
@@ -816,6 +816,10 @@ REDO_WORDS = ("This gallery needs a new passphrase before it can change. Galleri
               "client.")
 WORD_STALE = "the passphrase changed after the gallery was built: press Rebuild, then Upload"
 
+S3_WORDS = ("Cloud storage (S3) no longer hosts galleries. Galleries already there stay online as they are. To put this "
+            "one online, connect a web host that runs PHP in Setup, Online galleries: the app then moves your galleries "
+            "there.")
+
 def static_host():
 
     try:
@@ -1349,7 +1353,7 @@ def upload_gallery(gid, days=None, unopened_until=None, progress=lambda done, to
     if not GID_OK.match(gid):
         raise ValueError("bad gallery id")
 
-    why = arca_problem(gid) or word_problem(gid)
+    why = arca_problem(gid) or word_problem(gid) or (S3_WORDS if static_host() else "")
     if why:
         raise RuntimeError(why)
     host = gallery_host()
@@ -4060,6 +4064,16 @@ def register(ctx):
             return
         if not g or not g["built_at"] or g["upload_state"] in ("awaiting", "uploading"):
             return
+        if static_host():
+            x("UPDATE galleries SET upload_error=? WHERE session_id=?", (S3_WORDS, sid))
+            if g["upload_state"] not in ("up", "removed"):
+                x("UPDATE galleries SET upload_state='error' WHERE session_id=?", (sid,))
+            from flask import has_request_context
+            if has_request_context():
+                from flask import session as _fs
+                _fs["notice"] = S3_WORDS
+                _fs["notice_refused"] = True
+            return
         replace = False
         if g["upload_state"] == "up" and not g["removed_at"]:
             gid = s["gallery_id"]
@@ -4351,6 +4365,16 @@ def register(ctx):
 
     ctx.hooks.today.append(move_today)
 
+    def s3_today():
+
+        if not static_host():
+            return []
+        return [dict(text="Cloud storage (S3) no longer hosts galleries. Yours stay online as they are. Connect a web "
+                          "host that runs PHP to move them and to put new ones online",
+                     link=url_for("setup_step", step="galleries", replace="gallery"))]
+
+    ctx.hooks.today.append(s3_today)
+
     def possibly_online(fp):
 
         rows = q("""SELECT s.id AS sid, s.gallery_id, h.name AS client, g.host_fp, g.moved_from, g.upload_state, g.dark_at,
@@ -4484,6 +4508,8 @@ down now. Turn them on again (Setup, Galleries) to carry on: with the same host,
         import io as _io
         if not has_host():
             return "Galleries are turned off in Setup, so nothing was moved."
+        if static_host():
+            return "Nothing was moved. " + S3_WORDS
         clash = move_clash()
         if clash:
             return "Nothing was moved. " + clash

@@ -7,7 +7,7 @@ anyone recover or check their data without Lumen Aureum. The app does not use it
 | Format | What it is | Specification |
 |---|---|---|
 | Perpetuum (LAP1) | photos and other files kept at rest, at home and in the vault | `docs/photo-format.md` |
-| Sigillum (LAS2; LAS1 read only) | small sealed messages: picks, drafts, inquiries, print orders, plugin packages, close | `docs/sealed-format.md`, "Small sealed messages" |
+| Sigillum (LAS2; LAS1 read only) | small sealed messages: picks, drafts, inquiries, print orders, plugin packages, close, reply, receipt | `docs/sealed-format.md`, "Small sealed messages" |
 | Arca (LAA 1) | one sealed HTML file a client opens offline | `docs/sealed-format.md`, "Sealed files (LAA)" |
 
 It only decrypts and verifies: it never encrypts and never makes a key. It needs Python 3 and the `cryptography`

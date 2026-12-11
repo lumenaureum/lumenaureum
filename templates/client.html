@@ -182,6 +182,9 @@
   {% call ui.inline_form('purge-client', 'Purge this client') %}
   <form method="post" action="{{ url_for('client_delete', hid=h.id) }}">
     <p id="purge-what">Purge {{ h.name }}: for a client who asks that everything about them be removed. Their galleries come off the web; their photos and sealed archives are destroyed; and every session (archived and recently deleted ones too), document (issued invoices and receipts, signed agreements and releases), note, and History line about them is removed. This is the one way past Archive, and it cannot be undone.</p>
+    {% set held_ = held_records((sessions|list + archived|list)|map(attribute='id')|list) %}{% if held_ %}
+    <p id="purge-held">Download these first: they are removed with the client.</p>
+    <div class="ui-btnrow">{% for k_ in held_ if k_.href %}{{ ui.button_link(k_.href, k_.verb or ('Download ' ~ k_.what)) }}{% endfor %}</div>{% endif %}
     <p id="purge-stays">What stays, with no name on it: the money they paid, as lines in your yearly totals (date, amount, tax, session type), so your yearly totals stay the same; their session expenses, as overhead; one History line saying a client was purged; and the numbers of their issued documents, which are never used again. Sealed backups keep the record for up to 30 days; if an older backup is ever restored, Lumen Aureum purges them again.</p>
     <label class="ui-check" for="confirm-del">To purge this client, type PURGE</label> <input id="confirm-del" name="confirm" placeholder="PURGE" autocomplete="off" class="ui-input-short" required>
     <button class="ui-btn ui-btn-danger">Purge this client</button></form>

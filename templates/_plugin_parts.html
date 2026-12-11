@@ -13,9 +13,10 @@
 
 {% macro get_dialog(e) -%}
 {% call ui.dialog('get-' ~ e.name, e.dlg_title) %}
-<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" autocomplete="off" data-busy-says="Adding...">
+<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" autocomplete="off" data-busy-says="Adding..." data-confirm="{{ 'Update' if e.act == 'update' else 'Add' }} {{ e.name }}? The studio restarts, so you'll sign in again.">
   <input type="hidden" name="how" value="catalog"><input type="hidden" name="name" value="{{ e.name }}"><input type="hidden" name="back" value="{{ e.back }}">
   <p class="sub" id="get-{{ e.name }}-says">Version {{ e.version }}. Adding restarts the studio, so you sign in again.</p>
+  {% if e.act != 'update' %}  <label class="choice"><input type="checkbox" name="turn_on" value="1" checked><span>Turn it on now</span></label>{{ help("Turning it on later restarts the studio again, so you would sign in twice.") }}{% endif %}
   {{ owner_check('get-' ~ e.name) }}
   {{ buttons('Update' if e.act == 'update' else 'Add', 'get-' ~ e.name) }}
 </form>
@@ -24,14 +25,16 @@
 
 {% macro add_dialog(keep_link, plugin_key) -%}
 {% call ui.dialog('add', 'Add a plugin from a file') %}
-<p class="sub">A plugin you add stays off until you turn it on. Adding one restarts the studio, so you sign in again.{{ help("A plugin runs inside Lumen Aureum with full access to your records. The studio checks Lumen Aureum's signature on every file before it adds a plugin, and again at every start. It never updates a plugin by itself: to get a newer version, use Discover or add it again.") }}</p>
-<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" enctype="multipart/form-data" autocomplete="off" data-busy-says="Adding..."><input type="hidden" name="how" value="file">
+<p class="sub">Adding a plugin restarts the studio, so you sign in again. Leave Turn it on now ticked to sign in only once.{{ help("A plugin runs inside Lumen Aureum with full access to your records. The studio checks Lumen Aureum's signature on every file before it adds a plugin, and again at every start. It never updates a plugin by itself: to get a newer version, use Discover or add it again.") }}</p>
+<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" enctype="multipart/form-data" autocomplete="off" data-busy-says="Adding..." data-confirm="Add this plugin? The studio restarts, so you'll sign in again."><input type="hidden" name="how" value="file">
   <div><label class="l" for="pl-file">Add from a file{{ help("A plugin file from Lumen Aureum (a .zip, from lumenaureum.org or its GitHub releases, downloaded on a computer that has internet access), or a plugin file sealed to this studio. Nothing is downloaded.") }}</label><input type="file" id="pl-file" name="package" accept=".zip,.bin,application/zip,application/octet-stream" required style="width:auto"></div>
+  <label class="choice"><input type="checkbox" name="turn_on" value="1" checked><span>Turn it on now</span></label>{{ help("Turning it on later restarts the studio again, so you would sign in twice.") }}
   {{ owner_check('file') }}
   {{ buttons('Add from the file', 'file') }}
 </form>
-<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" autocomplete="off" data-busy-says="Adding..." style="margin-top:18px"><input type="hidden" name="how" value="link">
+<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" autocomplete="off" data-busy-says="Adding..." data-confirm="Add this plugin? The studio restarts, so you'll sign in again." style="margin-top:18px"><input type="hidden" name="how" value="link">
   <div><label class="l" for="pl-link">Add from a link{{ help("The link Lumen Aureum gives for the plugin, or a link to a plugin file sealed to this studio. The studio downloads it once, over https, opens and checks it itself before anything is added.") }}</label><input type="url" id="pl-link" name="link" value="{{ keep_link }}" placeholder="https://" inputmode="url" required></div>
+  <label class="choice"><input type="checkbox" name="turn_on" value="1" checked><span>Turn it on now</span></label>{{ help("Turning it on later restarts the studio again, so you would sign in twice.") }}
   {{ owner_check('link') }}
   {{ buttons('Add from the link', 'link') }}
 </form>
@@ -42,7 +45,7 @@
 
 {% macro remove_dialog(name, label) -%}
 {% call ui.dialog('rm-' ~ name, 'Remove ' ~ label) %}
-<form method="post" action="{{ url_for('plugin_remove') }}" class="f sui-form" autocomplete="off" data-busy-says="Removing..."><input type="hidden" name="name" value="{{ name }}">
+<form method="post" action="{{ url_for('plugin_remove') }}" class="f sui-form" autocomplete="off" data-busy-says="Removing..." data-confirm="Remove {{ name }}? The studio restarts, so you'll sign in again."><input type="hidden" name="name" value="{{ name }}">
   <p class="sub">What it recorded stays in your studio's records. Removing it restarts the studio, so you sign in again.</p>
   {{ owner_check('rm-' ~ name) }}
   {{ buttons('Remove ' ~ name, 'rm-' ~ name) }}

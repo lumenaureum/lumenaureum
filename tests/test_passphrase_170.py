@@ -130,7 +130,7 @@ def test_a_build_makes_one_when_the_session_has_none_or_a_typed_one(app_env):
     with A.app.app_context():
         assert A.app.config["gallery_link"](1).endswith("&c=1")
 
-def test_a_passphrase_gallery_goes_up_on_s3_and_opens_in_the_gallery_page(app_env, monkeypatch):
+def test_a_passphrase_gallery_on_s3_opens_in_the_gallery_page(app_env, monkeypatch):
     A, c, tmp = app_env
     node = need_tool("node")
     from fake_s3 import ACCESS, SECRET, FakeS3
@@ -152,9 +152,15 @@ def test_a_passphrase_gallery_goes_up_on_s3_and_opens_in_the_gallery_page(app_en
         c.post("/session/1/gallery/build", data={"source_dir": str(folder) + "/"}, environ_base=E)
         for t in [t for t in threading.enumerate() if t.name == "gallery-1"]:
             t.join(timeout=30)
-        c.post("/session/1/gallery/upload", data={"early": "1"}, environ_base=E)
-        for t in [t for t in threading.enumerate() if t.name.startswith("gal-up-1")]:
-            t.join(timeout=30)
+        s3_only = G["static_host"]
+        G["static_host"] = lambda: False
+        try:
+            c.post("/session/1/gallery/upload", data={"early": "1"}, environ_base=E)
+            for t in [t for t in threading.enumerate() if t.name.startswith("gal-up-1")]:
+                t.join(timeout=30)
+        finally:
+            G["static_host"] = s3_only
+        assert G["static_host"]()
         st, err, fixed = _one(A, "SELECT upload_state, upload_error, cw_fixed FROM galleries WHERE session_id=1")
         assert (st, fixed) == ("up", "word"), err
         gid, word = _one(A, "SELECT gallery_id, gallery_codeword FROM sessions WHERE id=1")
@@ -191,8 +197,7 @@ def test_setup_offers_no_way_to_turn_passphrases_off_on_s3(app_env):
     A, c, tmp = app_env
     page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
     assert "Turn passphrases off" not in page and "s3_codewords_off" not in page
-    m = re.search(r'<div class="be" data-be="gallery_s3"><div class="hint">([^<]*)', page)
-    assert "passphrase" not in m.group(1) and "Print orders, the inquiry form, and clients closing their own gallery need a web host that runs PHP." in m.group(1)
+    assert 'data-be="gallery_s3"' not in page
     import hostcheck
     assert dict((k, lb) for k, lb in hostcheck.FEATURES)["codeword"] == "Limits guesses at a gallery passphrase"
     assert "codeword" in hostcheck.GATED and not hasattr(hostcheck, "gate_fails")

@@ -11,7 +11,7 @@
 {% elif n_inbox %}{% set _ = facts_.append(n_inbox ~ ' in the Inbox') %}{% endif %}
 {% if B.money %}{% set _ = facts_.append(B.money|length ~ ' past due') %}{% endif %}
 {% if n_work %}{% set _ = facts_.append(n_work ~ ' on the list') %}{% endif %}
-{% set updated_ %}{% if updated %}<span class="ui-mute" id="updated-line">Updated to Lumen Aureum {{ updated.version }}. {{ ui.go('#update-note', 'What changed') }}</span>{% endif %}{% if locked_waited %}{{ ' ' if updated }}<span class="ui-mute" id="locked-waited">Locked from {{ locked_waited }} until you signed in. Backups and gallery closings that waited are catching up now.</span>{% endif %}{% if ntfy_suggest %}{{ ' ' if updated or locked_waited }}<span class="ui-mute" id="ntfy-suggest">To hear about a locked restart on your phone, set up the {{ ui.go(url_for('security') ~ '#notice', 'locked-studio notice') }}</span>{% endif %}{% endset %}
+{% set updated_ %}{% if updated %}<span class="ui-mute" id="updated-line">Updated to Lumen Aureum {{ updated.version }}. {{ ui.go('#update-note', 'What changed') }}</span>{% endif %}{% if locked_waited %}{{ ' ' if updated }}<span class="ui-mute" id="locked-waited">Locked from {{ locked_waited }} until you signed in. Backups and gallery closings that waited are catching up now.</span>{% endif %}{% if ntfy_suggest %}{{ ' ' if updated or locked_waited }}<span class="ui-mute" id="ntfy-suggest">To hear about a locked restart on your phone, set up the {{ ui.go(url_for('security') ~ '#notice', 'locked-studio notice') }}</span>{% endif %}{% set nst_ = news.st %}{% if nst_ and nst_.newer and not nst_.withdrawn_why %}{{ ' ' if updated or locked_waited or ntfy_suggest }}<span class="ui-mute" id="version-newer">Lumen Aureum {{ nst_.latest }} is out (you have {{ news.version }}).{% if nst_.notes %} <a href="{{ nst_.notes }}" target="_blank" rel="noopener noreferrer"{% if nst_.whatsnew %} title="{{ nst_.whatsnew }}"{% endif %}>What changed</a>.{% endif %} <a href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a></span>{% elif news.months %}{{ ' ' if updated or locked_waited or ntfy_suggest }}<span class="ui-mute" id="version-age">This version is {{ news.months }} months old. <a href="{{ url_for('updates_settings') }}#check">Check for a newer one.</a> <a href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a></span>{% endif %}{% endset %}
 
 
 {% set ns = namespace(first=true) %}
@@ -26,7 +26,10 @@
 <div class="ui-today-cols"><div class="ui-today-main">
 
 
-{% if clock_paused or unconfirmed or master_pending or aside_expiring or private_waiting %}{% call sect('Check first', 'check-first') %}
+{% if clock_paused or unconfirmed or master_pending or aside_expiring or private_waiting or (news.st and news.st.withdrawn_why) %}{% call sect('Check first', 'check-first') %}
+  
+  {% if news.st and news.st.withdrawn_why %}<div role="alert" id="version-withdrawn"><p class="ui-needs-line crit"><b>Lumen Aureum {{ news.version }} was withdrawn.</b> {{ news.st.withdrawn_why }}{% if news.st.newer %} Update to {{ news.st.latest }}.{% endif %}</p>
+    <div class="ui-btnrow"><a class="ui-btn ui-btn-primary" href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a></div></div>{% endif %}
   {% if master_pending %}<div role="alert" id="master-pending"><p class="ui-needs-line"><b>A new master key takes effect on {{ master_pending.when }}.</b> Until then the current key keeps working. If you didn't ask for it, cancel it.</p>
     <div class="ui-btnrow">{{ ui.action(url_for('master_pending_cancel'), 'Cancel the new master key', {}, url_for('home'), 'primary', inplace=false, confirm='Cancel the new master key? The current one stays in use.') }}</div></div>{% endif %}
   {% for a_ in aside_expiring %}<div id="aside-expiring"><p class="ui-needs-line"><b>The data set aside at the restore on {{ a_.made.strftime('%B %-d') }} is removed on {{ a_.gone.strftime('%B %-d') }}.</b> Lumen Aureum keeps a set-aside copy for 30 days. To go back to it, restore it before then; to keep it longer, copy its folder somewhere else.</p>
@@ -92,6 +95,14 @@
     {% if h_.usual_ok %}{{ ui.action(url_for('retention_set_date', sid=h_.sid), 'Use the usual date (' ~ nice(h_.usual) ~ ')', {'until': h_.usual}, back, inplace=false) }}{% endif %}{{ ui.button_link(h_.link, 'Set a date') }}</div>{% endfor %}
 {% endcall %}{% endif %}
 {% if ns.first %}{% call sect('Today', 'work') %}<p class="ui-needs-line">Nothing waits on you today.</p>{% endcall %}{% endif %}
+
+{% if ask_updates %}{% call ui.section('One question', id='update-ask', part=true) %}
+  <form method="post" action="{{ url_for('updates_auto') }}"><input type="hidden" name="back" value="{{ url_for('home') }}">
+  <p class="ui-needs-line">Check for new versions once a week? This asks GitHub and nothing else.</p>
+  <div class="ui-btnrow"><button class="ui-btn ui-btn-primary" name="weekly" value="1">Yes</button><button class="ui-btn" name="weekly" value="0">No</button></div></form>
+  <p class="ui-mute">You can change this in Settings, Updates.</p>
+{% endcall %}{% endif %}
+
 
 
 {% if updated %}{% call ui.dismissible(url_for('update_notice_hide'), back, title='Updated to Lumen Aureum ' ~ updated.version, id='update-note', part=true) %}

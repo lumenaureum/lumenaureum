@@ -291,6 +291,8 @@ const LAS = (() => {
     inquiry: Object.freeze({ code: 3, mode: 2, max: 16384, kinds: "" }),
     "print-order": Object.freeze({ code: 4, mode: 3, max: 65536, kinds: "g" }),
     close: Object.freeze({ code: 6, mode: 1, max: 1024, kinds: "g" }),   // 1.8: the client closes their gallery
+    reply: Object.freeze({ code: 7, mode: 3, max: 16384, kinds: "s" }),   // 1.9: a client's reply on a session link
+    receipt: Object.freeze({ code: 8, mode: 2, max: 2048, kinds: "" }),   // 1.9: what a host script noted on a reply
   });
   const LINK_LEN = 25;                                // kind letter, "-", 23 characters
   const te = new TextEncoder();
@@ -1309,6 +1311,10 @@ async function main() {
   }
   // On a PHP host the picks are also kept on the host as this device's sealed draft, saved a moment after each change,
   // so the photographer sees they are still picking (and this device finds them again if its own storage is cleared).
+  // picks.php answers a save with 204 and its own X-Host-Scripts header (1.9, backlog 391). A web server with PHP
+  // turned off may answer the same POST with 200 (an empty page, the script's source, an error page): that never
+  // counts as saved, so Send falls back to the email draft instead of saying Sent.
+  const scriptSaved = r => r.status === 204 && !!r.headers.get("X-Host-Scripts");
   async function pushDraft(leaving) {
     pending = false;
     if (moved) return;                                    // this copy moved: drafts saved here would never be read
@@ -1317,7 +1323,7 @@ async function main() {
       if (stale) return;                                  // the gallery was replaced: nothing goes to the new one
       const r = await proved("picks.php?kind=draft&dev=" + devId(), { method: "POST", credentials: "omit", cache: "no-store", body: form("d", b64u(body)),
         keepalive: !!leaving && body.length < 60000 });
-      hostOk = r.ok;
+      hostOk = scriptSaved(r);
       if (r.status === 409) moved = true;
       if (r.status === 507) sendNote = FULL_NOTE;         // picks.php: the gallery holds as many devices' picks as it takes
     } catch (e) { hostOk = false; }
@@ -1443,7 +1449,7 @@ async function main() {
         sendNote = "This gallery has moved to a new address, so picks can't be sent from this page. Please ask your photographer for the new link" +
           (c ? ": " + c : ".");
         paint(); return; }
-      if (!r.ok) throw new Error("http " + r.status);
+      if (!scriptSaved(r)) throw new Error("http " + r.status);   // not the script: nothing was kept
       sendNote = ""; markSent();                                     // Sent shows until the picks change
       if (DRAFTS) { clearTimeout(timer); pushDraft(false); verifySent(); }   // the draft follows; the picks are read back
     } catch (err) {

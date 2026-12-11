@@ -37,7 +37,8 @@ def test_round_trip_into_a_blank_install(tmp_path, monkeypatch):
             (json.dumps([{"key": "family", "label": "Family hour", "amount": 333, "unit": "flat"}]),))
     from vault import web as VW
     VW.write_config({"primary": {"type": "local", "path": "/vault"},
-                     "gallery_host": {"type": "s3", "bucket": "b", "access_key": "AK", "secret_key": "TOPSECRET"}})
+                     "gallery_host": {"type": "sftp", "host": "web.example.com", "user": "u", "root": "example.com/g",
+                                      "auth": "password", "password": "TOPSECRET"}})
     A.apply_settings()
     r = c.get("/settings/export.json", environ_base=E)
     text = r.get_data(as_text=True)
@@ -58,7 +59,7 @@ def test_round_trip_into_a_blank_install(tmp_path, monkeypatch):
     assert b"This file sets your online galleries" in c2.get("/setup/business", environ_base=E).data
     c2.post("/settings/import/gallery", data={"use": "1", "back": "/setup/business"}, environ_base=E)
     cfg = VW2.config()
-    assert cfg["gallery_host"]["bucket"] == "b" and "secret_key" not in cfg["gallery_host"]
+    assert cfg["gallery_host"]["host"] == "web.example.com" and not cfg["gallery_host"].get("password")
     assert b"Sam Rivera" in c2.get("/setup/business", environ_base=E).data
 
 def test_bad_files_change_nothing(tmp_path, monkeypatch):

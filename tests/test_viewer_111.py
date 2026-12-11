@@ -80,7 +80,7 @@ class Host:
         name = self.plain.get(name, name)
         if name.startswith("picks.php"):
             self.files["draft.las" if "kind=draft" in name else "picks.las"] = posted_envelope(route.request.post_data_buffer)
-            return route.fulfill(status=204, body=b"")
+            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "1.9.0"})
         if name == "seen.php":
             return route.fulfill(status=204, body=b"")
         if name in self.gone:

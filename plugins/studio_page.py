@@ -51,6 +51,9 @@ CREDIT_HTML = ('<a id="la" href="https://lumenaureum.org" rel="noopener">'
 class SiteProblem(ValueError):
     pass
 
+NO_S3_WORDS = ("The studio page needs a web host that runs PHP. Cloud storage (S3) no longer hosts galleries or the "
+               "studio page: connect a web host in Setup, Online galleries.")
+
 class Conflict(SiteProblem):
 
     def __init__(self, names, edited=(), ours=(), declined=()):
@@ -1165,7 +1168,7 @@ def host_copy(host, name, size, sha):
 def _owned(v):
     return v if isinstance(v, tuple) else (v, None)
 
-def publish(host, out_dir, owned, folder, kind="", on_put=lambda name, size, sha: None, on_forget=lambda name: None,
+def publish(host, out_dir, owned, folder, on_put=lambda name, size, sha: None, on_forget=lambda name: None,
             progress=lambda done, total: None, hold=(), on_left=None, edited=(), replace=()):
 
     out_dir = Path(out_dir)
@@ -1175,8 +1178,6 @@ def publish(host, out_dir, owned, folder, kind="", on_put=lambda name, size, sha
     for n in owned:
         check_name(n, folder)
     notes, left, removed = [], [], []
-    if kind == "s3" and ".htaccess" in files:
-        files.remove(".htaccess")
     with host.session():
         theirs = [n for n in files if n not in owned and n not in replace and host.stat(n) is not None]
         if ".htaccess" in theirs:
@@ -1514,6 +1515,8 @@ def register(ctx):
 
     def target():
 
+        if gallery_cfg().get("type") == "s3":
+            raise SiteProblem(NO_S3_WORDS)
         return site_target(gallery_cfg(), setting("gallery_base_url"))
 
     def session_row(sid):
@@ -1665,11 +1668,11 @@ def register(ctx):
                     dark=settings_io.is_dark(bg), font=look["gallery_font"], credit=setting("credit_off") != "1",
                     favicon=base64.b64decode(fav) if fav else None, own_font=own_font,
                     year=date.today().year, gallery_folder=folder,
-                    htaccess=bool(site_cfg) and site_cfg.get("type") in ("sftp", "local"),
+                    htaccess=bool(site_cfg),
                     mark=setting("site_mark") != "0", mark_name=(setting("site_mark_name") or owner).strip()[:80],
                     problem=problem, site_cfg=site_cfg, preview=preview,
                     preview_base=url_for("studio_page_preview") if preview else "",
-                    php=bool(site_cfg) and site_cfg.get("type") in ("sftp", "local"),
+                    php=bool(site_cfg),
                     inquiry=dict(key=inquiry_public(inquiry_key()), kid=kid_hex(inquiry_public(inquiry_key())),
                                  types=form_types(), salt=inquiry_salt(), work=INQ_WORK, shared=host_shared())
                     if setting("site_inquiries") != "0" else None,
@@ -1711,7 +1714,7 @@ def register(ctx):
             need = "It shows the studio page's inquiry form, which is off: tick An inquiry form under Words."
         elif problem:
             need = "It goes online with the studio page, which can't go to your web host yet (see Preview and upload)."
-        elif not site_cfg or site_cfg.get("type") not in ("sftp", "local"):
+        elif not site_cfg:
             need = "It needs a web host that runs PHP, as the inquiry form does."
         elif not sites and not button:
             need = "Add the address of your other website: only the websites listed here can show the form."
@@ -2384,7 +2387,6 @@ def register(ctx):
                 photo_of = dict(READY.get("photos") or {})
                 left_out = READY.get("left_out") or ""
                 replace = list(READY.get("replace") or [])
-                kind = site_cfg.get("type")
 
                 collect_picks(page_sessions())
                 ok_ids = {r_["id"] for r_ in allowed_now(photo_rows())[0]}
@@ -2424,7 +2426,7 @@ def register(ctx):
 
             hold = {INQ_HT} if INQ_HT in have and not (SITE_ROOT / "ready" / INQ_HT).is_file() else set()
             try:
-                res = publish(host, SITE_ROOT / "ready", have, folder, kind, on_put, on_forget,
+                res = publish(host, SITE_ROOT / "ready", have, folder, on_put, on_forget,
                               progress=lambda d, t: JOB.update(done=d, total=t), hold=hold, on_left=left_on_host(fp),
                               edited=edited, replace=set(replace))
             except Conflict as e:
@@ -3142,8 +3144,7 @@ def register(ctx):
     def up_hosts():
         site_cfg, site_url, _folder = target()
         gcfg = gallery_cfg()
-        return (open_host(gcfg, site_cfg), open_inq_host(gcfg, site_cfg), site_url,
-                "php" if site_cfg.get("type") in ("sftp", "local") else "static")
+        return open_host(gcfg, site_cfg), open_inq_host(gcfg, site_cfg), site_url, "php"
 
     def up_put_scripts(host):
 

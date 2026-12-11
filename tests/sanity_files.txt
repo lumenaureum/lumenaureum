@@ -19,7 +19,7 @@ test_today_15.py
 test_305_journeys.py
 test_settings_registry.py
 test_schema_pinned.py
-test_207b_155.py
+test_389_19.py
 test_fixes_111.py
 test_282_155.py
 test_gallery_moved_old_page.py

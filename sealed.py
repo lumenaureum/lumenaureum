@@ -44,6 +44,10 @@ PURPOSES = {
     "plugin": Purpose(5, STUDIO, 25165824, ""),
 
     "close": Purpose(6, LINK, 1024, "g"),
+
+    "reply": Purpose(7, STUDIO_LINK, 16384, "s"),
+
+    "receipt": Purpose(8, STUDIO, 2048, ""),
 }
 
 KINDS = {"g": "gallery", "s": "session", "e": "event", "c": "client", "t": "team"}

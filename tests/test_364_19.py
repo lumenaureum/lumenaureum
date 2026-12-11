@@ -37,6 +37,12 @@ def test_the_first_page_offers_the_demo_beside_setting_up(fresh):
     assert "Try the demo" in page and "Set up my studio" in page
     assert page.index("Set up my studio") < page.index("Try the demo")
 
+    import re
+    choice = page.split('id="start-choice"', 1)[1].split('id="restore-instead"', 1)[0]
+    assert re.search(r'class="ui-btn ui-btn-primary" href="#setup-you">Set up my studio</a>\s*<p class="help">[^<]+</p>', choice)
+    assert re.search(r'<button class="ui-btn ui-btn-primary">Try the demo</button>\s*<p class="help">[^<]+</p>', choice)
+    assert "ui-btn-quiet" not in choice
+
 def test_the_demo_opens_filled_in_seconds_with_a_banner_everywhere(fresh):
     A, c, data = fresh
     took = _start(A, c)

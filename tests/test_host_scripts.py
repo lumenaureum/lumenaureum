@@ -17,7 +17,8 @@ PINNED = {"1.4.0": "47418e23c3ed3b83b83655caa7e850ebaedd3d0ed8569397d6c288af07ef
           "1.5.0": "341d40ad949622e658f925078fdc52325703dd5df303c717518bc57ecdea7cca",
           "1.6.0": "db26e5a8debf2050797e96be37506350bf4f447ab63020d3f340f18875b17f06",
           "1.6.7": "47b9885ee98f00ef06eb710d7c80c41364fa6a615c3bcb93c0b30e6d4bd453bf",
-          "1.8.0": "60d0f206a2ed2312429270fc02fd0dda1340a6b5c457beeca11b01b21027dd95"}
+          "1.8.0": "60d0f206a2ed2312429270fc02fd0dda1340a6b5c457beeca11b01b21027dd95",
+          "1.9.0": "f05b6b5a1a78ab2a19b5b7d638c657b2542ce0765118d6c2800738251b8f64ad"}
 
 def _set_version():
     src = (ROOT / "plugins" / "gallery.py").read_text()

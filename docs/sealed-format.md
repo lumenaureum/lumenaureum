@@ -53,7 +53,7 @@ value in base64url). The kinds:
 | Kind | Meaning | Purposes it can carry |
 |---|---|---|
 | `g-` | a gallery | picks, draft, print-order |
-| `s-` | a session (reserved) | none yet |
+| `s-` | a session | reply |
 | `e-` | an event (reserved) | none yet |
 | `c-` | a client (reserved) | none yet |
 | `t-` | a team (reserved) | none yet |
@@ -125,6 +125,8 @@ before the nonce. Every purpose's plaintext is one UTF-8 JSON object with its ow
 | 04 | print-order | studio+link | g | 65536 bytes | `oid` | the gallery page | the app |
 | 05 | plugin | studio | none (no ID) | 25165824 bytes | `id` | a plugin publisher's tool | the app |
 | 06 | close | link | g | 1024 bytes | `id` | the gallery page | the app |
+| 07 | reply | studio+link | s | 16384 bytes | `item` | a page on a session link | the app |
+| 08 | receipt | studio | none (no ID) | 2048 bytes | `for` | a host script | the app |
 
 Purpose 05 (added in 1.7; LAS2 from 1.8, to the P-384 studio key) is a plugin package sealed to one studio's key, so it can be kept on any host without
 anyone else reading it. Its plaintext is `{"v":1,"id":"<32 hex>","package":"<base64 of the plugin's zip>","pad":"<zero
@@ -140,6 +142,17 @@ the app changes whenever the gallery goes back online, so a close sent before ca
 page seals it, the host's `close.php` checks its shape and keeps it, and the app opens it. It exists only as LAS2 (it
 came after LAS1 was made read only): its vectors are in `tests/vectors/sealed-v2.json` with the other gallery
 purposes, and all three libraries run them.
+
+Purposes 07 and 08 (added in 1.9) are a client's reply on a session link (`s-`) and the host's receipt for it. A reply is
+sealed by a page on a session link to the studio key with that link's key mixed in (studio+link, as a print order is on
+a gallery link), so only the app opens it and only for that link; its plaintext is `{"v":<n>,"item":"<32 hex>",...}`,
+the rest set by what the page asks. A host script checks a reply's shape and keeps it unread. A receipt is what that
+host script noted when it took a reply in, sealed by the host script itself to the studio key (studio mode: the host
+holds no link key), so it is never kept readable on the host: `{"v":1,"for":"<SHA-256 hex of the reply envelope>",
+"from":"<the address the reply came from>","fwd":"<any forwarded-for header, as sent>","at":<the host's time, Unix
+seconds>}`. The app pairs a receipt with its reply by `for`; the host could write any receipt it likes, so a receipt says
+only what the host reported. Their vectors are in `tests/vectors/sealed-v2-reply.json` (LAS2 only), and all three
+libraries run them.
 
 A purpose has exactly one mode and a fixed set of link kinds. Codes are never reused; 00 and 80 to FF are never valid.
 A new purpose, or a purpose for a reserved kind, is an addition to this table and the vectors, not a new version.
@@ -348,7 +361,7 @@ PBKDF2-SHA256(the passphrase, salt = the link's 32-byte secret followed by the g
 that moved to its link ID in 1.4 keeps salting with the ID it had (its page names it, `data-cws`), so its link and
 passphrase open the same key as before. `tests/vectors/gallery-codeword.json` has the vectors.
 
-Expected later: the agreement a client reads before signing, and video files. A gallery delivered without a web host
+Expected later: documents a client reads from a link, and video files. A gallery delivered without a web host
 already uses these same files: the sealed card (`docs/security.md`, "The sealed card") and sealed files (below).
 
 ## Sealed files (LAA)

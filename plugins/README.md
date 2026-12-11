@@ -58,7 +58,7 @@ of one loaded from `CRM_PLUGIN_DIRS`.
 
 If a plugin needs a Python package the image doesn't have, build your own image on top of this one:
 ```dockerfile
-FROM ghcr.io/lumenaureum/lumenaureum:1.8.4     # the version you run
+FROM ghcr.io/lumenaureum/lumenaureum:1.9.0     # the version you run
 USER root
 RUN pip install some-package
 USER lumenaureum
@@ -236,6 +236,14 @@ Append functions to these (`ctx.hooks.<name>.append(fn)`):
   inside the step that deletes those sessions (`household_id` is set when the whole client is erased, `None` for one
   session, and the same call is made when a restore deletes them again). Clear every personal detail your own tables
   keep about them there (names, emails, phones, free-text notes); an amount or a date may stay, without a name.
+- `held_records` - `fn(session_id) -> [dict(what=, verb=, href=)]`: records your plugin keeps for a session that must
+  not go with an ordinary delete. Such a session is official, as one with a signed document or a payment is: Delete and
+  Reset client archive it, whole, instead of deleting it (the archive note names `what`, a few plain words such as "a
+  record kept by your plugin"). Purging the client still removes it, and the purge form offers each `href` first, as a
+  button with your `verb` ("Download the ..."). Answer for a session whatever your switch says: the records are kept
+  while the plugin is off.
+- `document_actions` - `fn(document_row) -> [dict(verb=, href=)]`: links shown on that document's row on the session's
+  Paperwork, as quiet buttons (a download of something your plugin keeps for it). `href` must be a path in the app.
 
 Through `ctx.app.config`:
 - `ep_words` (dict) - `{endpoint: "plain sentence"}` for the history line of your POST routes.

@@ -11,7 +11,7 @@
 // once. Lumen Aureum reads closed.php at its next check, opens the request with the gallery key, and only then takes
 // the gallery down; a request it can't open is not taken as one, and the gallery opens again. Nothing else is
 // written, and once closed nothing more is: a second request changes nothing. Orders already sent stay to be collected.
-header('X-Host-Scripts: 1.8.0');
+header('X-Host-Scripts: 1.9.0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); exit; }

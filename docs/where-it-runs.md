@@ -62,10 +62,20 @@ phones on your network can't reach it; galleries still work, because they live o
 - **It works only while the computer is on and awake.** The daily backup, gallery checks, and scheduled deletions wait
   until it is. Keep it plugged in and set it not to sleep while on power, or set the backup for a time it is usually on.
 - **Your galleries are not affected.** They are on your web host and stay online when the computer is off.
-- **One disk.** A laptop usually has one disk, so the vault shares it with your data, and setup warns about this. Add a
-  second backup location somewhere else (an external drive you leave plugged in, a NAS, or cloud storage): that copy
-  is what protects you if the computer is lost or fails.
+- **For trying it or light use, on one disk.** Docker Desktop on a Mac or Windows PC is not meant as a production
+  setup. A laptop or desktop usually keeps the studio's data on a single disk, so if that disk fails and no backup is
+  elsewhere, the data is gone. A NAS usually has redundant drives (a mirror or RAID) and snapshots, so it doesn't
+  share that weakness. So on a Mac or PC: in Settings, Backups, choose a backup location on a different disk (an
+  external drive you leave plugged in, a NAS share, or cloud storage), set the second copy somewhere else again, and
+  check that backups run (Settings, Backups shows the last one). Until you choose, Today says **Your backups are on
+  the same disk as your studio. Move them somewhere safer.** See [Backups](getting-started.md#3-backups).
 - **After a restart** the app is locked until you sign in, as on any machine.
+- **Updates are yours to run.** Nothing updates on its own, and there is no Update button as in the TrueNAS app
+  catalog. You hear about a new version from the weekly check (if you turned it on), the **Check for updates** button
+  in Settings, Updates, or Today's note when your version is about four months old. To update with `:1` in `compose-
+  desktop.yaml`, run `docker compose pull`, then `docker compose up -d`; with an exact version, change the tag to the
+  new one first. The app still makes its backup before the update at your first sign-in. If you have a NAS, the
+  TrueNAS app catalog is the easier path. See [Upgrading](operations.md#upgrading).
 
 ### Install on a Mac
 1. Install Docker Desktop from docker.com (choose Apple chip or Intel chip to match your Mac), open it, and accept the
@@ -150,8 +160,9 @@ Galleries live on a web host either way, encrypted, so the one part that must be
   bucket.
 
 ### S3 storage
-Backups, and galleries, can go to any S3-compatible storage: AWS, another online service, or the S3 service of a
-NAS at home. Give the bucket's name, its service address (the endpoint; blank for AWS), an access key, and its secret
+Backups and the second copy can go to any S3-compatible storage: AWS, another online service, or the S3 service of a
+NAS at home. Galleries can't: since 1.9 S3 storage is no longer a web host for galleries (see
+[Galleries on S3 storage](#galleries-on-s3-storage)). Give the bucket's name, its service address (the endpoint; blank for AWS), an access key, and its secret
 key. Choosing Backblaze B2, Cloudflare R2, Wasabi, or Amazon S3 by name says where that provider shows each one. Use a
 key that can reach only that bucket, and turn bucket versioning off. Region, folder prefix, and **Bucket address** are
 under **Advanced**; Bucket address stays on Automatic unless your storage's instructions ask for path style or virtual
@@ -168,24 +179,23 @@ host style.
 
 ## Client galleries
 Galleries must be reachable by clients over the internet, so they are published (encrypted) to web space you choose:
-any web host with SFTP access, or an S3-compatible bucket with a public web address. The app itself does not need to be exposed
-to the internet. On a web host that runs PHP (most shared hosting), each gallery also
-enforces its own expiry date, so it comes down on time even if the app is locked or off, and the client's picks come
-back to the app by themselves. A plain S3 bucket can't;
-there the app removes galleries, and a bucket lifecycle rule (delete after, say, 400 days) is a good outer limit.
+any web host with SFTP access, or a folder that a web server on your network serves. The app itself does not need to
+be exposed to the internet. On a web host that runs PHP (most shared hosting), each gallery also enforces its own
+expiry date, so it comes down on time even if the app is locked or off, and the client's picks come back to the app
+by themselves. Where PHP is turned off, the app removes galleries at its next check after their last day.
 
 ### Choosing a web host
 Galleries need a host's small scripts for everything but showing the photos, and those scripts are PHP only: there is
 no version for other script platforms. What each kind of host gives you:
 
-| | A web host that runs PHP 7.4 or later | A plain bucket or static host (no PHP) |
+| | A web host that runs PHP 7.4 or later | A web host with PHP turned off |
 |---|---|---|
 | Galleries close on their last day, even with Lumen Aureum off | yes | no: the app removes them when it next checks |
-| Clients' picks come back by themselves (sealed) | yes | no: the client sends them by email, with a fingerprint the app checks; you paste it on the client page (Paste their picks email) |
-| The studio page's inquiry form | yes | no: the Contact page shows your email |
+| Clients' picks come back by themselves (sealed) | yes | no: the client sends them by email, with a fingerprint the app checks; you paste it on the session page (Check a picks email) |
+| The studio page's inquiry form | yes | no: the form can't send, and shows your email instead |
 | Print ordering from galleries ([Print orders](print-orders.md)) | yes | no: galleries say "For prints, email" with your address |
 | Galleries with a passphrase (every gallery has one) | yes, and wrong guesses are slowed down | yes, but nothing limits guesses: the passphrase's own strength protects the gallery |
-| Clients close their own gallery when they are done | yes: "I'm done, close my gallery" on the gallery page | no: clients cannot close an S3 gallery themselves; you close it (Close now) |
+| Clients close their own gallery when they are done | yes: "I'm done, close my gallery" on the gallery page | no: the page shows no close button; you close it (Close now) |
 
 Setup's Online galleries step checks the host you connect (that PHP runs there, its version, that it keeps a real
 gallery's files behind the gallery's gate, and whether a proxy or CDN sits in front of it) and shows which of these
@@ -193,14 +203,35 @@ work. On a host that hands out gallery files without asking for the key, or runs
 gallery's passphrase: Setup says so. Galleries still go there, because every passphrase is five words the app makes,
 which someone with only the link can't guess in any useful time. A proxy or CDN in front of the host is fine: the inquiry form and
 print orders then use limits for everyone instead of limits per visitor, so nobody is turned away because of someone
-else. The check runs again once a day; if something changes for the worse
+else. Let it pass the `X-Host-Scripts` header through: without it, a gallery sends picks by email instead.
+The check runs again once a day; if something changes for the worse
 (PHP turned off, say), Today says so. On a host below PHP 7.4, galleries keep the scripts they have and Today names the
 host and its version.
 
-An S3-compatible bucket is always a static host: galleries there stay sealed and ask for their passphrase like
-anywhere else, with no limit on guesses (see [Security](security.md), "What a gallery link can and can't protect").
-Its other limits: no picks, inquiries or print orders come back by themselves, and clients cannot close an S3 gallery
-themselves (the page shows no close button there).
+Setup offers a web host reached over SFTP and a web server's folder at home. Both normally run PHP; the right-hand
+column is what you get if PHP is turned off there, and why Setup and Today say so when it is.
+
+### Galleries on S3 storage
+Until 1.8, galleries could also go to an S3-compatible bucket served as a static website. Since 1.9 they can't: a
+bucket runs no scripts, so galleries there lost everything in the right-hand column above, and each needed a weaker
+fallback of its own. S3 storage stays fully supported for backups and the second copy.
+
+If your galleries are on S3 storage when you update, nothing breaks and nothing is switched for you:
+
+- Galleries already online there stay online and keep working as they did. The app still reads them, closes each on
+  its last day, takes them down, and Close now works.
+- Nothing new goes up there. Upload, an update, and putting a gallery back online say that cloud storage no longer
+  hosts galleries, and the gallery online stays as it is. The studio page doesn't go there either.
+- Today and Setup's Online galleries step say so, and link to the move.
+- A settings file that puts galleries on S3 storage imports everything else and skips the web host and its
+  gallery address, saying so. A file naming the S3 storage your galleries are on now imports as before.
+
+To move: in Setup, Online galleries, press **Replace** and connect a web host that runs PHP (or a web server at
+home). The bucket becomes an earlier host. **Move galleries** then puts every open gallery up on the new host, with
+its days and picks. If the gallery address changed, send each client the new link (Move galleries lists them). Then
+press **Take the old copies down** to remove them from the bucket; any copy left there also comes down on its
+gallery's last day. A gallery built for S3 keeps its email picks and has no close button on the new host until you
+rebuild it.
 
 ### Signing in to an SFTP web host
 Setup signs in with the app's own key by default: you paste its public line into the host's SSH keys once. If your
@@ -244,11 +275,6 @@ a check can't end up on another address.
   Check it in Setup." and links there. Galleries already online stay as they are meanwhile.
 
 There is no setting that turns certificate checks off.
-
-On S3, each gallery file is uploaded with its own Cache-Control. The page and `manifest.bin` get `no-cache`, so a
-rebuilt gallery shows at once. The photo files get a year, since their names are never used twice. If a CDN sits in
-front of the bucket, set it to follow the origin's Cache-Control. A CDN that keeps the page or the manifest longer
-shows clients an old gallery after a rebuild, with photos that are no longer there.
 
 Galleries can sit in a folder of your main website or at an address of their own; either is safe. What the gallery
 page keeps in the client's browser (their picks and notes, the print cart) is sealed under the gallery's key, so no

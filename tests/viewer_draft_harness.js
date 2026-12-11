@@ -59,6 +59,7 @@ async function run({ draft, store = {}, pick = false }) {
   const posts = [];
   const bin = b => ({ ok: true, status: 200, headers: { get: () => "application/octet-stream" }, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
   const status = s => ({ ok: s >= 200 && s < 300, status: s, headers: { get: () => "" }, arrayBuffer: async () => new ArrayBuffer(0) });
+  const scriptSaid = () => ({ ok: true, status: 204, headers: { get: n => (n === "X-Host-Scripts" ? "1.9.0" : "") }, arrayBuffer: async () => new ArrayBuffer(0) });
   const fetch = async (u, o = {}) => {
     if (u === "gate.php?f=manifest.bin") return bin(man);
     if (u === "gate.php?f=draft.las") {
@@ -67,7 +68,7 @@ async function run({ draft, store = {}, pick = false }) {
       return hostDraft ? bin(hostDraft) : status(404);
     }
     if (u === "seen.php") return status(204);
-    if (u.startsWith("picks.php")) { posts.push({ u, proof: (o.headers || {})["X-Proof"] || "", body: o.body }); return status(204); }
+    if (u.startsWith("picks.php")) { posts.push({ u, proof: (o.headers || {})["X-Proof"] || "", body: o.body }); return scriptSaid(); }
     return status(404);
   };
   const location = { hash: "#k=" + Buffer.from(key).toString("base64url"), pathname: "/g/x/", href: "" };

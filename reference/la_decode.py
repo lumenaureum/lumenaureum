@@ -129,6 +129,7 @@ def lap_check(path, size=None):
 LAS_PURPOSES = {
     "picks": (1, 1, 262144, "g"), "draft": (2, 1, 262144, "g"), "inquiry": (3, 2, 16384, ""),
     "print-order": (4, 3, 65536, "g"), "plugin": (5, 2, 25165824, ""), "close": (6, 1, 1024, "g"),
+    "reply": (7, 3, 16384, "s"), "receipt": (8, 2, 2048, ""),
 }
 LAS_LABEL = b"lumen-aureum sealed\x00"
 LINK_ID_CHARS = re.compile(rb"[A-Za-z0-9_-]{25}")

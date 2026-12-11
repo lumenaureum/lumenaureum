@@ -53,7 +53,7 @@ laptop or a stolen drive exposes no client records.
 ## What it connects to, and what it leaves to you
 Lumen Aureum keeps your studio on your own machine, but it isn't cut off:
 - **Backups** go to a folder, another machine over SFTP, or S3-compatible storage.
-- **Galleries and your studio page** upload to your web host over SFTP, to an S3-compatible bucket, or to a folder a
+- **Galleries and your studio page** upload to your web host over SFTP, or to a folder a
   web server serves. Clients' picks, inquiries, and print orders come back from there.
 - **Plugins** add features you can switch on or off: Print orders, Equipment, Crew, and Send to your calendar are added
   in Settings, Plugins, from Browse plugins, a link, or a file; only plugins Lumen Aureum signed are accepted.

@@ -87,6 +87,10 @@ def parse(raw):
         raise Refused(NOT_LIST)
     if not (_iso_ok(c.get("issued")) and _iso_ok(c.get("expires"))) or not isinstance(sig, str) or len(sig) > 8000:
         raise Refused(NOT_LIST)
+    if "core" in c:
+        import updates
+        if not updates.core_ok(c["core"]):
+            raise Refused(NOT_LIST)
     items = c.get("plugins")
     if not isinstance(items, list) or len(items) > MAX_ENTRIES:
         raise Refused(NOT_LIST)

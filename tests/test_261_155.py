@@ -38,7 +38,7 @@ def test_galleries_ask_where_they_are_hosted_by_name(env):
     assert "Where are your galleries hosted?" in page
     opts, sel = _options(page, "gallery_type")
     assert [w for _, w in opts] == ["No online galleries for now", "DreamHost", "SiteGround", "Bluehost", "A web server at home",
-                                    "Another web host: your web host&#39;s login", "Cloud storage (Backblaze, Wasabi, AWS...)"]
+                                    "Another web host: your web host&#39;s login"]
     assert '<optgroup label="Something else">' in sel
     assert "SFTP" not in sel and "S3" not in sel
     assert "Where your galleries live online" in page and "Web address of that folder" not in page
@@ -100,8 +100,7 @@ def test_port_key_file_region_prefix_and_addressing_wait_under_advanced(env):
     page = _get(c, "/setup/galleries")
     opened, body = _advanced(page, "adv-gallery_sftp")
     assert not opened and 'name="gallery_port"' in body and 'value="file"' in body and 'name="gallery_key_file"' in body
-    opened, body = _advanced(page, "adv-gallery_s3")
-    assert not opened and 'name="gallery_region"' in body and 'name="gallery_s3prefix"' in body and 'name="gallery_addressing"' in body
+    assert 'id="adv-gallery_s3"' not in page
     assert "authorized_keys" not in page.split('id="adv-gallery_sftp"')[0].split("data-show-if=\"gallery_keymode=app\"")[1].split("<span class=\"qh")[0]
     store = _get(c, "/setup/storage")
     for p in ("primary_", "secondary_"):

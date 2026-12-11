@@ -419,8 +419,8 @@ date. Only install plugins you trust: a plugin runs with the same full access to
 
 Galleries on a web host that runs PHP expire by themselves: the gallery page fetches every encrypted file through a
 small gate script that refuses once the window is over (or if its window file is missing). The host keeps only a hash
-of the key proof, never the proof or the key. Galleries on a plain S3 bucket are removed by the app, which needs to be
-unlocked to do it. The app also removes every gallery on its first check after the window ends, on any host.
+of the key proof, never the proof or the key. Galleries on a host with PHP turned off, and galleries still on S3
+storage from before 1.9, are removed by the app, which needs to be unlocked to do it. The app also removes every gallery on its first check after the window ends, on any host.
 Outside the encrypted files, a gallery's host holds only its dates and your studio email: the gate gives the email to
 a visitor once the gallery has closed, and the page left at an expired gallery's link shows your studio name and email.
 The client's name and the photos are never on it.
@@ -476,8 +476,8 @@ What a gallery link can and can't protect:
   hold the key; each guess is one request through it, and after 10 wrong guesses in an hour at one gallery, every
   request must carry a small proof of work (about a second in a browser, once an hour), so guessing gets slower and
   nobody is ever locked out, whoever else shares their address.
-  **Where no gate runs, there is no guess limit.** On S3-compatible storage (a static website) and on a host whose web
-  server hands gallery files out without asking for the key (Setup's host check tests a real gallery for this), nothing
+  **Where no gate runs, there is no guess limit.** On a host with PHP turned off, on galleries still on S3 storage from
+  before 1.9, and on a host whose web server hands gallery files out without asking for the key (Setup's host check tests a real gallery for this), nothing
   counts or slows wrong guesses. Galleries go there anyway: the generated passphrase under PBKDF2's 600,000 rounds is
   what protects a leaked link, and Setup says plainly that such a host doesn't limit guesses. Before 1.7 the app
   refused passphrase galleries on these hosts and let the owner turn passphrases off there instead; with a generated
@@ -615,7 +615,7 @@ gate, so the gate can't close the gallery on its last day by itself (the app tak
 could try passphrases without the gate's proof of work. So Setup's host check fetches a real gallery's manifest by its
 name without the proof: on a host that hands it out, Setup says so in plain words (and Today, if it starts later):
 galleries there don't close by themselves, and nothing there limits guesses at a passphrase. Galleries still go there,
-as on S3: since 1.7 every passphrase is five words the app made, and its strength under 600,000 rounds of PBKDF2, not
+as to a host with PHP turned off: since 1.7 every passphrase is five words the app made, and its strength under 600,000 rounds of PBKDF2, not
 the gate, is what protects someone's leaked link. The 1.4 update and every
 later gallery update move each gallery's files to these names, and the refit's first check of each host tries it the
 same way.
@@ -1013,14 +1013,12 @@ photos. Each way of reaching the host is judged by what it does with that sign-i
   this machine stays for the same server and user, and any other server has none until Setup has shown its
   fingerprint here and you have trusted it. The weaker point is the host's side: a password can be guessed,
   reused elsewhere or leaked by the host, so use a long one that is used nowhere else. Backup locations stay key-only.
-- **S3-compatible storage as a static website.** Requests are signed (the secret key never crosses the network) and
-  the bucket holds only sealed files and a page. A static website runs no scripts, so there is no gate: galleries
-  close when the app takes them down, picks come back by email, and print orders and the inquiry form need a host
-  that runs PHP. Without a gate nothing limits guesses at a gallery's passphrase: someone holding only a gallery's link
-  could try passphrases as fast as their computer allows. Galleries here still ask for their passphrase (since 1.7,
-  always five words the app made, about 50 bits), and each guess costs 600,000 rounds of PBKDF2, so a leaked link alone
-  still opens nothing in any useful time. Before 1.7, passphrase galleries were refused here and the owner could turn
-  passphrases off for this host instead; both are gone. What every upload checks, on every host and every path (Upload,
+- **S3-compatible storage: backups only, since 1.9.** It is no longer a web host for galleries or the studio page: a
+  bucket served as a static website runs no scripts, so there is no gate, and nothing limits guesses at a gallery's
+  passphrase there. Galleries put on S3 storage before 1.9 stay online as they are (still sealed, still asking for a
+  passphrase the app made) until the studio moves them to a web host; nothing new goes up there (see
+  [Where it runs](where-it-runs.md#galleries-on-s3-storage)). Backups and the second copy still go to S3 storage:
+  requests are signed, and the secret key never crosses the network. What every upload checks, on every host and every path (Upload,
   an update, Move galleries, putting a gallery back online), is that the gallery has a passphrase the app made and was
   built with it.
 - **Left out: plain FTP.** It sends the sign-in in the clear, and whoever holds the sign-in can change the page that
@@ -1298,7 +1296,8 @@ keys. So adding one is held to these rules:
   anything on its own (it never does). A forged list could only offer a plugin under a believable name, with the same
   serial rules, at Lumen Aureum's own two addresses or one they control by other means. The answer to a stolen key is
   a release of Lumen Aureum with a new public key and the affected versions withdrawn.
-- **Off until you turn it on.** An added plugin stays off until you turn it on in Settings, Plugins. While it is off,
+- **Off until you turn it on.** An added plugin stays off until you turn it on in Settings, Plugins, or tick Turn it on
+  now as you add it (after your password and two-factor code, like the add itself). While it is off,
   none of it runs: the app doesn't execute its code at all, and none of its files are written out. The switch is kept
   only in the encrypted database, so nothing in the data folder can turn a plugin on. Turning a plugin on or off
   restarts the studio.

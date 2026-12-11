@@ -18,6 +18,8 @@ const LAS = (() => {
     inquiry: Object.freeze({ code: 3, mode: 2, max: 16384, kinds: "" }),
     "print-order": Object.freeze({ code: 4, mode: 3, max: 65536, kinds: "g" }),
     close: Object.freeze({ code: 6, mode: 1, max: 1024, kinds: "g" }),   // 1.8: the client closes their gallery
+    reply: Object.freeze({ code: 7, mode: 3, max: 16384, kinds: "s" }),   // 1.9: a client's reply on a session link
+    receipt: Object.freeze({ code: 8, mode: 2, max: 2048, kinds: "" }),   // 1.9: what a host script noted on a reply
   });
   const LINK_LEN = 25;                                // kind letter, "-", 23 characters
   const te = new TextEncoder();
