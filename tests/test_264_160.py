@@ -121,7 +121,7 @@ def test_the_feed_is_redacted_to_type_day_time_and_length(env):
     summaries = sorted(re.search(r"SUMMARY:(.*?)\r\n", e_).group(1) for e_ in evs)
     label = "Session"
     assert summaries == sorted([label, label, label + " (penciled)"])
-    for type_ in ("family", "wedding", "boudoir", "newborn"):
+    for type_ in ("family", "wedding", "newborn", "portrait"):
         for w_ in {type_, A.C.doc_label(type_).lower(), str(A.C.SESSION_TYPES.get(type_, type_)).lower()}:
             assert w_ not in text.lower(), w_
     pencil = next(e_ for e_ in evs if "(penciled)" in e_)

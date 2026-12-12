@@ -794,7 +794,7 @@ also connects to the calendar service you chose (Google Calendar, Microsoft Outl
 or Fastmail), sending only "Session" and each session's day, start time, and length. Off, it connects to nothing.
 
 - **What it carries.** Exactly what the calendar link carries, built by the same code from the same sessions: the
-  title "Session" (never the kind of session: a wedding, a boudoir or a newborn session all read the same), the day, the
+  title "Session" (never the kind of session: a wedding, a family or a newborn session all read the same), the day, the
   start time, and the length, tentative for a penciled date, a group event as one entry a
   day. Never a client's name, contact details, a place, a note, an amount, or a link. An inquiry appears only once its
   date is penciled. Each event is marked private and carries an id derived from a secret salt kept in the studio, so
