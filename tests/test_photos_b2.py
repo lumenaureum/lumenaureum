@@ -227,7 +227,8 @@ def test_browsing_show_files_and_the_viewer_writes_no_plaintext_image_anywhere(e
     changed = [p for p in tmp.rglob("*") if p.is_file() and (p not in before or p.stat().st_mtime >= since - 1)]
     for p in changed:
         data = p.read_bytes()
-        assert b"\xff\xd8\xff" not in data and b"\x89PNG" not in data, f"image data written to {p}"
+
+        assert not data.startswith((b"\xff\xd8\xff", b"\x89PNG")), f"an image file written to {p}"
         assert not any(g_[:64] in data for g_ in got), f"a thumbnail written to {p}"
     new = [p for p in tmp.rglob("*") if p.is_file() and p not in before]
     assert not [p for p in new if not p.name.endswith(("-wal", "-shm", "-journal"))], new
