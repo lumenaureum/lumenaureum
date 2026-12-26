@@ -9,7 +9,7 @@
 // docs/sealed-format.md): the purpose picks or draft, bound to this gallery's ID (this folder's name), 256 KB at most,
 // and not readable text. Only a visitor holding the key can write it: the X-Proof header is sha256 of the key (32 hex),
 // checked against its SHA-256 in seen-key.php, the same proof seen.php checks.
-header('X-Host-Scripts: 1.9.0');
+header('X-Host-Scripts: 2.0.0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit; }
@@ -43,8 +43,17 @@ function day_end($lim, $ts, $day) {             // as in gate.php: the exact ins
     if (isset($lim[$ts]) && ctype_digit((string)$lim[$ts])) { return (int)$lim[$ts]; }
     return isset($lim[$day]) ? strtotime($lim[$day] . 'T23:59:59Z') : false;
 }
+function visit_end($lim, $seen) {               // as in gate.php: whole days in the studio's time zone
+    $t = strtotime(trim($seen));
+    if ($t === false) { return false; }
+    $tz = isset($lim['tz']) ? @timezone_open((string)$lim['tz']) : false;
+    if ($tz === false) { return $t + 86400 * (int)$lim['days']; }
+    $day = date_create('@' . $t)->setTimezone($tz)->format('Y-m-d');
+    $next = gmdate('Y-m-d', strtotime($day . 'T00:00:00Z') + 86400 * ((int)$lim['days'] + 1));
+    return date_create($next . ' 00:00:00', $tz)->getTimestamp() - 1;
+}
 $seen = st('seen.txt');
-$end = $seen ? strtotime(trim($seen)) + 86400 * (int)$lim['days'] : day_end($lim, 'unopened_ts', 'unopened_until');
+$end = $seen ? visit_end($lim, $seen) : day_end($lim, 'unopened_ts', 'unopened_until');
 if (isset($lim['until']) || isset($lim['until_ts'])) { $end = day_end($lim, 'until_ts', 'until'); }   // put back online: a fixed last day
 if ($end === false || time() > $end) { http_response_code(410); exit; }
 // Closed by the client (close.php, 1.8): closed.php names this gallery's generation (limits.php gen). A gallery the

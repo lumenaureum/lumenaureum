@@ -57,7 +57,7 @@ def _host(host):
         return host
     from plugins import gallery as G
     if G.static_host():
-        raise NoCollectHere("Sealed files need a web host that runs PHP; this one is a static website (S3).")
+        raise NoCollectHere("Sealed files can't go on cloud storage (S3): connect a web host in Settings, Online galleries.")
     return G.gallery_host()
 
 def upload_set(part_files, until_ts, base_url, studio="", contact="", host=None, progress=lambda done, total: None,
@@ -75,6 +75,8 @@ def upload_set(part_files, until_ts, base_url, studio="", contact="", host=None,
         raise ValueError("not a set folder")
     paths = [f"{sid}/arca-{n}.bin" for n in range(1, len(files) + 1)]
     with host.session() if hasattr(host, "session") else _nothing():
+        import hostfiles
+        hostfiles.guard_base(host)
         total = len(files) + 3
         progress(0, total)
         host.put_stream(f"{sid}/.htaccess", io.BytesIO((ASSETS / "htaccess").read_bytes()), content_type="text/plain",
@@ -455,7 +457,7 @@ def host_supports_arca(caps=None):
         try:
             from plugins import gallery as G
             if not G.has_host():
-                return False, "Set up a web host first (Setup, Online galleries)."
+                return False, "Set up a web host first (Settings, Online galleries)."
             if G.static_host():
                 return False, hostcheck.ARCA_NO_PHP
             caps = G.host_check_now()

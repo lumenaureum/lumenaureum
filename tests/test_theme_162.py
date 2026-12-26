@@ -108,7 +108,7 @@ def test_a_made_up_theme_changes_nothing(env):
     A, c = env
     c.post("/settings/appearance", data={"app_theme": "light"}, environ_base=E)
     r = c.post("/settings/appearance", data={"app_theme": "neon"}, environ_base=E, follow_redirects=True)
-    assert _theme(c) == "light" and "Not saved" in r.get_data(as_text=True)
+    assert _theme(c) == "light" and "Nothing was saved" in r.get_data(as_text=True)
 
 def test_no_script_decides_the_theme():
 

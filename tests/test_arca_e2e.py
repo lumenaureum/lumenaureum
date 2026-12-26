@@ -2,6 +2,7 @@ import os
 import sys
 
 import pytest
+from latens_arca import absoluta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
@@ -34,9 +35,8 @@ def test_make_collect_open_and_save(studio, tmp_path, monkeypatch):
         folder = row["host_path"].split("/")[0]
         assert row["collect_state"] == "waiting" and (row["part"], row["parts"], row["photo_count"]) == (1, 1, 3)
         assert f"{folder}/arca-1.bin" in host.writes
-        import arca
         assert any(a.startswith("Sealed file placed on the web host for collection (part 1 of 1): fingerprint "
-                                f"{arca.fp_short(row['fingerprint'])}, 3 photos") for a, _n, _w in H.history(A, sid))
+                                f"{absoluta.fp_short(row['fingerprint'])}, 3 photos") for a, _n, _w in H.history(A, sid))
         assert not any((tmp_path / "sealed").rglob("*.html"))
         data = H.collect(port, folder)
     finally:
@@ -92,8 +92,7 @@ def test_the_usb_drive_route_uploads_nothing(studio, tmp_path, monkeypatch):
     r = c.post(f"/session/{sid}/sealed-file/{row['set_id']}/download", data={"separate": "1", "part": "1"},
                environ_base=H.E)
     assert r.status_code == 200 and 'filename="Sealed photos.html"' in r.headers["Content-Disposition"]
-    import arca
     import hashlib
-    assert hashlib.sha384(r.get_data()).hexdigest() == row["fingerprint"] == arca.fingerprint(r.get_data())
-    assert len(arca.open_arca(r.get_data(), H.word(A, sid))[1]) == 2
+    assert hashlib.sha384(r.get_data()).hexdigest() == row["fingerprint"] == absoluta.fingerprint(r.get_data())
+    assert len(absoluta.open(r.get_data(), H.word(A, sid))[1]) == 2
 

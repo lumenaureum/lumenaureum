@@ -32,7 +32,7 @@ def test_mark_opened_on_today_asks_before_it_closes_the_gallery(env):
     r = c.post("/session/1/quick", data={"act": "mark", "field": "first_visit", "back": "/"}, environ_base=E)
     assert r.status_code == 302 and one(A, "SELECT first_visit FROM sessions WHERE id=1")[0]
 
-@pytest.mark.parametrize("url", ["/client/1/export.json", "/money/accounts.zip", "/settings/export.json"])
+@pytest.mark.parametrize("url", ["/client/1/export", "/money/accounts", "/settings/export.json"])
 def test_downloads_that_write_refuse_another_site(env, url):
     A, c = env
     n0 = one(A, "SELECT COUNT(*) FROM audit")[0]

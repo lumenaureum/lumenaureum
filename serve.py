@@ -17,7 +17,8 @@ if __name__ == "__main__":
     import datakey
     where = (f"https://{names[0] if names else '<this machine>'}:{port} (or the port you published in compose.yaml,"
              " if it maps another)")
-    if not datakey.exists():
+    import restoreswap
+    if not datakey.exists() and not restoreswap.pending():
         print(f"Lumen Aureum is new here: open {where} to set it up.", file=sys.stderr, flush=True)
     else:
         print(f"Lumen Aureum starts locked, as it does after every restart: open {where} and sign in to unlock."

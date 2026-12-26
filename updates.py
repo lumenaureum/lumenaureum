@@ -9,7 +9,8 @@ WEEK = timedelta(days=7)
 RETRY = timedelta(days=1)
 AGE_DAYS = 120
 QUIET_DAYS = 60
-QUESTION = "Check for new versions once a week? This asks GitHub and nothing else."
+QUESTION = ("Check for new versions once a week? This asks Lumen Aureum's public list (on GitHub, or lumenaureum.org if"
+            " GitHub is down) and nothing else.")
 NOTES_PREFIXES = ("https://github.com/lumenaureum/", "https://lumenaureum.org/")
 
 HOW_TO_URL = "https://github.com/lumenaureum/lumenaureum/blob/main/docs/operations.md#upgrading"
@@ -21,11 +22,38 @@ def vtuple(v):
     t = tuple(int(x) for x in v.split("."))
     return t + (0,) * (4 - len(t))
 
+DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+PLATFORM_RE = re.compile(r"linux/[a-z0-9]{1,20}(/v[0-9])?")
+RELEASE_RE = re.compile(r"\d{1,6}\.\d{1,6}\.\d{1,6}")
+MAX_IMAGES = 200
+
+def images_ok(v):
+
+    if not (isinstance(v, list) and 1 <= len(v) <= MAX_IMAGES):
+        return False
+    seen = set()
+    for e in v:
+        if not (isinstance(e, dict) and set(e) == {"version", "index", "platforms"}):
+            return False
+        if not (isinstance(e["version"], str) and RELEASE_RE.fullmatch(e["version"])) or e["version"] in seen:
+            return False
+        seen.add(e["version"])
+        if not (isinstance(e["index"], str) and DIGEST_RE.fullmatch(e["index"])):
+            return False
+        p = e["platforms"]
+        if not (isinstance(p, dict) and 1 <= len(p) <= 8 and all(
+                isinstance(k, str) and PLATFORM_RE.fullmatch(k) and isinstance(d, str) and DIGEST_RE.fullmatch(d)
+                for k, d in p.items())):
+            return False
+    return True
+
 def core_ok(v):
 
     def line(s, most):
         return isinstance(s, str) and 0 < len(s.strip()) <= most and all(ch >= " " for ch in s)
-    if not isinstance(v, dict) or set(v) - {"version", "whatsnew", "notes", "withdrawn"}:
+    if not isinstance(v, dict) or set(v) - {"version", "whatsnew", "notes", "withdrawn", "images"}:
+        return False
+    if "images" in v and not images_ok(v["images"]):
         return False
     if vtuple(v.get("version")) is None:
         return False

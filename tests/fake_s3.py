@@ -5,6 +5,7 @@ import http.server
 import re
 import socket
 import ssl
+import sys
 import threading
 import urllib.parse
 from xml.sax.saxutils import escape
@@ -67,6 +68,15 @@ def _sig_ok(method, raw_path, raw_query, headers, payload_hash):
     want = hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
     return None if hmac.compare_digest(want, sig) else "SignatureDoesNotMatch"
 
+class _NoHello(Exception):
+    pass
+
+class _Server(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+
+        if not isinstance(sys.exc_info()[1], _NoHello):
+            super().handle_error(request, client_address)
+
 class FakeS3:
     def __init__(self, buckets=("test-bucket",), tls=None, page=1000, host="127.0.0.1", region=None, port=0):
         self.objects = {b: {} for b in buckets}
@@ -83,6 +93,16 @@ class FakeS3:
 
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 30
+
+            def setup(self):
+
+                super().setup()
+                if isinstance(self.request, ssl.SSLSocket):
+                    try:
+                        self.request.do_handshake()
+                    except OSError as e:
+                        raise _NoHello() from e
 
             def log_message(self, *a):
                 pass
@@ -102,12 +122,12 @@ class FakeS3:
             def do_HEAD(self):
                 fake.handle(self, "HEAD")
 
-        self.srv = http.server.ThreadingHTTPServer((host, port), H)
+        self.srv = _Server((host, port), H)
         self.srv.daemon_threads = True
         if tls:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(*tls)
-            self.srv.socket = ctx.wrap_socket(self.srv.socket, server_side=True)
+            self.srv.socket = ctx.wrap_socket(self.srv.socket, server_side=True, do_handshake_on_connect=False)
         self.port = self.srv.server_address[1]
         self.scheme = "https" if tls else "http"
         self.t = threading.Thread(target=self.srv.serve_forever, daemon=True)

@@ -10,7 +10,7 @@ from helpers import fresh_modules, signed_in_client
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "db-1.7.0"
 FILES = ("crm.db", "keyring.json", "deletions.json", "doc-numbers.json", "ntfy.json")
-SCHEMA, NOW = 11, 13
+SCHEMA, NOW = 11, 15
 ARCA_COLS = ["id", "session_id", "part", "parts", "set_id", "made_at", "photo_count", "bytes", "fingerprint",
              "host_path", "collect_state", "collected_at", "host_fp", "host_name", "host_gone"]
 
@@ -68,7 +68,8 @@ def test_the_update_adds_sealed_file_delivery_and_keeps_every_record(tmp_path, m
         for t, n in seen["counts"].items():
 
             if t not in ("audit", "settings", "log", "photo_orphans"):
-                assert con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] == n, t
+                more = t == "fee_schedules"
+                assert con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] == n + more, t
     finally:
         con.close()
     assert len(after) == len(seen["sessions"]) > 0

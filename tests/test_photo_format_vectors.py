@@ -6,6 +6,7 @@ import sys
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from latens_arca import perennis
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -50,13 +51,14 @@ def records(blob):
 def test_the_writer_produces_the_vector_and_both_readers_open_it(v, tmp_path, monkeypatch):
     import photostore
     monkeypatch.setattr(photostore, "ROOT", tmp_path / "sealed")
-    assert photostore.REC == VEC["record_bytes"] and photostore.MAGIC == VEC["format"].encode()
+    assert photostore.REC == VEC["record_bytes"] and perennis.MAGIC == VEC["format"].encode()
     pt = plaintext(v)
     assert hashlib.sha256(pt).hexdigest() == v["plaintext_sha256"]
 
     class Con:
         def execute(self, *a):
-            return type("R", (), {"rowcount": 1})()
+            return type("R", (), {"rowcount": 1, "__iter__": lambda self: iter(()), "fetchone": lambda self: None,
+                                  "fetchall": lambda self: []})()
 
         def commit(self):
             pass

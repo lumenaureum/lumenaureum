@@ -53,7 +53,7 @@ function busy() {
     http_response_code(503);
     header('Retry-After: 60');
     header('Content-Type: text/plain; charset=utf-8');
-    echo "The web host could not save the collect just now, so nothing was collected. Please try again in a minute.\n";
+    echo "Something went wrong on the website, so nothing was collected. Please try again in a minute.\n";
     exit;
 }
 
@@ -457,7 +457,7 @@ $again = $live && !isset($_COOKIE['ck']) && !isset($_GET['r']) ? '<meta http-equ
 $one = $parts === 1;
 $body = '<h1>' . ($one ? 'Your sealed file' : 'Your sealed files') . '</h1>'
     . '<input type="checkbox" id="pc" class="pc">'
-    . '<div class="ask"><p>This sealed file opens only on a Windows or Mac computer. Are you on a computer right now?</p>'
+    . '<div class="ask"><p>Save this file to your computer first, then open it. It may not open on a phone. Are you on a computer right now?</p>'
     . '<p><label for="pc" class="btn">I\'m on a computer - show the collect buttons</label></p>'
     . '<p>If not, open this link on your computer.</p></div>'
     . '<div class="parts">' . $rows . '</div>'
@@ -469,11 +469,11 @@ $body = '<h1>' . ($one ? 'Your sealed file' : 'Your sealed files') . '</h1>'
     . '<li>Type the passphrase from your letter, then save your photos. If Safari asks whether to allow downloads, choose Allow.</li>'
     . '<li>Keep your letter and the file.</li>'
     . '<li>If something goes wrong, ' . lcfirst(contact_line($st)) . ' We can send a new one.</li>'
-    . '</ul><p><strong>Check your file</strong></p><p>This fingerprint proves the file is exactly the one we made. '
+    . '</ul><p><strong>Check your file</strong></p><p>The fingerprint in your letter proves the file is exactly the one we made. '
     . 'If it doesn\'t match, the file may have been replaced on the way to you. <strong>STOP:</strong> do not type your '
     . 'passphrase. Contact us for a replacement.</p><p>To see the file\'s fingerprint: on Windows, in Terminal, '
     . '<code>Get-FileHash -Algorithm SHA384 "Sealed photos.html" | Format-List</code>; on a Mac, in Terminal, '
     . '<code>shasum -a 384 "Sealed photos.html"</code> (with the name the file was saved under). Compare the fingerprint '
-    . 'the command prints with the one in your letter. '
-    . contact_line($st) . '</p></div>';
+    . 'the command prints with the one in your letter. If they differ, '
+    . lcfirst(contact_line($st)) . '</p></div>';
 page(200, $one ? 'Your sealed file' : 'Your sealed files', $body, $st, $again);

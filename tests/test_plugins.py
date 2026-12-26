@@ -59,6 +59,16 @@ def test_about_and_log_name_loaded_plugins(tmp_path, monkeypatch):
     A.PLUGINS_LOADED.append(dict(name="mine", built_in=False, folder="/plugins", label="plugins/mine"))
     page = c.get("/about", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
     assert "The following plugins are loaded and are not part of Lumen Aureum: plugins/mine." in page and "including client data" in page
+    assert "signed by Lumen Aureum" not in page
+
+    A.PLUGINS_LOADED.append(dict(name="helper", built_in=False, folder="/x", label="Studio helper", added=True))
+    flat_ = " ".join(c.get("/about", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True).split())
+    assert "Added plugins signed by Lumen Aureum: Studio helper. They run inside the app with the same access it has." in flat_
+    assert "The following plugins are loaded and are not part of Lumen Aureum: plugins/mine." in flat_
+    assert "helper" not in flat_.split("not part of Lumen Aureum")[1].split("</p>")[0]
+    A.PLUGINS_LOADED[:] = [p for p in A.PLUGINS_LOADED if p["name"] != "mine"]
+    flat_ = " ".join(c.get("/about", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True).split())
+    assert "Studio helper. They run inside the app" in flat_ and "WARNING" not in flat_
     anon = A.app.test_client().get("/about", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
     assert "mine" not in anon
     import io, contextlib
@@ -68,6 +78,17 @@ def test_about_and_log_name_loaded_plugins(tmp_path, monkeypatch):
     out = buf.getvalue()
     flat = " ".join(ln.strip() for ln in out.splitlines())
     assert "*** WARNING *** : The following plugins are loaded and are not part of Lumen Aureum: plugins/mine." in flat and "galleries" not in out
+    assert "signed by Lumen Aureum" not in flat
+    buf2 = io.StringIO()
+    with contextlib.redirect_stdout(buf2):
+        netsec.banner(False, plugins=[("helper", False, "/x", "Studio helper")])
+    out2 = buf2.getvalue()
+    flat2 = " ".join(ln.strip() for ln in out2.splitlines())
+    assert "Added plugins signed by Lumen Aureum: Studio helper. They run inside the app with the same access it has." in flat2
+    assert "WARNING" not in out2
+    i = next(n for n, ln in enumerate(out2.splitlines()) if "Added plugins" in ln)
+    j = next(n for n, ln in enumerate(out2.splitlines()) if "access it has." in ln)
+    assert all(len(ln) <= 66 for ln in out2.splitlines()[i:j + 1])
     lines = out.splitlines()
     i = next(n for n, ln in enumerate(lines) if "WARNING" in ln)
     j = next(n for n, ln in enumerate(lines) if "client data." in ln)

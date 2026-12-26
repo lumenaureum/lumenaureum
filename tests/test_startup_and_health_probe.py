@@ -148,6 +148,7 @@ def serve_once(answers, tls_files=None):
             except OSError:
                 return
             try:
+                conn.settimeout(5)
                 if ctx:
                     conn = ctx.wrap_socket(conn, server_side=True)
                 data = b""

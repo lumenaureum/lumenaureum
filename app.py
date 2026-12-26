@@ -2,6 +2,7 @@ import importlib.util
 import ipaddress
 import json
 import math
+import functools
 import hashlib
 import re
 import os
@@ -11,22 +12,29 @@ import threading
 import datakey
 import errtext
 import db as dbmod
-import sealed
+from latens_arca import signata
 from db import sqlite3
 from datetime import date, datetime, timedelta, timezone
+from fractions import Fraction
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from flask import Flask, abort, g, has_request_context, make_response, redirect, render_template, render_template_string, request, session, url_for
+from werkzeug.exceptions import NotFound
+from flask import Flask, abort, g, has_app_context, has_request_context, make_response, redirect, render_template, render_template_string, request, session, url_for
 from markupsafe import Markup
 
 import config as C
 import sun
-from formats import clock, drop_codewords, month_label, money
+from formats import clock, drop_codewords, moment, month_label, money, phone_look
 
 os.umask(0o077)
+import restoreswap
+restoreswap.at_start()
 import nodump
 nodump.harden()
 import safe_media
+import pagemark
+import signinglinks
 safe_media.restrict_pillow()
 
 ROOT = Path(__file__).resolve().parent
@@ -46,9 +54,12 @@ ALLOW = [ipaddress.ip_network(n.strip()) for n in
          + [n for n in os.environ.get("CRM_ALLOW", "").split(",") if n.strip()] if n.strip()]
 
 import netsec
+if restoreswap.LAST["did"] == "finished":
+    netsec.forget_claim_code()
 if netsec.startup_problem():
     raise SystemExit(netsec.startup_problem())
 from flask import Request as _Request
+from latens_arca import absoluta
 
 class _MemRequest(_Request):
 
@@ -76,11 +87,13 @@ app.jinja_env.filters["feeshort"] = _fee_short
 app.jinja_env.filters["dep"] = lambda t: C.dw(t)
 app.jinja_env.filters["clock"] = clock
 app.jinja_env.filters["month"] = month_label
+app.jinja_env.filters["phone"] = phone_look
 def credit_on():
     return setting("credit_off") != "1"
 
 app.jinja_env.globals["credit_on"] = credit_on
 app.jinja_env.filters["oneline"] = lambda t: ", ".join(l_.strip() for l_ in (t or "").splitlines() if l_.strip())
+app.jinja_env.globals["moment"] = moment
 app.jinja_env.filters["todo"] = lambda label: todo_word(label)
 app.jinja_env.globals["plan_head_label"] = lambda sid: plan_head_label(sid)
 app.jinja_env.filters["stage_index"] = lambda st: C.STAGES.index(st)
@@ -112,11 +125,22 @@ def _found_url_for(ep_, **args_):
 def settings_find_entries():
 
     import settings_index
-    return settings_index.entries(C.SESSION_TYPES, _found_url_for, settings_index.help_words())
+    return settings_index.entries(C.SESSION_TYPES, _found_url_for, settings_index.help_words(), _seller_finds())
 
 def settings_find(term):
     import settings_index
-    return settings_index.find(term or "", C.SESSION_TYPES, _found_url_for, settings_index.help_words())
+    return settings_index.find(term or "", C.SESSION_TYPES, _found_url_for, settings_index.help_words(),
+                               _seller_finds())
+
+def _seller_finds():
+
+    out = []
+    for s_ in _sellers_kept():
+        out.append(dict(text=f"Messages from {s_['name']}", sub="Settings, Plugins",
+                        link=url_for("seller_messages", sid=s_["id"]),
+                        words=f"messages from {s_['name']} {s_['id']} seller passphrase password ask a question "
+                              f"answers updates new version page {' '.join(s_['titles'])}"))
+    return out
 
 app.jinja_env.globals["settings_find_entries"] = settings_find_entries
 app.jinja_env.globals["settings_find"] = settings_find
@@ -131,7 +155,8 @@ def _settings_page_href(p_):
 
 def plugin_present(name):
 
-    return name in DISABLED_PLUGINS or name in ADDED_OFF or any(x_["name"] == name for x_ in PLUGINS_LOADED)
+    return name in DISABLED_PLUGINS or name in ADDED_OFF or name in FOLDER_PLUGINS or \
+        any(x_["name"] == name for x_ in PLUGINS_LOADED)
 
 app.jinja_env.globals["plugin_present"] = lambda n_: plugin_present(n_)
 
@@ -251,7 +276,27 @@ def nav_items():
             continue
         at = next((i_ + 1 for i_, (k_, _, _) in enumerate(out) if k_ == n_["after"]), len(out))
         out.insert(at, (n_["key"], n_["label"], n_["endpoint"]))
-    return out
+    return out + _hook_nav(out)
+
+def _hook_nav(out):
+
+    have = {e_ for _, _, e_ in out}
+    extra = []
+    for item in list(hooks.nav):
+        try:
+            label_, ep_ = item
+            fn_ = app.view_functions.get(ep_)
+            owner = (getattr(fn_, "__module__", "") or "").split(".")
+            if (not fn_ or ep_ in have or ep_ in FAILED_ENDPOINTS or len(owner) != 2 or owner[0] != "plugins"
+                    or not plugin_on(owner[1])
+                    or any(r_.arguments for r_ in app.url_map.iter_rules(ep_))):
+                continue
+        except Exception:
+            continue
+        have.add(ep_)
+        NAV_SECTION.setdefault(ep_, ep_)
+        extra.append((ep_, str(label_)[:40], ep_))
+    return extra
 
 app.config["add_nav"] = add_nav
 app.jinja_env.globals["NAV"] = NAV
@@ -270,6 +315,20 @@ def _setting_anywhere(k):
             return ""
 
 C.pay_details = lambda: _setting_anywhere("pay_details")
+PAYMENT_LINK_MAX = 300
+_PAYMENT_LINK = re.compile(r"https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
+                           r"(?::\d{1,5})?(?:[/?#][^\s<>\"'`\\]*)?")
+
+def clean_payment_link(v):
+
+    v = (v or "").strip()
+    return v if v and len(v) <= PAYMENT_LINK_MAX and _PAYMENT_LINK.fullmatch(v) else None
+
+def payment_link():
+
+    return clean_payment_link(_setting_anywhere("payment_link")) or ""
+
+app.jinja_env.globals["payment_link"] = payment_link
 C.deposit_word = lambda: _setting_anywhere("deposit_word")
 C.mileage_rate = lambda: _setting_anywhere("mileage_rate")
 
@@ -311,7 +370,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY, session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE,
   title TEXT NOT NULL, offset_days INTEGER, due TEXT, done TEXT, sort INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS documents (
-  id INTEGER PRIMARY KEY, session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, about_person INTEGER REFERENCES people(id) ON DELETE SET NULL,
   signer TEXT DEFAULT '', status TEXT DEFAULT 'needed', sent TEXT, signed TEXT, note TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS doc_snapshots (
@@ -372,6 +431,17 @@ CREATE TABLE IF NOT EXISTS client_end_contact (household_id INTEGER PRIMARY KEY 
 CREATE TABLE IF NOT EXISTS quote_replacements (id INTEGER PRIMARY KEY, session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE,
   at TEXT NOT NULL, old_vid INTEGER, old_total REAL NOT NULL DEFAULT 0, old_lines TEXT NOT NULL DEFAULT '[]',
   agreement TEXT NOT NULL DEFAULT '[]', new_vid INTEGER, booked_at TEXT);
+CREATE TABLE IF NOT EXISTS link_owners (link_id TEXT PRIMARY KEY, plugin TEXT NOT NULL, created TEXT);
+CREATE TABLE IF NOT EXISTS paper_copies (document_id INTEGER PRIMARY KEY, session_id INTEGER, file_id TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '', added TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS signed_copies (document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  plugin TEXT NOT NULL, label TEXT NOT NULL, name TEXT NOT NULL, data BLOB NOT NULL, kept TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS removed_signers (client_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL, document_id INTEGER NOT NULL, link_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS plugin_uses (plugin TEXT NOT NULL, key TEXT NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY (plugin, key));
+CREATE TABLE IF NOT EXISTS plugin_terms (id INTEGER PRIMARY KEY, plugin TEXT NOT NULL, version TEXT NOT NULL,
+  title TEXT NOT NULL, sha256 TEXT NOT NULL, text TEXT NOT NULL, accepted TEXT NOT NULL, who TEXT NOT NULL);
 """ + _SIDE_KEYS + ";\n" + _ID_TABLE + ";\n"
 
 def db():
@@ -386,20 +456,34 @@ def connect():
     con.create_function("studio_today", 0, lambda: today().isoformat())
     return con
 
-UNLOCKED_POSTS = {"photos_upload", "photos_status"}
+UNLOCKED_POSTS = {"photos_upload", "photos_status",
+                  "photos_same",
+
+                  "login", "login_2fa", "unlock_master"}
+
+def take_turn():
+
+    import locks
+    if not locks.WRITES.acquire(timeout=45):
+        return False
+    g.write_lock = True
+    g.tx = True
+    return True
+
+BUSY_SAVING = "Busy finishing another change. Try again in a moment."
+app.config.update(take_turn=take_turn, busy_saving=BUSY_SAVING)
 
 @app.before_request
 def _one_write_at_a_time():
 
     if request.method == "POST" and request.endpoint not in UNLOCKED_POSTS:
-        import locks
-        if not locks.WRITES.acquire(timeout=45):
-            return "Busy finishing another change. Try again in a moment.", 503
-        g.write_lock = True
-        g.tx = True
+        if not take_turn():
+            return BUSY_SAVING, 503
 
 @app.teardown_request
 def _release_write(_exc):
+    if request.environ.get("crm.callers_save"):
+        return
     if g.pop("tx", None) and "db" in g:
         try:
             g.db.rollback()
@@ -416,8 +500,10 @@ def _release_write(_exc):
 
 @app.teardown_appcontext
 def _close(_exc):
-    con = g.pop("db", None)
+    con, issued = g.pop("db", None), g.pop("issued_numbers", None)
     if con is not None:
+        if issued:
+            _raise_issued(con, issued)
         con.close()
 
 def q(sql, args=(), one=False):
@@ -427,7 +513,11 @@ def q(sql, args=(), one=False):
 def _commit():
 
     if not g.get("tx"):
-        db().commit()
+        try:
+            db().commit()
+        except sqlite3.Error:
+            db().rollback()
+            raise
     for k in ("wf_cache", "tot_cache", "needs_you", "wf_pre", "wf_now"):
         g.pop(k, None)
 
@@ -505,6 +595,25 @@ class Hooks:
         self.held_records = []
 
         self.document_actions = []
+
+        self.document_checks = []
+        self.document_online = []
+
+        self.signed_by_hand = []
+
+        self.document_removing = []
+
+        self.sessions_deleting = []
+
+        self.sessions_deleted = []
+
+        self.client_purging = []
+
+        self.links_taken_down = []
+
+        self.host_changing = []
+
+        self.reset_pages = []
         self.guards = {}
         self.detail_locations = []
         self.search = []
@@ -519,6 +628,8 @@ class Hooks:
 
         self.labs = []
 
+        self.regular_check = []
+
     def fire(self, name, *args):
         for fn in self.on.get(name, []):
             fn(*args)
@@ -529,7 +640,18 @@ class Hooks:
         details.setdefault("kind", "")
         details.setdefault("summary", "")
         details.setdefault("n_files", 0)
+
+        import sys
+        if _own_globals(sys._getframe(1).f_globals):
+            proceed = _as_app(proceed)
+            details = {k_: _as_app(v_) if callable(v_) else v_ for k_, v_ in details.items()}
         return next((r for r in (fn(proceed, **details) for fn in self.guards.get(action, [])) if r), False)
+
+def _as_app(fn):
+
+    def app_acts(*a, **k):
+        return fn(*a, **k)
+    return app_acts
 
 hooks = Hooks()
 
@@ -558,8 +680,32 @@ hooks.today.append(_year_closing)
 
 UNLOCK_HOOKS = []
 AFTER_UNLOCK_HOOKS = []
+HOST_CHECKS = {}
+
+PLUGIN_API = "1.4"
+_API_FORM = re.compile(r"(\d{1,3})\.(\d{1,3})")
+
+class PluginNeedsNewer(Exception):
+    pass
+
+def plugin_api_refusal(mod):
+
+    want = getattr(mod, "PLUGIN_API", None)
+    if want is None:
+        return ""
+    m_ = _API_FORM.fullmatch(want) if isinstance(want, str) else None
+    if not m_:
+        return (f"it names plugin interface {str(want)[:20]!r}, which is not a version: write it like \"1.0\" "
+                "(plugins/README.md)")
+    have = tuple(int(n_) for n_ in _API_FORM.fullmatch(PLUGIN_API).groups())
+    if tuple(int(n_) for n_ in m_.groups()) > have:
+        return (f"it needs plugin interface {want}, and this copy of Lumen Aureum has {PLUGIN_API}: update Lumen Aureum "
+                "to use it")
+    return ""
 
 class PluginContext:
+    api_version = PLUGIN_API
+
     def __init__(self, name):
         self.name = name
         self.app, self.hooks, self.q, self.x = app, hooks, q, x
@@ -574,10 +720,12 @@ class PluginContext:
         self.refund_hold_state = lambda sid: refund_hold_state(sid)
         self.deposit_held = lambda sid: deposit_held(sid)
         self.licensed = licensed
+        self.copyright_letter = lambda sid_, doc_=None: copyright_letter(sid_, doc_)
         self.html_pdf = lambda html_, name_: html_pdf(html_, name_)
         self.next_id = lambda table_: next_id(table_)
         self.create_session = lambda *a_, **k_: create_session(*a_, **k_)
         self.now_local = lambda: now_local()
+        self.saving = lambda: bool(g.get("tx"))
         self.now_utc = lambda: now_utc()
         self.setting = lambda k_, d_="": setting(k_, d_)
         self.closed_year_refusal = lambda day_: closed_year_refusal(day_)
@@ -595,6 +743,61 @@ class PluginContext:
         self.client_people = lambda hid_, type_, email=False: client_people(hid_, type_, email)
 
         self.calendar_entries = lambda: calendar_feed_entries()
+
+    @property
+    def documents(self):
+
+        return DOCUMENTS_API
+
+    @property
+    def links(self):
+
+        return PluginLinks(self.name)
+
+    @property
+    def files(self):
+
+        return PluginFiles(self.name)
+
+    @property
+    def network(self):
+
+        return PluginNetwork(self.name)
+
+    @property
+    def license(self):
+
+        return PluginLicense(self.name)
+
+    @property
+    def signed_copies(self):
+
+        return SignedCopies(self.name)
+
+    @property
+    def tz(self):
+
+        return TZ.key
+
+    @property
+    def app_version(self):
+
+        import about
+        return about.version()
+
+    @staticmethod
+    def studio():
+
+        return dict(name=(setting("business_name") or "").strip(), photographer=(setting("photographer_name") or "").strip(),
+                    email=(setting("business_email") or "").strip(), phone=(setting("business_phone") or "").strip())
+
+    @staticmethod
+    def last_backup():
+        return last_backup()
+
+    @staticmethod
+    def pdf(html, css="@page { size: Letter; margin: 0.5in; }", attachments=(), uncompressed=False):
+        return pdf_bytes(html, css, attachments, uncompressed)
 
     @staticmethod
     def csp(extra=""):
@@ -630,6 +833,11 @@ class PluginContext:
     def after_unlock(self, fn):
 
         AFTER_UNLOCK_HOOKS.append(fn)
+        return fn
+
+    def on_host_check(self, fn):
+
+        HOST_CHECKS[self.name] = fn
         return fn
 
     @staticmethod
@@ -689,20 +897,52 @@ def _plugin_undo(st):
         put(getattr(app, k), v)
     FAILED_ENDPOINTS.update(set(app.view_functions) - st["views"])
 
+def _dev_folder(folder):
+
+    real = os.path.realpath(folder)
+    return any(os.path.realpath(d_) == real for d_ in os.environ.get("CRM_PLUGIN_DEV_DIRS", "").split(os.pathsep)
+               if d_.strip())
+
 def load_plugins():
 
+    import plugin_guard
+    plugin_guard.reset()
+    _refresh_gates()
     loaded = []
     for path in (p_ for d_ in PLUGIN_DIRS if d_.is_dir() for p_ in sorted(d_.glob("*.py"))):
-        if path.name.startswith("_") or path.stem in DISABLED_PLUGINS or path.stem in loaded:
+        if path.name.startswith("_") or path.stem in DISABLED_PLUGINS or path.stem in loaded or path.stem in FOLDER_PLUGINS:
             continue
         if path.stem in CORE_PLUGINS and path.parent != ROOT / "plugins":
             continue
+        third = path.parent != ROOT / "plugins"
+        dev = third and _dev_folder(path.parent)
+        if third:
+            FOLDER_PLUGINS[path.stem] = dict(path=path, folder=path.parent, dev=dev, loaded=False, sha256="",
+                                             endpoints=set())
+            if not dev:
+                continue
+            try:
+                decl_ = plugin_guard.declaration(path.read_bytes())
+            except OSError:
+                decl_ = dict(network=None)
+            plugin_guard.register(path.stem, path, decl_.get("network") or (), path.parent)
         spec = importlib.util.spec_from_file_location(f"plugins.{path.stem}", path)
         mod = importlib.util.module_from_spec(spec)
         st = _plugin_state()
+        before = set(app.view_functions)
+        labs_ = list(hooks.labs)
         try:
             spec.loader.exec_module(mod)
+            if plugin_api_refusal(mod):
+                raise PluginNeedsNewer(plugin_api_refusal(mod))
             mod.register(PluginContext(path.stem))
+            if not third:
+                _trust_plugin_code(mod.__dict__, labs_)
+        except PluginNeedsNewer as e:
+            app.logger.warning("plugin %s not loaded: %s", path, e)
+            _plugin_undo(st)
+            PLUGIN_ERRORS.append(f"{path.name}: {e}")
+            continue
         except Exception as e:
             if path.parent == ROOT / "plugins":
                 raise
@@ -711,14 +951,22 @@ def load_plugins():
             PLUGIN_ERRORS.append(f"{path.name}: {_load_failed(e)}")
             continue
         loaded.append(path.stem)
+        if third:
+            FOLDER_PLUGINS[path.stem].update(loaded=True, endpoints=set(app.view_functions) - before)
         PLUGINS_LOADED.append(dict(name=path.stem, built_in=path.parent == ROOT / "plugins", folder=str(path.parent),
-                                   label=f"{path.parent.name}/{path.stem}"))
+                                   label=f"{path.parent.name}/{path.stem}", third=third))
     _load_added(loaded)
+    _refresh_gates()
     return loaded
+
+def _refresh_gates():
+    import plugin_guard
+    plugin_guard.set_gates(_ctx_gate_codes(), _guard_places, _guard_history)
 
 def taken_plugin_names(loaded=None):
 
     names = {p_.stem for p_ in (ROOT / "plugins").glob("*.py")} | CORE_PLUGINS
+    names |= {n_ for n_, f_ in FOLDER_PLUGINS.items() if f_["dev"] or f_["loaded"]}
     names |= {p_["name"] for p_ in PLUGINS_LOADED if not p_.get("added")}
     return names | {n_ for n_ in (loaded or ()) if n_ not in ADDED}
 
@@ -745,8 +993,10 @@ def _confirm_added():
         name_ = p_["name"]
         if name_ in DISABLED_PLUGINS or name_ in ADDED_START_NAMES or name_ in ADDED:
             continue
+        if p_.get("licensed"):
+            LICENSED.add(name_)
         if not p_["on"]:
-            ADDED_OFF[name_] = dict(version=p_["version"])
+            ADDED_OFF[name_] = dict(version=p_["version"], title=p_.get("title") or "")
         else:
             _run_added(p_)
     try:
@@ -770,10 +1020,19 @@ def _run_added(p_):
     before = set(app.view_functions)
     st = _plugin_state()
     served = app._got_first_request
+    labs_ = list(hooks.labs)
     try:
         app._got_first_request = False
         exec(compile(p_["code"], str(path), "exec", dont_inherit=True), mod.__dict__)
+        if plugin_api_refusal(mod):
+            raise PluginNeedsNewer(plugin_api_refusal(mod))
         mod.register(PluginContext(name_))
+        _trust_plugin_code(mod.__dict__, labs_)
+    except PluginNeedsNewer as e:
+        app.logger.warning("added plugin %s not loaded: %s", name_, e)
+        _plugin_undo(st)
+        PLUGIN_ERRORS.append(f"{name_} (added): {e}")
+        return
     except Exception as e:
         app.logger.exception("added plugin %s failed to load", name_)
         _plugin_undo(st)
@@ -784,10 +1043,365 @@ def _run_added(p_):
     sw = SWITCHES.setdefault(name_, dict(default=False, label=name_, about="", before_off=None, when_on=None,
                                          links=[], on_off=None))
     sw["default"] = False
-    ADDED[name_] = dict(version=p_["version"], endpoints=set(app.view_functions) - before)
+    import plugin_guard
+    ADDED[name_] = dict(version=p_["version"], endpoints=set(app.view_functions) - before,
+                        network=plugin_guard.declaration(p_["code"]).get("network") or [], title=p_.get("title") or "")
+    if ADDED[name_]["title"]:
+        sw["label"] = ADDED[name_]["title"]
     LOADED.append(name_)
-    PLUGINS_LOADED.append(dict(name=name_, built_in=False, folder=str(path.parent), label=f"added/{name_}", added=True,
+    PLUGINS_LOADED.append(dict(name=name_, built_in=False, folder=str(path.parent),
+                               label=sw.get("label") if sw.get("label") not in (None, "", name_) else name_, added=True,
                                version=p_["version"]))
+
+TRUST = "plugin_trust_"
+
+def folder_trust(name, con=None):
+
+    try:
+        if con is not None:
+            r_ = con.execute("SELECT value FROM settings WHERE key=?", (TRUST + name,)).fetchone()
+            raw = r_[0] if r_ else ""
+        else:
+            raw = setting(TRUST + name)
+        v_ = json.loads(raw) if raw else {}
+        return v_ if isinstance(v_, dict) else {}
+    except Exception:
+        return {}
+
+def _folder_trust_set(con, name, rec):
+    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (TRUST + name, json.dumps(rec, sort_keys=True)))
+
+def folder_file(name):
+
+    f_ = FOLDER_PLUGINS.get(name)
+    try:
+        data = f_["path"].read_bytes()
+    except (OSError, KeyError, TypeError):
+        return None, ""
+    return data, hashlib.sha256(data).hexdigest()
+
+FOLDER_CODE_REFUSED = (".pyc", ".pyo", ".so", ".pyd", ".dylib", ".dll")
+
+FOLDER_ARCHIVES = (".zip", ".egg", ".whl", ".pyz")
+FOLDER_CODE_MAX = 2000
+
+def _signed_plugin_names(con=None):
+
+    import plugin_catalog as K_
+    import plugin_install as P_
+    names = set(PLUGIN_FILES_BEFORE)
+    try:
+        c_ = con if con is not None else db()
+    except Exception:
+        return names
+    try:
+        names |= {k_[len(P_.SETTING):] for (k_,) in c_.execute(
+            "SELECT key FROM settings WHERE key LIKE 'plugin\\_package\\_%' ESCAPE '\\'")}
+    except Exception:
+        pass
+    try:
+        cat_, _checked = K_.kept(c_)
+        names |= {e_["name"] for e_ in (cat_ or {}).get("plugins") or []}
+    except Exception:
+        pass
+    return names
+
+def folder_code(name, con=None):
+
+    f_ = FOLDER_PLUGINS.get(name)
+    if not f_:
+        return "", {}, "it is not a plugin from a CRM_PLUGIN_DIRS folder"
+    if name in _signed_plugin_names(con):
+        return "", {}, (f"its name, {name}, belongs to a plugin Lumen Aureum signs, which keeps it (and what it "
+                        "keeps): rename the file to turn it on")
+    folder = str(f_["folder"])
+    files = {}
+    try:
+        for root_, dirs_, names_ in os.walk(folder):
+            dirs_.sort()
+            rel_ = os.path.relpath(root_, folder)
+            if "__pycache__" in dirs_:
+                where_ = os.path.normpath(os.path.join(rel_, "__pycache__"))
+                return "", {}, (f"its folder holds compiled Python ({where_}), which could run instead of the code you "
+                                "look at: remove it (and keep the folder read-only, as the guide shows)")
+            for d_ in dirs_:
+                if os.path.islink(os.path.join(root_, d_)):
+                    where_ = os.path.normpath(os.path.join(rel_, d_))
+                    return "", {}, (f"its folder holds {where_}, a link to another folder, whose code can't be checked: "
+                                    "put the files themselves in the plugin's folder")
+            for n_ in sorted(names_):
+                rp_ = os.path.normpath(os.path.join(rel_, n_))
+                if n_.lower().endswith(FOLDER_ARCHIVES):
+                    return "", {}, (f"its folder holds {rp_}, an archive Python can import code from, which can't be "
+                                    "checked: a plugin not made by Lumen Aureum may bring only .py files")
+                if n_.lower().endswith(FOLDER_CODE_REFUSED):
+                    return "", {}, (f"its folder holds {rp_}, compiled or native code that can't be checked: a plugin "
+                                    "not made by Lumen Aureum may bring only .py files")
+                if n_.lower().endswith(".py"):
+                    if len(files) >= FOLDER_CODE_MAX:
+                        return "", {}, f"its folder holds more than {FOLDER_CODE_MAX} code files"
+                    with open(os.path.join(root_, n_), "rb") as fh_:
+                        files[rp_] = hashlib.sha256(fh_.read()).hexdigest()
+    except OSError as e:
+        return "", {}, f"its folder can't be read ({errtext.plain(e, 80)})"
+    whole = hashlib.sha256("".join(f"{k_}\0{v_}\n" for k_, v_ in sorted(files.items())).encode()).hexdigest()
+    return whole, files, ""
+
+def _code_changed(rec, files):
+
+    was = rec.get("files") if isinstance(rec.get("files"), dict) else {}
+    for k_ in sorted(set(was) | set(files)):
+        if was.get(k_) != files.get(k_):
+            return k_
+    return ""
+
+def _confirm_folder():
+
+    import plugin_guard
+    todo = [n_ for n_, f_ in sorted(FOLDER_PLUGINS.items()) if not f_["dev"] and not f_["loaded"]]
+    if not todo:
+        return
+    try:
+        con = connect()
+    except Exception:
+        app.logger.exception("folder plugins: reading their records")
+        return
+    try:
+        for name_ in todo:
+            rec = folder_trust(name_, con)
+            if not rec.get("on"):
+                continue
+            data, sha = folder_file(name_)
+            if data is None:
+                PLUGIN_ERRORS.append(f"{name_}.py: its file can't be read")
+                continue
+            code, files, problem = folder_code(name_, con)
+            if sha != rec.get("sha256"):
+                _folder_back_off(con, name_, rec, sha, "its file changed after it was turned on, so the new file was not "
+                                 "run", f"SHA-256 was {str(rec.get('sha256'))[:16]}..., now {sha[:16]}...",
+                                 "its file changed after it was turned on")
+                continue
+            if problem:
+                _folder_back_off(con, name_, rec, sha, f"{problem}, so it was not run", "", problem)
+                continue
+            if code != rec.get("code"):
+                what_ = _code_changed(rec, files) or "a code file"
+                _folder_back_off(con, name_, rec, sha, f"{what_} in its folder changed after it was turned on (a plugin "
+                                 "can run every code file in its folder), so it was not run",
+                                 f"code SHA-256 was {str(rec.get('code') or 'none')[:16]}..., now {code[:16]}...",
+                                 f"{what_} in its folder changed after it was turned on")
+                continue
+            plugin_guard.register(name_, FOLDER_PLUGINS[name_]["path"], rec.get("network") or (),
+                                  FOLDER_PLUGINS[name_]["folder"])
+            FOLDER_PLUGINS[name_].update(code=code, files=files)
+            _run_folder(name_, data, sha)
+    finally:
+        con.close()
+
+def _folder_back_off(con, name_, rec, sha, why, note, short):
+
+    rec.update(on=False, changed=sha or "changed", off_why=short, off_at=datetime.now(TZ).isoformat(timespec="seconds"))
+    _folder_trust_set(con, name_, rec)
+    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"plugin_on_{name_}", "0"))
+    con.execute("INSERT INTO audit (at, action, note, who) VALUES (?,?,?,?)",
+                (datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"),
+                 f"Turned off the plugin {name_}.py, which Lumen Aureum did not make: {why}. Look at it again before "
+                 "turning it on.", note, "Lumen Aureum"))
+    con.commit()
+    FOLDER_NOTICES.append(f"{name_}.py went back to off: {why}. Look at it, then turn it on again if you trust it.")
+
+def _run_folder(name_, data, sha):
+
+    import types
+    f_ = FOLDER_PLUGINS[name_]
+    path = f_["path"]
+    mod = types.ModuleType(f"plugins.{name_}")
+    mod.__file__ = str(path)
+    before = set(app.view_functions)
+    st = _plugin_state()
+    served = app._got_first_request
+    try:
+        app._got_first_request = False
+        exec(compile(data, str(path), "exec", dont_inherit=True), mod.__dict__)
+        if plugin_api_refusal(mod):
+            raise PluginNeedsNewer(plugin_api_refusal(mod))
+        mod.register(PluginContext(name_))
+    except PluginNeedsNewer as e:
+        app.logger.warning("plugin %s not loaded: %s", path, e)
+        _plugin_undo(st)
+        PLUGIN_ERRORS.append(f"{path.name}: {e}")
+        return
+    except Exception as e:
+        app.logger.exception("plugin %s failed to load", path)
+        _plugin_undo(st)
+        PLUGIN_ERRORS.append(f"{path.name}: {_load_failed(e)}")
+        return
+    finally:
+        app._got_first_request = served
+    sw = SWITCHES.setdefault(name_, dict(default=False, label=name_, about="", before_off=None, when_on=None,
+                                         links=[], on_off=None))
+    sw["default"] = False
+    f_.update(loaded=True, sha256=sha, endpoints=set(app.view_functions) - before)
+    LOADED.append(name_)
+    PLUGINS_LOADED.append(dict(name=name_, built_in=False, folder=str(path.parent), label=f"{path.parent.name}/{name_}",
+                               third=True))
+
+_TRUSTED_GLOBALS = []
+
+def _trust_plugin_code(globs, labs_before):
+
+    _TRUSTED_GLOBALS.append(globs)
+    for lab_ in list(hooks.labs):
+        if not isinstance(lab_, dict) or any(lab_ is b_ for b_ in labs_before):
+            continue
+        for k_, v_ in list(lab_.items()):
+            if callable(v_) and not getattr(v_, "_la_app", False):
+                w_ = _as_app(v_)
+                w_._la_app = True
+                lab_[k_] = w_
+
+def _app_globals(g_):
+
+    if g_ is globals() or any(g_ is t_ for t_ in _TRUSTED_GLOBALS):
+        return True
+    import sys
+    import plugin_guard
+    n_ = g_.get("__name__") if isinstance(g_, dict) else None
+    m_ = sys.modules.get(n_) if isinstance(n_, str) else None
+    if m_ is None or getattr(m_, "__dict__", None) is not g_ or n_.split(".")[0] == "plugins":
+        return False
+    return not plugin_guard.watched_file(str(getattr(m_, "__file__", "") or ""))
+
+def _code_objects(obj, out, seen):
+
+    import types
+    if id(obj) in seen:
+        return
+    seen.add(id(obj))
+    if isinstance(obj, type):
+        for v_ in vars(obj).values():
+            _code_objects(v_, out, seen)
+    elif isinstance(obj, (staticmethod, classmethod)):
+        _code_objects(obj.__func__, out, seen)
+    elif isinstance(obj, property):
+        for f_ in (obj.fget, obj.fset, obj.fdel):
+            if f_ is not None:
+                _code_objects(f_, out, seen)
+    elif isinstance(obj, types.MethodType):
+        _code_objects(obj.__func__, out, seen)
+    elif isinstance(obj, types.FunctionType):
+        stack = [obj.__code__]
+        while stack:
+            c_ = stack.pop()
+            out[c_] = obj.__globals__
+            stack.extend(k_ for k_ in c_.co_consts if isinstance(k_, types.CodeType))
+        for cell_ in obj.__closure__ or ():
+            try:
+                v_ = cell_.cell_contents
+            except ValueError:
+                continue
+            if isinstance(v_, (types.FunctionType, types.MethodType)):
+                _code_objects(v_, out, seen)
+        if getattr(obj, "__wrapped__", None) is not None:
+            _code_objects(obj.__wrapped__, out, seen)
+
+_CTX_GATES_OWN = None
+
+def _own_globals(g_):
+
+    return g_ is globals() or any(g_ is t_ for t_ in _TRUSTED_GLOBALS)
+
+def _ctx_gate_codes():
+
+    global _CTX_GATES_OWN
+    out, seen = {}, set()
+    for obj in (PluginContext, PluginLinks, _LinkFiles, SignableDocuments, _as_app):
+        _code_objects(obj, out, seen)
+    for obj in (PluginFiles, PluginNetwork):
+        _code_objects(obj, out, seen)
+    for v_ in vars(PluginContext("")).values():
+        _code_objects(v_, out, seen)
+
+    if _CTX_GATES_OWN is None:
+        _CTX_GATES_OWN = {c_: g_ for c_, g_ in out.items() if _app_globals(g_)}
+    gates = dict(_CTX_GATES_OWN)
+    gates.update({c_: g_ for c_, g_ in out.items() if c_ not in gates and _own_globals(g_)})
+    return gates
+
+def _place_hosts(cfg_):
+
+    from urllib.parse import urlsplit
+    if not isinstance(cfg_, dict):
+        return set()
+    out = {str(cfg_.get("host") or "")}
+    for k_ in ("endpoint", "url"):
+        try:
+            out.add(urlsplit(str(cfg_.get(k_) or "")).hostname or "")
+        except ValueError:
+            pass
+    if cfg_.get("type") == "s3" and not str(cfg_.get("endpoint") or "").strip():
+        region_ = str(cfg_.get("region") or "").strip() or "us-east-1"
+        out |= {f"s3.{region_}.amazonaws.com", f"{cfg_.get('bucket')}.s3.{region_}.amazonaws.com"}
+    return {h_.lower() for h_ in out if h_}
+
+def _guard_places(place, plugin=None):
+
+    from urllib.parse import urlsplit
+    import plugin_guard
+    hosts = set()
+    if place == plugin_guard.SERVER:
+        return {plugin_server(plugin)} - {""} if plugin else set()
+    if place in ("previous web hosts", "your photo storage"):
+        try:
+            cfg_ = vault_web.config()
+        except Exception:
+            return hosts
+        if place == "previous web hosts":
+            for h_ in list(cfg_.get("gallery_hosts_prev") or []) + [cfg_.get("gallery_host_prev")]:
+                hosts |= _place_hosts(h_)
+        else:
+            for k_ in ("primary", "secondary"):
+                hosts |= _place_hosts(cfg_.get(k_))
+        return hosts
+    if place != "studio web host":
+        return hosts
+    try:
+        con = connect()
+        try:
+            r_ = con.execute("SELECT value FROM settings WHERE key='gallery_base_url'").fetchone()
+        finally:
+            con.close()
+        hosts.add(urlsplit((r_[0] if r_ else "").strip()).hostname or "")
+    except Exception:
+        pass
+    try:
+        cfg_ = vault_web.config().get("gallery_host") or {}
+        hosts.add(str(cfg_.get("host") or ""))
+        hosts.add(urlsplit(str(cfg_.get("endpoint") or cfg_.get("url") or "")).hostname or "")
+    except Exception:
+        pass
+    return {h_ for h_ in hosts if h_}
+
+def _guard_history(lines):
+
+    if not datakey.is_unlocked():
+        raise RuntimeError("locked")
+    con = connect()
+    try:
+        at_ = datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
+        for l_ in lines:
+            con.execute("INSERT INTO audit (at, action, note, who) VALUES (?,?,?,?)", (at_, l_, "", "Lumen Aureum"))
+        con.commit()
+    finally:
+        con.close()
+
+def _folder_notices_today():
+
+    return [dict(text=n_, link=url_for("plugins_settings", tab="installed") + "#own") for n_ in FOLDER_NOTICES]
+
+hooks.today.append(_folder_notices_today)
 
 def _load_failed(e):
 
@@ -800,6 +1414,9 @@ ADDED = {}
 ADDED_OFF = {}
 ADDED_START_NAMES = []
 PLUGIN_CHANGES = []
+
+FOLDER_PLUGINS = {}
+FOLDER_NOTICES = []
 
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 TZ = ZoneInfo("UTC")
@@ -865,7 +1482,7 @@ def describe(ep, va, f):
         outcome = OUTCOMES.get(f.get("outcome"), f.get("outcome"))
         said = (f.get("said_at") or "").replace("T", " ")
         if said:
-            g.said_prefix = f"Said {nice(said[:10])}, {clock(said[11:16])}. "
+            g.said_prefix = f"Said {moment(said)}. "
         def said_(title_):
             o_ = f.get("outcome")
             return (f"Skipped '{title_}'" if o_ == "na" else f"Skipped '{title_}': the client didn't want it"
@@ -874,22 +1491,23 @@ def describe(ep, va, f):
             t = _title(int(f["task"])) if is_id(f["task"]) else None
             if t:
                 sid, eid = t["session_id"], t["event_id"]
-                act = said_(t["title"])
+                act = said_(step_says(t["title"]))
         elif is_id(f.get("sid")):
             sid = int(f["sid"])
-            act = said_(AUTO.get(f.get("step"), (f.get("step"),))[0])
+            act = said_(step_says(AUTO.get(f.get("step"), (f.get("step"),))[0]))
     elif ep == "step_reopen":
         if f.get("task") and is_id(f["task"]):
             t = _title(int(f["task"]))
             if t:
-                sid, eid, act = t["session_id"], t["event_id"], f"Brought back '{t['title']}'"
+                sid, eid, act = t["session_id"], t["event_id"], f"Brought back '{step_says(t['title'])}'"
         elif is_id(f.get("sid")) and f.get("step") in AUTO:
-            sid, act = int(f["sid"]), f"Brought back '{AUTO[f['step']][0]}'"
+            sid, act = int(f["sid"]), f"Brought back '{step_says(AUTO[f['step']][0])}'"
     elif ep == "quick":
         a = f.get("act")
         signer_ = (q("""SELECT p.name FROM documents d JOIN people p ON p.id=d.about_person WHERE d.id=?""",
                      (int(f["did"]),), one=True) if str(f.get("did") or "").isdigit() else None)
-        act = {"sign": f"Marked the {f.get('kind', 'release')} signed" + (f" by {signer_['name']}" if signer_ else ""),
+        by_ = (release_signed_by(int(f["did"])) if f.get("kind", "release") == "release" else signer_["name"]) if signer_ else ""
+        act = {"sign": f"Marked the {f.get('kind', 'release')} signed" + (f" by {by_}" if by_ else ""),
                "mark": f"Marked '{MARKABLE.get(f.get('field'), f.get('field'))}' for today",
                "pay": f"Recorded the balance paid ({money(totals(sid)['due']) if sid else ''})",
                "extend": "Gave the gallery its one extension",
@@ -898,12 +1516,12 @@ def describe(ep, va, f):
                "book": None, "shot": None, "mark_shot": "",
                "rebook": "",
                "date": (f"Moved the shoot from {nice(_old_date(sid))} to {nice(f.get('shoot_date'))}" if _old_date(sid) else
-                        f"Set the shoot date to {nice(f.get('shoot_date'))}") + (f", {clock(f.get('start_time'))}" if f.get("start_time") else ""),
+                        f"Set the shoot date to {nice(f.get('shoot_date'))}") + (f" at {clock(f.get('start_time'))}" if f.get("start_time") else ""),
                "favorites": f"Recorded the client's portfolio suggestions: {f.get('favorites', '')}" + (f" (don't show: {f['veto']})" if f.get("veto") else "")}.get(a)
     elif ep == "docs_mark_sent":
         act = f"Marked the {'agreement' if request.values.get('kind') == 'agreement' else 'release'} sent"
     elif ep == "deposit_invoice_sent":
-        act = "Marked the deposit invoice sent"
+        act = DEPOSIT_INVOICE_SENT
     elif ep in ("quote_fee", "line_qty", "quote_discount"):
         if ep == "line_qty":
             l_ = q("SELECT * FROM lines WHERE id=?", (va["lid"],), one=True)
@@ -1114,18 +1732,37 @@ QUIET_ENDPOINTS = {"session_unarchive", "session_bring_back", "client_orphan_lin
 @app.after_request
 def _commit_request(resp):
 
-    if g.pop("tx", None) and "db" in g:
+    if g.get("tx") and "db" in g:
         if resp.status_code < 400:
             try:
-                _snapshot_signed()
-            except Exception:
-                app.logger.exception("signed-document snapshot")
-            g.db.commit()
+                try:
+                    _snapshot_signed()
+                except Exception:
+                    app.logger.exception("signed-document snapshot")
+                _once_save()
+                g.db.commit()
+            except Exception as e:
+                app.logger.exception("saving the request's changes")
+                resp = _not_saved(e)
+                if resp is None:
+                    raise
+                return resp
+            g.pop("tx", None)
             _once_used()
+            _tell_signed_by_hand()
         else:
+            g.pop("tx", None)
             g.db.rollback()
             if g.pop("applied", None):
                 apply_settings()
+    if request.method == "POST" and resp.status_code < 400 and datakey.is_unlocked():
+        try:
+            _keep_due_terms()
+            _note_terms()
+            db().commit()
+        except Exception:
+            db().rollback()
+            app.logger.exception("keeping the due dates of what is settled")
     if g.pop("retax_open_after", None):
         g.pop("tx", None)
         try:
@@ -1144,11 +1781,65 @@ def _commit_request(resp):
             app.logger.exception("bringing open sessions in line with new rules")
     return resp
 
+def _not_saved(e):
+
+    from flask import session as _fs
+    for k_ in ("notice", "notice_refused", "refill"):
+        _fs.pop(k_, None)
+    if (request.method != "POST" or not disk_full(e) or request.endpoint in UNLOCKED_POSTS or not datakey.is_unlocked()
+            or "text/html" not in request.headers.get("Accept", "") or request.headers.get("X-Fetch")
+            or request.headers.get("X-LA-Inplace") or not _same_origin()):
+        return None
+    back = safe_back(request.referrer and urlparse_path(request.referrer))
+    if not back:
+        return None
+    if g.pop("tx", None) and "db" in g:
+        g.db.rollback()
+        if g.pop("applied", None):
+            apply_settings()
+    resp = app.make_response(_refuse(disk_full_words(e), back))
+    _fs["notice_refused"] = True
+    return resp
+
+def _signed_by_hand(where, args):
+
+    g.signed_by_hand = [r_["id"] for r_ in q("SELECT id FROM documents WHERE status!='signed' AND " + where, args)]
+    for i_ in g.signed_by_hand:
+        x("UPDATE documents SET signed_source='' WHERE id=? AND COALESCE(signed_source, '')!=''", (i_,))
+
+def _removing(did):
+
+    for fn in hooks.document_removing:
+        try:
+            said = fn([did])
+            if said:
+                _add_notice(said)
+        except Exception:
+            app.logger.exception("document_removing")
+    return not q("SELECT 1 FROM documents WHERE id=? AND status='signed'", (did,), one=True)
+
+JUST_SIGNED = "It was just signed online, so it is a record and stays."
+
+def _tell_signed_by_hand():
+    ids = [i_ for i_ in g.pop("signed_by_hand", None) or ()
+           if q("SELECT 1 FROM documents WHERE id=? AND status='signed'", (i_,), one=True)]
+    if not ids:
+        return
+    for fn in hooks.signed_by_hand:
+        try:
+            said = fn(ids)
+            db().commit()
+            if said:
+                _add_notice(said)
+        except Exception:
+            db().rollback()
+            app.logger.exception("signed_by_hand")
+
 def _snapshot_signed():
 
     def store(kind, ref, view):
         try:
-            data = json.dumps(view(ref), default=str)
+            data = json.dumps(dict(view(ref), signed_logo=keep_signed_logo()), default=str)
         except Exception:
             if (kind, ref) not in _SNAP_FAILED:
                 _SNAP_FAILED.add((kind, ref))
@@ -1166,6 +1857,7 @@ def _snapshot_signed():
     x("INSERT INTO doc_snapshots_old (kind, ref, at, data, moved) SELECT kind, ref, at, data, ? FROM doc_snapshots WHERE " + gone,
       (today().isoformat(),))
     x("DELETE FROM doc_snapshots WHERE " + gone)
+    _paper_aside()
 
 _SNAP_FAILED = set()
 
@@ -1386,7 +2078,8 @@ def allowed_networks_only():
     if request.method == "GET" and request.endpoint in WRITING_GETS | app.config.get("writing_gets", set()) and not _same_origin():
         abort(403)
 
-WRITING_GETS = {"client_export", "photo_download", "money_accounts", "settings_export", "letter_qr", "money_summary_pdf"}
+WRITING_GETS = {"client_export", "photo_download", "money_accounts", "settings_export", "letter_qr", "money_summary_pdf",
+                "sealed_export_ready", "sealed_export_file"}
 
 def _same_origin():
 
@@ -1432,8 +2125,13 @@ def globals_():
             else:
                 a_[k_] = v_
         return url_for(request.endpoint, **(request.view_args or {}), **a_)
-    return dict(take_notice=take_notice, take_refill=take_refill, import_result=import_result, here_with=here_with, C=C, hooks=hooks, today=today(), stage_label=C.STAGE_LABELS,
-                type_label=C.SESSION_TYPES, type_icon=C.type_icon, money=money, nice=nice, light=light, face=face, clock=clock, month_label=month_label, OUTCOMES=OUTCOMES, sym_group=sym_group, delta3=timedelta(days=3),
+    def take_restart():
+
+        from flask import session as _fs
+        return _fs.pop("restarting", None)
+
+    return dict(take_notice=take_notice, take_refill=take_refill, take_restart=take_restart, import_result=import_result, here_with=here_with, C=C, hooks=hooks, today=today(), stage_label=C.STAGE_LABELS,
+                type_label=C.SESSION_TYPES, type_icon=C.type_icon, money=money, nice=nice, light=light, face=face, clock=clock, moment=moment, month_label=month_label, OUTCOMES=OUTCOMES, sym_group=sym_group, delta3=timedelta(days=3),
                 who_is=who_is, age_of=age_of, age_label=age_label, RELATIONS=RELATIONS, edit_stamp=edit_stamp,
                 taxes_list=taxes_list, DOC_DISCLAIMER=__import__("wording").DISCLAIMER)
 
@@ -1515,7 +2213,15 @@ def _face(hid):
     return dict(url=None, initials=initials, color=FACE_COLORS[hid % len(FACE_COLORS)])
 
 RELATIONS = ["mother", "father", "daughter", "son", "grandmother", "grandfather", "wife", "husband", "partner",
-             "sister", "brother", "aunt", "uncle", "guardian", "self", "friend", "planner", "pet", "other"]
+             "sister", "brother", "aunt", "uncle", "guardian", "self", "friend", "planner", "studio help", "pet", "other"]
+
+STUDIO_HELP = {"studio help", "second shooter", "associate", "associate photographer", "assistant", "photographer"}
+
+def is_studio_help(p):
+
+    return ((p["relation"] if "relation" in p.keys() else "") or "").strip().lower() in STUDIO_HELP
+
+app.jinja_env.globals["is_studio_help"] = is_studio_help
 def relations_in_use():
 
     try:
@@ -1527,7 +2233,8 @@ def relations_in_use():
 
 app.jinja_env.globals["relations_in_use"] = relations_in_use
 
-PARENT_REL = {"mother", "father", "grandmother", "grandfather", "guardian", "aunt", "uncle"}
+IS_PARENT, NOT_THE_PARENT = "parent or guardian", "not the parent or guardian"
+PARENT_REL = {"mother", "father", "grandmother", "grandfather", "guardian", "aunt", "uncle", IS_PARENT, "parent"}
 CHILD_REL = {"daughter", "son"}
 ANIMAL_REL = {"pet", "dog", "cat", "horse", "pony", "rabbit", "bird", "animal", "puppy", "kitten"}
 GENDER_OF = {"mother": "F", "daughter": "F", "grandmother": "F", "wife": "F", "sister": "F", "aunt": "F",
@@ -1645,9 +2352,10 @@ def person_fields(f, cur=None):
         role = f.get("role") or (cur["role"] if cur else "adult")
     approx = (1 if f.get("age_approx") else 0) if age.isdigit() else ((cur["age_approx"] if cur and "age_approx" in cur.keys() else 0) or 0)
     maj = majority_age()
+    decides = age.isdigit() and not (approx and abs(int(age) - maj) <= 2)
     if f.get("minor_shown"):
         minor = 1 if f.get("is_minor") else 0
-    elif age.isdigit() and not (approx and abs(int(age) - maj) <= 2):
+    elif decides:
         minor = 1 if int(age) < maj else 0
     elif f.get("is_minor"):
         minor = 1
@@ -1655,9 +2363,22 @@ def person_fields(f, cur=None):
         minor = cur["is_minor"] if cur else 0
     if role == "pet":
         return rel, gender, by, role, 0, approx
+
+    who_ = (f.get("name") or "").strip() or "This person"
+    if decides and int(age) < maj and not minor:
+        minor = 1
+        role = "child" if role == "adult" else role
+        _add_notice(f"{who_} is {age}, so is saved as a minor: a parent or guardian signs for them.")
+    elif decides and minor and f.get("minor_shown") and (cur is None or not cur["is_minor"] or age_of(cur) != int(age)):
+        _add_notice(f"{who_} is {age} and marked Minor, so a parent or guardian signs for them. "
+                    + ("Change the age if that is wrong." if int(age) < maj else "Untick Minor if that is wrong."))
     if age.isdigit() and approx and abs(int(age) - maj) <= 2 and not f.get("minor_shown"):
         session["notice"] = f"About {age}: tick Minor if they are under {maj}. An approximate age doesn't decide it."
     return rel, gender, by, role, minor, approx
+
+def _add_notice(words):
+
+    session["notice"] = " ".join(filter(None, (session.get("notice"), words)))
 
 def _past_day(s):
 
@@ -1681,6 +2402,16 @@ def nice(s):
         return dt.strftime("%a %b %-d") + ("" if dt.year == today().year else dt.strftime(", %Y"))
     except ValueError:
         return s
+
+def utc_day(at):
+
+    try:
+        t_ = datetime.strptime(str(at or "")[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
+        return t_.replace(tzinfo=timezone.utc).astimezone(TZ).date().isoformat()
+    except (ValueError, OverflowError):
+        return ""
+
+app.jinja_env.globals["utc_day"] = utc_day
 
 def session_full(sid):
     s = _pre("sess", sid, None)
@@ -1713,11 +2444,19 @@ def _price_approvals():
 def prices_approved(sched_id):
     return str(sched_id) in _price_approvals()
 
+STARTER_NOTE = "Starting estimates"
+SAVED_NOTE = "Saved in Settings"
+
+def prices_starter(sched_id):
+
+    r_ = q("SELECT note FROM fee_schedules WHERE id=?", (sched_id,), one=True)
+    return bool(r_) and (r_["note"] or "") in (STARTER_NOTE, "")
+
 def sched_name(sched_id):
 
     a_ = _price_approvals().get(str(sched_id))
     if not a_:
-        return "Sample prices"
+        return "Sample prices" if prices_starter(sched_id) else "Your prices"
     try:
         return "Prices as of " + d(a_["on"]).strftime("%b %-d, %Y")
     except (ValueError, KeyError, TypeError):
@@ -1727,7 +2466,23 @@ def sched_code(sched_id):
 
     return (_price_approvals().get(str(sched_id)) or {}).get("code", "")
 
-app.jinja_env.globals.update(sched_name=sched_name, sched_code=sched_code, prices_approved=prices_approved)
+def sched_versions(rows):
+
+    out = [dict(id=r_["id"], name=sched_code(r_["id"]) or (sched_name(r_["id"]) + (", " + nice(r_["created"][:10])
+                                                                                  if r_["created"] else "")),
+                created=r_["created"] or "") for r_ in rows]
+    seen = {}
+    for v_ in out:
+        seen.setdefault(v_["name"], []).append(v_)
+    for name_, vs_ in seen.items():
+        if len(vs_) > 1:
+            for v_ in vs_:
+                t_ = clock(v_["created"][11:16]) if len(v_["created"]) >= 16 else ""
+                v_["name"] = name_ + (f", {t_}" if t_ else "") + (f" (#{v_['id']})" if [w_["created"][:16] for w_ in vs_].count(v_["created"][:16]) > 1 else "")
+    return out
+
+app.jinja_env.globals.update(sched_name=sched_name, sched_code=sched_code, prices_approved=prices_approved,
+                             prices_starter=prices_starter, sched_versions=sched_versions)
 
 def approve_prices(sched_id, on=None, quiet=False):
 
@@ -1740,7 +2495,7 @@ def approve_prices(sched_id, on=None, quiet=False):
     n_ = 1 + sum(1 for c_ in taken_ if c_.startswith(day_))
     while f"{day_}{n_:02d}" in taken_:
         n_ += 1
-    ap_[str(sched_id)] = dict(on=day, code=f"{day_}{n_:02d}")
+    ap_[str(sched_id)] = dict(on=day, code=f"{day_}{n_:02d}", by="Owner")
     _put_setting(PRICE_APPROVALS, json.dumps(ap_, sort_keys=True))
     if not quiet:
         audit(f"Approved the prices: {sched_name(sched_id)} ({ap_[str(sched_id)]['code']}); they print as yours from now on")
@@ -1750,11 +2505,46 @@ def approve_prices(sched_id, on=None, quiet=False):
 def fees_approve(sched_id):
 
     schedule(sched_id) or abort(404)
-    if approve_prices(sched_id):
-        session["notice"] = f"Approved: {sched_name(sched_id)}. They print as your prices from now on."
+    shown = request.form.get("terms")
+    if shown and shown != terms_mark():
+        return _refuse("The terms on your price list changed since this page opened. Read them, then approve again. Nothing was approved.",
+                       safe_back(request.form.get("back")) or url_for("fees_view", sched_id=sched_id))
+    prices, terms = approve_prices(sched_id), bool(shown) and not doc_reviewed("terms")
+    if terms:
+        review_wording("terms")
+    if prices or terms:
+        session["notice"] = ("Approved: " + " and ".join(([sched_name(sched_id)] if prices else []) + (["the terms on your price list"] if terms else []))
+                             + (". They print as yours from now on." if terms else ". They print as your prices from now on."))
     return redirect(safe_back(request.form.get("back")) or url_for("fees_view", sched_id=sched_id))
 
 app.config.setdefault("quiet_endpoints", set()).add("fees_approve")
+
+def price_approval(sched_id):
+
+    prices, terms = not prices_approved(sched_id), not doc_reviewed("terms")
+    if not prices and not terms:
+        return None
+    if prices and not terms:
+        ask = ("Approve these prices as they are? Approving counts as your review: they are final, stop printing SAMPLE, and print"
+               " as your prices on every quote from now on.")
+    else:
+        ask = (f"Approve {'these prices and ' if prices else ''}the terms on your price list as they are? Approving counts as"
+               " your review: they are final, stop printing SAMPLE, and print as yours from now on.")
+    return dict(prices=prices, terms=terms, ask=ask, label="Approve these prices" if prices else "Approve these terms",
+                fields={"terms": terms_mark()} if terms else {})
+
+QUOTE_OLD_WORDS = "This quote still has terms you never approved. To use your approved terms, press Prepare updated quote."
+QUOTE_OLDER_WORDS = "This quote says older terms than the ones you can approve now. Approve your terms, then press Prepare updated quote."
+app.jinja_env.globals["QUOTE_OLD_WORDS"] = QUOTE_OLD_WORDS
+
+def quote_to_approve(sched_id, stype):
+
+    label = C.doc_label(stype)
+    label = label if label[1:2].isupper() else label[:1].lower() + label[1:]
+    return " and ".join((["your prices"] if sched_id and not prices_approved(sched_id) else [])
+                        + ([f"your {label} terms"] if not doc_reviewed("terms", stype) else []))
+
+app.jinja_env.globals.update(price_approval=price_approval, quote_to_approve=quote_to_approve)
 
 def price_approval_upgrade():
 
@@ -1799,19 +2589,120 @@ def ensure_quote(sid):
         x("INSERT INTO quotes (session_id, schedule_id, created, expires) VALUES (?,?,?,?)",
           (sid, current_schedule()["id"], now_local(), (today() + timedelta(days=quote_term())).isoformat()))
 
+def _cents(v):
+
+    return int(round(float(v or 0) * 100))
+
+def _exact(v):
+
+    return Fraction(repr(float(v or 0)))
+
+def half_up(cents):
+
+    n_ = int(abs(cents) + Fraction(1, 2))
+    return (-n_ if cents < 0 else n_) / 100
+
+def times(each, qty):
+
+    return half_up(_exact(each) * _exact(qty) * 100)
+
+def trip_sql(t=""):
+
+    return (f"ROUND({t}miles * COALESCE({t}rate, ?) + CASE WHEN {t}old_cents THEN 0 ELSE 0.0000001 * (({t}miles > 0) - "
+            f"({t}miles < 0)) END, 2)")
+
 def fee_amount(item, qty):
     unit = float(item["amount"] or 0)
     if item.get("unit") == "mile" and not unit:
         unit = float(setting("mileage_rate") or 0)
-    return unit, round(unit * qty, 2)
+    return unit, times(unit, qty)
 
 def reapply_discount(sid):
 
+    _media_line(sid)
     _reapply_portfolio(sid)
     _reapply_discount(sid)
     reapply_tax(sid)
     _invoice_still_sent(sid)
     sync_charges(sid)
+
+def _media_line(sid):
+
+    s_ = q("SELECT type, stage, event_id, delivery_method FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_ or s_["stage"] in ("closed", "lost") or quote_locked(sid):
+        return False
+    if s_["stage"] not in ("inquiry", "quoted") and not replacing(sid) and _billed_on(sid):
+        return False
+    line = q("SELECT * FROM lines WHERE session_id=? AND fee_key=?", (sid, C.MEDIA_FEE), one=True)
+    name = C.media_name(C.delivery_method(s_["type"], s_["delivery_method"]))
+    if not name or not _media_beside(sid):
+        if not line or credit_left_over(sid, without=line["id"]):
+            return False
+        x("DELETE FROM lines WHERE id=?", (line["id"],))
+        return True
+    if line:
+        if not line["unit"]:
+            x("DELETE FROM lines WHERE id=?", (line["id"],))
+            return True
+        label = name if (line["qty"] or 1) == 1 else f"{name} x {line['qty']:g}"
+        if line["label"] == label:
+            return False
+        x("UPDATE lines SET label=? WHERE id=?", (label, line["id"]))
+        return True
+    qt = quote_of(sid)
+    item = _media_item(qt)
+    if not item or qt["media_off"] or s_["event_id"] or not s_["delivery_method"]:
+        return False
+    _media_add(sid, item, name)
+    return True
+
+def _media_beside(sid):
+
+    return bool(q("""SELECT 1 FROM lines WHERE session_id=? AND kind NOT IN ('discount','tax','portfolio','credit')
+                     AND COALESCE(fee_key, '') NOT IN (?, 'reschedule')""", (sid, C.MEDIA_FEE), one=True))
+
+def _media_item(qt):
+
+    return next((i for i in ((qt or {}).get("schedule") or {}).get("items", []) if i["key"] == C.MEDIA_FEE and i["amount"]), None)
+
+def _media_add(sid, item, name, qty=1):
+    unit, amt = fee_amount(item, qty)
+    x("INSERT INTO lines (session_id, label, amount, kind, fee_key, qty, unit, taxable, untaxed) VALUES (?,?,?,'fee',?,?,?,?,?)",
+      (sid, name if qty == 1 else f"{name} x {qty:g}", amt, C.MEDIA_FEE, qty, unit, fee_taxable(item), fee_untaxed(item)))
+
+def media_refused(sid):
+
+    s_ = q("SELECT type, delivery_method FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_ or not C.media_name(C.delivery_method(s_["type"], s_["delivery_method"])):
+        return "These photos don't go out on a drive, card, or disc, so there is no storage media to add. Nothing was added."
+    if q("SELECT 1 FROM lines WHERE session_id=? AND fee_key=?", (sid, C.MEDIA_FEE), one=True):
+        return "Storage media is already on this quote. Nothing was added."
+    if not _media_beside(sid):
+        return "Add the session's own line first. Nothing was added."
+    if not _media_item(quote_of(sid)):
+        return "Storage media has no price on this quote's price list. Nothing was added."
+    return ""
+
+app.jinja_env.globals["media_refused"] = lambda sid: media_refused(sid)
+
+def media_price_upgrade():
+
+    if setting("media_price_2_0") == "1":
+        return
+    cur = current_schedule()
+    if not any(i_["key"] == C.MEDIA_FEE for i_ in cur["items"]):
+        items = json.dumps(cur["items"] + [dict(key=C.MEDIA_FEE, label=C.MEDIA_LABEL, amount=0, unit="flat")])
+        was_ = _price_approvals().get(str(cur["id"]))
+        if not was_ and prices_starter(cur["id"]) and q("SELECT COUNT(*) n FROM fee_schedules", one=True)["n"] == 1 and not q(
+                "SELECT 1 FROM quotes UNION SELECT 1 FROM quote_versions", one=True):
+            x("UPDATE fee_schedules SET items=? WHERE id=?", (items, cur["id"]))
+        else:
+            new_id = x("INSERT INTO fee_schedules (created, items, note) VALUES (?,?,?)", (now_local(), items, cur["note"]))
+            if was_:
+                _put_setting(PRICE_APPROVALS, json.dumps({**_price_approvals(), str(new_id): was_}, sort_keys=True))
+
+        audit("Updated to 2.0: Storage media is on your price list, at $0.00", who="Lumen Aureum")
+    _put_setting("media_price_2_0", "1")
 
 def _reapply_portfolio(sid, force=False):
 
@@ -1844,7 +2735,8 @@ def portfolio_set(sid):
     s_now = q("SELECT stage FROM sessions WHERE id=?", (sid,), one=True)
     x("UPDATE sessions SET portfolio_no=? WHERE id=?", (1 if want == "declined" else 0, sid))
     if s_now["stage"] in ("delivered", "closed") or (totals(sid)["due"] <= 0.005 and totals(sid)["paid"] > 0):
-        session["notice"] = "Recorded. The photos were already delivered (or paid in full), so the discount stays, as the agreement says."
+        session["notice"] = ("Recorded. The photos were already delivered (or paid in full), so the discount stays"
+                             + (", as the agreement says." if _words_said(plan_head(sid)) > 1 else "."))
         session["notice_refused"] = "warn"
         return redirect(safe_back(request.form.get("back")) or stage_url(sid) + "#billing")
     had_ = q("SELECT COALESCE(SUM(amount),0) v FROM lines WHERE session_id=? AND kind='portfolio'", (sid,), one=True)["v"]
@@ -2166,6 +3058,7 @@ def _tax_target(sid, by_name=False):
     tot = q("""SELECT COALESCE(SUM(amount),0) v, COALESCE(SUM(CASE WHEN kind='tax' THEN amount END),0) t
                FROM lines WHERE session_id=?""", (sid,), one=True)
     v_, t_ = tot["v"], tot["t"]
+    old_ = _taxed_before(sid)
     figs = tax_figures(sid) if v_ > 0.005 else []
     held = [f_ for f_ in figs if f_["included"] and f_["amount"]]
     t_ += sum(f_["amount"] for f_ in held)
@@ -2174,27 +3067,32 @@ def _tax_target(sid, by_name=False):
     s_ = q("SELECT stage, lost_reason FROM sessions WHERE id=?", (sid,), one=True)
     t2_ = totals(sid)
     covered = t2_["kept"] if _kept_case(s_) else min(max(t2_["paid"], 0.0), v_)
-    bases = {f_["key"]: f_["base"] for f_ in figs}
+    exact_ = (lambda a_: a_) if old_ else lambda a_: Fraction(_cents(a_))
+    covered, v_, t_ = exact_(covered), exact_(v_), exact_(t_)
+    bases = {f_["key"]: f_["base"] if old_ else f_["exact"] for f_ in figs}
     names = _tax_names(sid) if by_name or len(figs) > 1 or held else {}
     parts, keys = {}, set()
     for l_ in q("SELECT tax_key, label, amount FROM lines WHERE session_id=? AND kind='tax' ORDER BY id", (sid,)):
         keys.add(l_["tax_key"])
         k_ = l_["tax_key"] or LEGACY_TAX_KEY
         n_ = names.get(k_) or (re.sub(r" \([0-9.]+%\)$", "", l_["label"]) if l_["tax_key"] else LEGACY_TAX_NAME)
-        b_ = bases[k_] if k_ in bases else taxable_base(sid, l_["tax_key"])
-        p_ = parts.setdefault(n_, [0.0, 0.0])
-        p_[0] += covered * l_["amount"] / v_
+        b_ = bases[k_] if k_ in bases else taxable_base(sid, l_["tax_key"], exact=not old_)
+        p_ = parts.setdefault(n_, [0.0, 0.0] if old_ else [Fraction(0), Fraction(0)])
+        p_[0] += covered * exact_(l_["amount"]) / v_
         p_[1] = max(p_[1], covered * b_ / v_)
     for f_ in held:
-        p_ = parts.setdefault(names.get(f_["key"], f_["name"]), [0.0, 0.0])
-        p_[0] += covered * f_["amount"] / v_
-        p_[1] = max(p_[1], covered * f_["base"] / v_)
+        p_ = parts.setdefault(names.get(f_["key"], f_["name"]), [0.0, 0.0] if old_ else [Fraction(0), Fraction(0)])
+        p_[0] += covered * exact_(f_["amount"]) / v_
+        p_[1] = max(p_[1], covered * bases[f_["key"]] / v_)
     if len(parts) == 1 and len(keys) == 1 and not held:
-        base = taxable_base(sid, next(iter(keys)))
+        base = taxable_base(sid, next(iter(keys)), exact=not old_)
         whole = (covered * t_ / v_, covered * base / v_)
         parts = {n_: list(whole) for n_ in parts}
     else:
         whole = (covered * t_ / v_, max([p_[1] for p_ in parts.values()] or [0.0]))
+    if not old_:
+        whole = tuple(half_up(w_) for w_ in whole)
+        parts = {n_: [half_up(w_) for w_ in p_] for n_, p_ in parts.items()}
     return (whole, parts) if by_name else whole
 
 def settle_tax(sid, why="changed", pid=None):
@@ -2300,7 +3198,9 @@ def _charge_target(sid, legacy=False):
         return amt, inv_["number"], "", (inv_["issued"] or "")[:10]
     if legacy:
         return 0.0, "", "", ""
-    if t_["quoted"] > 0.005 and ((s_["stage"] in OWED_STAGES and t_["paid"] > 0.005) or t_["written_off"] > 0.005):
+
+    if t_["quoted"] > 0.005 and ((s_["stage"] in OWED_STAGES and (t_["paid"] > 0.005 or t_["refund_credit"] > 0.005))
+                                 or t_["written_off"] > 0.005):
         return t_["quoted"], "", "Work done", (s_["shoot_date"] or s_["first_paid"] or "")[:10]
     return 0.0, "", "", ""
 
@@ -2364,6 +3264,20 @@ def _seed_charges():
             sync_charges(sid_)
     x("INSERT OR REPLACE INTO settings (key, value) VALUES ('charges_seeded', '1')")
 
+def _restore_refunded_charges():
+
+    if setting("refunded_charges"):
+        return
+    for r_ in q("""SELECT c.* FROM charges c WHERE c.id=(SELECT MAX(id) FROM charges WHERE session_id=c.session_id) AND c.amount < 0
+                   AND c.label='Work done withdrawn' AND EXISTS (SELECT 1 FROM refund_credits k JOIN payments p ON p.id=k.payment_id
+                   WHERE k.session_id=c.session_id AND p.voided IS NULL)"""):
+        amt, number, label, _day = _charge_target(r_["session_id"])
+        if label == "Work done" and amt > 0.005 and abs(q("SELECT COALESCE(SUM(amount), 0) v FROM charges WHERE session_id=?",
+                                                         (r_["session_id"],), one=True)["v"]) <= 0.005:
+            x("INSERT INTO charges (session_id, at, amount, number, label) VALUES (?,?,?,?,?)",
+              (r_["session_id"], r_["at"], round(amt, 2), number, label))
+    x("INSERT OR REPLACE INTO settings (key, value) VALUES ('refunded_charges', '1')")
+
 def _fill_all_payment_taxes():
 
     if q("SELECT 1 FROM payments WHERE tax IS NULL AND voided IS NULL LIMIT 1", one=True):
@@ -2398,7 +3312,7 @@ def _untaxed_sql(key):
     return ("" if key is None else
             " AND instr(',' || COALESCE(untaxed,'') || ',', ',' || ? || ',') = 0")
 
-def taxable_base(sid, key=None, without_fee=False):
+def taxable_base(sid, key=None, without_fee=False, exact=False):
 
     qt = q("SELECT discount_pct FROM quotes WHERE session_id=?", (sid,), one=True)
     pct = float(qt["discount_pct"] or 0) if qt else 0.0
@@ -2407,10 +3321,107 @@ def taxable_base(sid, key=None, without_fee=False):
               FROM lines WHERE session_id=? AND taxable=1 AND kind NOT IN ('discount','tax')"""
           + (" AND COALESCE(fee_key,'') != 'reschedule'" if without_fee else "") + _untaxed_sql(key),
           (sid,) + (() if key is None else (key,)), one=True)
+    if exact:
+        return _cents(r["d"]) * (1 - _exact(pct) / 100) + _cents(r["p"])
     return r["d"] * (1 - pct / 100) + r["p"]
 
 def _line_has_tax(l_, key):
     return bool(l_["taxable"]) and key not in (l_["untaxed"] or "").split(",")
+
+def _taxed_on(sid, without_fee=False):
+
+    items, exempt, _w = session_taxes(sid)
+    qt = q("SELECT discount_pct FROM quotes WHERE session_id=?", (sid,), one=True)
+    s_ = q("SELECT created FROM sessions WHERE id=?", (sid,), one=True)
+    taxes = sorted([t_["key"], t_["rate"], int(t_["included"])] for t_ in items if t_["on"] and t_["rate"] > 0)
+    lines = sorted([_cents(l_["amount"]), l_["untaxed"] or "", int(_undiscounted(l_))] for l_ in q(
+        "SELECT kind, amount, taxable, untaxed, fee_key FROM lines WHERE session_id=? AND kind NOT IN ('discount','tax')", (sid,))
+        if any(_line_has_tax(l_, t_[0]) for t_ in taxes) and not (without_fee and (l_["fee_key"] or "") == "reschedule"))
+    return hashlib.sha256(json.dumps([s_["created"] if s_ else "", float(qt["discount_pct"] or 0) if qt else 0.0, bool(exempt),
+                                      taxes, lines]).encode()).hexdigest()[:16]
+
+TAXED_BEFORE = "taxed_before_2"
+
+def _taxed_before(sid, without_fee=False):
+
+    if g.get("taxed_as"):
+        return g.taxed_as == "old"
+    kept = setting(TAXED_BEFORE, None)
+    if kept is None:
+        return True
+    marks = json.loads(kept)["sessions"].get(str(sid))
+    return bool(marks) and ("*" in marks or _taxed_on(sid, without_fee) in marks)
+
+def _signing_links(con):
+
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='esign_links'").fetchone():
+        return set(), set()
+    has = dbmod.columns(con, "esign_links")
+    rows = lambda col: {r_[0] for r_ in con.execute(f"SELECT DISTINCT {dbmod.ident(col)} FROM esign_links").fetchall()
+                        if r_[0]} if col in has else set()
+    docs = rows("doc_id")
+    of = {sid_ for id_, sid_ in con.execute("SELECT id, session_id FROM documents WHERE session_id IS NOT NULL").fetchall()
+          if id_ in docs}
+    return docs, rows("session_id") | of
+
+def _keep_old_taxes():
+
+    if setting(TAXED_BEFORE, None) is not None:
+        return
+    kept = {}
+
+    def both(sid, fn):
+        out = []
+        for g.taxed_as in ("old", "new"):
+            out.append(fn(sid))
+        g.taxed_as = None
+        return out
+
+    def figures(sid):
+
+        whole, parts = _tax_target(sid, by_name=True)
+        have = tax_entries(sid)
+        off = lambda want, got: [round(want[i_] - sum(g_[i_] for g_ in got), 2) + 0.0 for i_ in (0, 1)]
+        return ([[f_["key"], f_["amount"]] for w_ in (False, True) for f_ in tax_figures(sid, w_)],
+                off(whole, [(e_["tax"], e_["taxable"]) for e_ in have]),
+                {n_: off(p_, [e_["parts"][n_] for e_ in have if n_ in e_["parts"]]) for n_, p_ in parts.items()})
+
+    linked = _signing_links(db())[1]
+    for r_ in q("""SELECT id, plan_of, stage IN ('inquiry','quoted') AND tax_rate IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM quote_versions v WHERE v.session_id=s.id)
+                   AND NOT EXISTS (SELECT 1 FROM doc_numbers n WHERE n.session_id=s.id)
+                   AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.session_id=s.id)
+                   AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.session_id IN (s.id, s.plan_of)
+                                   AND (d.status!='needed' OR d.sent IS NOT NULL)) AS open
+                   FROM sessions s WHERE id IN (SELECT session_id FROM lines) ORDER BY id"""):
+        sid = r_["id"]
+        try:
+            was, now_ = both(sid, figures)
+            if was == now_:
+                continue
+            if not r_["open"] or linked & {sid, r_["plan_of"]}:
+                kept[str(sid)] = sorted({_taxed_on(sid), _taxed_on(sid, without_fee=True)})
+                continue
+            lines = {l_["tax_key"]: round(l_["amount"], 2) for l_ in q("SELECT tax_key, amount FROM lines WHERE session_id=? AND kind='tax'", (sid,))}
+            if any(f_[1] != lines.get(f_[0], f_[1]) for f_ in was[0]):
+                continue
+            g.taxed_as = "new"
+            _tax_line(sid)
+        except Exception:
+            app.logger.exception("looking at the taxes of session %s for the update to 2.0", sid)
+            kept[str(sid)] = ["*"]
+        finally:
+            g.taxed_as = None
+    n_ = q("SELECT MAX(id) n FROM print_orders", one=True)["n"] if q(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='print_orders'", one=True) else 0
+    x("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)", (TAXED_BEFORE, json.dumps(dict(sessions=kept, prints=n_ or 0))))
+
+def _split_before(order_id):
+
+    kept = setting(TAXED_BEFORE, None)
+    return kept is None or order_id <= json.loads(kept)["prints"]
+
+app.config["prints_split_before"] = _split_before
 
 def tax_figures(sid, without_fee=False):
 
@@ -2418,21 +3429,24 @@ def tax_figures(sid, without_fee=False):
     on = [t_ for t_ in items if t_["on"] and t_["rate"] > 0]
     if exempt or not on:
         return []
+    old_ = _taxed_before(sid, without_fee)
     ins = [t_ for t_ in on if t_["included"]]
     out = []
     if not ins:
         for t_ in on:
-            base = taxable_base(sid, t_["key"], without_fee)
-            out.append(dict(t_, base=base, amount=round(base * t_["rate"] / 100, 2)))
+            base, exact = taxable_base(sid, t_["key"], without_fee), taxable_base(sid, t_["key"], without_fee, exact=True)
+            out.append(dict(t_, base=base, exact=exact, amount=round(base * t_["rate"] / 100, 2) if old_ else
+                            half_up(exact * _exact(t_["rate"]) / 100)))
         return out
     qt = q("SELECT discount_pct FROM quotes WHERE session_id=?", (sid,), one=True)
-    keep = 1 - (float(qt["discount_pct"] or 0) if qt else 0.0) / 100
+    pct = float(qt["discount_pct"] or 0) if qt else 0.0
+    keep, keep_x = 1 - pct / 100, 1 - _exact(pct) / 100
     lines = q("""SELECT kind, amount, taxable, untaxed, fee_key FROM lines WHERE session_id=? AND kind NOT IN ('discount','tax')
                  ORDER BY id""", (sid,))
     if without_fee:
         lines = [l_ for l_ in lines if (l_["fee_key"] or "") != "reschedule"]
     for t_ in on:
-        held = 0.0
+        held, held_x, exact = 0.0, Fraction(0), Fraction(0)
         parts = []
         for l_ in lines:
             if not _line_has_tax(l_, t_["key"]):
@@ -2442,8 +3456,13 @@ def tax_figures(sid, without_fee=False):
             parts.append(amt * 100 / (100 + r_in))
             if t_["included"]:
                 held += amt * t_["rate"] / (100 + r_in)
+            amt_x = _cents(l_["amount"]) * (1 if _undiscounted(l_) else keep_x)
+            in_x = 100 + sum(_exact(i_["rate"]) for i_ in ins if _line_has_tax(l_, i_["key"]))
+            exact += amt_x * 100 / in_x
+            held_x += amt_x * _exact(t_["rate"]) / in_x
         base = math.fsum(parts)
-        out.append(dict(t_, base=base, amount=round(held if t_["included"] else base * t_["rate"] / 100, 2)))
+        out.append(dict(t_, base=base, exact=exact, amount=round(held if t_["included"] else base * t_["rate"] / 100, 2) if old_
+                        else half_up(held_x if t_["included"] else exact * _exact(t_["rate"]) / 100)))
     return out
 
 def included_taxes(sid):
@@ -2528,7 +3547,7 @@ def _all_totals():
                                    GROUP BY session_id""")}
     rc = {r[0]: r[1] for r in q("""SELECT p.session_id, COALESCE(SUM(c.amount),0) FROM refund_credits c JOIN payments p ON p.id=c.payment_id
                                    WHERE p.voided IS NULL GROUP BY p.session_id""")}
-    ex = {r[0]: r for r in q("""SELECT session_id, COALESCE(SUM(amount),0), COALESCE(SUM(miles),0), COALESCE(SUM(ROUND(miles * COALESCE(rate, ?), 2)),0)
+    ex = {r[0]: r for r in q(f"""SELECT session_id, COALESCE(SUM(amount),0), COALESCE(SUM(miles),0), COALESCE(SUM({trip_sql()}),0)
                                 FROM expenses GROUP BY session_id""", (rate,))}
     wo = {r[0]: r[1] for r in q("SELECT session_id, SUM(amount) FROM write_offs GROUP BY session_id")}
     tx = {r[0]: (r[1], r[2]) for r in q("""SELECT session_id, COALESCE(SUM(tax),0), MAX(tax IS NULL) FROM payments
@@ -2567,7 +3586,7 @@ def _totals(sid):
              (sid,), one=True)["v"]
     rate = float(setting("mileage_rate") or 0)
 
-    spent = q("""SELECT COALESCE(SUM(amount),0) a, COALESCE(SUM(miles),0) m, COALESCE(SUM(ROUND(miles * COALESCE(rate, ?), 2)),0) mc
+    spent = q(f"""SELECT COALESCE(SUM(amount),0) a, COALESCE(SUM(miles),0) m, COALESCE(SUM({trip_sql()}),0) mc
                  FROM expenses WHERE session_id=?""", (rate, sid), one=True)
     cost = spent["a"] + spent["mc"]
     dep = deposit_required(sid, quoted)
@@ -2724,6 +3743,23 @@ def plan_dates_moved(sid):
 
 app.jinja_env.globals["plan_dates_moved"] = plan_dates_moved
 
+RETOUCH_DATED = "retouch_dated"
+
+def _date_retouching_once():
+
+    if setting(RETOUCH_DATED, None) is not None:
+        return
+    due = lambda: {r_["id"]: r_["due"] for r_ in q("SELECT id, due FROM tasks WHERE own=0 AND title=? AND done IS NULL", (RETOUCH_TASK,))}
+    was = due()
+    for r_ in q("SELECT DISTINCT session_id AS sid FROM tasks WHERE own=0 AND title=? AND done IS NULL AND session_id IS NOT NULL", (RETOUCH_TASK,)):
+        date_retouching(r_["sid"])
+    now_ = due()
+    n_ = sum(1 for id_, day_ in was.items() if now_.get(id_, day_) != day_)
+    if n_:
+        audit(f'"{RETOUCH_TASK}" is now due when your agreement says the photos are ready (your delivery time), so '
+              f"{n_} to-do date{'' if n_ == 1 else 's'} moved with this update", who="Lumen Aureum")
+    _put_setting(RETOUCH_DATED, str(n_))
+
 def _seed_plan_dates():
 
     if setting("plan_dates_seeded"):
@@ -2742,7 +3778,7 @@ def installment_schedule(sid, t_=None, live=False):
     after = round(t_["quoted"] - t_["deposit_req"], 2)
     if after <= 0.005:
         return []
-    end = balance_due_date(s_["shoot_date"], s_["type"], sid=sid)
+    end = balance_due_date(s_["shoot_date"], s_["type"], sid=sid, picks=False)
     start = _booked_on(sid) or today().isoformat()
     kept = None if live or s_["stage"] in ("inquiry", "quoted") else plan_dates(sid)
     kept = kept if kept and len(kept) == n_ else None
@@ -2994,20 +4030,136 @@ def row_type(row):
     except (IndexError, KeyError):
         return None
 
-def owed_now(stage, t, shoot_date=None, stype=None):
+def owed_now(stage, t, shoot_date=None, stype=None, sid=None):
 
     if stype in C.BEFORE_TYPES and shoot_date and stage == "booked":
-        return t["due"] > 0.005 and (balance_due_date(shoot_date, stype) or "9999") <= today().isoformat()
+        return t["due"] > 0.005 and (balance_due_date(shoot_date, stype, terms_of=sid) or "9999") <= today().isoformat()
     if shoot_date and shoot_date > today().isoformat() and stage not in ("delivered", "closed"):
         return False
     return stage in OWED_STAGES and t["due"] > 0.005
 
 def owed_billed(s, t):
 
-    return owed_now(s["stage"], t, s["shoot_date"], row_type(s)) and bool(invoice_went(s["id"]))
+    return owed_now(s["stage"], t, s["shoot_date"], row_type(s), s["id"]) and bool(invoice_went(s["id"]))
 
-def balance_due_date(shoot_date, stype=None, issued=None, sid=None):
+PICKS_DAYS = "picks_days"
 
+def picks_in(s):
+
+    return any((s[k_] or "").strip() for k_ in ("favorites", "retouch_picks", "veto"))
+
+def picks_day(sid):
+
+    s_ = q("SELECT household_id, favorites, retouch_picks, veto FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_ or not picks_in(s_):
+        return None
+    r_ = q("""SELECT MIN(at) a FROM audit WHERE household_id=? AND session_id=? AND (action LIKE 'Picks received from the gallery%'
+              OR action LIKE 'Picks recorded from the client%')""", (s_["household_id"], sid), one=True)
+    if r_ and r_["a"]:
+        return r_["a"][:10]
+    try:
+        return json.loads(setting(PICKS_DAYS) or "{}").get(str(sid))
+    except (ValueError, AttributeError):
+        return None
+
+def _note_picks_day(sid):
+
+    try:
+        days_ = json.loads(setting(PICKS_DAYS) or "{}")
+    except ValueError:
+        days_ = {}
+    days_ = {k_: v_ for k_, v_ in days_.items() if q("SELECT 1 FROM sessions WHERE id=?", (k_,), one=True)}
+    days_[str(sid)] = today().isoformat()
+    x("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)", (PICKS_DAYS, json.dumps(days_)))
+
+DUE_TERMS = "due_terms"
+SETTLED_SQL = """(s.stage IN ('delivered','closed') OR EXISTS (SELECT 1 FROM doc_numbers n WHERE n.session_id=s.id)
+                  OR EXISTS (SELECT 1 FROM documents x WHERE x.kind='agreement' AND x.status='signed' AND x.session_id IN (s.id, s.plan_of))
+                  OR EXISTS (SELECT 1 FROM payments p WHERE p.voided IS NULL AND p.kind != 'refund' AND p.session_id IN (s.id, s.plan_of)))"""
+
+@functools.lru_cache(maxsize=2)
+def _due_read(raw):
+    return json.loads(raw or "{}")
+
+def _terms_now():
+    return dict(net=C.BALANCE_NET_DAYS, before=C.BALANCE_BEFORE_DAYS,
+                types={k_: [*C.delivery_promise(k_), *C.delivery_promise(k_ or "-", True)] for k_ in ["", *(t_["key"] for t_ in C.TYPES)]})
+
+def due_terms(sid):
+
+    k_ = _due_read(setting(DUE_TERMS)) if sid is not None else {}
+    if str(sid) in k_.get("kept", {}):
+        return k_["sets"][k_["kept"][str(sid)]]
+    if k_ and k_["now"] != _terms_now() and q("SELECT 1 FROM sessions s WHERE id=? AND " + SETTLED_SQL, (sid,), one=True):
+        return k_["now"]
+    return None
+
+def promise_of(sid, stype, event=False):
+
+    v_ = (due_terms(sid) or {}).get("types")
+    v_ = v_ and v_.get(stype, v_[""])
+    return tuple(v_[2:] if event else v_[:2]) if v_ else C.delivery_promise(stype, event)
+
+def _keep_due_terms():
+    k_, now_ = json.loads(setting(DUE_TERMS) or "{}"), _terms_now()
+    if k_.get("now") == now_:
+        return
+    if k_:
+        kept_ = {str(r_["id"]): len(k_["sets"]) for r_ in q("SELECT id FROM sessions s WHERE " + SETTLED_SQL) if str(r_["id"]) not in k_["kept"]}
+        if kept_:
+            k_["sets"].append(k_["now"])
+            k_["kept"].update(kept_)
+    x("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)",
+      (DUE_TERMS, json.dumps(dict(dict(sets=[], kept={}), **dict(k_, now=now_)))))
+
+def delivery_date(day, stype, event=False, sid=None):
+
+    return C.days_after(d(day[:10]), *promise_of(sid, stype, event)).isoformat()
+
+def counts_from_picks(sid):
+
+    return not (_agreement_terms_old(sid) or _agreement_terms_old(plan_head(sid)))
+
+def picks_awaited(sid):
+
+    return any(st_[:2] == ("auto", "favorites") for v_ in flow_for(sid).values() for st_ in v_) and not q(
+        "SELECT 1 FROM step_closes WHERE session_id=? AND step='favorites'", (sid,), one=True)
+
+def photos_due(sid):
+
+    s_ = q("SELECT type, event_id, shoot_date, favorites, retouch_picks, veto FROM sessions WHERE id=?", (sid,), one=True)
+    event = bool(s_["event_id"])
+    picks = counts_from_picks(sid)
+    if picks and picks_in(s_):
+        day = picks_day(sid)
+        return delivery_date(max(day, (s_["shoot_date"] or day)[:10]), s_["type"], event, sid) if day else None
+    if not s_["shoot_date"] or picks and picks_awaited(sid):
+        return None
+    return delivery_date(s_["shoot_date"], s_["type"], event, sid)
+
+def date_retouching(sid):
+
+    t_ = q("""SELECT id, due, offset_days FROM tasks WHERE session_id=? AND own=0 AND title=? AND done IS NULL
+              AND COALESCE(offset_days, ?)=?""", (sid, RETOUCH_TASK, C.RETOUCH_STEP_WAS[2], C.RETOUCH_STEP_WAS[2]), one=True)
+    if not t_:
+        return
+    s_ = q("SELECT stage, favorites, retouch_picks, veto FROM sessions WHERE id=?", (sid,), one=True)
+    if s_["stage"] in ("closed", "lost"):
+        return
+    due = photos_due(sid)
+    if due is None and picks_in(s_) and not picks_day(sid):
+        if t_["due"]:
+            due = t_["due"]
+        else:
+            _note_picks_day(sid)
+            due = photos_due(sid)
+    if due != t_["due"] or t_["offset_days"] is not None:
+        x("UPDATE tasks SET due=?, offset_days=NULL WHERE id=?", (due, t_["id"]))
+
+def balance_due_date(shoot_date, stype=None, issued=None, sid=None, picks=True, terms_of=None):
+
+    terms = due_terms(sid if terms_of is None else terms_of) or {}
+    net, before = terms.get("net", C.BALANCE_NET_DAYS), terms.get("before", C.BALANCE_BEFORE_DAYS)
     if stype in C.NET_TERMS_TYPES and issued is None and sid is not None:
         inv_ = q("SELECT number, issued FROM doc_numbers WHERE session_id=? AND kind='INV'", (sid,), one=True)
         if not inv_ or not inv_["issued"]:
@@ -3017,15 +4169,16 @@ def balance_due_date(shoot_date, stype=None, issued=None, sid=None):
             return printed
         issued = inv_["issued"]
     if issued and stype in C.NET_TERMS_TYPES:
-        return (d(issued) + timedelta(days=C.BALANCE_NET_DAYS)).isoformat()
+        return (d(issued) + timedelta(days=net)).isoformat()
     if not shoot_date:
         return None
     if stype in C.BEFORE_TYPES:
-        return (d(shoot_date) - timedelta(days=C.BALANCE_BEFORE_DAYS)).isoformat()
+        return (d(shoot_date) - timedelta(days=before)).isoformat()
     if stype in C.NET_TERMS_TYPES:
-        return (d(shoot_date) + timedelta(days=C.BALANCE_NET_DAYS)).isoformat()
-    days = C.delivery_days(stype)
-    return (d(shoot_date) + timedelta(days=days)).isoformat()
+        return (d(shoot_date) + timedelta(days=net)).isoformat()
+    if sid is not None and picks and counts_from_picks(sid) and (day := picks_day(sid)):
+        return delivery_date(max(day, shoot_date[:10]), stype, sid=sid)
+    return delivery_date(shoot_date, stype, sid=sid if terms_of is None else terms_of)
 
 def _issued_due(number):
 
@@ -3098,12 +4251,12 @@ def refund_hold_state(sid):
     return dict(choice=choice, owed=_blocked_for(t_, choice), if_released=_blocked_for(t_, "release"),
                 if_held=_blocked_for(t_, "hold"))
 
-def balance_rule(stype, sid=None, doc="agreement"):
+def balance_rule(stype, sid=None, doc="agreement", old=None):
 
     n_ = installments_of(sid) if sid else None
     if n_ and n_ >= 2 and not installment_schedule(sid):
         n_ = 1
-    return C.balance_text(stype, n_, doc)
+    return C.balance_text(stype, n_, doc, old=bool(sid and _from_before_20(sid)) if old is None else old)
 
 def gallery_expires(s):
 
@@ -3174,6 +4327,7 @@ def schedule_tasks(sid, fair=False, only=()):
         if due != t["due"]:
             db().execute("UPDATE tasks SET due=? WHERE id=?", (due, t["id"]))
     _commit()
+    date_retouching(sid)
 
 def ensure_event_task(eid, stage, title, off, sort):
     if not q("SELECT 1 FROM tasks WHERE event_id=? AND stage=? AND title=?", (eid, stage, title), one=True):
@@ -3206,6 +4360,17 @@ def flow_for(sid, full=False):
     return {st: [x_ for x_ in steps if not (x_[0] == "auto" and x_[1] in gal)] for st, steps in f_.items()}
 
 RETOUCH_TASK = "Send retouched photos"
+
+NO_PICKS_ACTION = "Deliver without picks: the next build is the download gallery"
+
+def delivered_without_picks(sid):
+
+    got = _pre("nopicks", sid, False)
+    if got is not _NONE:
+        return bool(got)
+    return bool(q("SELECT 1 FROM audit WHERE session_id=? AND action=? LIMIT 1", (sid, NO_PICKS_ACTION), one=True))
+
+app.config["delivered_without_picks"] = delivered_without_picks
 RETOUCH_DROP_NOTE = "No retouching for this session"
 
 def retouch_dropped(sid):
@@ -3249,7 +4414,7 @@ def _retouch_off_words(sid):
     amt = (last_["action"].split(": ", 1)[1].split(" ", 1)[0]) if last_ else ""
     return (f"No retouching for this session. Its retouching lines ({amt}) came off the quote."
             + (f" {money(-t_['due'])} already paid is now a credit: refund it, or keep it toward something else."
-               if t_["due"] < -0.005 else "") + " Bring retouching back puts them back.")
+               if t_["due"] < -0.005 else "") + " To put them back, press Bring retouching back.")
 
 def retouch_lines_follow(sid):
 
@@ -3290,14 +4455,18 @@ def _flow_for(sid, full=False):
     s = None if s is _NONE else s
     billing = s["ev_billing"] if s is not None else None
     if s is None:
-        s = q("""SELECT s.id, s.type, s.event_id, s.payer_event, s.plan_of, s.retouch_picks, s.delivery_method, s.gallery_id,
-                        s.gallery_built, s.letter_mailed, s.first_visit, e.billing FROM sessions s
+        s = q("""SELECT s.id, s.type, s.stage, s.event_id, s.payer_event, s.plan_of, s.retouch_picks, s.delivery_method, s.delivery,
+                        s.gallery_id, s.gallery_built, s.letter_mailed, s.first_visit, e.billing FROM sessions s
                  LEFT JOIN events e ON e.id=s.event_id WHERE s.id=?""", (sid,), one=True)
         billing = s["billing"] if s else None
     if not s:
         return {}
     if s["payer_event"]:
-        return C.ORGANIZER_PAYER_FLOW
+        shoot_ = (q("SELECT shoot_date FROM sessions WHERE id=?", (sid,), one=True) or {"shoot_date": None})["shoot_date"]
+        days_ = ((d(delivery_date(shoot_, s["type"], True, sid)) - d(shoot_[:10])).days if shoot_ else
+                 promise_of(sid, s["type"], True)[0])
+        return {k_: [(*st[:2], days_) if st[1] == ORGANIZER_COPIES else st for st in v_]
+                for k_, v_ in C.ORGANIZER_PAYER_FLOW.items()}
 
     flow = (C.WORKFLOW_RETOUCH if not C.OFFER_RETOUCH and (s["retouch_picks"] or "").strip() else C.WORKFLOW)[s["type"]]
     if retouch_dropped(sid):
@@ -3305,15 +4474,51 @@ def _flow_for(sid, full=False):
         flow = {k_: [st for st in v_ if (st[0], st[1]) not in C.RETOUCH_STEPS or st[1] == RETOUCH_TASK]
                 for k_, v_ in C.WORKFLOW_RETOUCH[s["type"]].items()}
     if gallery_unasked(s, flow):
+        if s["delivery"] and ("auto", "sd_shipped") not in flow.get("delivered", []) and any(
+                st[1] in ("letter_mailed", "gallery_built") for v_ in flow.values() for st in v_):
+
+            flow = dict(flow, delivered=[*flow.get("delivered", []), ("auto", "sd_shipped")])
         flow = {k_: [st for st in v_ if (st[0], st[1]) not in GALLERY_ONLY_STEPS] for k_, v_ in flow.items()}
     elif proofs_only(s, flow):
 
         flow = {k_: [st for st in v_ if (st[0], st[1]) != ("auto", "first_visit")] for k_, v_ in flow.items()}
+    if delivered_without_picks(sid):
+
+        flow = C.without_retouch(flow)
     if s["event_id"] and billing == "families":
         return C.with_family_money(flow)
+    flow = balance_before_flow(flow, s)
     if not full and "plan_of" in s.keys() and s["plan_of"] and billed_on_plan(sid, s["plan_of"]):
         return C.without_money(flow)
     return flow
+
+def offers_proofs(sid, s=None):
+
+    if arca_session.is_arca(db(), sid):
+        return False
+    fav_ = lambda flow: any(st[:2] == ("auto", "favorites") for v_ in flow.values() for st in v_)
+    if fav_(flow_for(sid)):
+        return True
+    if not delivered_without_picks(sid):
+        return False
+    s = s or q("SELECT type FROM sessions WHERE id=?", (sid,), one=True)
+    return bool(s) and (fav_(C.WORKFLOW[s["type"]]) or fav_(C.WORKFLOW_RETOUCH[s["type"]]))
+
+def balance_before_flow(flow, s):
+
+    if s["type"] not in C.BEFORE_TYPES or "stage" not in s.keys() or s["stage"] not in ("inquiry", "quoted", "booked"):
+        return flow
+    step_ = next((st for st in flow.get("shot", []) if st[:2] == ("do", SEND_TASKS["invoice"])), None)
+    if step_ is None:
+        return flow
+    out = dict(flow)
+    out["shot"] = [st for st in flow["shot"] if st is not step_]
+    out["booked"] = list(flow.get("booked", [])) + [("do", SEND_TASKS["invoice"], -(due_terms(s["id"]) or {}).get("before", C.BALANCE_BEFORE_DAYS))]
+    return out
+
+def balance_before_step(s):
+
+    return s["type"] in C.BEFORE_TYPES and s["stage"] in ("inquiry", "quoted", "booked")
 
 GALLERY_ONLY_STEPS = {("auto", "gallery_built"), ("auto", "letter_mailed"), ("auto", "first_visit")}
 
@@ -3453,6 +4658,8 @@ def _sdocs(ctx, kind):
             return False
     return bool(docs) and all(dd["status"] == "signed" for dd in docs)
 
+CAME_IN_AFTER_ALL = ("deposit_paid", "agreement_signed", "releases_signed")
+
 def _quoted(c):
     return c["t"]["quoted"] > 0 or bool(q("SELECT 1 FROM lines WHERE session_id=? AND kind != 'discount'", (c["s"]["id"],), one=True))
 
@@ -3489,7 +4696,7 @@ def prefetch_workflows(sids):
         return
     ids_ = json.dumps(sids)
     IN = "session_id IN (SELECT value FROM json_each(?))"
-    pre = dict(ids=set(sids), sess={}, docs={}, nlog={}, tasks={}, own={}, flow={}, closes={}, slog={})
+    pre = dict(ids=set(sids), sess={}, docs={}, nlog={}, tasks={}, own={}, flow={}, closes={}, slog={}, nopicks={})
     for r_ in q("""SELECT s.*, h.name AS household, h.address AS address, e.name AS event_name, e.billing AS ev_billing
                    FROM sessions s JOIN households h ON h.id = s.household_id LEFT JOIN events e ON e.id = s.event_id
                    WHERE s.id IN (SELECT value FROM json_each(?))""", (ids_,)):
@@ -3506,6 +4713,8 @@ def prefetch_workflows(sids):
         pre["closes"].setdefault(r_["session_id"], []).append(r_)
     for r_ in q(f"SELECT id, session_id, stage, era, at FROM stage_log WHERE {IN} ORDER BY id", (ids_,)):
         pre["slog"].setdefault(r_["session_id"], []).append(r_)
+    for r_ in q(f"SELECT DISTINCT session_id FROM audit WHERE {IN} AND action=?", (ids_, NO_PICKS_ACTION)):
+        pre["nopicks"][r_["session_id"]] = True
     pre["galleries_on"], pre["rules_mark"] = C.galleries_on(), rules_mark()
     g.wf_pre = pre
 
@@ -3521,11 +4730,37 @@ def _pre(part, sid, empty=_NONE):
         return _NONE
     return pre[part].get(sid, empty)
 
+def event_each(s_):
+
+    ev_ = q("SELECT * FROM events WHERE id=?", (s_["payer_event"],), one=True) if s_["payer_event"] and not s_["event_id"] else None
+    return "" if not ev_ else "person" if event_nouns(ev_)[0] == "person" else "family"
+
+def event_rights_agreed(s_):
+
+    if not s_ or s_["event_id"] or not s_["payer_event"]:
+        return ""
+    v_ = signed_copy("agreement", s_["id"]) or {}
+    return v_["event_rights"] if isinstance(v_.get("event_rights"), str) and v_["event_rights"] else \
+        event_rights_text(s_["payer_event"], voice="organizer", old=_words_said(s_["id"]) < 2)
+
+def photo_owner(sid):
+
+    s_ = q("SELECT id, event_id, payer_event FROM sessions WHERE id=?", (sid,), one=True)
+    said = event_rights_agreed(s_)
+    if not said and s_ and s_["event_id"]:
+        said = event_rights_text(s_["event_id"], voice="organizer")
+    if said:
+        return ("organizer" if said.startswith("When the balance is paid in full, I transfer to the organizer") else
+                "studio" if said in (C.EVENT_RIGHTS["families"], C.EVENT_RIGHTS_PEOPLE["families"]) else "custom")
+    return "studio" if licensed(sid) else "client"
+
 def licensed(sid):
 
     s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)
     if not s_:
         return False
+    if event_rights_agreed(s_):
+        return photo_owner(sid) != "organizer"
     refs = [s_["id"]] + ([s_["plan_of"]] if "plan_of" in s_.keys() and s_["plan_of"] else [])
     for ref_ in refs:
         r_ = q("SELECT data FROM doc_snapshots WHERE kind='agreement' AND ref=?", (ref_,), one=True)
@@ -3660,6 +4895,8 @@ def _workflow(sid, only_now=False):
                     booking_due(sid, s) if (st == "booked" and step[1] in ("agreement_signed", "releases_signed")) else \
                     balance_due_date(s["shoot_date"], s["type"], sid=sid) if step[1] == "balance_paid" else None
                 done_, out_ = bool(ov) or fn(ctx), ov if ov and ov != "done" else None
+                if out_ and step[1] in CAME_IN_AFTER_ALL and fn(ctx) and (step[1] != "deposit_paid" or ctx["t"]["paid"] > 0.005):
+                    out_ = None
                 na_why_ = ""
                 if step[1] == "letter_mailed" and not done_ and (s["first_visit"] or s["favorites"] or s["retouch_picks"] or s["veto"]):
                     done_, na_why_ = True, "gallery opened"
@@ -3693,7 +4930,7 @@ def _workflow(sid, only_now=False):
                                       outcome=r["outcome"] if r["outcome"] not in (None, "done") and not paid_ and not app_na_ else None,
                                       na_why="nothing picked to retouch" if no_rt_ else
                                       (r["outcome_note"] or "")[len("Settled: "):] if app_na_ else "",
-                                      settled="paid in full" if paid_ else why_,
+                                      settled="paid in full" if paid_ else why_, paid_first=bool(paid_),
                                       off=r["outcome"] == "na" and r["outcome_note"] == OFF_NOTE,
                                       declinable=r["title"] in CLIENT_DECLINABLE,
                                       undo=bool(r["done"]) and r["outcome"] not in (None, "done") and not paid_ and not app_na_))
@@ -3729,17 +4966,18 @@ def _workflow(sid, only_now=False):
 def delivery_ahead(st_, s):
 
     if st_.get("key") == "sd_shipped":
-        return C.delivery_method(s["type"], s["delivery_method"]) in PHYSICAL_HOW
+        return bool(s["delivery"]) or C.delivery_method(s["type"], s["delivery_method"]) in PHYSICAL_HOW
     return st_["label"] == "Send retouched photos" and bool((s["retouch_picks"] or "").strip())
 
 def create_session(household_id, type_, stage="inquiry", title="", shoot_date=None, event_id=None,
                    subject_ids=()):
     from plugins.gallery import suggest_codeword
     sid = x("""INSERT INTO sessions (id, household_id, type, stage, title, shoot_date, event_id, gallery_id, created, stage_changed,
-                                     gallery_codeword)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-            (next_id("sessions"), household_id, type_, stage, title, shoot_date or None, event_id, sealed.link_id("g"), now_local(),
-             now_local(), suggest_codeword()))
+                                     gallery_codeword, delivery_method)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (next_id("sessions"), household_id, type_, stage, title, shoot_date or None, event_id, signata.link_id("g"), now_local(),
+             now_local(), "" if C.link_alone(type_) else suggest_codeword(),
+             C.delivery_default(type_)))
     for pid in subject_ids:
         x("INSERT OR IGNORE INTO session_people VALUES (?,?)", (sid, pid))
     x("INSERT INTO stage_log (session_id, stage, at) VALUES (?,?,?)", (sid, stage, today().isoformat()))
@@ -4008,16 +5246,13 @@ def retouch_owed_step(sid):
 def advance(sid, log=True):
 
     moves = []
+    sure_ = clock_steady()
+    if not sure_ and not has_request_context():
+        return moves
     retouch_owed_step(sid)
+    if sure_:
+        date_retouching(sid)
     settle_steps(sid)
-    s0 = q("SELECT stage, shoot_date FROM sessions WHERE id=?", (sid,), one=True)
-    if s0 and s0["stage"] == "shot" and s0["shoot_date"] and s0["shoot_date"] > today().isoformat() and not marked_shot(sid):
-        set_stage(sid, "booked")
-        audit(f"Moved back to Booked (the shoot is {nice(s0['shoot_date'])}, still ahead)", sid=sid, who="Lumen Aureum")
-        try:
-            session["notice"] = f"Still Booked: the shoot is {nice(s0['shoot_date'])}."
-        except RuntimeError:
-            pass
     for _ in range(len(C.STAGES) + 1):
         s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)
         if not s_ or s_["stage"] not in C.STAGES:
@@ -4032,7 +5267,7 @@ def advance(sid, log=True):
         if picks and s_["stage"] == "booked" and not been_delivered(sid):
 
             to = "shot"
-            if not can_enter("shot", s_["shoot_date"], sid):
+            if not sure_ or not can_enter("shot", s_["shoot_date"], sid):
                 return moves
 
             why_ = "the client's picks came in"
@@ -4068,6 +5303,48 @@ def advance(sid, log=True):
         moves.append((w["next_stage"], why_))
     return moves
 
+def shoot_date_set(sid, was, now):
+
+    if (was or "")[:10] != (now or "")[:10]:
+        g.setdefault("shoot_moved", []).append(sid)
+
+def _dates_moved():
+    for sid in g.pop("shoot_moved", None) or ():
+        s0 = q("SELECT stage, shoot_date FROM sessions WHERE id=?", (sid,), one=True)
+        if (s0 and s0["stage"] == "shot" and s0["shoot_date"] and s0["shoot_date"] > today().isoformat()
+                and not marked_shot(sid) and clock_steady()):
+            set_stage(sid, "booked")
+            audit(f"{BACK_TO_BOOKED}{nice(s0['shoot_date'])}, still ahead)", sid=sid, who="Lumen Aureum")
+            session["notice"] = f"Still Booked: the shoot is {nice(s0['shoot_date'])}."
+
+BACK_TO_BOOKED = "Moved back to Booked (the shoot is "
+
+def undo_clock_moves():
+
+    for s in q("""SELECT id, shoot_date FROM sessions WHERE stage='booked' AND archived IS NULL AND shoot_date IS NOT NULL
+                  AND substr(shoot_date, 1, 10) <= ? AND COALESCE(date_tentative, 0)=0""", (today().isoformat(),)):
+        last = q("SELECT stage, at FROM stage_log WHERE session_id=? ORDER BY id DESC LIMIT 2", (s["id"],))
+        if [r_["stage"] for r_ in last] != ["booked", "shot"] or not last[0]["at"][:10] < last[1]["at"][:10] <= today().isoformat():
+            continue
+        if not q("SELECT 1 FROM audit WHERE session_id=? AND who='Lumen Aureum' AND action=?",
+                 (s["id"], f"{BACK_TO_BOOKED}{nice(s['shoot_date'])}, still ahead)"), one=True):
+            continue
+        c_ = q("SELECT * FROM charges WHERE session_id=? ORDER BY id DESC LIMIT 1", (s["id"],), one=True)
+        if db().execute("UPDATE sessions SET stage='shot', stage_changed=? WHERE id=? AND stage='booked'",
+                        (now_local(), s["id"])).rowcount != 1:
+            continue
+        x("INSERT INTO stage_log (session_id, stage, at) VALUES (?, 'shot', ?)", (s["id"], last[1]["at"]))
+        amt, number, label, _day = _charge_target(s["id"])
+        if (c_ and c_["amount"] < 0 and (c_["label"] or "").endswith(" withdrawn") and c_["at"][:10] == last[0]["at"][:10]
+                and abs(amt) > 0.005):
+            x("INSERT INTO charges (session_id, at, amount, number, label) VALUES (?,?,?,?,?)",
+              (s["id"], c_["at"], round(amt, 2), number, label))
+        g.pop("tot_cache", None)
+        money_changed(s["id"])
+        hooks.fire("stage_changed", s["id"], "booked", "shot")
+        audit(f"Moved back to Shot: it was shot on {nice(s['shoot_date'])}. This computer's date had been wrong, and that "
+              "had sent it back to Booked. Its charge is back too.", sid=s["id"], who="Lumen Aureum")
+
 def files_reached(s_, w):
 
     if s_["sd_shipped"]:
@@ -4077,6 +5354,15 @@ def files_reached(s_, w):
 
 MARKED_SHOT = "Marked shot before the shoot date"
 
+SHOT_DATE_KEPT = ", shot on that date"
+
+def far_early(s):
+
+    return bool(s and s["stage"] == "booked" and s["shoot_date"]
+                and s["shoot_date"][:10] > (today() + timedelta(days=1)).isoformat())
+
+app.jinja_env.globals["far_early"] = far_early
+
 def marked_shot(sid):
 
     return bool(q("SELECT 1 FROM audit WHERE session_id=? AND action LIKE ?", (sid, MARKED_SHOT + "%"), one=True))
@@ -4085,7 +5371,8 @@ def shot_early(s):
 
     if not s or s["stage"] not in ("shot", "delivered", "closed") or not s["shoot_date"]:
         return None
-    r_ = q("SELECT MIN(at) a FROM audit WHERE session_id=? AND action LIKE ?", (s["id"], MARKED_SHOT + "%"), one=True)
+    r_ = q("SELECT MIN(at) a FROM audit WHERE session_id=? AND action LIKE ? AND action NOT LIKE ?",
+           (s["id"], MARKED_SHOT + "%", "%" + SHOT_DATE_KEPT), one=True)
     day_ = (r_["a"] or "")[:10] if r_ else ""
     return day_ if day_ and day_ < s["shoot_date"][:10] else None
 
@@ -4169,6 +5456,8 @@ def move_on(sid, to, why, who="Owner", log=True):
             x("UPDATE tasks SET done=?, outcome='na', outcome_note='Settled: not needed after the shoot' WHERE id=? AND done IS NULL",
               (today().isoformat(), t_["id"]))
             not_needed.append(t_["title"])
+    if forward and to in OWED_STAGES and old in ("inquiry", "quoted", "booked"):
+        _balance_invoice_again(sid)
     if forward and to == "delivered":
 
         for g_ in workflow(sid)["stages"]:
@@ -4191,8 +5480,9 @@ def move_on(sid, to, why, who="Owner", log=True):
                                                          (sid, to))])
     if log:
         still = [st_["label"] for st_ in workflow(sid)["carried"]] if forward else []
-        line = f"Moved to {C.STAGE_LABELS.get(to, to)}: {why}." + (f" Still open: {', '.join(map(step_says, still))}." if still else "") + (
-            f" Not needed: {', '.join(map(step_says, not_needed))}." if not_needed else "")
+        line = f"Moved to {C.STAGE_LABELS.get(to, to)}" + ("." if why == "shoot done" else f": {why}.") + (
+            f" Still open: {', '.join(map(open_says, still))}." if still else "") + (
+            f" Not needed: {', '.join(map(open_says, not_needed))}." if not_needed else "")
         audit_after(line, sid=sid, who=who)
     return True
 
@@ -4213,11 +5503,16 @@ def advance_all(force=False):
     if not force and _t.time() - _ADV["at"] < 300:
         return
     _ADV["at"] = _t.time()
+    if not clock_ok():
+        return
+    undo_clock_moves()
     for r in q("SELECT id FROM sessions WHERE stage NOT IN ('closed','lost') AND archived IS NULL"):
         advance(r["id"])
 
 def _advance_after_post(resp):
 
+    if g.get("shoot_moved") and resp.status_code < 400 and datakey.is_unlocked() and _unlocked_once:
+        _dates_moved()
     if (request.method == "POST" and resp.status_code < 400 and datakey.is_unlocked() and _unlocked_once
             and request.endpoint not in QUIET_ENDPOINTS | NO_ADVANCE_ENDPOINTS | app.config.get("quiet_endpoints", set())):
         try:
@@ -4309,15 +5604,16 @@ def _needs_you():
                 continue
             seen[r["event_id"]] = dict(s=r, n=1, event=True)
             shoots.append(seen[r["event_id"]])
-        else:
+        elif r["stage"] not in OWED_STAGES:
             shoots.append(dict(s=r, n=1, event=False))
     out["shoots"] = shoots
     out["paperwork"] = q("""SELECT doc.*, s.id AS sid, s.shoot_date, h.name AS household, COALESCE(NULLIF(doc.covers, ''), p.name) AS person
         FROM documents doc JOIN sessions s ON s.id=doc.session_id JOIN households h ON h.id=s.household_id
         LEFT JOIN people p ON p.id=doc.about_person
         WHERE doc.status != 'signed' AND s.stage NOT IN ('lost','closed')
+          AND doc.kind NOT IN (SELECT value FROM json_each(?))
           AND s.shoot_date IS NOT NULL AND s.shoot_date <= ? ORDER BY s.shoot_date""",
-                         ((t + timedelta(days=14)).isoformat(),))
+                         (json.dumps(list(studiodocs.NOT_CLIENT)), (t + timedelta(days=14)).isoformat()))
     owing = []
     for s in q("""SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id
                   WHERE s.stage IN ('shot','delivered','closed')"""):
@@ -4365,18 +5661,16 @@ MARKABLE = {"gallery_built": "Mark built", "letter_mailed": "Mark mailed", "firs
 
 THEIR_STEPS = {"Intake answered", "Client said yes", "Agreement signed", "Releases signed", "Deposit received",
                "Client opened the gallery", "Picks received", "Paid in full"}
-THEIR_WORDS = {"Intake answered": "Intake answers", "Client said yes": "Quote accepted", "Agreement signed": "Agreement signed",
-               "Releases signed": "Releases signed", "Deposit received": "Collect the deposit", "Client opened the gallery": "Gallery opened",
-               "Picks received": "Picks sent", "Paid in full": "Balance paid"}
 def todo_word(label):
 
     return C.dw(hooks.step_labels.get(label) or TODO_WORDS.get(label, label))
 
 TODO_WORDS = {"First contact logged": "Log the first contact", "Intake answered": "Get the intake answers",
-              "Quote built": "Build the quote", "Agreement signed": "Get the agreement signed",
+              "Quote built": "Build the quote", "Send quote": "Send the quote", "Client said yes": "Get their answer on the quote",
+              "Agreement signed": "Get the agreement signed",
               "Releases signed": "Get the releases signed", "Deposit received": "Collect the deposit",
-              "Shoot date set": "Pick a shoot date", "Gallery built": "Build gallery",
-              "QR letter mailed": "Mail QR letter", "Client opened the gallery": "Client opens the gallery",
+              "Shoot date set": "Pick a shoot date", "Gallery built": "Build gallery", "Send invoice": "Send the invoice",
+              "QR letter mailed": "Mail the QR letter", "Client opened the gallery": "Client opens the gallery",
               "SD card shipped": "Ship SD card",
               "Picks received": "Get their picks",
               "Paid in full": "Collect the balance",
@@ -4385,13 +5679,31 @@ TODO_WORDS = {"First contact logged": "Log the first contact", "Intake answered"
               "Send session details": "Send the session sheet",
               "Back up photos": "Upload original photos", "Edit": "Upload edited photos"}
 
-STEP_SAYS = {"Send session details": "Send the session sheet", "Back up photos": "Upload original photos",
-             "Edit": "Upload edited photos"}
+THEIR_WORDS = {k_: TODO_WORDS.get(k_, k_) for k_ in THEIR_STEPS}
 
 def step_says(label):
-    return C.dw(STEP_SAYS.get(label, label))
+    return todo_word(label)
 
-app.jinja_env.globals["step_says"] = step_says
+DONE_SAYS = {"Send quote": "Quote sent", "Client said yes": "Quote accepted", "Send session details": "Session sheet sent", "Send invoice": "Invoice sent",
+             "Send retouched photos": "Retouched photos sent", "Confirm time and place": "Time and place confirmed",
+             "Confirm access": "Access confirmed", "Plan locations": "Locations planned",
+             "Confirm the venue's photo rules": "Venue's photo rules confirmed",
+             "Scout the venue, dial in settings": "Venue scouted", "Back up photos": "Originals backed up",
+             "Edit": "Edited photos uploaded", "Deliver the organizer's copies": "Organizer's copies delivered"}
+OPEN_SAYS = {"First contact logged": "First contact", "Intake answered": "Intake answers", "Quote built": "Quote",
+             "Client said yes": "Their answer on the quote", "Shoot date set": "Shoot date", "Agreement signed": "Agreement",
+             "Releases signed": "Releases", "Deposit received": "Deposit", "Gallery built": "Gallery",
+             "QR letter mailed": "QR letter", "Paid in full": "Balance", "Client opened the gallery": "First gallery visit",
+             "Picks received": "Picks", "Files delivered": "File delivery", "Send session details": "Session sheet",
+             "Send invoice": "Invoice", "Send retouched photos": "Retouched photos"}
+
+def done_says(label):
+    return C.dw(DONE_SAYS.get(label, label))
+
+def open_says(label):
+    return C.dw(OPEN_SAYS[label]) if label in OPEN_SAYS else todo_word(label)
+
+app.jinja_env.globals.update(step_says=step_says, done_says=done_says, open_says=open_says)
 
 def row_word(label):
 
@@ -4419,6 +5731,13 @@ def client_step_sent(s, key):
         return bool(q("SELECT 1 FROM invoice_sent WHERE session_id=?", (sid,), one=True)
                     or q("SELECT 1 FROM payments WHERE session_id=? AND voided IS NULL", (sid,), one=True))
     return True
+
+def intake_questions(stype, answers):
+
+    qs = list(C.INTAKE.get(stype) or [])
+    return ([C.WHO_IS_COMING] if (answers.get("who") or "").strip() and "who" not in dict(qs) else []) + qs
+
+app.jinja_env.globals["intake_questions"] = intake_questions
 
 def intake_draft(sid):
 
@@ -4464,7 +5783,7 @@ def _theirs_after_send(a, s, key, tt):
         if len(rel_) == 1:
             a.update(what="Send the release", doc=url_for("release_doc", did=rel_[0]["id"]), doc_verb="Send the release", doc_here=False)
         else:
-            a.update(what=f"Send the {len(rel_)} releases", doc=url_for("session_edit", sid=sid) + "#paperwork",
+            a.update(what=f"Send the {len(rel_)} releases", doc=stage_url(sid) + "&show=paperwork#paperwork",
                      doc_verb=f"Send the {len(rel_)} releases", doc_here=True)
     elif key == "deposit_paid":
         for k_ in ("form", "href"):
@@ -4478,9 +5797,12 @@ app.config.setdefault("quiet_endpoints", set()).add("session_intake_send")
 def session_intake_send(sid):
 
     s_ = q("SELECT household_id FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    mail_ = intake_draft(sid)
+    if not mail_:
+        return _refuse("This client has no email address, so nothing was sent. Add one on the client page first.",
+                       safe_back(request.form.get("back")) or url_for("home"))
     x("INSERT INTO log (household_id, session_id, channel, summary, at) VALUES (?,?,?,?,?)",
       (s_["household_id"], sid, "email", INTAKE_SENT, datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")))
-    mail_ = intake_draft(sid)
     if request.form.get("mail") and mail_:
         return redirect(mail_, code=303)
     return redirect(safe_back(request.form.get("back")) or url_for("home"))
@@ -4492,11 +5814,20 @@ def docs_mark_sent(sid):
     if kind_ not in ("agreement", "release"):
         abort(400)
     ref_ = plan_head(sid) if kind_ == "agreement" else sid
+    ask_ = parent_question(ref_) if kind_ == "agreement" else None
+    if ask_:
+        session["notice"] = ask_["text"] + " Answer that first; it was not marked sent."
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(safe_back(request.form.get("back")) or stage_url(sid))
     day = today().isoformat()
     did_ = request.values.get("did", "")
     if kind_ == "agreement" and request.values.get("again") and agreement_changed(sid):
 
+        keep_deposit_said(ref_, again=True)
         x("UPDATE documents SET sent=? WHERE session_id=? AND kind='agreement' AND status='sent'", (day, ref_))
+    if kind_ == "agreement":
+        keep_deposit_said(ref_)
     x("UPDATE documents SET sent=?, status=CASE WHEN status='needed' THEN 'sent' ELSE status END WHERE session_id=? AND kind=?"
       " AND sent IS NULL" + (" AND id=?" if did_.isdigit() else ""), (day, ref_, kind_) + ((int(did_),) if did_.isdigit() else ()))
     if kind_ == "agreement":
@@ -4504,13 +5835,17 @@ def docs_mark_sent(sid):
     return redirect(safe_back(request.form.get("back")) or stage_url(sid))
 
 AGREEMENT_FACTS = (("date", "the date"), ("time", "the start time"), ("place", "the place"), ("price", "the price"),
-                   ("delivery", "how the files go"))
+                   ("delivery", "how the files are delivered"))
 
 def agreement_facts(sid):
 
     a = agreement_view(plan_head(sid))
     return dict(date=a.get("shoot_date_long") or "", time=a.get("start_time") or "", place=a.get("stops") or "",
                 price=round(float(a.get("total") or 0), 2), delivery=a.get("delivery") or "",
+                deposit_paid=bool(a.get("deposit_paid")),
+                minors=bool(a.get("minors_said")),
+                only_minors=a.get("only_minors") or "",
+                words=a.get("words") or 1,
                 terms=hashlib.sha256(str(a.get("custom") or "").encode()).hexdigest()[:16])
 
 def keep_agreement_sent(ref):
@@ -4534,9 +5869,12 @@ def agreement_changed(sid):
         was = json.loads(r_["data"]) if r_ else None
     except ValueError:
         was = None
-    if not isinstance(was, dict):
+    if agreement_terms_behind(sid):
+        return dict(sent=nice(max(r_["sent"] for r_ in rows_ if r_["sent"])), what="the terms")
+    if not isinstance(was, dict) or "terms" not in was:
         return None
-    now_ = agreement_facts(ref_)
+    with _reading("agreement_as_sent", ref_):
+        now_ = agreement_facts(ref_)
     what = [w_ for k_, w_ in AGREEMENT_FACTS if str(was.get(k_, "")) != str(now_[k_])]
     if not what and was.get("terms") != now_["terms"]:
         what = ["the terms"]
@@ -4545,6 +5883,8 @@ def agreement_changed(sid):
     return dict(sent=nice(max(r_["sent"] for r_ in rows_ if r_["sent"])), what=oxford(what))
 
 app.jinja_env.globals["agreement_changed"] = agreement_changed
+
+DEPOSIT_INVOICE_SENT = "Marked the deposit invoice sent"
 
 @app.post("/session/<int:sid>/invoice/deposit-sent")
 def deposit_invoice_sent(sid):
@@ -4698,7 +6038,7 @@ def session_pencil(sid):
         until_ = (_pencil_until_in(f.get("until"), t_) if f.get("until")
                   else (today() + timedelta(days=C.PENCIL_DAYS)).isoformat())
         if not until_:
-            refuse_ = "Not saved: pick a day from today on."
+            refuse_ = "Pick a day from today on. Nothing was saved."
         else:
             x("UPDATE sessions SET pencil_until=? WHERE id=?", (until_, sid))
     elif act == "extend":
@@ -4714,6 +6054,7 @@ def session_pencil(sid):
 OPEN_WORDS = (
     ("/prints/order/", "Open the print order"), ("/prints/review", "Review the print orders"),
     ("/settings/prints", "Open print prices"), ("/settings/plugins", "Open plugins"), ("/galleries/move", "Open moving galleries"),
+    ("/signing-links", "Open signing links"),
     ("/session/", "Open the session"), (("/client", "/c/"), "Open the client page"), ("/event", "Open the event"),
     (("/settings", "/setup/"), "Open settings"),
 )
@@ -4746,8 +6087,8 @@ def follow_up(s):
     except (ValueError, TypeError, AttributeError):
         total_ = 0.0
     qo_ = quote_of(s["id"]) or {}
-    what_ = (s["title"] or "").strip() or C.SESSION_TYPES.get(s["type"], "session") + " session"
-    lines = [f"I wanted to follow up on the quote I sent on {nice(m_['at'][:10])} for your {what_.lower() if not s['title'] else what_}"
+    title_ = (s["title"] or "").strip()
+    lines = [f"I wanted to follow up on the quote I sent on {nice(m_['at'][:10])} for {('your ' + title_) if title_ else _this_session(s['id'], when=False)}"
              + (f": {money(total_)}" if total_ > 0.005 else "") + "."
              + (f" It is good through {nice(qo_['expires'])}." if qo_.get("expires") else ""),
              "Would you like to go ahead? I'm happy to answer any questions, or to change anything that doesn't fit."]
@@ -4858,6 +6199,9 @@ def invoice_issued_before_15(sid, inv_=None):
 
 def invoice_words(sid, s, t_):
 
+    if "stage" in s.keys() and balance_before_step(s):
+        rest_ = max(round(t_["due"] - max(t_["deposit_short"], 0.0), 2), 0.0)
+        return C.dw(f"Send the balance invoice ({money(rest_)}, {what_for(s)})")
     return f"Send the invoice ({money(t_['due'])} balance, {what_for(s)})"
 
 def owed_detail(sid, s, t_, inv_, unlocks=""):
@@ -4891,7 +6235,7 @@ def quote_locked(sid):
               AND id > (SELECT MIN(id) FROM stage_log WHERE session_id=?)""", (sid, sid), one=True)
     return bool(b_ and b_["a"] and s_["priced_on"] and s_["priced_on"][:10] <= b_["a"][:10])
 
-QUOTE_LOCKED = "The quote was booked, so it stays as agreed. To change it, use Replace the quote (under Details and history). Nothing was changed."
+QUOTE_LOCKED = "The quote was booked, so it stays as agreed. To change it, press Replace the quote under Payments, More, on the client page. Nothing was changed."
 
 def length_words(mins):
 
@@ -4924,8 +6268,9 @@ def letter_gate(s):
     sid = s["id"]
     close_ = dict(sid=sid, step="letter_mailed")
     if not s["gallery_built"] and C.delivery_method(s["type"], s["delivery_method"]) == "link":
-        return dict(what="Mail QR letter once the gallery is built", wait="After the gallery is built", close=close_,
-                    detail="The letter carries the gallery link: build the gallery first.")
+
+        return dict(what="Deliver the photos once the gallery is built", wait="After the gallery is built", close=close_,
+                    detail="The QR letter or the email carries the gallery link: build the gallery first.")
     proofs_ = app.config.get("gallery_proofs")
     if (proofs_ and proofs_(sid)) or proofs_only(s, flow_for(sid)):
         dep = deposit_held(sid)
@@ -4936,9 +6281,18 @@ def letter_gate(s):
         return None
     owed = release_blocked(sid)
     if owed > 0.005:
-        return dict(what="Mail QR letter once paid", wait="After payment", close=close_,
-                    detail=f"The letter carries the gallery link: it goes out once the {money(owed)} balance is paid.")
+        return dict(what="Mail the QR letter once paid", wait="After payment", close=close_,
+                    detail=f"The letter carries the gallery link: it goes out once the {money(owed)} balance is paid."
+                    + (" To let the client pick first, press Upload before payment in the gallery section, then send the link."
+                       if not picks_in(s) and any(st_[1] == "favorites" for v_ in flow_for(sid).values() for st_ in v_) else ""))
     return None
+
+def letter_words(s):
+
+    if C.delivery_method(s["type"], s["delivery_method"]) == "link" and not s["gallery_built"]:
+        return "Deliver the photos once the gallery is built"
+    return next((a_["what"] for a_ in (fn("QR letter mailed", s) for fn in hooks.step_actions)
+                 if a_ and a_.get("what") and not a_.get("collect")), "")
 
 def waive_item(sid):
 
@@ -5018,12 +6372,11 @@ def payment_reminder(s, tt=None, due=None, kind=None):
 
     dep_late = (round(ov_["amount"], 2) if kind == "balance" and not late and not rows_ and ov_["amount"] > 0.005
                 and ov_["amount"] < amount - 0.005 else 0.0)
-    for_ = what_for(s)
     title_ = ((s["title"] if "title" in s.keys() else "") or "").strip()
     when_ = (f" It was due {nice(due)}." if late else f" It is due {nice(due)}.") if due else ""
     if dep_late:
         when_ += C.dw(f" The {money(dep_late)} deposit in it was due {nice(ov_['since'])}.")
-    lines = [f"A quick reminder: the {money(amount)} {what_} for your {for_ if title_ else for_.lower()} is still open.{when_}",
+    lines = [f"A quick reminder: the {money(amount)} {what_} for {('your ' + title_) if title_ else _this_session(sid, when=False)} is still open.{when_}",
              how_to_pay_line()]
     if kind == "balance":
         since_, num_ = payments_since_invoice(sid)
@@ -5106,6 +6459,78 @@ FREE_NOTE = "Settled: there is nothing to pay"
 PLAN_NOTE = "Settled: billed on the plan's quote"
 PLAN_MONEY_TASKS = tuple(st_[1] for st_ in C.MONEY_STEPS if st_[0] == "do")
 
+BALANCE_AGAIN = "Reopened: Send invoice (the one sent before the shoot was for the deposit; now send one for the balance)"
+
+BALANCE_AGAIN_WAS = "Reopened: Send invoice (it went before the shoot for the deposit; send it again for the balance)"
+MARKED_SENT_NOTE = "Settled: the invoice was marked sent"
+
+def _invoice_asks_deposit(sid):
+
+    r_ = q("""SELECT b.data FROM doc_numbers d JOIN bill_snapshots b ON b.number=d.number
+              WHERE d.session_id=? AND d.kind='INV'""", (sid,), one=True)
+    try:
+        data_ = json.loads(r_["data"]) if r_ else None
+        if isinstance(data_, dict) and "deposit_due" in data_:
+            return float(data_["deposit_due"] or 0) > 0.005
+    except (TypeError, ValueError):
+        pass
+    return totals(sid)["deposit_req"] > 0.005
+
+def _copy_asks_deposit(inv_):
+
+    try:
+        return float(json.loads(inv_["data"]).get("deposit_due") or 0) > 0.005
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+def deposit_invoice_answered(sid):
+
+    inv_ = q("""SELECT d.number, d.issued, b.data FROM doc_numbers d JOIN bill_snapshots b ON b.number=d.number
+                WHERE d.session_id=? AND d.kind='INV'""", (sid,), one=True)
+    s_ = q("SELECT type, stage FROM sessions WHERE id=?", (sid,), one=True) if inv_ else None
+    t_ = totals(sid) if s_ else None
+    if not s_ or t_["due"] <= 0.005 or not _copy_asks_deposit(inv_):
+        return None
+    if s_["stage"] in OWED_STAGES:
+        return None if invoice_went(sid) else inv_
+    if balance_before_step(s_) and t_["deposit_short"] <= 0.005 and not invoice_issued_before_15(sid, inv_) and q(
+            "SELECT 1 FROM tasks WHERE session_id=? AND title=? AND done IS NULL", (sid, SEND_TASKS["invoice"]), one=True):
+        return inv_
+    return None
+
+def _retire_deposit_invoice(sid):
+
+    old_ = deposit_invoice_answered(sid)
+    if not old_:
+        return
+    x("UPDATE doc_numbers SET kind='INV-replaced:' || number WHERE session_id=? AND kind='INV'", (sid,))
+    x("DELETE FROM invoice_sent WHERE session_id=?", (sid,))
+    audit(C.dw(f"Invoice {old_['number']} asked for the deposit: the balance invoice replaces it"), sid=sid)
+
+def _replaced_deposit_invoice(sid):
+
+    r_ = q("""SELECT d.number, d.issued, b.sig, b.data FROM doc_numbers d JOIN bill_snapshots b ON b.number=d.number
+              WHERE d.session_id=? AND d.kind LIKE 'INV-replaced:%' ORDER BY d.issued DESC, d.number DESC LIMIT 1""", (sid,), one=True)
+    return r_ if r_ and r_["sig"] == _lines_sig(sid) and _copy_asks_deposit(r_) else None
+
+def _balance_invoice_again(sid):
+
+    if totals(sid)["due"] <= 0.005 or not _invoice_asks_deposit(sid):
+        return
+    if q("SELECT 1 FROM audit WHERE session_id=? AND action IN (?, ?)", (sid, BALANCE_AGAIN, BALANCE_AGAIN_WAS), one=True):
+        return
+    s_ = q("SELECT type FROM sessions WHERE id=?", (sid,), one=True)
+    done_ = q("""SELECT id, outcome_note FROM tasks WHERE session_id=? AND own=0 AND title=? AND done IS NOT NULL
+                 AND COALESCE(outcome, 'done')='done'""", (sid, SEND_TASKS["invoice"]))
+    if s_["type"] in C.BEFORE_TYPES and any(t_["outcome_note"] != MARKED_SENT_NOTE for t_ in done_):
+        return
+    if not done_ and not q("SELECT 1 FROM invoice_sent WHERE session_id=?", (sid,), one=True):
+        return
+    x("DELETE FROM invoice_sent WHERE session_id=?", (sid,))
+    for t_ in done_:
+        x("UPDATE tasks SET done=NULL, outcome=NULL, outcome_note=NULL WHERE id=?", (t_["id"],))
+    audit_after(BALANCE_AGAIN, sid=sid, who="Lumen Aureum")
+
 def settle_steps(sid):
 
     s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)
@@ -5134,7 +6559,10 @@ def settle_steps(sid):
             x("UPDATE tasks SET done=?, outcome='na', outcome_note=? WHERE id=? AND done IS NULL", (day, FREE_NOTE, t_["id"]))
             continue
         why_ = None
-        if t_["title"] == SEND_TASKS["invoice"] and q("SELECT 1 FROM invoice_sent WHERE session_id=?", (sid,), one=True):
+        if t_["title"] == SEND_TASKS["invoice"] and balance_before_step(s_) and q(
+                "SELECT 1 FROM audit WHERE session_id=? AND action=?", (sid, DEPOSIT_INVOICE_SENT), one=True):
+            pass
+        elif t_["title"] == SEND_TASKS["invoice"] and q("SELECT 1 FROM invoice_sent WHERE session_id=?", (sid,), one=True):
             why_ = "the invoice was marked sent"
         elif t_["title"] == SEND_TASKS["invoice"] and invoice_issued_before_15(sid):
             why_ = "the invoice was issued before the update"
@@ -5145,7 +6573,7 @@ def settle_steps(sid):
               (day, f"Settled: {why_}", t_["id"]))
             settled.append((t_["title"], why_))
     for why_ in dict.fromkeys(w_ for _t, w_ in settled):
-        audit_after(f"Done: {', '.join(step_says(t_) for t_, w_ in settled if w_ == why_)} ({why_})", sid=sid, who="Lumen Aureum")
+        audit_after(f"Done: {', '.join(done_says(t_) for t_, w_ in settled if w_ == why_)} ({why_})", sid=sid, who="Lumen Aureum")
 
 def _photo_row(a, st, s):
 
@@ -5157,6 +6585,14 @@ def _photo_row(a, st, s):
         a["note"] = " · ".join(filter(None, [carried, a.get("note") or ""]))
 
 def _photo_row_notes(a, st, s, lab, sid, here):
+    _photo_row_notes_whole(a, st, s, lab, sid, here)
+    drop_ = drop_state(sid, a["drop"]) if a.get("drop") else None
+    if drop_:
+        a["note"] = drop_["words"] + (f" {a['note']}" if a.get("note") else "")
+        if a["drop"] == "raw":
+            a.update(what=todo_word("Back up photos"), verb="Upload to Originals", href=here + "#row-t" + str(st["task_id"]), post=None, fields=None, drop_main=True)
+
+def _photo_row_notes_whole(a, st, s, lab, sid, here):
     if lab == "Back up photos":
         b = backup_state(sid)
         a.update(drop="raw", drop_verb="Browse files for Originals", note="",
@@ -5164,12 +6600,15 @@ def _photo_row_notes(a, st, s, lab, sid, here):
                           confirm=BACKUP_ELSEWHERE_ASK, confirm_sets="sure"))
         if b["n"] and not b["two"]:
 
-            a.update(note=f"{b['n']} file{'' if b['n'] == 1 else 's'} in Originals · Only one copy so far", verb="Add a backup location", href=url_for("setup_step", step="storage"),
+            a.update(what="Back up the originals: only one copy so far",
+                     note=f"{b['n']} file{'' if b['n'] == 1 else 's'} in Originals", verb="Add a backup location", href=url_for("setup_step", step="storage"),
                      post=None, fields=None)
         else:
             a.update(verb="Upload to Originals", href=here + "#row-t" + str(st["task_id"]), post=None, fields=None, drop_main=True)
             if b["n"]:
-                a["note"] = f"On both storage locations: {b['both']} of {b['n']} files in Originals"
+                left_ = b["n"] - b["both"]
+                a["note"] = (f"On both storage locations: {b['both']} of {b['n']} files in Originals"
+                             + (f"; {left_} still to be copied" if left_ > 0 else ""))
     elif lab == "Edit":
         a.update(drop="export", drop_verb="Browse photos for the selection")
         n_ = q("SELECT COUNT(*) n FROM photo_files WHERE session_id=? AND kind='export' AND state='done'", (sid,), one=True)["n"]
@@ -5179,13 +6618,18 @@ def _photo_row_notes(a, st, s, lab, sid, here):
         rs = retouch_state(s)
         if rs["n"] and not rs["all_in"]:
 
-            a.update(what=f"Retouch {rs['n']} photo{'' if rs['n'] == 1 else 's'}", retouch=rs["picks"], detail="",
+            a.update(what=f"Retouch {rs['n']} photo{'' if rs['n'] == 1 else 's'}", retouch=rs["picks"],
+                     detail=(f"The agreement's delivery time is {C.promise_words(*promise_of(sid, s['type'], bool(s['event_id'])))}, counted from the {"client's picks" if counts_from_picks(sid) else 'session'}."
+                             if s["type"] in C.NEEDS_AGREEMENT else ""),
                      note=f"{rs['n_in']} of {rs['n']} marked retouched" if rs["n_in"] else "",
                      drop="version", drop_verb="Browse retouched versions", verb="Upload the retouched versions",
                      href=here + "#row-t" + str(st["task_id"]), post=None, fields=None, drop_main=True, primary=True)
         elif rs["n"]:
             a.update(detail="", note=f"{rs['n']} photo{' is' if rs['n'] == 1 else 's are'} marked retouched", drop="version",
                      drop_verb="Browse retouched versions")
+        elif not st.get("due") and not picks_in(s) and counts_from_picks(sid) and picks_awaited(sid):
+            a.update(wait="After their picks", when=None, detail=f"Due {C.promise_words(*promise_of(sid, s['type'], bool(s['event_id'])))} after the client's "
+                     "picks arrive.", more_items=[dict(verb="Mark done", post=a.get("post"), fields=a.get("fields"))] + (a.get("more_items") or []))
 
 def build_actions(only_sid=None):
 
@@ -5267,6 +6711,10 @@ def build_actions(only_sid=None):
                 a.update(note=f"From {C.STAGE_LABELS[from_]}", carried=from_)
             if st["label"] == "Send retouched photos" and (s["retouch_picks"] or "").strip():
                 a["detail"] = s["retouch_picks"].strip()
+            if st["label"] == "Confirm access":
+                acc_ = (json.loads(s["intake"] or "{}").get("access") or "").strip()
+                if acc_:
+                    a["detail"] = f"Access: {acc_}"
             note_ = next((n_ for n_ in (fn(st["label"], s) for fn in hooks.step_notes) if n_), None)
             if note_:
                 a["note"] = note_
@@ -5283,6 +6731,11 @@ def build_actions(only_sid=None):
                 if len(rel_) > 1:
                     a.update(doc=url_for("session_edit", sid=s["id"]) + "#paperwork", doc_verb="Mark who signed", doc_here=True)
             custom = next((r_ for r_ in (fn(st["label"], s) for fn in hooks.step_actions) if r_), None)
+            ask_ = parent_question(s["id"]) if st["label"] == "Agreement signed" else None
+            if ask_:
+                (yes_, yf_), (no_, nf_) = ask_["answers"]
+                custom = dict(what=ask_["text"], theirs=False, verb=yes_, post=ask_["post"], fields=yf_,
+                              also=dict(verb=no_, post=ask_["post"], fields=nf_))
             gate_ = letter_gate(s) if st.get("key") == "letter_mailed" else None
             if collect_ and st.get("key") == "sd_shipped" and not inv_:
                 a.update(what=invoice_words(s["id"], s, tt), doc=url_for("invoice", sid=s["id"]), doc_verb="Send the invoice",
@@ -5360,8 +6813,12 @@ def build_actions(only_sid=None):
                     a.update(wait="After payment", when=None,
                              detail=f"The photos are released on payment: {money(owed_rel)} first, then record the handover.")
                 else:
-                    a.update(wait="After the steps above", when=None, detail=(f"{first_} comes first: do it or skip it, "
-                                                                            "then record the handover.") if first_ else "")
+                    bk_ = backup_state(s["id"]) if first_ == todo_word("Back up photos") else dict(n=0)
+                    if bk_["n"]:
+                        ahead_ = "Only one copy of the originals so far."
+                    else:
+                        ahead_ = f"{first_} comes first: do it or skip it, then record the handover." if first_ else ""
+                    a.update(wait="After the steps above", when=None, detail=ahead_)
             if theirs and not custom and not (collect_ and st.get("key") == "sd_shipped") and not gate_ \
                     and not (st.get("key") == "balance_paid"):
                 _theirs_after_send(a, s, st.get("key"), tt)
@@ -5397,7 +6854,7 @@ def build_actions(only_sid=None):
         bdue = balance_due_date(s["shoot_date"], s["type"], sid=s["id"])
         paid_ahead = (s["stage"] == "booked" and row_type(s) in C.BEFORE_TYPES and bdue and tt["due"] > 0.005
                       and bdue <= (t + timedelta(days=14)).isoformat())
-        if not has_bal_step and (paid_ahead or (s["stage"] in ("shot", "delivered") and owed_now(s["stage"], tt, s["shoot_date"], row_type(s)))):
+        if not has_bal_step and (paid_ahead or (s["stage"] in ("shot", "delivered") and owed_now(s["stage"], tt, s["shoot_date"], row_type(s), s["id"]))):
             if not inv_:
                 acts.append(dict(who=who, what=invoice_words(s["id"], s, tt), when=None, stage=s["stage"],
                                  more_items=[waive_item(s["id"])],
@@ -5420,12 +6877,12 @@ def build_actions(only_sid=None):
                                  detail=owed_detail(s["id"], s, tt, inv_),
                                  verb=f"Record payment ({money(amt_)})", href=url_for("session_edit", sid=s["id"]) + "#money"))
         if s["stage"] == "booked" and not s["event_id"] and not s["date_tentative"] and shoot_started(s):
-            acts.append(dict(who=who, what=f"The shoot, {nice(s['shoot_date'])}" + (f", {clock(s['start_time'])}" if s["start_time"] else ""),
+            acts.append(dict(who=who, what=f"The shoot, {nice(s['shoot_date'])}" + (f" at {clock(s['start_time'])}" if s["start_time"] else ""),
                              when=None, stage=s["stage"], verb="Shoot done", post=url_for("quick", sid=s["id"]),
                              fields=dict(act="shot"), primary=True, shoot_done=True, seq=(0, 1),
 
                              confirm=(lambda o_: (", ".join(o_) + (" is" if len(o_) == 1 else " are") + " still open. Move to Shot?")
-                                      if o_ else None)([step_says(st_["label"]) for st_ in open_])))
+                                      if o_ else None)([open_says(st_["label"]) for st_ in open_])))
         if w["ready"] and w["next_stage"] not in (None, "shot", "closed") and can_enter(w["next_stage"], s["shoot_date"], s["id"]):
             acts.append(dict(who=who, what=f"Everything in {C.STAGE_LABELS[s['stage']]} is done", when=None,
                              stage=s["stage"], verb=f"Move to {C.STAGE_LABELS[w['next_stage']]}",
@@ -5758,6 +7215,12 @@ def quick(sid):
         x("""UPDATE documents SET signer=? WHERE session_id=? AND kind='agreement' AND status!='signed'"""
           + (" AND id=?" if str(f.get("did") or "").isdigit() else ""),
           (guardian_, doc_ref) + ((int(f["did"]),) if str(f.get("did") or "").isdigit() else ()))
+    if act == "sign" and f.get("kind") == "agreement":
+        keep_deposit_said(doc_ref)
+    if act == "sign":
+        one_did = int(f["did"]) if str(f.get("did") or "").isdigit() else None
+        _signed_by_hand("session_id=? AND kind=?" + (" AND id=?" if one_did else ""),
+                        (doc_ref, f.get("kind", "release")) + ((one_did,) if one_did else ()))
     if act == "sign" and str(f.get("did") or "").isdigit():
         x("""UPDATE documents SET status='signed', signed=?, sent=COALESCE(sent, ?)
              WHERE id=? AND session_id=? AND kind=? AND status!='signed'""", (day, day, int(f["did"]), doc_ref, f.get("kind", "release")))
@@ -5805,6 +7268,7 @@ def quick(sid):
     elif act == "date":
         x("UPDATE sessions SET shoot_date=?, start_time=? WHERE id=?",
           (f.get("shoot_date") or None, start_time_in(f.get("start_time", s["start_time"]), day=f.get("shoot_date")), sid))
+        shoot_date_set(sid, s["shoot_date"], f.get("shoot_date"))
         where = " ".join((f.get("where") or "").split())[:200]
         if where:
             rest = [l_ for l_ in (s["stops"] or "").splitlines() if l_.strip() and l_.strip() != where]
@@ -5816,7 +7280,7 @@ def quick(sid):
 
         n_ = q("SELECT shoot_date, start_time FROM sessions WHERE id=?", (sid,), one=True)
         if n_ and n_["shoot_date"]:
-            when_ = nice(n_["shoot_date"]) + (f", {clock(n_['start_time'])}" if n_["start_time"] else "")
+            when_ = nice(n_["shoot_date"]) + (f" at {clock(n_['start_time'])}" if n_["start_time"] else "")
             skipped_ = session.get("notice", "") if calfeed.skipped_time(n_["shoot_date"], n_["start_time"], TZ) else ""
             session["notice"] = (f"Moved to {when_}." if s["shoot_date"] and s["shoot_date"][:10] != n_["shoot_date"][:10]
                                  else f"Set: {when_}.") + (" " + skipped_ if skipped_ else "")
@@ -5869,7 +7333,7 @@ def quick(sid):
                                  "or press Shoot done if it happened then.")
     elif act == "shot":
         if not can_enter("shot", s["shoot_date"], sid):
-            session["notice"] = "Not yet: the shoot date hasn't come, or is still tentative. Set the real date first."
+            session["notice"] = "The shoot date hasn't come, or is still tentative. Set the real date first."
             g.refused = True
             if request.headers.get("X-Fetch"):
                 return ("", 409)
@@ -5880,12 +7344,26 @@ def quick(sid):
             g.refused = True
             return redirect(safe_back(f.get("back")) or url_for("home"))
         early_ = not can_enter("shot", s["shoot_date"], sid)
-        if early_:
-            audit(f"{MARKED_SHOT}" + (f" ({nice(s['shoot_date'])})" if s["shoot_date"] else ""), sid=sid)
-        move_on(sid, "shot", "marked shot" if early_ else "shoot done")
+        when_ = f.get("when")
+        if far_early(s) and when_ not in ("today", "planned"):
+            session["notice"] = (f"The shoot date is {nice(s['shoot_date'][:10])}. Say whether it was shot today or on "
+                                 "that date.")
+            g.refused = True
+            return redirect(safe_back(f.get("back")) or url_for("home"))
+        if far_early(s) and when_ == "today":
+            x("UPDATE sessions SET shoot_date=?, date_tentative=0 WHERE id=?", (day, sid))
+            audit(f"Moved the shoot from {nice(s['shoot_date'][:10])} to {nice(day)}: it was shot today", sid=sid)
+            releases_follow(sid=sid)
+            schedule_tasks(sid, fair=True)
+            move_on(sid, "shot", "shoot done")
+        else:
+            if early_:
+                audit(f"{MARKED_SHOT}" + (f" ({nice(s['shoot_date'])})" if s["shoot_date"] else "")
+                      + (SHOT_DATE_KEPT if far_early(s) else ""), sid=sid)
+            move_on(sid, "shot", "marked shot" if early_ else "shoot done")
     elif act == "stage" and f.get("stage") in C.STAGES + C.OFF_PIPELINE:
         if f["stage"] == "shot" and s["stage"] != f["stage"] and not can_enter(f["stage"], s["shoot_date"], sid):
-            session["notice"] = "Not yet: the shoot date hasn't come, or is still tentative. Set the real date first."
+            session["notice"] = "The shoot date hasn't come, or is still tentative. Set the real date first."
             g.refused = True
             if request.headers.get("X-Fetch"):
                 return ("", 409)
@@ -5901,7 +7379,7 @@ def quick(sid):
         return ("", 204)
     return redirect(safe_back(f.get("back")) or url_for("home"))
 
-CLOCK_JUMP_DAYS = 3
+import clockcheck
 
 def _put_setting(k, v):
     x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
@@ -5909,20 +7387,23 @@ def _put_setting(k, v):
 def clock_ok():
     t = today()
     if setting("clock_paused"):
+        clockcheck.paused(setting, _put_setting, t)
         return False
     last = setting("clock_last")
-    if last:
-        try:
-            gap = (t - d(last)).days
-        except ValueError:
-            gap = 0
-        if gap < 0 or gap > CLOCK_JUMP_DAYS:
-            _put_setting("clock_paused", f"{last}|{t.isoformat()}")
-            audit(f"Automatic deletions paused: the date moved from {nice(last)} to {nice(t.isoformat())} since the last check",
-                  who="Lumen Aureum")
-            return False
+    if clockcheck.jumped(last, t):
+        _put_setting("clock_paused", f"{last}|{t.isoformat()}")
+        audit(f"Automatic deletions paused: the date moved from {nice(last)} to {nice(t.isoformat())} since the last check",
+              who="Lumen Aureum")
+        return False
+    clockcheck.checked(setting, _put_setting, t)
     _put_setting("clock_last", t.isoformat())
     return True
+
+def clock_steady():
+
+    if "clock_steady" not in g:
+        g.clock_steady = clockcheck.steady(db(), today())
+    return g.clock_steady
 
 def clock_rezone(write=None):
 
@@ -5969,12 +7450,43 @@ app.jinja_env.globals["jobs_visible"] = jobs_visible
 @app.post("/clock/confirm")
 def clock_confirm():
 
+    clock_ok()
+    asked = setting("clock_paused")
+    if not asked or request.form.get("asked") != asked or request.form.get("on") != today().isoformat():
+        g.refused = True
+        session["notice"] = ("That page was from before, so the date was not confirmed. " +
+                             ("Check the date below." if asked else "Nothing is waiting on it now."))
+        return redirect(url_for("home"))
+    clockcheck.confirmed(setting, _put_setting, today())
     _put_setting("clock_paused", "")
     _put_setting("clock_last", today().isoformat())
     audit(f"Confirmed today's date ({nice(today().isoformat())}); automatic deletions resume")
     return redirect(url_for("home"))
 
+def _as_it_is_now(view):
+
+    import functools
+
+    @functools.wraps(view)
+    def run(*a_, **k_):
+        told = {k: session[k] for k in ("notice", "notice_refused") if k in session}
+        try:
+            return view(*a_, **k_)
+        except NotFound:
+            for k in ("wf_cache", "tot_cache", "needs_you", "wf_pre", "wf_now"):
+                g.pop(k, None)
+            session.update(told)
+        try:
+            return view(*a_, **k_)
+        except NotFound:
+            if told and "hid" in k_ and not q("SELECT 1 FROM households WHERE id=?", (k_["hid"],), one=True):
+                session.update(told)
+                return redirect(url_for("clients"))
+            raise
+    return run
+
 @app.get("/")
+@_as_it_is_now
 def home():
 
     if request.args.get("c", "").isdigit():
@@ -6003,8 +7515,9 @@ def home():
                  if (k_.startswith("client-check:") or k_ in watch_) and j_["state"] == "running"]
     return render_template("today.html", clock_paused=paused.split("|") if paused else None,
                            master_pending=owner_auth.master_pending(db()), updated=upd_, checking=checking_,
+                           sample_improved=sample_improved(),
                            news=news_, ask_updates=not news_['ask'] and setup_done() and not _demo.on(),
-                           aside_expiring=_restore.expiring(t),
+                           aside_expiring=_restore.expiring(t, since=lambda day_: clockcheck.since(db(), day_)),
                            locked_waited=waited_, ntfy_suggest=suggest_ and not ntfy_settings(),
                            kinds=today_filter_kinds(board_), today_iso=t.isoformat(), unconfirmed=unconfirmed_deletions(),
                            private_waiting=private_waiting(),
@@ -6055,6 +7568,13 @@ def today_action(s, rows, contact=None):
             return dict(what=fu_["what"], late=False, when=None, detail="",
                         a=dict(verb="Follow up", post=fu_["post"], fields=fu_.get("fields") or {}, mail=fu_["doc"], sid=sid))
         return dict(what="Quote out, waiting on their answer", late=False, when=None, detail="", a=book_)
+    up_ = next((r for r in mine if r.get("puts_online")), None)
+    if up_:
+        return dict(what=up_["what"], late=False, when=None, detail=up_.get("detail") or "", a=up_)
+    agr_ = next((r for r in rows if (r.get("close") or {}).get("step") == "agreement_signed" and r.get("group") == "overdue"), None)
+    if agr_ and s["shoot_date"] and s["shoot_date"][:10] < today().isoformat() and not (lead and lead.get("primary")):
+
+        return dict(what="Agreement not signed", late=True, when=agr_.get("when"), detail=agr_.get("detail") or "", a=agr_)
     retouch_ = next((r for r in mine if r.get("retouch")), None)
     if retouch_:
         return dict(what=retouch_["what"], late=retouch_.get("group") == "overdue", when=retouch_.get("when"), detail="",
@@ -6224,7 +7744,7 @@ def shoot_block(s, rows, contact):
         x_ = focus_extra(s, session_full(s["id"]), None)
         place = x_["place"]
         ans = json.loads(s["intake"] or "{}")
-        intake_ = [(label, ans[k_]) for k_, label in (C.INTAKE.get(s["type"]) or []) if (ans.get(k_) or "").strip()]
+        intake_ = [(label, ans[k_]) for k_, label in intake_questions(s["type"], ans) if (ans.get(k_) or "").strip()]
     return dict(time=clock(s["start_time"]) if s["start_time"] else "", place=place,
                 light=light(s["shoot_date"], None if s["event_id"] else s["type"],
                             place if s["event_id"] else shoot_place(s)),
@@ -6286,7 +7806,8 @@ def stage_dates(sr, docs, pays):
                                                     AND COALESCE(era, '') != 'upgrade' GROUP BY stage""", (sr["id"],))}
     upg = {r["stage"]: r["at"][:10] for r in q("""SELECT stage, MIN(at) at FROM stage_log WHERE session_id=?
                                                     AND era='upgrade' GROUP BY stage""", (sr["id"],))}
-    signed = sorted(d_["signed"] for d_ in docs if d_["signed"])
+
+    signed = sorted(d_["signed"] for d_ in docs if d_["signed"] and d_["kind"] not in studiodocs.NOT_CLIENT)
     paid = sorted(p_["received"] for p_ in pays if p_["received"])
     created = (sr["created"] or today().isoformat())[:10]
     first_log = q("SELECT MIN(at) m FROM log WHERE session_id=?", (sr["id"],), one=True)["m"]
@@ -6337,22 +7858,27 @@ def journey(sr, acts):
                          size=int(min(18, 9 + p_["amount"] / 60)), show=True))
     for d_ in docs:
         if d_["signed"]:
-            past.append(dict(d=d_["signed"], kind="paper", label=f"{d_['kind'].capitalize()} signed", sub=d_["person"] or "", size=11, show=True))
+            label_ = doc_kind_label(d_) if studiodocs.is_studio(d_["kind"]) else d_["kind"]
+            past.append(dict(d=d_["signed"], kind="paper", label=f"{label_[:1].upper() + label_[1:]} signed", sub=d_["person"] or "", size=11, show=True))
     for field, label in (("gallery_built", "Gallery built"), ("letter_mailed", "QR letter mailed"),
                          ("first_visit", "Gallery opened"), ("sd_shipped", "Files delivered")):
         if sr[field]:
             past.append(dict(d=sr[field], kind="deliver", label=label, sub="", size=11, show=True))
+    def _past_step(tk):
+        out_ = tk["outcome"] or "done"
+        return done_says(tk["title"]) if out_ == "done" else f"{open_says(tk['title'])} ({OUTCOMES.get(out_, out_).lower()})"
     for tk in q("SELECT * FROM tasks WHERE session_id=? AND done IS NOT NULL", (sid,)):
-        past.append(dict(d=tk["done"], kind="step", label=step_says(tk["title"]), sub="", size=8))
+        past.append(dict(d=tk["done"], kind="step", label=_past_step(tk), sub="", size=8))
 
     if sr["event_id"]:
         for tk in q("SELECT * FROM tasks WHERE event_id=? AND session_id IS NULL AND done IS NOT NULL", (sr["event_id"],)):
-            past.append(dict(d=tk["done"], kind="step", label=step_says(tk["title"]), sub="whole event", size=8))
+            past.append(dict(d=tk["done"], kind="step", label=_past_step(tk), sub="whole event", size=8))
     for c_ in q("SELECT * FROM step_closes WHERE session_id=?", (sid,)):
         lab = AUTO[c_["step"]][0] if c_["step"] in AUTO else c_["step"]
         wo_ = written_off(sid) if c_["step"] == "balance_paid" and c_["outcome"] == "waived" else 0
         past.append(dict(d=(c_["at"] or t)[:10], kind="step", label=f"{money(wo_)} waived" if wo_ > 0.005 else
-                         f"{lab} ({OUTCOMES.get(c_['outcome'], c_['outcome']).lower()})",
+                         done_says(lab) if c_["outcome"] == "done" else
+                         f"{open_says(lab)} ({OUTCOMES.get(c_['outcome'], c_['outcome']).lower()})",
                          sub=c_["note"] or "", size=8))
     qt_ = q("SELECT created FROM quotes WHERE session_id=?", (sid,), one=True)
     if qt_ and qt_["created"]:
@@ -6475,7 +8001,7 @@ HISTORY_AREAS = [
     (("studio page", "web host"), "web"),
     (("website inquir",), "inbox"),
     (("uploaded",), "cloud_upload"),
-    (("deleted", "removed"), "delete"),
+    (("deleted", "removed", "gallery taken down ("), "delete"),
     (("letter",), "mail"),
     (("payment", "deposit", "refund", "void", "recorded ", "balance", "check #", "paid"), "payments"),
 
@@ -6510,7 +8036,8 @@ SECURITY_LINES = ("Security:", "Exported everything held about this client", "Ex
                   "Created the owner account", "Unlocked with the master key", "Checked the master key",
                   "Put off checking the master key", "Changed the password", "Made new recovery codes",
                   "Signed out every other device", "Started creating the vault master key", "Created the vault master key",
-                  "Confirmed the vault master key", "Checked the newest backup opens", "Set up the locked-studio notice",
+                  "Confirmed the vault master key", "Checked the newest backup opens", "Checked the newest backup: it opens",
+                  "Checked the newest backup: it did not open", "Checked the newest backup: it could not be read", "Set up the locked-studio notice",
                   "Changed the locked-studio notice", "Turned off the locked-studio notice", "Signed in")
 
 def is_security_line(action):
@@ -6523,7 +8050,12 @@ def account_activity(limit=300):
     for r in q("SELECT * FROM audit WHERE " + " OR ".join("action LIKE ?" for _ in SECURITY_LINES)
                + " ORDER BY at DESC, id DESC LIMIT ?", tuple(p_.replace("%", "") + "%" for p_ in SECURITY_LINES) + (limit,)):
         text = r["action"]
-        if text.startswith("Exported everything held about this client"):
+        if text.startswith("Exported everything held about this client as a sealed file"):
+            who_ = names_.get(r["household_id"])
+            fp_ = text.partition(": fingerprint ")[2]
+            text = (f"Made a sealed file of everything kept about {who_ or 'a client since deleted'}"
+                    + (f": fingerprint {fp_}" if fp_ else ""))
+        elif text.startswith("Exported everything held about this client"):
             who_ = names_.get(r["household_id"])
             text = (f"Downloaded a file of everything kept about {who_} (from Edit client details)" if who_ else
                     "Downloaded a file of everything kept about a client since deleted (from Edit client details)")
@@ -6550,6 +8082,7 @@ def client_history(hid):
     sids_ = sorted({r_["sid"] for r_ in rows if r_["sid"]})
     here_ = {r_["id"] for r_ in q("SELECT id FROM sessions WHERE id IN (%s)" % ",".join("?" * len(sids_)), sids_)} if sids_ else set()
     for r_ in rows:
+        r_["file"] = paper_kept_link(r_["seq"]) if r_["kind"] == "audit" else ""
         r_["gone"] = bool(r_["sid"]) and r_["sid"] not in here_
         r_["day"] = r_["at"][:10]
         r_["time"] = clock(r_["at"][11:16]) if r_["at"][11:16] != "00:00" else ""
@@ -6560,7 +8093,7 @@ def history_collapse(rows):
     out, seen = [], {}
     t_ = today().isoformat()
     for r_ in rows:
-        if r_["kind"] != "audit":
+        if r_["kind"] != "audit" or r_.get("file"):
             out.append(r_)
             continue
         k_ = (r_["day"], r_["text"], r_["note"], r_["who"], r_["sid"], r_.get("hid"))
@@ -6579,7 +8112,7 @@ HISTORY_KINDS = [
     (("did not verify", "unsigned entry", "changed outside"), "Checks"),
     (("after this backup was made",), "Restores"),
     (("imported file", "imported clients", "removed an import"), "Imports"),
-    (("deleted", "removed", "purged", "client reset", "archived"), "Deletions"),
+    (("deleted", "removed", "gallery taken down (", "purged", "client reset", "archived"), "Deletions"),
 ]
 HISTORY_KIND_OF_ICON = {"payments": "Payments", "money_off": "Payments", "request_quote": "Quotes and bills",
                         "description": "Paperwork", "photo_library": "Photos and galleries", "cloud_upload": "Photos and galleries",
@@ -6657,6 +8190,7 @@ def studio_history(hid=None, start="", end="", term="", page=1):
                          session=(f"{C.SESSION_TYPES.get(s_['type'], s_['type'])}" + (f", {nice(s_['shoot_date'])}" if s_["shoot_date"] else ""))
                          if s_ else "",
                          gone=bool(sid_) and sid_ not in sess_, day=r_["at"][:10],
+                         file=paper_kept_link(r_["id"]) if audit_ else "",
                          private=not audit_ and bool(r_["priv"]), erase=bool(r_["erase"]), shown=None if audit_ else texts_.get(r_["id"]),
                          time=clock(r_["at"][11:16]) if r_["at"][11:16] != "00:00" else "",
                          what=history_kind(r_["text"], "audit" if audit_ else r_["src"], nm_)))
@@ -6823,7 +8357,7 @@ def focus_rows(acts, s, t):
 
             a.update(form="pay_balance", pay_amt=t["due"], sid=s["id"], verb=f"Record payment ({money(owed)})", post=None, doc=None,
                      what=f"Collect the {money(owed)} balance first", collect=True, deliver=None,
-                     detail=a.get("detail") or "Your terms hold the final photos until the balance is paid. "
+                     detail=a.get("detail") or "Your terms hold the edited photos until the balance is paid. "
                                                 "Record the payment, then choose how to deliver.")
         elif a.get("verb") == "Add time and place" and (a.get("href") or "").endswith("#shoot"):
             a.update(form="date_set", sid=s["id"], prefill=True)
@@ -6856,7 +8390,7 @@ def focus_extra(sr, full, t):
     if sr["shoot_date"]:
         sd_ = sr["shoot_date"][:10]
         passed = sd_ <= now_.date().isoformat()
-    pays = q("SELECT kind, amount, received, method, note FROM payments WHERE session_id=? AND voided IS NULL ORDER BY received, id",
+    pays = q("SELECT id, kind, amount, received, method, note FROM payments WHERE session_id=? AND voided IS NULL ORDER BY received, id",
              (sr["id"],))
     return dict(message=message_view(first, sr), place=place.splitlines()[0] if place else "", shoot_passed=passed, payments=pays)
 
@@ -6879,15 +8413,19 @@ def message_view(row, sr=None):
         how, body = MESSAGE_HOW.get(row["channel"] or "", row["channel"] or ""), text
         if sr is not None and body.strip() == f"Inquiry: {C.SESSION_TYPES.get(sr['type'], '')}":
             body = ""
+            how = how if row["channel"] != "note" else ""
     body = _CUT_NOTE.sub("", body).strip()
     at = row["at"] or ""
-    when = nice(at[:10]) + (f", {clock(at[11:16])}" if at[11:16] and at[11:16] != "00:00" else "")
+    when = nice(at[:10]) + (f" at {clock(at[11:16])}" if at[11:16] and at[11:16] != "00:00" else "")
     try:
         pref_words = d(pref).strftime("%a %b %-d, %Y") if pref else ""
     except ValueError:
         pref_words = pref or ""
     who = (m.group("who") or "").strip() if m else ""
-    return dict(how=how, when=when, preferred=pref_words, body=body, cut=cut, at=at, summary=text, who=who)
+
+    mine = not m and (row["channel"] or "") == "note" and bool(body)
+    return dict(how="" if mine else how, when=when, preferred=pref_words, body=body, cut=cut, at=at, summary=text, who=who,
+                mine=mine)
 
 @app.get("/dev/components")
 def dev_components():
@@ -6910,6 +8448,7 @@ def dev_components_post():
     return redirect(url_for("dev_components"))
 
 @app.get("/c/<int:hid>")
+@_as_it_is_now
 def client_stage(hid):
     h = q("SELECT * FROM households WHERE id=?", (hid,), one=True) or abort(404)
     people = q("SELECT * FROM people WHERE household_id=? ORDER BY role='parent' DESC, id", (hid,))
@@ -6943,6 +8482,8 @@ def client_stage(hid):
                            photos=photo_summary(sr["id"]) if sr["stage"] in ("booked", "shot", "delivered", "closed") else None,
                            versions=q("SELECT id, at, number FROM quote_versions WHERE session_id=? ORDER BY id DESC", (sr["id"],)),
                            quote_same=_quote_unchanged(sr["id"]) if sr["stage"] in ("inquiry", "quoted") or replacing(sr["id"]) else None,
+                           quote_same_sent=bool(_quote_unchanged(sr["id"]) and quote_sent_on(_quote_unchanged(sr["id"])["id"]))
+                           if sr["stage"] in ("inquiry", "quoted") or replacing(sr["id"]) else False,
                            replacing=replacing(sr["id"]), q_locked=quote_locked(sr["id"]), canceled_vids={r_["old_vid"] for r_ in q(
                                "SELECT old_vid FROM quote_replacements WHERE session_id=? AND old_vid IS NOT NULL", (sr["id"],))},
                            clash=clashes(sr["id"]), minutes=session_minutes(sr["id"], sr["type"]),
@@ -6970,7 +8511,8 @@ def client_new_flow(hid):
     t_ = request.form.get("type", "")
     if t_ not in C.SESSION_TYPES:
         abort(400)
-    subj = [p["id"] for p in q("SELECT id, role FROM people WHERE household_id=?", (hid,)) if p["role"] != "parent"]
+    subj = [p["id"] for p in q("SELECT id, role FROM people WHERE household_id=?", (hid,))
+            if (p["role"] in ("child", "pet") if C.booked_for_another(t_) else p["role"] != "parent")]
     new_sid = create_session(hid, t_, "inquiry", subject_ids=subj)
     return redirect(url_for("client_stage", hid=hid, s=new_sid))
 
@@ -6983,6 +8525,7 @@ def event_date(eid):
     for srow in q("SELECT id, shoot_date FROM sessions WHERE event_id=? OR payer_event=?", (eid, eid)):
         if srow["shoot_date"] in (None, e["date"]):
             x("UPDATE sessions SET shoot_date=? WHERE id=?", (new_date, srow["id"]))
+            shoot_date_set(srow["id"], srow["shoot_date"], new_date)
             releases_follow(sid=srow["id"])
             schedule_tasks(srow["id"], fair=True)
     schedule_event(eid, fair=True)
@@ -7289,6 +8832,7 @@ def search():
             doc_hit(r_["household_id"], r_["sid"], f"Check #{r_['ref']}, {money(r_['amount'])}")
         for r_ in q("SELECT household_id, name, notes FROM people WHERE notes LIKE ?", (like,)):
             hit(r_["household_id"], f"{r_['name']}: {cut(r_['notes'])}")
+        docs += [d_ for d_ in _papers_found(term) if d_ not in docs]
         for hid_, lines in more.items():
             if hid_ in known:
                 known[hid_].setdefault("matched", []).extend(l_ for l_ in lines if l_ not in known[hid_]["matched"])
@@ -7300,7 +8844,8 @@ def search():
                                  people=q("SELECT name, phone, email FROM people WHERE household_id=?", (hid_,))))
     extra = []
     import settings_index
-    found_settings = settings_index.find(term, C.SESSION_TYPES, _found_url_for, settings_index.help_words())
+    found_settings = settings_index.find(term, C.SESSION_TYPES, _found_url_for, settings_index.help_words(),
+                                         _seller_finds())
     for fn in hooks.search:
         try:
             extra += [sec for sec in (fn(term) or []) if sec.get("rows")]
@@ -7320,6 +8865,33 @@ def search():
     extra += search_history(term)
     return render_template("search.html", term=term, hits=hits, docs=docs, extra=extra)
 
+PAPER_WORDS = {"agreement": "agreement", "agreements": "agreement", "contract": "agreement", "contracts": "agreement", "release": "release",
+               "releases": "release", "paperwork": "", "papers": "", "signed": "", "scan": "", "documents": "", "document": ""}
+
+def _papers_found(term, most=12):
+
+    words = term.split()
+    asked = [PAPER_WORDS[w_.lower()] for w_ in words if w_.lower() in PAPER_WORDS]
+    name = " ".join(w_ for w_ in words if w_.lower() not in PAPER_WORDS)
+    if not name:
+        return []
+    kinds = {k_ for k_ in asked if k_}
+    out, like = [], f"%{name}%"
+    for r_ in q("""SELECT DISTINCT d.*, COALESCE(NULLIF(d.covers, ''), p.name) AS person, h.id AS hid, h.name AS household, s.type AS stype,
+                   s.title AS stitle, s.shoot_date FROM documents d JOIN sessions s ON s.id=d.session_id JOIN households h ON h.id=s.household_id
+                   LEFT JOIN people p ON p.id=d.about_person LEFT JOIN people pp ON pp.household_id=h.id
+                   WHERE fold(h.name) LIKE fold(?) OR fold(h.company) LIKE fold(?) OR fold(pp.name) LIKE fold(?) ORDER BY d.id DESC""", (like, like, like)):
+        if kinds and r_["kind"] not in kinds:
+            continue
+        what = sdoc_heading(r_) if studiodocs.is_studio(r_["kind"]) else "Property release" if r_["covers_kind"] == "property" else r_["kind"].capitalize()
+        state = f"signed {nice(r_['signed'])}" if r_["status"] == "signed" and r_["signed"] else r_["status"] if r_["status"] in ("signed", "sent") else "to sign"
+        out.append(dict(text=what + (f" - {r_['person']}" if r_["person"] and r_["kind"] == "release" else "") + f", {state}",
+                        sub=f"{r_['household']}, {r_['stitle'] or C.SESSION_TYPES.get(r_['stype'], r_['stype'])}" + (f", {nice(r_['shoot_date'])}" if r_["shoot_date"] else ""),
+                        link=url_for("client_stage", hid=r_["hid"], s=r_["session_id"], show="paperwork") + "#paperwork", hid=r_["hid"]))
+        if len(out) >= most:
+            break
+    return out
+
 def search_history(term):
 
     if not term:
@@ -7329,7 +8901,7 @@ def search_history(term):
     if not rows_:
         return []
     n_ = f"{len(rows_)}+" if more_ else str(len(rows_))
-    return [dict(title="History", rows=[dict(text=f"{n_} History line{'' if n_ == '1' else 's'} with \u201c{term}\u201d",
+    return [dict(title="History", rows=[dict(text=f"{n_} History entr{'y' if n_ == '1' else 'ies'} with \u201c{term}\u201d",
                                              sub="Studio history, all clients", link=url_for("studio_history_view", q=term))])]
 
 @app.get("/pipeline")
@@ -7387,8 +8959,8 @@ def session_stage(sid):
     if back_ or reopen_:
         old_date_ = (q("SELECT shoot_date FROM sessions WHERE id=?", (sid,), one=True) or {"shoot_date": None})["shoot_date"]
         session["notice"] = ((f"Reopened at {C.STAGE_LABELS[stage]}. " if reopen_ else "") +
-                             f"Stays at {C.STAGE_LABELS[stage]} until you move it on, or reopen one of its steps"
-                             " (it then moves on by itself once they are done again)." +
+                             f"The session stays at {C.STAGE_LABELS[stage]} until you move it. Or reopen one of its steps, "
+                             "and it moves by itself once they're all done again." +
                              (f" The old shoot date, {nice(old_date_)}, has passed: set the new one."
                               if reopen_ and old_date_ and old_date_ < today().isoformat() else ""))
     if stage == "lost" and request.form.get("lost_reason") in C.LOST_REASONS + C.NOT_BOOKED_REASONS:
@@ -7457,6 +9029,7 @@ def where_they_stand(sessions_, t):
     return "No sessions yet", "8|"
 
 @app.get("/clients")
+@_as_it_is_now
 def clients():
 
     term = request.args.get("q", "").strip()
@@ -7468,7 +9041,7 @@ def clients():
     owed, late, toinv = {}, set(), {}
     for s_ in q("SELECT * FROM sessions WHERE stage NOT IN ('lost') AND event_id IS NULL"):
         t_ = totals(s_["id"])
-        if not owed_now(s_["stage"], t_, s_["shoot_date"], row_type(s_)):
+        if not owed_now(s_["stage"], t_, s_["shoot_date"], row_type(s_), s_["id"]):
             continue
         h_ = s_["household_id"]
         if invoice_went(s_["id"]):
@@ -7494,7 +9067,7 @@ def clients():
     out = []
     for h in q("SELECT * FROM households ORDER BY name"):
         ppl = people_.get(h["id"], [])
-        phone_ = next(((p_["phone"] or "").strip() for p_ in ppl if (p_["phone"] or "").strip()), "")
+        phone_ = phone_look(next(((p_["phone"] or "").strip() for p_ in ppl if (p_["phone"] or "").strip()), ""))
         email_ = next(((p_["email"] or "").strip() for p_ in ppl if (p_["email"] or "").strip()), "")
         stand_, stand_key = where_they_stand(by_h.get(h["id"], []), t)
         due_ = round(owed.get(h["id"], 0.0), 2)
@@ -7719,27 +9292,34 @@ def client_check_in(hid):
         return redirect(mail_, code=303)
     return redirect(safe_back(request.form.get("back")) or url_for("clients"))
 
+CANT_CHECK = ("This can't be checked right now: the web host could not be reached. The app tries again at its next "
+              "regular check.")
+
 def client_check(hid):
 
     sids = [r_["id"] for r_ in q("SELECT id FROM sessions WHERE household_id=? ORDER BY id", (hid,))]
-    got, failed = [], False
+    got, more, failed, read = [], [], False, False
     for fn in hooks.client_checks:
         try:
             r_ = fn(sids) or {}
             got += [p_ for p_ in r_.get("got") or [] if p_]
+            more += [p_ for p_ in r_.get("more") or [] if p_]
             failed = failed or bool(r_.get("failed"))
+            read = read or bool(r_.get("read"))
         except Exception:
             app.logger.exception("Check now: %s", getattr(fn, "__name__", "collector"))
             failed = True
+    if failed and not got and not read:
+        return " ".join([CANT_CHECK] + more)
     said = ("Checked: " + "; ".join(got) + ".") if got else "Checked: nothing new from the client."
     if failed:
         said += " The web host could not be reached for part of it, so the app tries again at its next regular check."
-    return said
+    return " ".join([said] + more)
 
 def client_online(hid):
 
     sids = [r_["id"] for r_ in q("SELECT id FROM sessions WHERE household_id=?", (hid,))]
-    n, ats = 0, []
+    n, ats, unread = 0, [], []
     for fn in hooks.client_online:
         try:
             r_ = fn(sids) or {}
@@ -7749,6 +9329,8 @@ def client_online(hid):
         n += r_.get("n") or 0
         if r_.get("at"):
             ats.append(r_["at"])
+        if r_.get("unread"):
+            unread.append(r_["unread"])
     if not n:
         return None
     import time as _t
@@ -7756,9 +9338,13 @@ def client_online(hid):
     j_ = jobs.JOBS.get(client_check_key(hid)) or {}
     said = (j_.get("message") or "") if j_.get("state") in ("done", "error") and _t.time() - (j_.get("ended") or 0) < 60 else ""
     if said.startswith("Checked: "):
-        said = "checked just now: " + said[len("Checked: "):]
+        said = ", checked just now: " + said[len("Checked: "):]
+    elif said.startswith(CANT_CHECK):
+        said = ": can't" + said[len("This can't"):]
+    elif said:
+        said = ", " + said
     return dict(checked=int((_t.time() - max(ats)) // 60) if ats else None, checking=j_.get("state") == "running",
-                said=said, key=client_check_key(hid))
+                said=said, key=client_check_key(hid), unread=min(unread) if unread else None)
 
 def client_check_key(hid):
     return f"client-check:{int(hid)}"
@@ -7773,7 +9359,7 @@ def client_check_now(hid):
     j_ = jobs.start(app, client_check_key(hid), "Checking for anything new from the client", lambda job: client_check(hid),
                     link=back, quiet=True)
     session["notice"] = (j_.get("message") if j_["state"] != "running" else
-                         "Checking now. What came in shows on the From the client line when it is done."
+                         'Checking now. You\'ll see the result under "From the client".'
                          if urlparse_path(back).startswith("/c/") else "Checking now. This page updates when it is done.")
     return redirect(back)
 
@@ -7823,6 +9409,12 @@ def _update_ops(hid, gr):
             ops.append(("household", (k_, c_[k_]), words))
     if c_["notes"] and not CC.has_text(c_["notes"], h["notes"]):
         ops.append(("household", ("notes", c_["notes"]), "notes added"))
+    if c_.get("source") and not (h["source"] or "").strip():
+        ops.append(("household", ("source", c_["source"]), "source"))
+    have_ = {l_.lower() for l_ in client_labels(hid)}
+    new_ = [l_ for l_ in c_.get("labels", []) if l_.lower() not in have_]
+    if new_:
+        ops.append(("labels", tuple(new_), "labels added"))
     here = [dict(p_) for p_ in q("SELECT * FROM people WHERE household_id=? ORDER BY id", (hid,))]
     for p in gr["people"]:
         same = _same_person(here, p)
@@ -7868,7 +9460,7 @@ def _with_note(old, new):
 def import_plan(d_):
 
     header, rows, mapping = d_["header"], d_["rows"], d_["mapping"]
-    groups, problems = CC.groups(CC.records(header, rows, mapping))
+    groups, problems = CC.groups(CC.records(header, rows, mapping, majority_age(), today()))
     em, ph, names = _existing_index()
     add, match, notes, claimed = [], [], [], {}
     for gr in groups:
@@ -7922,7 +9514,7 @@ def _add_person(hid, p):
                 age_approx, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
              (hid, p["name"], role, minor, p["email"], p["phone"], rel, gender, by, approx, p["notes"]))
     if p["birth_date"]:
-        _save_birth_date(pid_, dict(birth_date=p["birth_date"], **_minor_said(p["minor"], role)))
+        _save_birth_date(pid_, dict(birth_date=p["birth_date"], **_minor_said(p["minor"], role)), say=False)
     return pid_
 
 def _minor_said(minor, role="adult"):
@@ -7937,11 +9529,21 @@ def _set_minor_mark(pid, minor):
     if not p_ or p_["role"] == "pet":
         return
     if born_on(p_):
-        _save_birth_date(pid, dict(birth_date=p_["birth_date"][:10], **_minor_said(minor)))
+        _save_birth_date(pid, dict(birth_date=p_["birth_date"][:10], **_minor_said(minor)), say=False)
     else:
         x("UPDATE people SET is_minor=?, minor_box=NULL WHERE id=?", (int(minor), pid))
 
 IMPORT_ADDED = "Added from an imported file"
+
+def _add_labels(hid, labels):
+
+    out = []
+    for l_ in labels:
+        lab_ = label_clean(l_)
+        if lab_:
+            x("INSERT OR IGNORE INTO client_labels (household_id, label) VALUES (?,?)", (hid, lab_))
+            out.append(lab_)
+    return out
 
 def _apply_import(plan, picks, file_name):
 
@@ -7949,11 +9551,13 @@ def _apply_import(plan, picks, file_name):
     for gr in plan["add"]:
         c_ = gr["client"]
         hid = x("INSERT INTO households (id, name, company, address, notes, source, created) VALUES (?,?,?,?,?,?,?)",
-                (next_id("households"), c_["name"], c_["company"], c_["address"], c_["notes"], "", now_utc()))
+                (next_id("households"), c_["name"], c_["company"], c_["address"], c_["notes"], c_.get("source", ""),
+                 now_utc()))
         for p in gr["people"]:
             _add_person(hid, p)
+        labs_ = _add_labels(hid, c_.get("labels", []))
         audit(IMPORT_ADDED, hid=hid, note=file_name, route=request.path)
-        added.append([hid, q("SELECT created FROM households WHERE id=?", (hid,), one=True)["created"]])
+        added.append([hid, q("SELECT created FROM households WHERE id=?", (hid,), one=True)["created"], labs_])
     for gr in plan["match"]:
         if picks.get(gr["id"]) != "update" or not gr["ops"]:
             continue
@@ -7966,6 +9570,8 @@ def _apply_import(plan, picks, file_name):
                     continue
                 v_ = _with_note(h2_["notes"], a_[1]) if a_[0] == "notes" else a_[1]
                 x(f"UPDATE households SET {dbmod.ident(a_[0])}=? WHERE id=?", (v_, hid))
+            elif op == "labels":
+                _add_labels(hid, a_)
             elif op == "person_add":
                 _add_person(hid, a_)
             elif op == "person":
@@ -8094,14 +9700,15 @@ def clients_import_confirm(token):
     session["notice"] = f"Imported {d_['file']}: {words}."
     return redirect(url_for("clients"))
 
-def _untouched_since_import(hid):
+def _untouched_since_import(hid, labels=()):
 
+    own_ = {l_.lower() for l_ in labels}
     ev_ = [c_ for c_ in ("payer_hid", "contact_hid") if c_ in dbmod.columns(db(), "events")]
     return not (q("SELECT 1 FROM sessions WHERE household_id=? LIMIT 1", (hid,), one=True)
                 or any(q(f"SELECT 1 FROM events WHERE {c_}=? LIMIT 1", (hid,), one=True) for c_ in ev_)
                 or q("SELECT 1 FROM log WHERE household_id=? LIMIT 1", (hid,), one=True)
                 or q("SELECT 1 FROM audit WHERE household_id=? AND action != ? LIMIT 1", (hid, IMPORT_ADDED), one=True)
-                or q("SELECT 1 FROM client_labels WHERE household_id=? LIMIT 1", (hid,), one=True)
+                or any(l_.lower() not in own_ for l_ in client_labels(hid))
                 or q("SELECT 1 FROM client_end_contact WHERE household_id=? LIMIT 1", (hid,), one=True)
                 or q("SELECT 1 FROM households WHERE referred_by=? LIMIT 1", (hid,), one=True)
                 or (FACES / f"{hid}.jpg").exists())
@@ -8116,10 +9723,11 @@ def clients_import_remove(bid):
         session["notice"] = "That import was already removed."
         return redirect(url_for("clients_import"))
     gone, kept = [], 0
-    for hid, created in b_.get("added", []):
+    for a_ in b_.get("added", []):
+        hid, created = a_[0], a_[1]
         if not q("SELECT 1 FROM households WHERE id=? AND created=?", (hid, created), one=True):
             continue
-        if _untouched_since_import(hid):
+        if _untouched_since_import(hid, a_[2] if len(a_) > 2 else ()):
             x("DELETE FROM households WHERE id=?", (hid,))
             gone.append((hid, created))
         else:
@@ -8133,7 +9741,7 @@ def clients_import_remove(bid):
     db().commit()
     _record_deletions(gone)
     session["notice"] = (f"Removed {len(gone)} client{'' if len(gone) == 1 else 's'} added by {b_.get('file', 'the import')}."
-                         + (f" {kept} you have worked with since stayed." if kept else ""))
+                         + (f" Kept {kept} you have worked with since." if kept else ""))
     return redirect(url_for("clients_import"))
 
 app.config.setdefault("quiet_endpoints", set()).update(
@@ -8191,7 +9799,7 @@ def inquiry_delivery(stype, f):
         return physical, gallery
     if gallery:
         return "link", False
-    return C.delivery_method(stype), False
+    return C.delivery_default(stype), False
 
 def contact_message(hid, lid):
 
@@ -8210,7 +9818,97 @@ def contact_standing():
         out[hid_] = (C.STAGE_LABELS[next(x_ for x_ in reversed(on_) if x_ not in ("inquiry", "quoted"))]
                      if any(x_ not in ("inquiry", "quoted") for x_ in on_) else "Lead" if on_
                      else "Past client" if "closed" in st_ else "Not booked")
+
+    for r_ in q("SELECT DISTINCT household_id FROM audit WHERE action=? AND household_id IS NOT NULL", (IMPORT_ADDED,)):
+        out.setdefault(r_["household_id"], "Imported")
     return out
+
+PEOPLE_ROWS = 12
+
+def inquiry_people(f):
+
+    own = {k: v for k, v in f.items() if k.startswith("subject_") and not re.search(r"_\d+$", k)}
+    rows = [{**own, **{k: f[k] for k in ("grad_year", "minor_shown") if k in f}}]
+    for n in range(2, PEOPLE_ROWS + 1):
+        end = f"_{n}"
+        rows.append({k[:-len(end)]: v for k, v in f.items() if k.endswith(end) and k.startswith(("subject_", "grad_year"))}
+                    | {"minor_shown": f.get("minor_shown", "")})
+    return rows
+
+def _is_someone_else(p_, by, approx, minor, adult):
+
+    known = age_of(p_)
+    if by and known is not None and abs(known - (today().year - by)) > (3 if approx or p_["age_approx"] else 1):
+        return True
+    return bool(minor and not minor_on(p_) or adult and minor_on(p_))
+
+def _inquiry_person(hid, t_, f, subject_ids, rows_):
+
+    if t_ in C.SUBJECT_TYPES and f.get("subject_name", "").strip():
+        rel_ = f.get("subject_relation") or ("pet" if t_ in C.ANIMAL_TYPES else "")
+        if t_ in C.BABY_TYPES and rel_ not in PARENT_REL and rel_ != "pet" and not f.get("subject_age"):
+            f = f.copy(); f["subject_minor"] = "1"; f["minor_shown"] = "1"
+        rel, gender, by, role, minor, approx = person_fields(dict(name=re.split(r",|\band\b|&", f["subject_name"])[0].strip(),
+                                                                  relation=rel_, gender=f.get("subject_gender"),
+                                                                  age=f.get("subject_age"), age_approx=f.get("subject_age_approx"),
+                                                                  is_minor=f.get("subject_minor"), minor_shown=f.get("minor_shown"),
+                                                                  role="child" if f.get("subject_minor") else "adult"))
+
+        names = []
+        for n_ in (n_.strip() for n_ in re.split(r",|\band\b|&", f["subject_name"])):
+            if not n_:
+                continue
+            if len(names) > 12:
+                break
+            if re.fullmatch(r"\(?\d{1,2}\)?", n_) and names:
+                names[-1] += " " + n_
+            elif n_.lower() not in [x_.lower() for x_ in names]:
+                names.append(n_)
+        names = names[:12] or [f["subject_name"].strip()]
+        minor_typed = minor
+        file_ = {p_["id"]: p_ for p_ in q("SELECT * FROM people WHERE household_id=? ORDER BY id", (hid,)) if p_["id"] not in rows_}
+        have_ = {" ".join(p_["name"].lower().split()): pid_ for pid_, p_ in file_.items()}
+        here_ = set()
+        for i_, nm in enumerate(names):
+            first_ = i_ == 0
+            ta_ = trailing_age(nm, newline_ok=True)
+            bare_ = " ".join((ta_[0] if ta_ else nm).lower().split())
+            firsts_ = [pid_ for n_, pid_ in have_.items() if n_.split()[:1] == [bare_]] if " " not in bare_ else []
+            on_file = have_.get(bare_) or (firsts_[0] if len(firsts_) == 1 else None)
+            grad = int(f["grad_year"]) if first_ and t_ in C.GRAD_TYPES and f.get("grad_year", "").isdigit() else None
+            m_ = trailing_age(nm)
+            new = dict(role=role if first_ else ("pet" if role == "pet" else ("child" if minor_typed else "adult")),
+                       minor=minor if first_ else (0 if role == "pet" else minor_typed), grad=grad,
+                       rel=rel if first_ else ("pet" if role == "pet" else ""), gender=gender if first_ else "",
+                       by=by if first_ else None, approx=approx if first_ else 0)
+            if m_ and m_[0].strip() and first_ and f.get("subject_age", "").strip():
+                nm = m_[0].strip()
+            elif m_ and m_[0].strip() or on_file and ta_ and ta_[0].strip():
+                nm, age_ = (m_ or ta_)[0].strip(), int((m_ or ta_)[1])
+                kid_ = age_ < majority_age() and role != "pet"
+                new.update(by=today().year - age_, approx=1, minor=1 if kid_ else (new["minor"] if first_ else 0),
+                           role="child" if kid_ else new["role"] if first_ or role == "pet" else "adult")
+            if on_file:
+                p_ = file_[on_file]
+                pet_ = "pet" in (p_["role"], new["role"])
+                if pet_ or not _is_someone_else(p_, new["by"], new["approx"], new["minor"], bool(new["by"]) and not new["minor"]):
+                    x("""UPDATE people SET birth_year=COALESCE(birth_year, ?), age_approx=CASE WHEN birth_year IS NULL AND ? THEN ?
+                         ELSE age_approx END, relation=COALESCE(NULLIF(relation, ''), ?), gender=COALESCE(NULLIF(gender, ''), ?),
+                         grad_year=COALESCE(grad_year, ?) WHERE id=?""",
+                      (new["by"] if not born_on(p_) else None, 1 if new["by"] and not born_on(p_) else 0, new["approx"],
+                       "" if pet_ else new["rel"], new["gender"], new["grad"], on_file))
+                    if on_file not in subject_ids:
+                        subject_ids.append(on_file)
+                    here_.add(on_file)
+                    continue
+                _add_notice(f"{nm} was added as a new person, because the {p_['name']} already on file has another age or Minor "
+                            "setting. If they are the same person, correct the one on file and remove the new one.")
+            pid_ = x("""INSERT INTO people (household_id, name, role, is_minor, grad_year, relation, gender, birth_year, age_approx)
+                        VALUES (?,?,?,?,?,?,?,?,?)""",
+                     (hid, nm[:200], new["role"], new["minor"], new["grad"], new["rel"], new["gender"], new["by"], new["approx"]))
+            subject_ids.append(pid_)
+            here_.add(pid_)
+        rows_ |= here_
 
 @app.route("/inquiry", methods=["GET", "POST"])
 def inquiry():
@@ -8222,7 +9920,7 @@ def inquiry():
         if hid and not h:
             abort(404)
         last_ = q("SELECT type FROM sessions ORDER BY id DESC LIMIT 1", one=True)
-        return render_template("inquiry.html", h=h, type_=t_ if t_ in C.SESSION_TYPES else "", last_type=last_["type"] if last_ else "",
+        return render_template("inquiry.html", h=h, PEOPLE_ROWS=PEOPLE_ROWS, type_=t_ if t_ in C.SESSION_TYPES else "", last_type=last_["type"] if last_ else "",
                                msg=contact_message(hid, request.args.get("msg", type=int)),
                                households=sorted(q("SELECT id, name FROM households"), key=lambda r_: re.sub(r"^the\s+", "", r_["name"].lower())),
                                standing=contact_standing() if not h else {},
@@ -8241,59 +9939,9 @@ def inquiry():
         prior_ = g.get("once_prior")
         return redirect(stage_url(prior_) if isinstance(prior_, int) else url_for("client_stage", hid=hid))
     subject_ids = [int(v) for v in f.getlist("subjects") if v.isdigit()]
-    if t_ in C.SUBJECT_TYPES and f.get("subject_name", "").strip():
-        rel_ = f.get("subject_relation") or ("pet" if t_ in C.ANIMAL_TYPES else "")
-        if t_ in C.BABY_TYPES and rel_ not in PARENT_REL and rel_ != "pet" and not f.get("subject_age"):
-            f = f.copy(); f["subject_minor"] = "1"; f["minor_shown"] = "1"
-        rel, gender, by, role, minor, approx = person_fields(dict(relation=rel_, gender=f.get("subject_gender"),
-                                                                  age=f.get("subject_age"), age_approx=f.get("subject_age_approx"),
-                                                                  is_minor=f.get("subject_minor"), minor_shown=f.get("minor_shown"),
-                                                                  role="child" if f.get("subject_minor") else "adult"))
-
-        names = []
-        for n_ in (n_.strip() for n_ in re.split(r",|\band\b|&", f["subject_name"])):
-            if not n_:
-                continue
-            if len(names) > 12:
-                break
-            if re.fullmatch(r"\(?\d{1,2}\)?", n_) and names:
-                names[-1] += " " + n_
-            elif n_.lower() not in [x_.lower() for x_ in names]:
-                names.append(n_)
-        names = names[:12] or [f["subject_name"].strip()]
-        minor_typed = minor
-        have_ = {" ".join(p_["name"].lower().split()): p_["id"] for p_ in q("SELECT id, name FROM people WHERE household_id=?", (hid,))}
-        for i_, nm in enumerate(names):
-            first_ = i_ == 0
-            ta_ = trailing_age(nm, newline_ok=True)
-            bare_ = " ".join((ta_[0] if ta_ else nm).lower().split())
-            firsts_ = [pid_ for n_, pid_ in have_.items() if n_.split()[:1] == [bare_]] if " " not in bare_ else []
-            if bare_ in have_ or len(firsts_) == 1:
-                pid_ = have_.get(bare_) or firsts_[0]
-                if pid_ not in subject_ids:
-                    subject_ids.append(pid_)
-                continue
-            m_ = trailing_age(nm)
-            if m_ and m_[0].strip() and first_ and f.get("subject_age", "").strip():
-                nm = m_[0].strip()
-            elif m_ and m_[0].strip():
-                nm, age_ = m_[0].strip(), int(m_[1])
-                kid_ = age_ < majority_age() and role != "pet"
-                if first_:
-                    by, approx, minor = today().year - age_, 1, 1 if kid_ else minor_typed
-                    role = "child" if kid_ else role
-                else:
-                    subject_ids.append(x("""INSERT INTO people (household_id, name, role, is_minor, birth_year, age_approx)
-                                            VALUES (?,?,?,?,?,1)""", (hid, nm[:200], "pet" if role == "pet" else ("child" if kid_ else "adult"),
-                                                                      1 if kid_ else 0, today().year - age_)))
-                    continue
-            subject_ids.append(x("""INSERT INTO people (household_id, name, role, is_minor, grad_year, relation, gender, birth_year, age_approx)
-                                    VALUES (?,?,?,?,?,?,?,?,?)""",
-                                 (hid, nm[:200], role if first_ else ("pet" if role == "pet" else ("child" if minor_typed else "adult")),
-                                  minor if first_ else (0 if role == "pet" else minor_typed),
-                                  int(f["grad_year"]) if first_ and t_ in C.GRAD_TYPES and f.get("grad_year", "").isdigit() else None,
-                                  rel if first_ else ("pet" if role == "pet" else ""), gender if first_ else "",
-                                  by if first_ else None, approx if first_ else 0)))
+    rows_ = set()
+    for row_ in inquiry_people(f):
+        _inquiry_person(hid, t_, row_, subject_ids, rows_)
     if t_ not in C.SUBJECT_TYPES:
         subject_ids = [p["id"] for p in q("SELECT id FROM people WHERE household_id=? AND role IN ('parent','adult') ORDER BY id LIMIT 1", (hid,))]
     sid = create_session(hid, t_, "inquiry", f.get("title", ""), f.get("shoot_date") or None, subject_ids=subject_ids)
@@ -8319,13 +9967,18 @@ def inquiry():
     msg_ = contact_message(hid, f.get("msg", type=int))
     if msg_:
         x("UPDATE log SET session_id=? WHERE id=? AND session_id IS NULL", (sid, msg_["id"]))
-    if not msg_ or f.get("note", "").strip():
+    if not msg_:
         x("INSERT INTO log (household_id, session_id, channel, summary, at) VALUES (?,?,?,?,?)",
-          (hid, sid, f.get("channel") or "note", f.get("note", "").strip() or f"Inquiry: {C.SESSION_TYPES[t_]}", now_local()))
+          (hid, sid, f.get("channel") or "note", f"Inquiry: {C.SESSION_TYPES[t_]}", now_local()))
+    if f.get("note", "").strip():
+
+        x("INSERT INTO log (household_id, session_id, channel, summary, at) VALUES (?,?,?,?,?)",
+          (hid, sid, "note", f["note"].strip(), now_local()))
     g.once_result = sid
     return redirect(stage_url(sid))
 
 @app.get("/client/<int:hid>")
+@_as_it_is_now
 def client_view(hid):
     h = q("SELECT * FROM households WHERE id=?", (hid,), one=True) or abort(404)
     people = q("SELECT * FROM people WHERE household_id=? ORDER BY role DESC, name", (hid,))
@@ -8353,7 +10006,8 @@ def client_view(hid):
         log=q("SELECT * FROM log WHERE household_id=? ORDER BY at DESC", (hid,)),
         referrer=q("SELECT id, name FROM households WHERE id=?", (h["referred_by"],), one=True),
         referred=q("SELECT id, name FROM households WHERE referred_by=?", (hid,)),
-        households=q("SELECT id, name FROM households WHERE id != ? ORDER BY name", (hid,)))
+        households=q("SELECT id, name FROM households WHERE id != ? ORDER BY name", (hid,)),
+        sdocs=person_documents(hid))
 
 @app.post("/client/<int:hid>")
 def client_save(hid):
@@ -8651,7 +10305,7 @@ def session_subject_add(sid):
     sync_workflow_tasks(sid)
     return redirect(safe_back(request.form.get("back")) or url_for("client_view", hid=s_["household_id"]) + "#people")
 
-def _save_birth_date(pid, f, new=False):
+def _save_birth_date(pid, f, new=False, say=True):
 
     if "birth_date" not in f:
         return
@@ -8676,13 +10330,17 @@ def _save_birth_date(pid, f, new=False):
         if box != by_date and (box or not new):
             said = box
     x("UPDATE people SET is_minor=?, minor_box=? WHERE id=?", (by_date if said is None else said, said, pid))
+    if say and said is not None and (new or p_["minor_box"] != said):
+        _add_notice(f"{p_['name']}'s birth date makes them " + ("an adult" if said else "a minor")
+                    + (", but Minor is ticked: a parent or guardian signs for them." if said
+                       else ", but Minor is unticked: they sign for themselves. Tick Minor if that is wrong."))
 
 def _same_name_notice(name, hid):
 
     other = q("""SELECT h.name FROM people p JOIN households h ON h.id=p.household_id
                  WHERE fold(trim(p.name))=fold(trim(?)) AND p.household_id != ? LIMIT 1""", (name, hid), one=True)
     if other:
-        session["notice"] = f"{name.strip()} is also a person under {other['name']}. Check it isn't the same person twice."
+        _add_notice(f"{name.strip()} is also a person under {other['name']}. Check it isn't the same person twice.")
 
 @app.post("/person/<int:pid>")
 def person_save(pid):
@@ -8694,6 +10352,10 @@ def person_save(pid):
         return client_view(p["household_id"]), 409
     if f.get("delete"):
 
+        for d_ in q("SELECT id FROM documents WHERE about_person=? AND status != 'signed'", (pid,)):
+            _removing(d_["id"])
+        _remember_removed(pid, p["household_id"])
+
         x("DELETE FROM documents WHERE about_person=? AND kind='release' AND status != 'signed'", (pid,))
 
         signs_ = q("SELECT id, session_id FROM documents WHERE about_person=? AND kind='agreement' AND status != 'signed'", (pid,))
@@ -8702,11 +10364,12 @@ def person_save(pid):
                 x("DELETE FROM documents WHERE id=?", (d_["id"],))
             else:
                 x("UPDATE documents SET about_person=NULL, signer='' WHERE id=?", (d_["id"],))
+        _sdoc_purge_people([pid])
         x("DELETE FROM people WHERE id=?", (pid,))
         for sid_ in {d_["session_id"] for d_ in signs_}:
             sync_workflow_tasks(sid_)
         if signs_:
-            session["notice"] = f"{p['name']} no longer signs the agreement."
+            _add_notice(f"{p['name']} no longer signs the agreement.")
     elif not (f.get("name") or "").strip():
         return _refuse("Enter the person's name. Nothing was saved.", url_for("client_view", hid=p["household_id"]) + "#people")
     else:
@@ -8834,6 +10497,10 @@ def session_arca(sid):
     _commit()
     audit(arca_session.HISTORY_SET, sid=sid)
     session["notice"] = "Sealed file delivery is set. The passphrase for the letter is under Sealed file delivery."
+    said = signed_delivery_differs(sid)
+    if said:
+        session["notice"] += f" The signed agreement says you deliver the photos {said}. Tell the client, or have it signed again."
+        session["notice_refused"] = "warn"
     return redirect(back)
 
 app.config.setdefault("quiet_endpoints", set()).add("session_arca")
@@ -8889,7 +10556,7 @@ def arca_collect_ok():
     if not h_:
         return False, "Online galleries are off, so there is no web host for a collect link."
     if not h_["has_host"]():
-        return False, "Set up a web host first (Setup, Online galleries)."
+        return False, "Set up a web host first (Settings, Online galleries)."
     import hostcheck
     if h_["static"]():
         return False, hostcheck.ARCA_NO_PHP
@@ -8937,10 +10604,13 @@ def sealed_file_make(sid):
                        "made.", back)
     import photostore
     have = [r_["id"] for r_ in photostore.current_rows(db(), sid)]
+    asks_ = [] if f_.get("as_is") else without_them(sid)
+    if asks_ and have:
+        return ask_without(sid, asks_, url_for("sealed_file_make", sid=sid), back, "Make it without them")
     picked = have if f_.get("which") == "all" else [i_ for i_ in have if i_ in set(f_.getlist("pick"))]
     if not picked:
         return _refuse("Choose at least one photo for the sealed file." if have else
-                       "There are no photos in the selection yet. Upload the finished photos first.", back)
+                       "There are no photos in the selection yet. Upload the edited photos first.", back)
     if route == arca_session.COLLECT:
         ok_, why_ = arca_collect_ok()
         if not ok_:
@@ -9095,12 +10765,14 @@ def _arca_sync_sets(folders, said=None):
         con_.close()
     for text, sid_ in (said if write_ else ()):
         audit(text, sid=sid_, who="Lumen Aureum")
+    for sid_ in {sid_ for _t, sid_ in (said if write_ else ()) if sid_ is not None}:
+        sealed_file_reached(sid_)
     return seen
 
 def _arca_when(ts):
 
     dt_ = datetime.fromtimestamp(ts, TZ)
-    return f"{nice(dt_.date().isoformat())}, {clock(dt_.strftime('%H:%M'))}"
+    return moment(dt_)
 
 def _arca_mid_collect(seen, folder):
 
@@ -9145,8 +10817,8 @@ def _arca_remove_folder(folder, sid=None, parts=None, history="", why=None, maki
         audit(v_["history"], sid=v_.get("sid"), who="Lumen Aureum")
     return ok_
 
-ARCA_HELD_WORDS = ("could not be taken off the web host yet. Lumen Aureum tries again at every check, and History says "
-                   "when it is gone")
+ARCA_HELD_WORDS = ("could not be taken off the web host yet. Lumen Aureum tries again at every check. You'll see it "
+                   "in History when it's gone")
 
 ARCA_ELSEWHERE_WORDS = ("is still on your previous web host {host}. Remove it there, or set that host up again so "
                         "Lumen Aureum can remove it")
@@ -9177,7 +10849,7 @@ def _arca_down(sid):
         folders = arca_session.host_folders(db(), sid)
         sets_ = [r_["set_id"] for r_ in q("SELECT DISTINCT set_id FROM arca_files WHERE session_id=?", (sid,))]
     except Exception:
-        return
+        return 0
     import arcacollect
     parts_ = {str(r_["host_path"]).split("/", 1)[0]: r_["parts"] for r_ in q(
         "SELECT host_path, parts FROM arca_files WHERE session_id=? AND COALESCE(host_path, '') != ''", (sid,))}
@@ -9188,12 +10860,14 @@ def _arca_down(sid):
         if v_.get("making") and making_:
             continue
         folders = sorted(set(folders) | {f_})
+    left = 0
     for f_ in folders:
-        _arca_remove_folder(f_, parts=parts_.get(f_))
+        left += not _arca_remove_folder(f_, parts=parts_.get(f_))
     for set_id_ in sets_:
         lf_ = arca_session.local_folder(sid, set_id_)
         if lf_:
             arca_session.drop_local(lf_)
+    return left
 
 def _arca_elsewhere():
 
@@ -9237,7 +10911,8 @@ def sealed_file_elsewhere_removed(folder):
     sid_ = v_.get("sid") if v_.get("sid") and q("SELECT 1 FROM sessions WHERE id=?", (v_["sid"],), one=True) else None
     audit(f"Sealed file taken off the previous web host {rows_[folder]['host_words']} by hand: confirmed by the owner, "
           "not checked by Lumen Aureum", sid=sid_, note=folder)
-    session["notice"] = "Recorded: you removed it by hand. History says so, as your confirmation, not a check by the app."
+    session["notice"] = ("Recorded: you removed it by hand. It's in History as something you confirmed, not "
+                             "something the app checked.")
     return redirect(back)
 
 @app.post("/session/<int:sid>/sealed-file/<set_id>/download")
@@ -9268,6 +10943,29 @@ def sealed_file_download(sid, set_id):
     return send_file(p_, mimetype="application/octet-stream", as_attachment=True,
                      download_name=arca_session.part_file_name(int(what), rows[0]["parts"]), max_age=0)
 
+ORGANIZER_COPIES = "Deliver the organizer's copies"
+
+def sealed_file_reached(sid):
+
+    s_ = q("SELECT sd_shipped, delivery FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_ or s_["sd_shipped"] or s_["delivery"] != arca_session.DELIVERY or not any(
+            st[:2] == ("auto", "sd_shipped") for v_ in flow_for(sid).values() for st in v_):
+        return False
+    new_ = next(iter(arca_session.sets(db(), sid)), None)
+    if not new_ or new_["state"] not in ("delivered", "collected"):
+        return False
+    on_ = max(str(p_["at"] or "") for p_ in new_["parts"])
+    try:
+        on_ = datetime.fromisoformat(on_.replace("Z", "+00:00")).astimezone(TZ).date().isoformat()
+    except ValueError:
+        on_ = today().isoformat()
+    record_delivery(sid, "sd_shipped", "the photos in a sealed file, " + ("handed over on a USB drive"
+                    if new_["state"] == "delivered" else "collected by the client"), on_)
+    advance(sid)
+    return True
+
+app.config["sealed_file_reached"] = sealed_file_reached
+
 @app.post("/session/<int:sid>/sealed-file/<set_id>/mark")
 def sealed_file_mark(sid, set_id):
 
@@ -9289,6 +10987,12 @@ def sealed_file_mark(sid, set_id):
         arca_session.drop_local(lf_)
     audit("Sealed file on a USB drive: " + ("delivered" if what == "delivered" else "lost or canceled"), sid=sid,
           note=note_)
+    if what == "delivered":
+        for t_ in q("SELECT id FROM tasks WHERE session_id=? AND own=0 AND title=? AND done IS NULL", (sid, ORGANIZER_COPIES)):
+            x("UPDATE tasks SET done=?, outcome='done', outcome_note='Settled: the sealed drive was delivered' WHERE id=? AND done IS NULL",
+              (today().isoformat(), t_["id"]))
+            audit_after(f"Done: {ORGANIZER_COPIES} (the sealed drive was delivered)", sid=sid, who="Lumen Aureum")
+        sealed_file_reached(sid)
     return redirect(back)
 
 app.config.setdefault("quiet_endpoints", set()).update({"sealed_file_make", "sealed_file_download", "sealed_file_mark",
@@ -9296,7 +11000,7 @@ app.config.setdefault("quiet_endpoints", set()).update({"sealed_file_make", "sea
 
 SESSION_FORM_FIELDS = (("title", "Title"), ("type", "Type"), ("shoot_date", "Date"), ("start_time", "Start"),
                        ("duration_min", "Minutes"), ("po_number", "PO / reference"), ("lic_term", "License term"),
-                       ("lic_territory", "Territory"), ("stops", "Place"), ("notes", "Notes"), ("delivery_method", "How the files go"))
+                       ("lic_territory", "Territory"), ("stops", "Place"), ("notes", "Notes"), ("delivery_method", "How the files are delivered"))
 CLIENT_FORM_FIELDS = (("name", "Name"), ("company", "Company"), ("address", "Mailing address"), ("source", "Source"),
                       ("notes", "Notes"))
 
@@ -9366,6 +11070,11 @@ def set_delivery_method(sid, new):
         return
     x("UPDATE sessions SET delivery_method=? WHERE id=?", (new, sid))
     audit(f"Delivery changed from {C.DELIVERY_METHODS[old][0]} to {C.DELIVERY_METHODS[new][0]}", sid=sid)
+    if _media_line(sid):
+        reapply_discount(sid)
+        now_ = q("SELECT label, amount FROM lines WHERE session_id=? AND fee_key=?", (sid, C.MEDIA_FEE), one=True)
+        session["notice"] = (f"The quote now has {now_['label']}, {money(now_['amount'])}." if now_
+                             else f"{C.media_name(old)} was taken off the quote.")
     said = signed_delivery_differs(sid)
     if said:
         session["notice"] = f"The signed agreement says you deliver the photos {said}. Tell the client, or have it signed again."
@@ -9383,8 +11092,7 @@ def signed_delivery_differs(sid):
             if copy_["delivery"] == now_:
                 return None
 
-            if C.GALLERY_PHRASE.sub("", copy_["delivery"]).strip().rstrip(",") == now_ and any(
-                    st[:2] == ("auto", "favorites") for v_ in flow_for(sid).values() for st in v_):
+            if C.GALLERY_PHRASE.sub("", copy_["delivery"]).strip().rstrip(",") == now_ and offers_proofs(sid):
                 return None
             return copy_["delivery"]
     return None
@@ -9394,8 +11102,10 @@ app.jinja_env.globals["signed_delivery_differs"] = lambda sid_: signed_delivery_
 def sent_quote_delivery_differs(sid):
 
     v_ = quote_sent_version(sid)
-    if not v_:
-        return None
+    return quote_delivery_differs(sid, v_) if v_ else None
+
+def quote_delivery_differs(sid, v_):
+
     try:
         terms_ = json.loads(v_["data"] or "{}").get("terms") or []
     except ValueError:
@@ -9405,7 +11115,12 @@ def sent_quote_delivery_differs(sid):
     if not sent_ or not s_:
         return None
     now_ = session_delivery_text(sid)
-    return None if now_ in sent_ else sent_
+    if s_["delivery"] and C.GALLERY_PHRASE.search(sent_):
+        return sent_
+    says = sent_.rstrip(" .")
+    if says.endswith(now_) or (C.GALLERY_PHRASE.sub("", says).rstrip(" .,").endswith(now_) and offers_proofs(sid)):
+        return None
+    return sent_
 
 app.jinja_env.globals["sent_quote_delivery_differs"] = sent_quote_delivery_differs
 
@@ -9441,6 +11156,7 @@ def session_save(sid):
          WHERE id=?""",
       (f.get("title", ""), f.get("type", s["type"]), f.get("shoot_date") or None, start_time_in(f.get("start_time", ""), day=f.get("shoot_date")),
        f.get("stops", ""), notes_, private_, eid_, sid))
+    shoot_date_set(sid, old_date, f.get("shoot_date"))
     if f.get("notes_shown"):
         x("UPDATE sessions SET notes_erase=? WHERE id=?", (1 if private_ is not None and f.get("notes_erase") else 0, sid))
     if g.pop("private_kept", None):
@@ -9578,7 +11294,7 @@ def releases_follow(pid=None, sid=None):
         if (d_["signer"] or "").strip() in ours and (d_["signer"] or "").strip() != now_:
             x("UPDATE documents SET signer=? WHERE id=?", (now_, d_["id"]))
 
-NOT_GUARDIAN_REL = {"grandmother", "grandfather", "aunt", "uncle"}
+NOT_GUARDIAN_REL = {"grandmother", "grandfather", "aunt", "uncle", NOT_THE_PARENT}
 
 def release_signer(p, day=None):
 
@@ -9592,9 +11308,10 @@ def release_signer(p, day=None):
 @app.post("/session/<int:sid>/intake")
 def session_intake(sid):
     s = session_full(sid)
-    if _stale_edit("intake", sid, tuple(C.INTAKE.get(s["type"], [])), json.loads(s["intake"] or "{}")):
+    if _stale_edit("intake", sid, tuple(intake_questions(s["type"], json.loads(s["intake"] or "{}"))), json.loads(s["intake"] or "{}")):
         return _clash_page(sid, "intake")
-    data = {k: request.form.get(k, "") for k, _ in C.INTAKE.get(s["type"], [])}
+    kept_ = json.loads(s["intake"] or "{}")
+    data = {k: request.form.get(k, kept_.get(k, "")) for k, _ in intake_questions(s["type"], kept_)}
     x("UPDATE sessions SET intake=? WHERE id=?", (json.dumps(data), sid))
     return redirect(safe_back(request.form.get("back")) or url_for("session_edit", sid=sid) + "#intake")
 
@@ -9644,7 +11361,7 @@ def session_codeword(sid):
     s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
     back_ = safe_back(request.form.get("back")) or url_for("client_stage", hid=s_["household_id"], s=sid)
     if gallery_cw_fixed(sid):
-        return _refuse("Not changed: the gallery is already online, so its passphrase stays as it is: the link you sent "
+        return _refuse("Nothing was changed: the gallery is already online, so its passphrase stays as it is: the link you sent "
                        "keeps working.", back_)
     from plugins import gallery as _G
     new_cw = _G.suggest_codeword()
@@ -9684,8 +11401,8 @@ def session_delivery(sid):
 
         g.refused = True
         return render_template("confirm_post.html", question=f"{money(owed_)} is still owed. Save the delivery anyway?",
-                               detail=("The photos are released on payment. Saving this date records that you delivered "
-                                       "them before the balance was paid; History notes it. To collect first, cancel and "
+                               detail=("The photos are released on payment. Saving this date records in History that you "
+                                       "delivered them before the balance was paid. To collect first, cancel and "
                                        "record the payment."),
                                action=url_for("session_delivery", sid=sid), fields=list(request.form.items(multi=True)),
                                confirm_name="confirm_owed", yes="Save, delivered before payment",
@@ -9722,7 +11439,7 @@ def session_delete(sid):
         if not s["archived"]:
             _archive(sid, "Kept, not deleted: it has " + and_words(off_) + ".")
         session["notice"] = ("Archived, not deleted: it has " + and_words(off_) + ". Everything is kept; it is off the "
-                             "client page's list and Today. Unarchive it from Archived sessions on the client page.")
+                             "client page's list and your Today page. Unarchive it from Archived sessions on the client page.")
         return redirect(url_for("client_view", hid=hid) + "#archived")
 
     def line(n_, words_, on_, skipped_, nums_):
@@ -9765,6 +11482,7 @@ def _pass_plan_on(sid):
     x("UPDATE documents SET session_id=? WHERE session_id=? AND kind='agreement'", (new, sid))
     for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
         x("UPDATE OR IGNORE " + tbl_ + " SET ref=? WHERE kind IN ('agreement', 'agreement_sent') AND ref=?", (new, sid))
+    _pass_agreement_words(sid, new)
     x("UPDATE tasks SET session_id=? WHERE session_id=? AND title=?", (new, sid, PLAN_RESIGN))
     audit("The plan's first session was deleted: this session now holds the plan's agreement" +
           (f" for {len(rest) - 1} other session{'' if len(rest) == 2 else 's'}" if len(rest) > 1 else ""), sid=new)
@@ -9780,6 +11498,7 @@ def _delete_session_rows(sid):
     x("DELETE FROM sessions WHERE id=?", (sid,))
 
 RECENT_DAYS = 7
+KEEPS = "records to keep, such as an invoice, a signature, or a payment"
 
 _KEEP_WHILE_RECENT = {"vault_keys", "vault_objects", "studio_files", "studio_inquiries", "deleted_sessions", "sessions"}
 _RESTORE_LAST = ("quote_marks", "session_crew", "credit_uses", "refund_credits")
@@ -9792,7 +11511,8 @@ def official_records(sid):
         out.append(("issued documents " if len(nums) > 1 else "issued document ") + ", ".join(nums))
     elif q("SELECT 1 FROM bill_snapshots WHERE session_id=?", (sid,), one=True):
         out.append("an issued invoice or receipt")
-    signed_ = {r_["kind"] for r_ in q("SELECT DISTINCT kind FROM documents WHERE session_id=? AND status='signed'", (sid,))}
+    signed_ = {r_["kind"] for r_ in q("""SELECT DISTINCT kind FROM documents WHERE session_id=? AND (status='signed'
+                                          OR COALESCE(old_copies, '[]') NOT IN ('', '[]'))""", (sid,))}
     for tbl_ in ("doc_snapshots", "doc_snapshots_old"):
         if q("SELECT 1 FROM " + tbl_ + " WHERE kind='agreement' AND ref=?", (sid,), one=True):
             signed_.add("agreement")
@@ -9800,6 +11520,7 @@ def official_records(sid):
              (sid,), one=True):
             signed_.add("release")
     out += [f"a signed {k_}" for k_ in ("agreement", "release") if k_ in signed_]
+    out += [f"a signed {studiodocs.KINDS[k_].short}" for k_ in sorted(signed_) if studiodocs.is_studio(k_)]
     n_ = q("SELECT COUNT(*) n FROM payments WHERE session_id=?", (sid,), one=True)["n"]
     if n_:
         out.append("a recorded payment" if n_ == 1 else f"{n_} recorded payments")
@@ -9814,7 +11535,14 @@ def official_records(sid):
         except sqlite3.OperationalError:
             pass
     out += [h_["what"] for h_ in held_records([sid])]
+    if _signed_without_plugin(sid):
+        out.append("a document signed online")
     return out
+
+def _signed_without_plugin(sid):
+
+    kept = q("SELECT c.plugin FROM signed_copies c JOIN documents d ON d.id=c.document_id WHERE d.session_id=?", (sid,))
+    return any(r_["plugin"] not in LOADED for r_ in kept) or (not signatures_running() and signinglinks.signed(q, sid))
 
 def held_records(sids):
 
@@ -9835,7 +11563,7 @@ app.jinja_env.globals["held_records"] = held_records
 
 def document_actions(doc):
 
-    out = []
+    out = signed_copy_action(doc) if doc else []
     for fn in hooks.document_actions:
         try:
             got = fn(doc) or []
@@ -9847,6 +11575,8 @@ def document_actions(doc):
     return out
 
 app.jinja_env.globals["document_actions"] = document_actions
+app.jinja_env.globals["signed_copy_action"] = lambda doc: signed_copy_action(doc)
+app.jinja_env.globals["signed_online"] = lambda doc: signed_online(doc)
 
 def and_words(items):
     items = list(items)
@@ -9859,13 +11589,17 @@ def session_words(s_):
 
 def what_delete_destroys(sid):
 
-    out = ["its quote, steps and notes", "its History lines"]
+    out = ["its quote, steps and notes", "its History entries"]
     if q("SELECT 1 FROM galleries WHERE session_id=?", (sid,), one=True) if q(
             "SELECT 1 FROM sqlite_master WHERE name='galleries'", one=True) else None:
         out.append("its gallery (taken off the web now)")
     if q("SELECT 1 FROM photo_files WHERE session_id=?", (sid,), one=True) or \
             q("SELECT 1 FROM retention WHERE session_id=? AND raw_dir != ''", (sid,), one=True):
         out.append("its photos")
+    n_ = sum(1 for r_ in q("SELECT id FROM documents WHERE session_id=? AND status!='signed'", (sid,)) if sdoc_online(r_["id"]))
+    if n_:
+        out.append("the link it was shared with to be signed online (it stops working)" if n_ == 1 else
+                   f"the links of {n_} documents out to be signed online (they stop working)")
     return out
 
 def _cell(v):
@@ -9915,6 +11649,8 @@ def _restore_rows(data):
             d_ = {k_: _uncell(v_) for k_, v_ in zip(data[t_]["cols"], row_) if k_ in have}
             if t_ in refs and d_.get(refs[t_][0]) is not None:
                 d_[refs[t_][0]] = moved.get(refs[t_][1], {}).get(d_[refs[t_][0]], d_[refs[t_][0]])
+            if t_ == "expenses":
+                d_.setdefault("old_cents", 1)
             if t_.startswith("doc_snapshots") and d_.get("kind") == "release":
                 d_["ref"] = moved.get("documents", {}).get(d_["ref"], d_["ref"])
 
@@ -9963,6 +11699,10 @@ def _delete_sessions_job(hid, sids, label, line):
         down, skipped = [], []
         if _arca_making(sids):
             raise RuntimeError(ARCA_MAKING_DELETE.format(what="this session" if len(sids) == 1 else "one of these sessions"))
+        for fn in hooks.sessions_deleting:
+            why_ = fn([sid for sid in sids if not official_records(sid)])
+            if why_:
+                raise RuntimeError(why_)
         for sid in sids:
             if not q("SELECT 1 FROM sessions WHERE id=?", (sid,), one=True):
                 continue
@@ -10020,9 +11760,20 @@ def _delete_sessions_job(hid, sids, label, line):
         said_ = (f"Deleted {len(done)} session{'s' if len(done) != 1 else ''}: under Recently deleted on the client page "
                  f"until {nice(on_)}." if done else "Nothing was deleted.")
         if skipped:
-            said_ += f" Kept {len(skipped)}: {'they have' if len(skipped) > 1 else 'it has'} something official on it."
+            said_ += f" Kept {len(skipped)}: {'they have' if len(skipped) > 1 else 'it has'} {KEEPS}."
+        said_ = (said_ + " " + (_tell_deleted(done) if done else "")).strip()
         return said_ + (" " + ORG_LINE_KEPT if org_kept else "")
     jobs.start(app, f"session-delete:{sids[0]}" if len(sids) == 1 else f"sessions-delete:{hid}", label, work)
+
+def _tell_deleted(sids):
+
+    said = []
+    for fn in hooks.sessions_deleted:
+        try:
+            said.append(fn(list(sids)))
+        except Exception:
+            app.logger.exception("sessions_deleted")
+    return " ".join(filter(None, said))
 
 def recently_deleted(hid):
     return [dict(sid=r_["session_id"], what=r_["what"], on=r_["destroy_on"], at=r_["deleted_at"])
@@ -10038,7 +11789,7 @@ def _sw(sid):
 
 def _archive(sid, why=""):
     x("UPDATE sessions SET archived=? WHERE id=? AND archived IS NULL", (today().isoformat(), sid))
-    audit("Archived the session: kept with its documents and History, off the client page's list and Today", sid=sid,
+    audit("Archived the session: kept with its documents and History, off the client page's list and your Today page", sid=sid,
           note=why)
 
 def _destroy_kept(r_):
@@ -10107,6 +11858,8 @@ def destroy_recently_deleted(hid=None):
             n += 1
         except Exception:
             app.logger.exception("destroying recently deleted session %s", r_["session_id"])
+    if rows_:
+        _sweep_paper_quietly()
     return n
 
 def orphan_lines(hid):
@@ -10138,7 +11891,7 @@ def session_unarchive(sid):
     s_ = q("SELECT household_id, archived FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
     if s_["archived"]:
         x("UPDATE sessions SET archived=NULL WHERE id=?", (sid,))
-        audit("Unarchived the session: back on the client page and Today", sid=sid)
+        audit("Unarchived the session: back on the client page and your Today page", sid=sid)
     session["notice"] = "Unarchived: the session is back on the client page."
     return redirect(safe_back(request.form.get("back")) or url_for("client_stage", hid=s_["household_id"], s=sid))
 
@@ -10187,10 +11940,10 @@ def client_orphan_lines_remove(hid):
         abort(404)
     n_, nums = _remove_orphan_lines(hid)
     if n_:
-        audit(f"Removed {n_} History line{'s' if n_ != 1 else ''} of deleted sessions", hid=hid, note=_numbers_note(nums))
-        session["notice"] = f"Removed {n_} History line{'s' if n_ != 1 else ''} of deleted sessions."
+        audit(f"Removed {n_} History entr{'ies' if n_ != 1 else 'y'} of deleted sessions", hid=hid, note=_numbers_note(nums))
+        session["notice"] = f"Removed {n_} History entr{'ies' if n_ != 1 else 'y'} of deleted sessions."
     else:
-        session["notice"] = "No History lines of deleted sessions to remove."
+        session["notice"] = "No History entries of deleted sessions to remove."
     return redirect(safe_back(request.form.get("back")) or url_for("client_view", hid=hid) + "#history")
 
 def lost_sessions(hid):
@@ -10206,7 +11959,7 @@ def client_delete_lost(hid):
         abort(404)
     go_, kept = lost_sessions(hid)
     if not go_:
-        session["notice"] = "No Lost sessions to delete" + (": the Lost sessions left have something official on them." if kept else ".")
+        session["notice"] = "No Lost sessions to delete" + (f": the Lost sessions left have {KEEPS}." if kept else ".")
         return redirect(url_for("client_view", hid=hid) + "#sessions")
 
     def line(n_, words_, on_, skipped_, nums_):
@@ -10214,13 +11967,13 @@ def client_delete_lost(hid):
             return None, ""
         return (f"Deleted {n_} Lost session{'s' if n_ != 1 else ''}",
                 f"Under Recently deleted until {nice(on_)}; their photos and gallery files are destroyed then."
-                + (f" Kept {and_words([_sw(s2_) for s2_ in skipped_])}: something official on "
-                   f"{'them' if len(skipped_) > 1 else 'it'}." if skipped_ else "")
+                + (f" Kept {and_words([_sw(s2_) for s2_ in skipped_])}: "
+                   f"{'they have' if len(skipped_) > 1 else 'it has'} {KEEPS}." if skipped_ else "")
                 + (" " + _numbers_note(nums_) if nums_ else ""))
     _delete_sessions_job(hid, [s_["id"] for s_ in go_ + kept], "Deleting Lost sessions", line)
     session["notice"] = (f"Deleting {len(go_)} Lost session{'s' if len(go_) != 1 else ''}. The progress shows at the bottom of the page."
-                         + (f" Kept {and_words([session_words(s_) for s_ in kept])}: something official on "
-                            f"{'them' if len(kept) > 1 else 'it'}." if kept else ""))
+                         + (f" Kept {and_words([session_words(s_) for s_ in kept])}: "
+                            f"{'they have' if len(kept) > 1 else 'it has'} {KEEPS}." if kept else ""))
     return redirect(url_for("client_view", hid=hid) + "#sessions")
 
 @app.post("/client/<int:hid>/reset")
@@ -10250,9 +12003,9 @@ def client_reset(hid):
             _archive(s2_, "Reset client")
         k_ = len(arch_) + len(skipped_)
         if k_:
-            bits.append(f"Archived {k_} with something official.")
+            bits.append(f"Archived {k_} with {KEEPS}.")
         if n_lines:
-            bits.append(f"Removed {n_lines} History line{'s' if n_lines != 1 else ''} of sessions deleted before.")
+            bits.append(f"Removed {n_lines} History entr{'ies' if n_lines != 1 else 'y'} of sessions deleted before.")
         if nums:
             bits.append(_numbers_note(nums))
         return "Client reset", " ".join(bits) or "Nothing to remove."
@@ -10279,8 +12032,57 @@ def household_rows(hid):
             rows += q("SELECT * FROM " + dbmod.ident(t_) + " WHERE session_id IN (" + marks + ")"
                       + (" AND (household_id IS NULL OR household_id != ?)" if "household_id" in cols else ""),
                       tuple(sids) + ((hid,) if "household_id" in cols else ()))
+        if t_ == "documents":
+
+            rows += q("""SELECT * FROM documents WHERE about_person IN (SELECT id FROM people WHERE household_id=?)
+                         AND (session_id IS NULL OR session_id NOT IN (SELECT id FROM sessions WHERE household_id=?))""",
+                      (hid, hid))
         if rows:
             out[t_] = [dict(r) for r in rows]
+    return _without_other_people(out, hid)
+
+def _without_other_people(tables, hid):
+
+    pids_ = {r_["id"] for r_ in q("SELECT id FROM people WHERE household_id=?", (hid,))}
+    docs_ = tables.get("documents") or []
+    theirs = [r_ for r_ in docs_ if studiodocs.is_studio(r_["kind"]) and sdoc_names_signer(r_) and r_["about_person"] not in pids_]
+    out_ids = {r_["id"] for r_ in theirs}
+    kept = [r_ for r_ in docs_ if r_["id"] not in out_ids]
+    kept_ids = {r_["id"] for r_ in kept} | {None}
+    crew_ = tables.get("session_crew") or []
+    names = [v_ for r_ in theirs for v_ in (r_["signer"], r_["signer_email"])]
+    names += [r_["name"] for r_ in q("SELECT id, name FROM crew") if r_["id"] in {c_["crew_id"] for c_ in crew_}]
+    out = {}
+    for t_, rows in tables.items():
+        if t_ == "documents":
+            rows = kept
+        elif t_ == "session_crew":
+            rows = []
+        elif t_ not in ("households", "people", "sessions"):
+            on_ = [c_ for c_ in (rows[0] if rows else ()) if c_ in ("doc_id", "document_id")]
+            on_ += [r_["from"] for r_ in q("PRAGMA foreign_key_list(" + dbmod.ident(t_) + ")")
+                    if r_["table"] == "documents" and r_["from"] not in on_]
+            gone_ = [r_ for r_ in rows if any(r_.get(c_) not in kept_ids for c_ in on_)]
+            names += [r_[c_] for r_ in gone_ for c_ in ("signer", "signer_email") if r_.get(c_)]
+            rows = [r_ for r_ in rows if r_ not in gone_]
+        if rows:
+            out[t_] = rows
+    own_ = {" ".join((r_["name"] or "").split()).casefold() for r_ in
+            q("SELECT name FROM people WHERE household_id=? UNION SELECT name FROM households WHERE id=?", (hid, hid))}
+    names = {" ".join(n_.split()).casefold() for n_ in names if n_ and n_.strip()} - own_
+    titles = {_sdoc_name(r_).casefold() for r_ in theirs} | {studiodocs.title("associate", dict(role=v_)).casefold()
+                                                            for v_ in studiodocs.ROLES} | {studiodocs.title("vendor").casefold()}
+    titles -= {_sdoc_name(r_).casefold() for r_ in kept if studiodocs.is_studio(r_["kind"])}
+
+    words_ = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(v_) for v_ in sorted(names | titles) if " " in v_ or "@" in v_) + r")(?!\w)")
+    paid_ = {r_["expense_id"] for r_ in crew_ if r_["expense_id"]}
+    for t_, cols in (("audit", ("action", "note", "data")), ("expenses", ("label",)), ("tasks", ("title",))):
+        if out.get(t_):
+            out[t_] = [r_ for r_ in out[t_] if not (r_["session_id"] and words_.search(
+                " ".join(" ".join(str(r_.get(c_) or "") for c_ in cols).split()).casefold()))
+                and not (t_ == "expenses" and (r_["id"] in paid_ or r_.get("corrects") in paid_))]
+            if not out[t_]:
+                del out[t_]
     return out
 
 def _aside_without(data, cols):
@@ -10296,25 +12098,62 @@ def _aside_without(data, cols):
     except (ValueError, TypeError, AttributeError, IndexError):
         return data
 
-@app.get("/client/<int:hid>/export.json")
+EXPORT_SECRET = re.compile(r"(?:^|_)(?:[ef]?keys?|secrets?|tokens?|passwords?|passphrases?|codewords?|pem|wrapped)$")
+EXPORT_SECRET_ALSO = {"key_trail", "content_hash", "arca_word_ref", "picks_hash"}
+EXPORT_SECRET_IN = {("gallery_cards", "code")}
+EXPORT_NOT_SECRET = {"fee_key", "tax_key"}
+EXPORT_LEFT_OUT = {"vault_keys"}
+
+def _export_secret(table, col):
+    return col not in EXPORT_NOT_SECRET and (bool(EXPORT_SECRET.search(col)) or col in EXPORT_SECRET_ALSO
+                                             or (table, col) in EXPORT_SECRET_IN)
+
+def _export_rows(tables):
+
+    return {t_: [{c_: v_ for c_, v_ in r_.items() if not _export_secret(t_, c_)
+                  and not isinstance(v_, (bytes, memoryview)) and not (isinstance(v_, dict) and "b64" in v_)} for r_ in rows_]
+            for t_, rows_ in tables.items() if t_ not in EXPORT_LEFT_OUT}
+
+def _export_aside(data, hid):
+
+    try:
+        d_ = json.loads(data or "{}")
+        d_["rows"] = _export_rows(_without_other_people(
+            {t_: [dict(zip(v_["cols"], r_)) for r_ in v_["rows"]] for t_, v_ in (d_.get("rows") or {}).items()}, hid))
+        return json.dumps(d_, default=str)
+    except (ValueError, TypeError, AttributeError, IndexError, KeyError):
+        return ""
+
+def client_export_json(hid):
+
+    data = _export_rows(household_rows(hid))
+    for r_ in data.get("deleted_sessions") or []:
+        r_["data"] = _export_aside(r_.get("data"), hid)
+    return json.dumps(data, indent=1, default=str).encode("utf-8")
+
+@app.get("/client/<int:hid>/export")
 def client_export(hid):
 
-    h = q("SELECT name FROM households WHERE id=?", (hid,), one=True) or abort(404)
-    data = household_rows(hid)
-    secret_ = {"key", "ekey", "fkey", "key_trail", "gallery_codeword", "arca_word_ref", "picks_hash"}
-    def _strip(v):
-        if isinstance(v, dict):
-            return {k_: _strip(x_) for k_, x_ in v.items() if k_ not in secret_}
-        if isinstance(v, list):
-            return [_strip(x_) for x_ in v]
-        return v
-    data = _strip(data)
-    for r_ in data.get("deleted_sessions") or []:
-        r_["data"] = _aside_without(r_.get("data"), secret_)
-    r = app.response_class(json.dumps(data, indent=1, default=str), mimetype="application/json")
-    r.headers["Content-Disposition"] = f'attachment; filename="client-{hid}.json"'
-    audit("Exported everything held about this client", hid=hid)
-    return r
+    h_ = q("SELECT id, name FROM households WHERE id=?", (hid,), one=True) or abort(404)
+    return _sealed_export_page("client", client=h_)
+
+@app.get("/client/<int:hid>/export.json")
+def client_export_old(hid):
+
+    q("SELECT id FROM households WHERE id=?", (hid,), one=True) or abort(404)
+    return redirect(url_for("client_export", hid=hid))
+
+@app.post("/client/<int:hid>/export")
+def client_export_make(hid):
+    q("SELECT id FROM households WHERE id=?", (hid,), one=True) or abort(404)
+    back_ = url_for("client_export", hid=hid)
+    why_ = _owner_password(request.form, "Export everything about them")
+    if why_:
+        return _refuse(why_.replace("Nothing was changed.", "Nothing was exported."), back_)
+    return _sealed_export_make("client", [(f"client-{hid}.json", SEALED_JSON, client_export_json(hid))],
+                               "Everything held about you", f"Lumen Aureum client {hid} {today().isoformat()} (sealed).html",
+                               "Exported everything held about this client as a sealed file",
+                               url_for("client_view", hid=hid), hid=hid)
 
 DELETIONS = DB_PATH.parent / "deletions.enc"
 DELETIONS_JSON = DB_PATH.parent / "deletions.json"
@@ -10465,6 +12304,8 @@ def reapply_deletions():
                                 these_ += _ps.delete(con, pr_, commit=False)
                 if con.execute("SELECT 1 FROM sqlite_master WHERE name='deleted_sessions'").fetchone():
                     con.execute("DELETE FROM deleted_sessions WHERE household_id=?", (d_["id"],))
+                if "fields" in dbmod.columns(con, "documents"):
+                    sdoc_purge_household(con, d_["id"])
                 con.execute("UPDATE households SET referred_by=NULL WHERE referred_by=?", (d_["id"],))
                 for c_ in ("payer_hid", "contact_hid"):
                     if c_ in ev_cols:
@@ -10485,7 +12326,7 @@ def reapply_deletions():
         for d_ in held:
             con.execute("INSERT INTO audit (at, household_id, action, who) VALUES (?,?,?,?)",
                         (stamp, d_["id"], "Not deleted: an unsigned entry in deletions.json (from before 1.0.1) names this "
-                         "client, and the file alone can't prove you asked for it. Today lists this client: if you did "
+                         "client, and the file alone can't prove you asked for it. This client is on your Today page: if you did "
                          "delete them, apply the deletion there.", "Lumen Aureum"))
         if forged:
             con.execute("INSERT INTO audit (at, action, who) VALUES (?,?,?)",
@@ -10534,6 +12375,8 @@ def _redelete_sessions(entries):
             except Exception:
                 db().rollback()
                 app.logger.exception("re-deleting session %s after a restore", d_["id"])
+    if n:
+        _sweep_paper_quietly()
     return n
 
 @app.post("/client/<int:hid>/delete")
@@ -10551,7 +12394,7 @@ def client_delete(hid):
         x("UPDATE deleted_sessions SET data=? WHERE session_id=?", (_aside_without(r_["data"], {"arca_word_ref"}), r_["session_id"]))
     _start_client_delete(h_)
     session["notice"] = f"Purging {h_['name']}: galleries come down and photos are destroyed first. The progress shows at the bottom of the page."
-    return redirect(url_for("home"))
+    return redirect(url_for("clients"))
 
 def _start_client_delete(h_):
 
@@ -10559,8 +12402,19 @@ def _start_client_delete(h_):
     hid, created = h_["id"], h_["created"]
 
     def work(job):
-        _delete_client(hid, created)
-        return "Purged the client record and everything about it."
+        n_ = len(purge_kept_documents(hid))
+        stays_ = (f"{n_} document{'' if n_ == 1 else 's'} they signed on other clients' sessions "
+                  f"{'stays' if n_ == 1 else 'stay'} there, with their name, and their email if signed online.") if n_ else ""
+        left_ = _delete_client(hid, created)
+        links_ = signing_links_left(theirs=True)
+        if not links_:
+            return " ".join(filter(None, ("Purged the client record." if stays_ else "Purged the client record and everything about it.",
+                                          stays_, left_)))
+        audit("After a client was purged: " + links_[:1].lower() + links_[1:])
+        job["go"] = (list_, SIGNING_LIST)
+        return " ".join(filter(None, ("Purged from this studio.", stays_, left_, links_,
+                                      f"Take {'it' if signing_links().n == 1 else 'them'} down here:")))
+    list_ = url_for("signing_links_page")
     jobs.start(app, f"client-delete:{hid}", f"Purging {h_['name']} and everything about them", work)
 
 def _aside_items():
@@ -10608,7 +12462,7 @@ def unconfirmed_apply():
     else:
         g.refused = True
         session["notice"] = "Those clients are no longer on the list, so nothing was deleted."
-    return redirect(url_for("home"))
+    return redirect(url_for("clients" if rows else "home"))
 
 @app.post("/deletions/unconfirmed/keep")
 def unconfirmed_keep():
@@ -10635,14 +12489,15 @@ def _delete_client(hid, created):
         raise RuntimeError(ARCA_MAKING_DELETE.format(what="a session of this client"))
     n_orders = app.config.get("print_orders_of") or (lambda s_: 0)
     orders_before = sum(n_orders(sid) for sid in sids)
+    copies = sealed = 0
     for sid in sids:
         if app.config.get("gallery_take_down"):
             try:
-                app.config["gallery_take_down"](sid)
+                copies += bool(app.config["gallery_take_down"](sid))
             except Exception:
                 app.logger.exception("take-down on client delete %s", sid)
                 raise RuntimeError("Could not take a gallery down; no photos or records were deleted. Check the web host.")
-        _arca_down(sid)
+        sealed += _arca_down(sid) or 0
     if sum(n_orders(sid) for sid in sids) > orders_before:
         raise RuntimeError("A print order the client sent was collected as a gallery came down, so the client and their "
                            "photos were kept (their galleries are down). Look at the order, then delete the client again.")
@@ -10655,6 +12510,7 @@ def _delete_client(hid, created):
                 raise RuntimeError("Could not delete all of this client's photos" + (
                     f" (those of {n_} of their {len(sids)} sessions are gone)" if n_ else "")
                     + "; the client record was kept. Check the vault storage, then delete the client again.")
+    gone = sids + [r_["session_id"] for r_ in q("SELECT session_id FROM deleted_sessions WHERE household_id=?", (hid,))]
     try:
         destroy_recently_deleted(hid)
     except Exception:
@@ -10666,6 +12522,41 @@ def _delete_client(hid, created):
     with locks.WRITES:
         _gallery_still_down(sids)
         _delete_client_records(hid, created, sids)
+    _sweep_paper_quietly()
+    links_ = _tell_deleted(gone)
+    left_ = _still_online(copies, sealed)
+    if left_:
+        audit("After a client was purged: " + left_[:1].lower() + left_[1:])
+    return " ".join(filter(None, (links_, left_)))
+
+def _still_online(copies, sealed):
+
+    what = [f"{n_} {word_}{'' if n_ == 1 else 's'}" for n_, word_ in ((copies, "old gallery copy"), (sealed, "sealed file")) if n_]
+    if not what:
+        return ""
+    what = " and ".join(what).replace("copys", "copies")
+    one_ = copies + sealed == 1
+    return (f"{what[:1].upper() + what[1:]} could not be taken off a web host yet. Lumen Aureum tries {'it' if one_ else 'them'} "
+            "again at every check.")
+
+def client_purging_words(hid, sids):
+
+    sids = list(sids) + [r_["session_id"] for r_ in q("SELECT session_id FROM deleted_sessions WHERE household_id=?", (hid,))]
+    out = []
+    for fn in hooks.client_purging:
+        try:
+            out.append(fn(sids, hid))
+        except Exception:
+            app.logger.exception("client_purging")
+    return " ".join(filter(None, out))
+
+app.jinja_env.globals["client_purging_words"] = client_purging_words
+
+def _sweep_paper_quietly():
+    try:
+        sweep_paper_copies()
+    except Exception:
+        app.logger.exception("signed copies of documents no longer here")
 
 def _delete_client_records(hid, created, sids):
 
@@ -10694,12 +12585,17 @@ def _delete_client_rows(hid, created, sids):
             x("DELETE FROM " + tbl_ + " WHERE (kind IN ('agreement', 'agreement_sent') AND ref IN (" + marks + ")) OR (kind='release' AND ref IN "
               "(SELECT id FROM documents WHERE session_id IN (" + marks + ")))", (*sids, *sids))
     x("DELETE FROM audit WHERE household_id=? OR session_id IN (" + marks + ")", (hid, *sids))
+    sdoc_purge_household(db(), hid)
     x("UPDATE households SET referred_by=NULL WHERE referred_by=?", (hid,))
     for c_ in ("payer_hid", "contact_hid"):
         if c_ in dbmod.columns(db(), "events"):
             x("UPDATE events SET " + dbmod.ident(c_) + "=NULL WHERE " + dbmod.ident(c_) + "=?", (hid,))
     x("DELETE FROM households WHERE id=?", (hid,))
     audit("Purged a client record and everything about it")
+
+def paid_other(method):
+
+    return (method or "").lower().startswith(("other", "trade"))
 
 def _keep_books(sids, why="client deleted"):
 
@@ -10710,18 +12606,20 @@ def _keep_books(sids, why="client deleted"):
         for e_ in tax_entries(sid):
             if e_["kind"] == "adjustment" and abs(round(e_["tax"], 2)) < 0.005:
                 continue
-            x("INSERT INTO books (received, amount, tax, type, kind, tax_parts) VALUES (?,?,?,?,?,?)",
+            how_ = q("SELECT method FROM payments WHERE id=?", (e_["pid"],), one=True) if e_["pid"] else None
+            x("INSERT INTO books (received, amount, tax, type, kind, tax_parts, other) VALUES (?,?,?,?,?,?,?)",
               (e_["day"], e_["amount"], round(e_["tax"], 2), s_["type"] if s_ else "", e_["kind"],
-               json.dumps(e_["parts"]) if e_["parts"] and set(e_["parts"]) != {LEGACY_TAX_NAME} else None))
+               json.dumps(e_["parts"]) if e_["parts"] and set(e_["parts"]) != {LEGACY_TAX_NAME} else None,
+               int(paid_other(how_["method"] if how_ else ""))))
         kept_ = {}
-        for e_ in q("SELECT id, date, amount, miles, rate, corrects, late_from, note FROM expenses WHERE session_id=? ORDER BY id",
+        for e_ in q("SELECT id, date, amount, miles, rate, corrects, late_from, old_cents FROM expenses WHERE session_id=? ORDER BY id",
                     (sid,)):
 
-            kept_[e_["id"]] = x("""INSERT INTO expenses (session_id, date, label, amount, miles, rate, corrects, late_from, note)
-                                   VALUES (NULL,?,?,?,?,?,?,?,?)""",
+            kept_[e_["id"]] = x("""INSERT INTO expenses (session_id, date, label, amount, miles, rate, corrects, late_from, note, old_cents)
+                                   VALUES (NULL,?,?,?,?,?,?,?,?,?)""",
                                 (e_["date"], f"Session expense ({why})", e_["amount"], e_["miles"], e_["rate"],
                                  kept_.get(e_["corrects"], e_["corrects"]) if e_["corrects"] else None, e_["late_from"],
-                                 ""))
+                                 "", e_["old_cents"]))
 
 def _forget_personal(sids, hid=None):
 
@@ -10729,6 +12627,9 @@ def _forget_personal(sids, hid=None):
         x("UPDATE write_offs SET note='' WHERE session_id IN (" + ",".join("?" * len(sids)) + ") AND COALESCE(note, '') != ''",
           tuple(sids))
     hooks.fire("records_deleted", list(sids), hid)
+    if hid is not None:
+        signinglinks.forget(q, x, documents_of_client(hid), [r_["link_id"] for r_ in q(
+            "SELECT link_id FROM removed_signers WHERE client_id=? AND link_id!=''", (hid,))])
 
 @app.post("/task/<int:tid>")
 def task_toggle(tid):
@@ -10863,13 +12764,15 @@ def session_step_list(sid):
                 continue
             key = f"t{st['task_id']}" if st.get("task_id") else (f"a{st['key']}" if st.get("key") else None)
             words = todo_word(st["label"])
+            if st.get("key") == "letter_mailed" and not st["done"]:
+                words = letter_words(s_) or words
             if st.get("shared"):
                 rows.append(dict(key=None, words=words, state="fixed", why="Set on the group event"))
             elif not key:
                 rows.append(dict(key=None, words=words, state="fixed", why="A step a plugin adds"))
             elif st.get("key") == "balance_paid":
                 rows.append(dict(key=None, words=words, state="done" if st["done"] and not st["outcome"] else "fixed",
-                                 why="Money owed is collected or waived, never switched off"))
+                                 why="This step can't be turned off. Record the payment or waive the balance."))
             elif st["done"] and not st["outcome"]:
 
                 rows.append(dict(key=key, words=words, state="done",
@@ -10937,7 +12840,25 @@ def task_add(sid):
 def doc_save(did):
     doc = q("SELECT * FROM documents WHERE id=?", (did,), one=True) or abort(404)
     f = request.form
+    if studiodocs.is_studio(doc["kind"]):
+        g.pop("audit", None)
+        if not f.get("delete"):
+            g.refused = True
+            return redirect(url_for("sdoc_page", did=did))
+        why = _sdoc_remove(doc)
+        if why:
+            session["notice"] = why
+            session["notice_refused"] = True
+            g.refused = True
+            return redirect(safe_back(f.get("back")) or url_for("sdoc_page", did=did))
+        return redirect(safe_back(f.get("back")) or (stage_url(doc["session_id"]) + "#paperwork" if doc["session_id"]
+                                                     else url_for("documents_list")))
     if f.get("delete"):
+        if doc["status"] != "signed" and not _removing(did):
+            session["notice"] = JUST_SIGNED
+            session["notice_refused"] = True
+            g.refused = True
+            return redirect(safe_back(f.get("back")) or url_for("session_edit", sid=doc["session_id"]) + "#paperwork")
         x("DELETE FROM documents WHERE id=?", (did,))
     else:
         status = f.get("status", doc["status"])
@@ -10962,6 +12883,10 @@ def doc_save(did):
             doc["signed"] if status == "signed" else None))
         if "signed_on" in f and not f.get("signed_on"):
             signed = None
+        if doc["kind"] == "agreement" and (sent or status != "needed"):
+            keep_deposit_said(doc["session_id"])
+        if status == "signed":
+            _signed_by_hand("id=?", (did,))
         x("UPDATE documents SET status=?, signer=?, sent=?, signed=?, note=? WHERE id=?",
           (status, f.get("signer", doc["signer"]), sent, signed, f.get("note", doc["note"]), did))
     return redirect(safe_back(f.get("back")) or url_for("session_edit", sid=doc["session_id"]) + "#paperwork")
@@ -11009,6 +12934,37 @@ def doc_add(sid):
 _ONCE = {}
 _ONCE_LOCK = threading.Lock()
 _ONCE_KEEP = 5000
+ONCE_SAVED = "once_saved"
+ONCE_SAVED_KEEP, ONCE_SAVED_DAYS = 400, 14
+
+def _once_mark(v):
+    return hashlib.sha256(v.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+def _once_saved():
+    try:
+        got = json.loads(setting(ONCE_SAVED) or "[]")
+    except ValueError:
+        return []
+    return [r_ for r_ in got if isinstance(r_, list) and len(r_) == 4] if isinstance(got, list) else []
+
+def _once_save():
+
+    key = g.get("once_key")
+    if not key or g.get("refused"):
+        return
+    now_, made = date.today().toordinal(), g.get("once_result", True)
+    rows = [r_ for r_ in _once_saved() if isinstance(r_[2], int) and 0 <= now_ - r_[2] <= ONCE_SAVED_DAYS]
+    rows.append([_once_mark(key), _once_mark(json.loads(key)[0]), now_, made if isinstance(made, (int, str)) else True])
+    _put_setting(ONCE_SAVED, json.dumps(rows[-ONCE_SAVED_KEEP:]))
+
+@app.get("/saved-once")
+def saved_once():
+
+    tok = (request.args.get("once") or "")[:64]
+    mark = _once_mark(tok)
+    with _ONCE_LOCK:
+        here = bool(tok) and any(json.loads(k_)[0] == tok for k_ in _ONCE)
+    return {"saved": here or (bool(tok) and any(r_[1] == mark for r_ in _once_saved()))}
 
 def form_once():
     return secrets.token_urlsafe(12)
@@ -11028,6 +12984,11 @@ def sent_twice():
         if key in _ONCE:
             g.once_prior = _ONCE[key]
             return True
+    mark = _once_mark(key)
+    kept = next((r_ for r_ in _once_saved() if r_[0] == mark), None)
+    if kept:
+        g.once_prior = kept[3]
+        return True
     g.once_key = key
     return False
 
@@ -11041,6 +13002,60 @@ def _once_used():
         if len(_ONCE) > _ONCE_KEEP:
             for k_ in list(_ONCE)[:len(_ONCE) - _ONCE_KEEP]:
                 del _ONCE[k_]
+
+_TYPED = [(re.compile(n_), k_, lo_, hi_) for n_, k_, lo_, hi_ in (
+    (r"amount|price_change", "amount", None, None),
+    (r"fee_amt_\d+|new_amount", "amount", 0, None),
+    (r"deposit_value|portfolio_value", "whole", 0, None),
+    (r"mileage_rate", "rate", 0, 100),
+    (r"pct|event_pct", "percent", 0, 100),
+    (r"tax_rate_\d+|new_tax_rate|sales_tax_pct|local_tax_pct", "percent", 0, 25),
+    (r"delivery_days|event_delivery_days", "days", 1, 365),
+    (r"gallery_days|unopened_days|keep_\w+_days", "days", 1, 3650),
+    (r"net_days|before_days", "days", 0, 3650),
+    (r"business_email", "email", None, None))]
+
+def _typed_problem(name, v):
+
+    kind, lo, hi = next(((k_, lo_, hi_) for rx_, k_, lo_, hi_ in _TYPED if rx_.fullmatch(name)), (None, None, None))
+    v = (v or "").strip()
+    if not kind or not v:
+        return ""
+    if kind == "email":
+        return "" if re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>.]+", v) else \
+            "Type an email address, such as studio@example.com. Nothing was saved."
+    if kind == "days":
+        return "" if re.fullmatch(r"\d{1,6}", v) and lo <= int(v) <= hi else \
+            f"Type a whole number of days from {lo} to {hi:,}. Nothing was saved."
+    n = num(v, None, lo=float("-inf"), hi=float("inf"))
+    if kind == "percent":
+        return "" if n is not None and lo <= n <= hi else f"Type a percentage from {lo} to {hi}. Nothing was saved."
+    if hi and (n is None or not lo <= n <= hi):
+        return f"Type an amount from {lo} to {hi}. Nothing was saved."
+    if n is None or (lo is not None and n < lo):
+        return f"Type an amount of {lo} or more, such as 150. Nothing was saved." if lo is not None else \
+            "Type an amount as a number, such as 150 or 149.50. Nothing was saved."
+    if abs(n) > MONEY_CAP:
+        return TOO_MUCH.replace("recorded", "saved")
+    if kind == "whole" and n != int(n):
+        return "Type a whole amount, such as 150. Nothing was saved."
+    return ""
+
+@app.before_request
+def _typed_numbers():
+    if request.method != "POST" or request.endpoint in UNLOCKED_POSTS or not datakey.is_unlocked() or not session.get("uid") or \
+            (request.mimetype or "") not in ("application/x-www-form-urlencoded", "multipart/form-data") or \
+            getattr(app.view_functions.get(request.endpoint), "__module__", "") != __name__:
+        return None
+    for name in request.form:
+        why = next(filter(None, (_typed_problem(name, v_) for v_ in request.form.getlist(name))), "")
+        if why:
+            from urllib.parse import urlsplit
+            u_ = urlsplit(request.referrer or "")
+            _field_refused(name, why)
+            return _refuse(why, safe_back(request.form.get("back")) or safe_back(u_.path + ("?" + u_.query if u_.query else ""))
+                           or url_for("home"))
+    return None
 
 def _refuse_twice(back):
     session["notice"] = "That was sent twice. It was saved once."
@@ -11238,10 +13253,15 @@ def money_add(sid):
         if kind not in ("refund", "tip"):
             t2_ = totals(sid)
             if t2_["quoted"] > 0.005 and t2_["due"] < -0.005:
-                session["notice"] = (f"Recorded. That's {money(-t2_['due'])} more than the balance, so the session now "
-                                     f"shows a {money(-t2_['due'])} credit to give back or put toward something else. If the client said to keep "
-                                     f"it, void it and record the balance and the extra as a Tip.")
+                session["notice"] = (f"Recorded. That is {money(-t2_['due'])} more than the balance, so the session shows a "
+                                     f"{money(-t2_['due'])} credit. Refund it, or use it on another session. If it was a tip, "
+                                     "void this payment, then record the balance and the tip.")
                 session["notice_refused"] = "warn"
+            elif not session.get("notice"):
+                who_ = q("SELECT h.name FROM sessions s JOIN households h ON h.id=s.household_id WHERE s.id=?", (sid,), one=True)
+                session["notice"] = (f"Recorded {money(amt)}" + (f" from {who_['name']}" if who_ else "") + "."
+                                     + (" Paid in full." if t2_["quoted"] > 0.005 and t2_["due"] <= 0.005 else
+                                        f" Balance {money(t2_['due'])}." if t2_["due"] > 0.005 else ""))
             paying_means_yes(sid)
     elif what == "expense":
         refused_ = add_expense(sid, f)
@@ -11390,6 +13410,17 @@ def overhead_add():
         return _refuse(refused_, back)
     return redirect(back)
 
+def stands_now(what, rid):
+
+    if what == "payment":
+        r = q("SELECT COALESCE(SUM(amount), 0) a, 0 m FROM payments WHERE (id=? AND voided IS NULL) OR (corrects=? AND voided IS NULL)",
+              (rid, rid), one=True)
+        return abs(round(r["a"], 2)), 0.0
+    r = q("SELECT COALESCE(SUM(amount), 0) a, COALESCE(SUM(miles), 0) m FROM expenses WHERE id=? OR corrects=?", (rid, rid), one=True)
+    return round(r["a"], 2), round(r["m"], 2)
+
+app.jinja_env.globals["stands_now"] = stands_now
+
 @app.post("/money/<what>/<int:rid>/correct")
 def money_correct(what, rid):
 
@@ -11412,10 +13443,10 @@ def money_correct(what, rid):
         net_m = round((r["miles"] or 0) + sum(c_["miles"] or 0 for c_ in fixes), 2)
     typed_ = str(f.get("should_be") or "").strip()
     try:
-        should = amount_in(typed_, None) if typed_ or table == "payments" else abs(net)
+        should = amount_in(typed_, None) if typed_ else net if table == "expenses" else abs(net)
     except TooMuch:
         return _refuse(TOO_MUCH, back)
-    if should is None or should < 0:
+    if should is None or (should < 0 and typed_):
         return _refuse("Enter what it should have been, as a positive amount (0 if it never happened). Nothing was recorded.", back)
     miles_typed = str(f.get("miles_should_be") or "").strip()
     m_should = num(miles_typed, None, lo=float("-inf"), hi=float("inf")) if miles_typed else net_m
@@ -11427,15 +13458,15 @@ def money_correct(what, rid):
     if table == "payments":
         delta = round((-should if r["amount"] < 0 else should) - net, 2)
         if abs(delta) < 0.005:
-            return _refuse(f"It already stands at {money(should)}. Nothing was recorded.", back)
+            return _refuse(f"It's already {money(should)}. Nothing was recorded.", back)
 
         use_ = q("SELECT * FROM credit_uses WHERE refund_id=? OR payment_id=?", (rid, rid), one=True)
         other_ = q("SELECT * FROM payments WHERE id=?", (use_["payment_id"] if use_["refund_id"] == rid else use_["refund_id"],),
                    one=True) if use_ else None
         if r["kind"] != "tip" and totals(sid)["paid"] + delta < -0.005:
 
-            return _refuse(f"That would leave less than nothing paid on this session: {money(max(0.0, -(totals(sid)['paid'] + delta)))} "
-                           "of this money already went back as a refund or moved on as a credit toward another session. "
+            return _refuse(f"That correction is too big: {money(max(0.0, -(totals(sid)['paid'] + delta)))} of this money was "
+                           "already refunded, or used as a credit on another session. "
                            "Correct that refund or credit first, then this. Nothing was recorded.", back)
         if other_ and should > abs(r["amount"]) + 0.005:
             return _refuse(f"This is a credit that was used, {money(abs(r['amount']))} of it: it can be corrected down "
@@ -11448,20 +13479,21 @@ def money_correct(what, rid):
             x("INSERT INTO credit_uses (credit_id, session_id, amount, at, refund_id, payment_id) VALUES (?,?,?,?,?,?)",
               (use_["credit_id"], use_["session_id"],
                q("SELECT amount FROM payments WHERE id=?", (in_,), one=True)["amount"], day, out_, in_))
-            audit(f"Corrected with it: the other half of the credit, on the {'canceled' if other_['kind'] == 'refund' else 'new'} "
+            audit(f"Also corrected: the matching credit on the {'canceled' if other_['kind'] == 'refund' else 'new'} "
                   f"session. Why: {why_}", sid=other_["session_id"])
-        was = money(abs(net))
+        was, now_ = money(abs(net)), money(should)
     else:
         da, dm = round(should - net, 2), round(m_should - net_m, 2)
         if abs(da) < 0.005 and abs(dm) < 0.005:
             return _refuse("That is what it already stands at. Nothing was recorded.", back)
-        x("""INSERT INTO expenses (session_id, date, label, amount, miles, rate, corrects, note) VALUES (?,?,?,?,?,?,?,?)""",
-          (sid, day, r["label"], da, dm, r["rate"], rid, why_))
+        x("""INSERT INTO expenses (session_id, date, label, amount, miles, rate, corrects, note, old_cents)
+             VALUES (?,?,?,?,?,?,?,?,?)""", (sid, day, r["label"], da, dm, r["rate"], rid, why_, r["old_cents"]))
         g.pop("tot_cache", None)
-        was = money(net) + (f", {net_m:g} mi" if net_m else "")
-    g.audit = (f"Corrected the {was} {what} from {nice(day0)} ({day0[:4]} is closed): recorded the change on "
+        was = money(net) + (f", {net_m:g} mi" if net_m or m_should else "")
+        now_ = money(should) + (f", {m_should:g} mi" if net_m or m_should else "")
+    g.audit = (f"Corrected the {was} {what} from {nice(day0)} ({day0[:4]} is closed) to {now_}: recorded the change on "
                f"{nice(day)}. Why: {why_}", sid, None, None, "")
-    session["notice"] = f"Recorded as a correction on {nice(day)}. {day0[:4]} stays as it was."
+    session["notice"] = f"Corrected from {was} to {now_}, recorded on {nice(day)}. {day0[:4]} stays as it was."
     return redirect(back)
 
 def _correction_payment(r, delta, day, why_):
@@ -11538,6 +13570,8 @@ def money_delete(what, rid):
         elif table == "lines" and r["kind"] == "tax":
             set_session_tax(r["session_id"], r["tax_key"] or LEGACY_TAX_KEY, False)
             session["notice"] = f"{re.sub(r' [(][^)]*[)]$', '', r['label'])} is off for this session. To add it again, tick it on the quote."
+        elif table == "lines" and r["fee_key"] == C.MEDIA_FEE:
+            x("UPDATE quotes SET media_off=1 WHERE session_id=?", (r["session_id"],))
         x("DELETE FROM " + dbmod.ident(table) + " WHERE id=?", (rid,))
     if table == "lines":
         reapply_discount(r["session_id"])
@@ -11583,19 +13617,25 @@ def quote_fee(sid):
             session["notice"] = "For a line not on the price list, say what it is and its price."
             g.refused = True
             return redirect(back)
-        too_big_ = credit_too_big(sid, round(each * qty, 2))
+        too_big_ = credit_too_big(sid, times(each, qty))
         if too_big_:
             return _refuse(too_big_, back)
         x("INSERT INTO lines (session_id, label, amount, kind, qty, unit, taxable) VALUES (?,?,?, 'custom', ?,?,?)",
-          (sid, label if qty == 1 else f"{label} x {qty:g}", round(each * qty, 2), qty, each,
+          (sid, label if qty == 1 else f"{label} x {qty:g}", times(each, qty), qty, each,
            1 if request.form.get("taxable") == "1" or not request.form.get("taxable_shown") else 0))
         reapply_discount(sid)
         session["notice"] = f"Added: {label if qty == 1 else f'{label} x {qty:g}'}"
         return redirect(back)
+    if request.form.get("fee_key") == C.MEDIA_FEE and (why_ := media_refused(sid)):
+        return _refuse(why_, back)
     sch = schedule(q("SELECT schedule_id FROM quotes WHERE session_id=?", (sid,), one=True)["schedule_id"])
     item = next((i for i in sch["items"] if i["key"] == request.form.get("fee_key")), None) or abort(400)
     qty = max(qty, float(item.get("min") or 0))
     unit, amt = fee_amount(item, qty)
+    if item["key"] == C.MEDIA_FEE:
+        s_ = q("SELECT type, delivery_method FROM sessions WHERE id=?", (sid,), one=True)
+        x("UPDATE quotes SET media_off=0 WHERE session_id=?", (sid,))
+        item = dict(item, label=C.media_name(C.delivery_method(s_["type"], s_["delivery_method"])))
     label = item["label"] if qty == 1 else f"{item['label']} x {qty:g}"
     x("INSERT INTO lines (session_id, label, amount, kind, fee_key, qty, unit, taxable, untaxed) VALUES (?,?,?,?,?,?,?,?,?)",
       (sid, label, amt, "passthrough" if item.get("passthrough") else "fee", item["key"], qty, unit, fee_taxable(item),
@@ -11620,18 +13660,23 @@ def line_qty(lid):
     if qty is None or not 0.5 <= qty <= 100000:
         return _refuse("A quantity is a number from 0.5 to 100,000. To drop the line, remove it (the x beside it). Nothing was "
                        "changed.", back)
-    left_ = credit_left_over(l_["session_id"], without=lid, change=round(l_["unit"] * qty, 2))
+    left_ = credit_left_over(l_["session_id"], without=lid, change=times(l_["unit"], qty))
     if left_:
         return _refuse(left_, back)
     base = re.sub(r" x [0-9.]+$", "", l_["label"])
     x("UPDATE lines SET qty=?, amount=?, label=? WHERE id=?",
-      (qty, round(l_["unit"] * qty, 2), base if qty == 1 else f"{base} x {qty:g}", lid))
+      (qty, times(l_["unit"], qty), base if qty == 1 else f"{base} x {qty:g}", lid))
     reapply_discount(l_["session_id"])
     return redirect(back)
 
 def fee_taxable(item):
 
     return 1 if item.get("taxable", True) else 0
+
+def _fee_read(it):
+
+    taxed = bool(it.get("taxable", True))
+    return dict(it, taxable=taxed, untaxed=sorted(it.get("untaxed") or []) if taxed else [])
 
 def _fee_taxes_posted(name, it, single=None):
 
@@ -11696,6 +13741,16 @@ def quote_requote(sid):
     reapply_discount(sid)
     return redirect(safe_back(request.form.get("back")) or url_for("session_edit", sid=sid) + "#money")
 
+def attachment(name):
+
+    import unicodedata
+    from urllib.parse import quote
+    name = re.sub(r'[\x00-\x1f\x7f"\\/]', "", str(name or "")).strip() or "download"
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    stem, dot, ext = plain.rpartition(".")
+    plain = plain if (stem if dot else plain).strip(" .-_") else f"file{dot}{ext}"
+    return f'attachment; filename="{plain}"' + (f"; filename*=UTF-8''{quote(name, safe='')}" if plain != name else "")
+
 def html_pdf(html, name):
 
     from flask import Response
@@ -11703,7 +13758,7 @@ def html_pdf(html, name):
     page = weasyprint.CSS(string="@page { size: Letter; margin: 0.5in; }")
     import safe_media
     pdf = weasyprint.HTML(string=html, base_url=str(ROOT), url_fetcher=safe_media.pdf_fetcher()).write_pdf(stylesheets=[page])
-    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": attachment(name)})
 
 def file_slug(*parts):
 
@@ -11720,6 +13775,13 @@ def long_date(iso):
 def subjects_of(sid):
     return [r["name"] for r in q("""SELECT p.name FROM people p JOIN session_people sp ON sp.person_id=p.id
                                    WHERE sp.session_id=? ORDER BY p.name COLLATE NOCASE""", (sid,))]
+
+def nobody_photographed(s):
+
+    return (s["type"] in C.SUBJECT_TYPES and s["stage"] not in ("closed", "lost") and not s["payer_event"]
+            and not q("SELECT 1 FROM session_people WHERE session_id=?", (s["id"],), one=True))
+
+app.jinja_env.globals["nobody_photographed"] = nobody_photographed
 
 def oxford(xs):
     xs = list(xs)
@@ -11751,6 +13813,10 @@ def quote_sent_version(sid):
             return v_
     return None
 
+def _still_says(sid, v_, lines, total):
+
+    return _says_same(v_, lines, total) and not quote_delivery_differs(sid, v_)
+
 def _says_same(v_, lines, total):
     try:
         d_ = json.loads(v_["data"] or "{}")
@@ -11759,18 +13825,22 @@ def _says_same(v_, lines, total):
     return (json.loads(json.dumps(lines)) == d_.get("lines")
             and abs(float(d_.get("total") or 0) - float(total or 0)) < 0.005)
 
+def quote_lines_now(sid):
+
+    lines = [dict(label=l["label"], amount=l["amount"], kind=l["kind"])
+             for l in q("SELECT * FROM lines WHERE session_id=? ORDER BY kind IN ('discount','tax'), kind='tax', id", (sid,))]
+    return lines, totals(sid)["quoted"]
+
 def quote_changed(sid):
 
     sv_ = quote_sent_version(sid)
     if not sv_:
         return None
-    lines = [dict(label=l["label"], amount=l["amount"], kind=l["kind"])
-             for l in q("SELECT * FROM lines WHERE session_id=? ORDER BY kind IN ('discount','tax'), kind='tax', id", (sid,))]
-    total = totals(sid)["quoted"]
-    if _says_same(sv_, lines, total):
+    lines, total = quote_lines_now(sid)
+    if _still_says(sid, sv_, lines, total):
         return None
     last_ = q("SELECT * FROM quote_versions WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,), one=True)
-    if last_ and last_["id"] != sv_["id"] and _says_same(last_, lines, total):
+    if last_ and last_["id"] != sv_["id"] and _still_says(sid, last_, lines, total):
         return None
     try:
         was_ = float(json.loads(sv_["data"] or "{}").get("total") or 0)
@@ -11779,17 +13849,25 @@ def quote_changed(sid):
     return dict(sent=quote_sent_on(sv_["id"]), total=was_)
 
 app.jinja_env.globals["quote_changed"] = lambda sid_: quote_changed(sid_)
-QUOTE_CHANGED = "This quote changed since you sent it. Send the new one, or put it back."
+QUOTE_CHANGED = "This quote changed since you sent it. Send the new one, or change it back."
+
+NO_QUOTE_NOW = "This session is past its quote, so no new one was made."
 
 @app.post("/session/<int:sid>/quote/send")
 def quote_send(sid):
 
+    by_script = request.headers.get("X-Quote-Fetch") == "1"
+    st_ = q("SELECT stage FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    if st_["stage"] not in ("inquiry", "quoted") and not replacing(sid) or st_["stage"] in ("closed", "lost"):
+
+        session["notice"] = QUOTE_LOCKED if quote_locked(sid) else NO_QUOTE_NOW
+        g.refused = True
+        return ({"ok": False}, 409) if by_script else redirect(stage_url(sid) + "#billing")
     ensure_quote(sid)
     s, lines, t, data = _live_quote(sid)
     if not lines:
         abort(400)
     shown = request.form.get("total")
-    by_script = request.headers.get("X-Quote-Fetch") == "1"
     if shown and abs(num(shown, 0) - t["quoted"]) > 0.005:
         session["notice"] = f"The quote changed a moment ago (it is now {money(t['quoted'])}). Check it, then prepare it again."
         g.refused = True
@@ -11818,6 +13896,11 @@ def _number_quote(sid, data):
     else:
         abort(503)
     x("UPDATE quotes SET sent=?, expires=? WHERE session_id=?", (sent, expires, sid))
+    _note_terms_moved(sid)
+    behind = agreement_terms_behind(sid)
+    if behind and has_request_context():
+        _add_notice(SIGNED_TERMS_BEHIND if behind == "signed" else SENT_TERMS_BEHIND)
+        session["notice_refused"] = "warn"
     return vid
 
 @app.post("/session/<int:sid>/quote/replace")
@@ -11847,6 +13930,16 @@ def quote_replace(sid):
              if signed_ and signed_[0]["signed"] else "; the new quote needs the agreement signed" if docs_ else "")
           + (f"; {money(t_['paid'])} paid carries over" if t_["paid"] > 0.005 else ""), sid=sid)
     session["notice"] = "The quote can be changed now. When they say yes to the new one, press Book it."
+    if _media_line(sid):
+        reapply_discount(sid)
+        session["notice"] = (f"The quote can be changed now. It follows how the photos go out now: {money(totals(sid)['quoted'])}, "
+                             f"was {money(t_['quoted'])}. When they say yes to the new one, press Book it.")
+    if s_["payer_event"]:
+        was_ = round(totals(sid)["quoted"], 2)
+        g.pop("tot_cache", None)
+        if _org_line(s_["payer_event"]) and abs(totals(sid)["quoted"] - was_) > 0.005:
+            session["notice"] = (f"The quote can be changed now, and it counts everyone coming to the event: {money(totals(sid)['quoted'])}, "
+                                 f"was {money(was_)}. When they say yes to the new one, press Book it.")
     return redirect(back)
 
 app.config.setdefault("quiet_endpoints", set()).add("quote_replace")
@@ -11869,6 +13962,12 @@ def quote_rebook(sid, s_):
         return False
     same = _quote_unchanged(sid)
     vid = same["id"] if same and same["id"] != rp_["old_vid"] and (same["at"] or "") >= rp_["at"] else _number_quote(sid, data)
+    t2_ = _rebook_on(sid, rp_, vid)
+    session["notice"] = f"Booked the new quote ({money(t2_['quoted'])})"
+    return True
+
+def _rebook_on(sid, rp_, vid):
+
     _mark_quote_sent(vid, sid)
     x("UPDATE quote_replacements SET new_vid=?, booked_at=? WHERE id=?", (vid, now_local(), rp_["id"]))
     x("UPDATE sessions SET deposit_booked=NULL WHERE id=?", (sid,))
@@ -11880,8 +13979,7 @@ def quote_rebook(sid, s_):
           + (f", replacing the canceled one ({money(rp_['old_total'])})" if json.loads(rp_["old_lines"] or "[]") else "")
           + (f"; deposit {money(t2_['deposit_req'])}, {money(t2_['deposit_short'])} still to pay" if t2_["deposit_short"] > 0.005 else ""),
           sid=sid)
-    session["notice"] = f"Booked the new quote ({money(t2_['quoted'])})"
-    return True
+    return t2_
 
 def _rebook_write_off(sid):
 
@@ -11930,19 +14028,45 @@ def session_delivery_text(sid):
 
 def session_gallery_planned(sid):
 
-    s_ = q("SELECT type, delivery_method FROM sessions WHERE id=?", (sid,), one=True)
-    if not s_:
+    s_ = q("SELECT type, delivery_method, delivery FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_ or s_["delivery"]:
         return False
     delivers = app.config.get("gallery_delivers")
 
     return C.delivery_method(s_["type"], s_["delivery_method"]) == "link" or bool(callable(delivers) and delivers(sid))
 
-def quote_terms(s, t):
+def event_quote_rights(s):
 
-    terms = [list(x_) for x_ in C.build_terms(s["type"], setting("business_name"))]
+    ev_ = q("SELECT * FROM events WHERE id=?", (s["event_id"] or s["payer_event"],), one=True)
+    owner = photo_owner(s["id"])
+    if not ev_ or owner == "client":
+        return ""
+    if s["event_id"]:
+        return {"studio": "I keep the copyright in the event photos. You receive a personal license to use yours, as your"
+                          " release describes.",
+                "organizer": "The organizer owns the copyright in the event photos. You receive a personal license to use"
+                             " yours, as your release describes."}.get(owner, "Your release says who owns the event photos"
+                                                                              " and how you may use yours.")
+    each = "Each person photographed" if event_nouns(ev_)[0] == "person" else "Each family"
+    return {"studio": f"I keep the copyright in the event photos. You and {each[0].lower() + each[1:]} receive the licenses the"
+                      " agreement describes.",
+            "organizer": "The copyright in the event photos transfers to you once the balance is paid, as the agreement"
+                         f" describes. {each} receives a personal license to {'their' if each[5:6] == 'p' else 'its'} own photos."}.get(owner) or event_rights_agreed(s)
+
+def _words_of_19(sid, stype):
+
+    m = _setting_dict(REVIEW_MARKS).get(_review_key("terms", stype)) or {}
+    return _from_before_20(sid) and not (doc_reviewed("terms", stype) and m.get("by"))
+
+def quote_terms(s, t, words=None):
+
+    old_ = words is None and _words_of_19(s["id"], s["type"]) and not doc_reviewed("terms", s["type"])
+    terms = [list(x_) for x_ in words or (_terms_words(s["type"], old=True) if old_ else printed_terms(s["type"]))]
     for x_ in terms:
         if x_[0] == "Delivery":
-            x_[1] = f"Your photos are ready within {C.delivery_days(s['type'])} days of the session, {session_delivery_text(s['id'])}."
+            x_[1] = f"Your photos are ready within {C.promise_words(*promise_of(s['id'], s['type']), full=True)} of the session, {session_delivery_text(s['id'])}."
+        elif x_[0] == "The photos" and (s["event_id"] or s["payer_event"]):
+            x_[1] = event_quote_rights(s) or x_[1]
     if t["quoted"] > 0.005:
         for x_ in terms:
             if x_[0] == "Booking" and t["deposit_req"] > 0.005:
@@ -11971,6 +14095,8 @@ def nothing_to_pay_terms(terms):
             out.append([h_, " ".join(kept)])
     return out
 
+PER_IMAGE = re.compile(r"^(?!.*retouch).*\bper (?:image|photo)\b", re.I)
+
 def quote_data(sid, s, lines, t):
 
     lic_ = license_words(s) if s["type"] in C.LICENSE_TYPES and business_client(s) else []
@@ -11980,8 +14106,13 @@ def quote_data(sid, s, lines, t):
                 photographer=setting("photographer_name"), business=setting("business_name"),
                 terms=quote_terms(s, t), editing=[[h_, list(p_)] for h_, p_ in C.build_editing(s["type"], retouch=not retouch_dropped(sid))],
                 client_company=company_of(s["household_id"]),
-                net_days=C.BALANCE_NET_DAYS, balance_rule=balance_rule(s["type"], sid, "quote"), license=s["type"] in C.LICENSE_TYPES,
-                **({"schedule": sch_} if (sch_ := payment_schedule(sid, t, booked_only=True)) else {}))
+                net_days=C.BALANCE_NET_DAYS, balance_rule=balance_rule(s["type"], sid, "quote", old=_words_of_19(sid, s["type"]) or _type_words_19(s["type"])),
+                license=photo_owner(sid) != "organizer" if event_rights_agreed(s) else s["type"] in C.LICENSE_TYPES,
+                **({"schedule": sch_} if (sch_ := payment_schedule(sid, t, booked_only=True)) else {}),
+
+                **({"per_image": True} if any(PER_IMAGE.search(l_["label"] or "") for l_ in lines) else {}),
+
+                **({"payment_link": pl_} if t["quoted"] > 0.005 and (pl_ := payment_link()) else {}))
 
 @app.get("/session/<int:sid>/quote/preview")
 def quote_preview(sid):
@@ -11998,7 +14129,8 @@ def quote_preview(sid):
     v.update(id=None, sid=sid, schedule_id=qt["schedule_id"] if qt else None, sent_long=long_date(today().isoformat()),
              expires_long=long_date((today() + timedelta(days=quote_term())).isoformat()),
              type_label=C.doc_label(v["type"]), shoot_date_long=long_date(v.get("shoot_date")),
-             back=stage_url(sid), reviewed=doc_reviewed("terms", v["type"]), approve=dict(doc="terms", type=v["type"]), review=review_url("terms", v["type"]))
+             back=stage_url(sid), reviewed=doc_reviewed("terms", v["type"]),
+             approve=None if _words_of_19(sid, v["type"]) else dict(doc="terms", type=v["type"]), review=review_url("terms", v["type"]))
     return render_template("quote_doc.html", v=v, preview=True, send=None, total_shown="%.2f" % t["quoted"])
 
 SEND_TASKS = {"quote": "Send quote", "details": "Send session details", "invoice": "Send invoice"}
@@ -12041,6 +14173,11 @@ def _send_ctx(sid, kind, subject, lines, to=None):
                 to=(who["email"] or "").replace(",", ", ") if who else "", sid=sid, phone=(reach["phone"] if reach else ""),
                 sms=f"sms:{phone_}?&body={_qu(sms_body)}" if len(phone_) >= 7 else "", task=task["id"] if task else None, sent=nice(sent["done"]) if sent and not task else "", back=request.full_path.rstrip("?"))
 
+def pay_details_sentence():
+
+    s_ = " ".join((C.pay_details() or "").split())
+    return s_ + "." if s_ and s_[-1] not in ".!?" else s_
+
 def how_to_pay_line():
 
     methods = C._or_list(C.payment_methods())
@@ -12048,10 +14185,43 @@ def how_to_pay_line():
     return ((f"You can pay by {methods}." if methods else "Ask me how to pay.")
             + (f" {details}." if details else ""))
 
-def _for_what(label, when=""):
-    return (label or "your session") + (f", {when}" if when else "")
+def _your_session(sid, label, when="", whose="your"):
 
-app.config.setdefault("quiet_endpoints", set()).update({"photos_status", "photos_upload"})
+    label = " ".join((label or "").split())
+    s_ = q("SELECT event_id, payer_event FROM sessions WHERE id=?", (sid,), one=True)
+    if not label:
+        what = f"{whose} session"
+    elif label in C.DOC_LABELS.values():
+        what = f"{whose} {label[0].lower()}{label[1:]}"
+    elif s_ and (s_["event_id"] or s_["payer_event"]):
+        what = label
+    elif re.search(r"\b(sessions?|shoots?|weddings?|events?|projects?|portraits?|photos?|part(y|ies))$", label, re.I):
+        what = f"{whose} {label}"
+    else:
+        what = f"{whose} {label} session"
+    return what + (f" on {when}" if when else "")
+
+def _this_session(sid, when=True):
+
+    s_ = q("SELECT type, shoot_date, event_id, payer_event FROM sessions WHERE id=?", (sid,), one=True)
+    ev_ = q("SELECT name, date FROM events WHERE id=?", (s_["event_id"] or s_["payer_event"],), one=True) \
+        if s_["event_id"] or s_["payer_event"] else None
+    return _your_session(sid, ev_["name"] if ev_ else C.doc_label(s_["type"]),
+                         long_date(s_["shoot_date"] or (ev_["date"] if ev_ else "")) if when else "")
+
+def _release_line(v):
+
+    who, day = v.get("person") or "", f" on {v['date_long']}" if v.get("date_long") else ""
+    if not who:
+        return f"Here is the photo release for your session{day}."
+    if v.get("event"):
+        return f"Here is the photo release for {who}" + (f" at {v['what']}" if v.get("what") else "") + f"{day}."
+    if v.get("guest") or v.get("property"):
+        return f"Here is the photo release for {who}, for your session{day}."
+    return f"Here is the photo release for {_possessive(who)} session{day}."
+
+app.config.setdefault("quiet_endpoints", set()).update({"photos_status", "photos_upload", "photos_expect", "photos_same",
+                                                              "photos_not_coming"})
 
 _AUDIT_UPLOAD = threading.Lock()
 
@@ -12100,6 +14270,295 @@ def _audit_upload_locked(sid, row):
     else:
         audit(text, sid=sid, note=note, route=route_, data=data)
 
+DROP_FILES = {"raw": ("file", "files"), "export": ("photo", "photos"), "version": ("newer version", "newer versions")}
+
+def photos_missing(sid, kinds=("raw", "export", "version")):
+
+    import photostore
+    return [photostore.shown_name(db(), r_) for r_ in photostore.missing(db(), sid, kinds)]
+
+app.config["photos_missing"] = photos_missing
+
+def _arrived(sid, kind):
+
+    return q("""SELECT COALESCE(SUM(state='done'), 0) - COALESCE(SUM(state='partial' AND COALESCE(note, '') LIKE '%fills|%'), 0) n
+                FROM photo_files WHERE session_id=? AND kind=?""", (sid, kind), one=True)["n"]
+
+def without_them(sid):
+
+    out = []
+    for kind in ("export", "version"):
+        st_ = drop_state(sid, kind)
+        if st_:
+            total = st_["n"] + _arrived(sid, kind)
+            out.append((f"{st_['n']} of {total} {DROP_FILES[kind][0 if total == 1 else 1]} {'has' if st_['n'] == 1 else 'have'}n't arrived",
+                        "Missing: " + _names_said(st_["names"], 10) + "."))
+    return out
+
+def ask_without(sid, asks, action, back, yes):
+
+    g.refused = True
+    return render_template("confirm_post.html", question=" and ".join(a_ for a_, _n in asks), detail=" ".join(n_ for _a, n_ in asks),
+                           action=action, fields=[(k_, v_) for k_, v_ in request.form.items(multi=True) if k_ != "as_is"],
+                           confirm_name="as_is", yes=yes, cancel=back)
+
+app.config.update(without_them=without_them, ask_without=ask_without)
+
+def _names_said(names, most):
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+def drop_state(sid, kind, most=5):
+
+    names = photos_missing(sid, (kind,))
+    if not names:
+        return None
+    here = _arrived(sid, kind)
+    one_, many_ = DROP_FILES[kind]
+    n = len(names)
+    return dict(n=n, kind=kind, names=names,
+                words=(f"{here} of {here + n} {one_ if here + n == 1 else many_} arrived. Missing: {_names_said(names, most)}. "
+                       "Drop the same files again: those already here are skipped."),
+                ask=(f"Stop waiting for {'this ' + one_ if n == 1 else 'these ' + str(n) + ' ' + many_}: {_names_said(names, 10)}? "
+                     f"{'It is' if n == 1 else 'They are'} not in your studio. Anything that arrived of an unfinished one is deleted."))
+
+app.jinja_env.globals["drop_state"] = drop_state
+
+def _drops_today():
+
+    import photostore
+    out, by = [], {}
+    for r_ in photostore.missing(db()):
+        by.setdefault((r_["session_id"], r_["kind"]), True)
+    for sid, kind in sorted(by):
+        s_ = q("""SELECT s.id, s.type, s.household_id, s.archived, h.name AS household FROM sessions s JOIN households h
+                  ON h.id=s.household_id WHERE s.id=?""", (sid,), one=True)
+        st_ = drop_state(sid, kind) if s_ and not photos_blocked(sid, kind) else None
+        if st_:
+            link = stage_url(sid) + "#photos"
+            out.append(dict(who=dict(name=s_["household"], sub=C.SESSION_TYPES.get(s_["type"], s_["type"]), link=link, type=s_["type"],
+                                     hid=s_["household_id"]),
+                            text=st_["words"], link=link, verb="Open photos", when=today().isoformat()))
+    return out
+
+hooks.today.append(_drops_today)
+
+def _of_target(con, sid, kind, of):
+    return (lambda name: version_target(con, sid, name, of)) if kind == "version" else None
+
+@app.post("/session/<int:sid>/photos/expect")
+def photos_expect(sid):
+
+    import photostore
+    q("SELECT 1 FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    j = request.get_json(silent=True)
+    files = j.get("files") if isinstance(j, dict) else None
+    kind = str(j.get("kind") or "") if isinstance(j, dict) else ""
+    if not isinstance(files, list) or not files or len(files) > photostore.DROP_MAX or not all(isinstance(f_, dict) for f_ in files):
+        return {"ok": False, "message": f"One drop takes from 1 to {photostore.DROP_MAX:,} files."}, 400
+    blocked = photos_blocked(sid, kind)
+    if blocked:
+        return {"ok": False, "message": blocked}, 409
+    try:
+        out = photostore.expect(db(), sid, kind, files, _of_target(db(), sid, kind, str(j.get("of") or "")))
+    except (photostore.UploadError, ValueError, TypeError) as e:
+        db().rollback()
+        return {"ok": False, "message": str(e) if isinstance(e, photostore.UploadError) else "That list of files can't be read."}, 400
+    no = [f_["message"] for f_ in out if "message" in f_]
+    if no:
+        audit(f"Not added: {len(no)} of the {len(files)} files dropped" if len(files) > 1 else "Not added: the file dropped", sid=sid,
+              note=" ".join(no[:5]) + (f" And {len(no) - 5} more." if len(no) > 5 else ""))
+    kept = [f_ for f_ in out if f_.get("beside") and not f_["check"]]
+    if kept:
+        _audit_beside(sid, kept)
+    _commit()
+    return {"ok": True, "piece": photostore.PIECE, "files": out}
+
+def _audit_beside(sid, kept):
+
+    audit("Kept " + _names_said([f"{f_['name']} beside a different {f_['beside']}" for f_ in kept], 5), sid=sid)
+
+@app.post("/session/<int:sid>/photos/same")
+def photos_same(sid):
+
+    import locks
+    import photostore
+    if folder_lost():
+        return {"ok": False, "message": photostore.FOLDER_LOST}, 409
+    j = request.get_json(silent=True)
+    j = j if isinstance(j, dict) else {}
+    hashes = j.get("hashes") if isinstance(j.get("hashes"), dict) else {}
+    con = connect()
+    try:
+        get = lambda i_: con.execute("SELECT * FROM photo_files WHERE id=? AND session_id=?", (str(i_), sid)).fetchone()
+        mine = get(j.get("id"))
+        if mine is None:
+            return {"ok": False, "message": "That file was removed here; drop it again to upload it again."}, 410
+        places, lost, unsure = None, None, False
+        fam_ = photostore._family(mine["name"])
+        for other, said in list(hashes.items())[:50]:
+            r_ = get(other)
+            if (r_ is None or r_["id"] == mine["id"] or r_["kind"] != mine["kind"] or r_["size"] != mine["size"]
+                    or photostore._family(r_["name"]) != fam_
+                    or not (isinstance(said, list) and len(said) == 2 and isinstance(said[0], int) and isinstance(said[1], str))):
+                continue
+            n, h_ = said
+            if (n if r_["state"] == "partial" else r_["size"]) != n:
+                continue
+            own_ = ""
+            if r_["state"] == "partial" or photostore.whole_here(r_):
+                own_ = photostore.own_hash(r_, n)
+            if r_["state"] == "done" and not own_:
+                bad_ = photostore.whole_here(r_)
+                if not bad_ or not photostore.readable(con, r_):
+                    photostore.look_afresh(r_["id"])
+                    places = _photo_places() if places is None else places
+                    if photostore.recover(con, r_, places, damaged=bad_) == "here":
+                        own_ = photostore.own_hash(r_, n)
+                if not own_:
+                    if h_ and photostore.kept_hash(r_) == h_:
+                        lost = lost or r_
+                    else:
+                        unsure = unsure or not h_ or not photostore.kept_hash(r_)
+                    continue
+            if not h_ or own_ != h_:
+                continue
+            with locks.photo(mine["id"]):
+                try:
+                    kept_ = photostore.spare(con, get(mine["id"]) or mine)
+                except photostore.NotRead as e:
+                    return {"ok": False, "message": str(e)}, 409
+                gone = not kept_ and con.execute("DELETE FROM photo_files WHERE id=? AND state='partial' AND received=0", (mine["id"],)).rowcount
+                con.commit()
+            if gone:
+                photostore.key_path(mine["id"]).unlink(missing_ok=True)
+                r_ = get(other)
+                if r_ is None:
+                    return {"ok": False, "message": "That file was removed here; drop it again to upload it again."}, 410
+                return {"ok": True, "same": True, "id": r_["id"], "name": r_["name"], "received": r_["received"]}
+        if lost is not None:
+            con.execute("""UPDATE photo_files SET note=TRIM(COALESCE(note, '') || ' ' || ?) WHERE id=? AND state='partial'
+                           AND COALESCE(note, '') NOT LIKE '%' || ? || '%'""",
+                        (photostore.FILLS + lost["id"], mine["id"], photostore.FILLS))
+            con.commit()
+            return {"ok": True, "same": False, "again": True, "id": mine["id"], "name": mine["name"], "received": mine["received"]}
+    finally:
+        con.close()
+    if mine["name"] != "".join(fam_):
+        if unsure:
+            audit(f"Kept {mine['name']} beside {''.join(fam_)}: the first one can't be opened here now, so the app can't tell "
+                  "whether it is the same photo", sid=sid)
+        else:
+            _audit_beside(sid, [dict(name=mine["name"], beside="".join(fam_))])
+    return dict({"unsure": True} if unsure else {}, **{"ok": True, "same": False, "id": mine["id"], "name": mine["name"], "received": mine["received"]})
+
+def _photo_places():
+
+    import photostore
+    from vault import backends as VB, web as vault_web_
+    try:
+        cfg_ = vault_web_.config()
+    except Exception:
+        app.logger.warning("the storage settings could not be read to look for photos", exc_info=True)
+        return [photostore.Unopened()]
+    out = []
+    for which in ("secondary", "primary"):
+        one = cfg_.get(which)
+        if not one:
+            continue
+        try:
+            out.append(VB.from_config(one))
+        except Exception:
+            app.logger.warning("a backup location could not be opened to look for photos", exc_info=True)
+            out.append(photostore.Unopened(which))
+    return out
+
+def folder_lost():
+
+    import photostore
+    return photostore.folder_state(db()) == "lost"
+
+@app.post("/photos-folder/right")
+def photos_folder_right():
+
+    import photostore
+    con = connect()
+    try:
+        was = photostore.folder_state(con)
+        now_ = photostore.settle_folder(con, sure=True)
+    finally:
+        con.close()
+    if now_ == "lost" or photostore.folder_state(db()) == "lost":
+        return _refuse("Nothing can be written into the photos folder. Check that it is connected and can be written to, then try again.",
+                       url_for("alerts_view"))
+    if was == "lost":
+        audit("Said the empty photos folder is the right one")
+        session["notice"] = "Uploads go on. The app now brings back the photos your backup locations have."
+        if not os.environ.get("CRM_TESTING"):
+            threading.Thread(target=_mirror_now, name="photo-mirror", daemon=True).start()
+    else:
+        session["notice"] = "The photos folder is connected again. Nothing was changed."
+    return redirect(url_for("alerts_view"))
+
+_PIECE_AT = {}
+
+@app.post("/session/<int:sid>/photos/not-coming")
+def photos_not_coming(sid):
+
+    import photostore
+    import time as _t
+    kind = request.form.get("kind", "")
+    back = safe_back(request.form.get("back")) or stage_url(sid) + "#photos"
+    if kind not in DROP_FILES:
+        abort(400)
+    rows = photostore.missing(db(), sid, (kind,))
+    if not rows or str(len(rows)) != request.form.get("n", ""):
+        return _refuse("What is missing changed since this page was shown. Look again." if rows else "Nothing is missing any more.", back)
+    if _t.time() - _PIECE_AT.get(sid, 0) < 20:
+        return _refuse("Files are still arriving for this session. Stop that upload first, or wait until it ends.", back)
+    import locks
+    held, gone, names, unread = [], [], [], ""
+    try:
+        for r_ in rows:
+            lk = locks.photo(r_["id"])
+            if not lk.acquire(blocking=False):
+                continue
+            held.append(lk)
+            try:
+                how_ = photostore.spare(db(), r_)
+                if not how_ and photostore.forget(db(), r_["id"]):
+                    gone.append(r_["id"])
+                    how_ = "gone"
+            except photostore.NotRead as e:
+                unread = str(e)
+                continue
+            if how_ in ("aside", "gone"):
+                names.append(photostore.shown_name(db(), r_))
+        return _not_coming_done(sid, kind, back, gone, names, len(rows) - len(names), unread)
+    finally:
+        for lk in held:
+            lk.release()
+
+def _not_coming_done(sid, kind, back, gone, names, stayed, unread=""):
+
+    import photostore
+    if not names:
+        return _refuse(unread or "Files are still arriving for this session, or just finished. Look again.", back)
+    if unread:
+        session["notice"] = f"{stayed} {'was' if stayed == 1 else 'were'} kept: the disk of your photos folder didn't answer. Try again."
+    elif stayed:
+        session["notice"] = f"{stayed} {'is' if stayed == 1 else 'are'} still arriving, or just finished: nothing was done to {'it' if stayed == 1 else 'them'}."
+    one_, many_ = DROP_FILES[kind]
+    audit(f"Said the rest isn't coming: {len(names)} {one_ if len(names) == 1 else many_} dropped never arrived", sid=sid,
+          note=_names_said(names, 50))
+    if kind == "raw":
+        settle_backup(sid)
+    elif q("SELECT 1 FROM photo_files WHERE session_id=? AND kind='export' AND state='done'", (sid,), one=True):
+        settle_by_exports(sid)
+    _commit()
+    db().commit()
+    photostore.destroy_files(gone)
+    return redirect(back)
+
 @app.get("/session/<int:sid>/photos/status")
 def photos_status(sid):
 
@@ -12113,9 +14572,27 @@ def photos_status(sid):
     try:
         from vault import keys as VK
         kind_, name_ = _upload_kind(), unquote(request.headers.get("X-File-Name", ""))
-        of_ = version_target(con, sid, name_, request.args.get("of", "")) if kind_ == "version" else None
+        of_ = version_target(con, sid, name_, request.args.get("of", "")) if kind_ == "version" and not request.args.get("id") else None
+        id_ = request.args.get("id", "")
+        if id_ and not con.execute("SELECT 1 FROM photo_files WHERE id=? AND session_id=?", (id_, sid)).fetchone():
+            raise photostore.Gone("That file was removed here; drop it again to upload it again.")
+        if not id_:
+            try:
+                old_ = con.execute("SELECT name FROM photo_files WHERE session_id=? AND kind=? AND name=? AND state != 'sealed'",
+                                   (sid, kind_, photostore.clean_name(name_))).fetchone()
+            except photostore.UploadError:
+                old_ = None
+            if old_:
+                return {"ok": False, "message": f"A file named {old_['name']} is already here, whole or in part. Reload this page, then "
+                                                "drop it again: the app then checks whether it is the same one."}, 409
         r = photostore.start(con, sid, kind_, name_, request.args.get("size", type=int), master_pub=VK.master_pub(con),
                              label=_photo_label(sid), version_of=of_)
+        if id_ and r["id"] != id_ and not con.execute("SELECT 1 FROM photo_files WHERE id=? AND state='aside'", (id_,)).fetchone():
+            raise photostore.Gone("That file was removed here; drop it again to upload it again.")
+        if r["state"] == "done" and photostore.fills(r):
+            import locks
+            with locks.photo(r["id"]):
+                r = _put_back(con, sid, r, photostore.fills(r))
     except photostore.UploadError as e:
         return {"ok": False, "message": str(e)}, 400
     except OSError as e:
@@ -12124,7 +14601,8 @@ def photos_status(sid):
                                         "permissions), then drop the file again."}, 507
     finally:
         con.close()
-    return {"ok": True, "received": r["received"], "piece": photostore.PIECE}
+
+    return {"ok": True, "received": r["received"], "piece": photostore.PIECE, "id": r["id"]}
 
 def _upload_kind():
 
@@ -12161,10 +14639,13 @@ def version_target(con, sid, name, of=""):
 def photos_blocked(sid, kind=""):
 
     import locks
+    import photostore
+    if folder_lost():
+        return photostore.FOLDER_LOST
     if q("SELECT 1 FROM sqlite_master WHERE name='retention'", one=True):
         r_ = q("SELECT * FROM retention WHERE session_id=?", (sid,), one=True)
         if r_ and r_["purged_at"]:
-            return "This session's photos were deleted at the end of their keeping time; nothing more can be added."
+            return f"This session's photos were deleted on {nice(r_['purged_at'][:10])}; nothing more can be added."
         col_ = {"raw": "orig_purged_at", "export": "sel_purged_at", "version": "sel_purged_at"}.get(kind)
         if r_ and col_ and col_ in r_.keys() and r_[col_]:
             return (("Originals" if kind == "raw" else "The selection") + " was deleted at the end of its keeping time; "
@@ -12174,8 +14655,8 @@ def photos_blocked(sid, kind=""):
     return ""
 
 IMAGE_KINDS = ("export", "version")
-_NOT_AN_IMAGE = "{name} isn't a JPEG or PNG image that opens, so it wasn't kept. {what} takes the finished images (Originals keeps any file)."
-_IMAGE_WHAT = {"export": "The selection", "version": "A newer version"}
+_NOT_AN_IMAGE = "{name} couldn't be opened as a JPEG or PNG, so it wasn't added. {what}; Originals can hold any file."
+_IMAGE_WHAT = {"export": "The selection is for finished images", "version": "A newer version must be a finished image"}
 
 def _image_head(b):
     return b.startswith(b"\xff\xd8\xff") or b.startswith(b"\x89PNG\r\n\x1a\n")
@@ -12218,18 +14699,39 @@ def store_photo(sid, kind, name, data):
     import photostore
     from vault import keys as VK
     if not data or not _image_head(data[:8]):
-        raise photostore.UploadError(_NOT_AN_IMAGE.format(name=name, what=_IMAGE_WHAT.get(kind, "The selection")))
+        raise photostore.UploadError(_NOT_AN_IMAGE.format(name=name, what=_IMAGE_WHAT.get(kind, _IMAGE_WHAT["export"])))
     con = connect()
     try:
         row = photostore.start(con, sid, kind, name, len(data), create=True, master_pub=VK.master_pub(con),
                                label=_photo_label(sid))
+        import hashlib
+        back_ = None
+        if row["state"] == "done" and (not photostore.whole_here(row) or not photostore.readable(con, row)):
+
+            if photostore.recover(con, row, _photo_places(), damaged=photostore.whole_here(row)) != "here":
+                h_ = photostore.content_hash(data[i_:i_ + photostore.REC] for i_ in range(0, len(data), photostore.REC))
+                if photostore.kept_hash(row) != h_:
+                    raise photostore.UploadError(f"A file named {row['name']} is on record, and it can't be opened here now, so the app "
+                                                 "can't tell whether this is the same photo. See Alerts for what helps.")
+                back_ = row
+                row = photostore.start(con, sid, kind, photostore.free_name(con, sid, kind, row["name"]), len(data), create=True,
+                                       master_pub=VK.master_pub(con), label=_photo_label(sid))
+        if row["state"] == "partial" and ((row["note"] or "").startswith(photostore.DROP_NOTE) or (
+                row["received"] and photostore.own_hash(row, row["received"]) != photostore.content_hash(
+                    data[i_:i_ + photostore.REC] for i_ in range(0, row["received"], photostore.REC)))):
+            raise photostore.UploadError(f"A file named {row['name']} is still arriving. Drop it again to finish it, or say it isn't "
+                                         "coming, then try again.")
         if row["state"] == "done":
-            import hashlib
             if photostore.fingerprint(row) != hashlib.sha256(data).hexdigest():
                 raise photostore.UploadError(f"A different {row['name']} is already here. Delete it first to replace it.")
             return "had"
         photostore.append(con, row, row["received"], _io.BytesIO(data[row["received"]:]), len(data) - row["received"],
                           master_pub=VK.master_pub(con), label=_photo_label(sid))
+        if back_ is not None:
+            import locks
+            with locks.photo(back_["id"]):
+                photostore.put_back(con, con.execute("SELECT * FROM photo_files WHERE id=?", (row["id"],)).fetchone(), back_,
+                                    VK.master_pub(con), _photo_label(sid))
         return "added"
     finally:
         con.close()
@@ -12241,6 +14743,25 @@ def _photo_label(sid):
     lab = q("""SELECT h.name, s.type, s.shoot_date FROM sessions s JOIN households h ON h.id=s.household_id WHERE s.id=?""",
             (sid,), one=True)
     return " - ".join(str(v) for v in (lab["name"], C.SESSION_TYPES.get(lab["type"], lab["type"]), lab["shoot_date"]) if v) if lab else ""
+
+def _put_back(con, sid, new_, back_):
+
+    import locks
+    import photostore
+    from vault import keys as VK
+    old_ = con.execute("SELECT * FROM photo_files WHERE id=? AND session_id=?", (back_, sid)).fetchone()
+    try:
+        with locks.photo(back_):
+            ok_ = old_ is not None and photostore.put_back(con, new_, old_, VK.master_pub(con), _photo_label(sid))
+    except Exception:
+        app.logger.exception("putting a photo back")
+        ok_ = False
+    if ok_:
+        audit(f"Put back {old_['name']}: its file was gone or damaged here, and the same photo was uploaded again", sid=sid)
+        return old_
+    con.execute("UPDATE photo_files SET note='' WHERE id=?", (new_["id"],))
+    con.commit()
+    return new_
 
 @app.post("/session/<int:sid>/photos/upload")
 def photos_upload(sid):
@@ -12257,6 +14778,10 @@ def photos_upload(sid):
     try:
         row = photostore.start(con, sid, _upload_kind(), unquote(request.headers.get("X-File-Name", "")),
                                request.args.get("size", type=int), create=False)
+        if request.args.get("id", row["id"]) != row["id"]:
+            raise photostore.Gone("That file was removed here; drop it again to upload it again.")
+        import time as _t
+        _PIECE_AT[sid] = _t.time()
         lk = locks.photo(row["id"])
         if not lk.acquire(blocking=False):
             return {"ok": False, "received": row["received"]}, 409
@@ -12264,19 +14789,30 @@ def photos_upload(sid):
             row = con.execute("SELECT * FROM photo_files WHERE id=?", (row["id"],)).fetchone()
             if not row:
                 raise photostore.Gone("That file was deleted here; drop it again to upload it again.")
+            if row["state"] == "aside":
+                raise photostore.UploadError("resume at -1")
             body = request.stream
             if row["kind"] in IMAGE_KINDS and row["received"] == 0 and length > 0:
                 head = body.read(min(8, length))
                 if not _image_head(head):
-                    photostore.delete(con, row)
-                    raise photostore.UploadError(_NOT_AN_IMAGE.format(name=row["name"], what=_IMAGE_WHAT.get(row["kind"], "The selection")))
+                    if not photostore.spare(con, row):
+                        photostore.delete(con, row)
+                    audit(f"Not added: {row['name']} isn't a JPEG or PNG", sid=sid)
+                    raise photostore.UploadError(_NOT_AN_IMAGE.format(name=row["name"], what=_IMAGE_WHAT.get(row["kind"], _IMAGE_WHAT["export"])))
                 body = _Prefixed(head, body)
             from vault import keys as VK
+            if (row["note"] or "").startswith(photostore.DROP_NOTE):
+                con.execute("UPDATE photo_files SET note=? WHERE id=?", (photostore.begun(row["note"]), row["id"]))
+                con.commit()
+            back_ = photostore.fills(row)
             got = photostore.append(con, row, request.args.get("offset", type=int, default=-1), body, length,
                                     master_pub=VK.master_pub(con), label=_photo_label(sid))
             if got == row["size"] and row["kind"] in IMAGE_KINDS and not _decodes(photostore, con, row["id"]):
                 photostore.delete(con, con.execute("SELECT * FROM photo_files WHERE id=?", (row["id"],)).fetchone())
-                raise photostore.UploadError(_NOT_AN_IMAGE.format(name=row["name"], what=_IMAGE_WHAT.get(row["kind"], "The selection")))
+                audit(f"Not added: {row['name']} couldn't be opened as a JPEG or PNG", sid=sid)
+                raise photostore.UploadError(_NOT_AN_IMAGE.format(name=row["name"], what=_IMAGE_WHAT.get(row["kind"], _IMAGE_WHAT["export"])))
+            if got == row["size"] and back_:
+                row = _put_back(con, sid, con.execute("SELECT * FROM photo_files WHERE id=?", (row["id"],)).fetchone(), back_)
         finally:
             lk.release()
         done = got == row["size"]
@@ -12295,13 +14831,106 @@ def photos_upload(sid):
         return {"ok": False, "message": str(e)}, 410
     except photostore.UploadError as e:
         if str(e).startswith("resume at"):
-            cur_ = con.execute("SELECT received FROM photo_files WHERE id=?", (row["id"],)).fetchone() if row else None
-            return {"ok": False, "received": cur_[0] if cur_ else 0}, 409
+            cur_ = con.execute("SELECT received, state FROM photo_files WHERE id=?", (row["id"],)).fetchone() if row else None
+            if cur_ and cur_[1] == "aside":
+                return {"ok": False, "message": "The app keeps an older file of this name. Drop this one again to upload it."}, 410
+
+            return {"ok": False, "received": cur_[0] if cur_ else 0, "restart": isinstance(e, photostore.StartOver)}, 409
         return {"ok": False, "message": str(e)}, 400
     except BlockingIOError:
         return {"ok": False, "received": row["received"]}, 409
     finally:
         con.close()
+
+class DownloadBroken(Exception):
+    pass
+
+_LOOK, _LOOKED, _LOOK_LOCK = {}, {}, threading.Lock()
+
+def _photo_did_not_open(row):
+
+    import time as _t
+    fid = row["id"]
+    with _LOOK_LOCK:
+        if fid in _LOOK or _t.time() - _LOOKED.get(fid, 0) < 60:
+            return
+        start = not _LOOK
+        _LOOK[fid] = True
+    if start and not os.environ.get("CRM_TESTING"):
+        threading.Thread(target=_look_for_copies, name="photo-look", daemon=True).start()
+
+def _look_for_copies():
+
+    import photostore
+    import time as _t
+    while True:
+        with _LOOK_LOCK:
+            fid = next(iter(_LOOK), None)
+        if fid is None:
+            return
+        try:
+            with app.app_context():
+                con = connect()
+                try:
+                    row = con.execute("SELECT * FROM photo_files WHERE id=? AND state='done'", (fid,)).fetchone()
+                    if row is not None and datakey.is_unlocked() and photostore.check(con, row) is not True:
+                        photostore.recover(con, row, _photo_places(), damaged=photostore.whole_here(row))
+                finally:
+                    con.close()
+                scan_missing_photos()
+        except Exception:
+            app.logger.exception("looking for a good copy of a photo")
+        with _LOOK_LOCK:
+            _LOOKED[fid] = _t.time()
+            _LOOK.pop(fid, None)
+
+@app.post("/photo/<fid>/let-go", endpoint="photo_aside_go")
+def photo_aside_go(fid):
+
+    import photostore
+    r_ = q("SELECT * FROM photo_files WHERE id=? AND state='aside'", (fid,), one=True)
+    if not r_ or not photostore.let_aside_go(db(), fid):
+        return _refuse("That file is not on the list any more. Nothing was changed.", url_for("alerts_view"))
+    name_ = photostore.aside_name(r_)
+    audit(f"Said an older file of {name_} isn't needed: it is deleted after 30 days", sid=r_["session_id"])
+    session["notice"] = f"{name_} is off the list. The app deletes that older file after 30 days."
+    return redirect(url_for("alerts_view"))
+
+def _photos_told():
+    import photostore
+    if _photo_did_not_open not in photostore.ON_BAD:
+        photostore.ON_BAD.append(_photo_did_not_open)
+
+_photos_told()
+
+def _any_places():
+
+    try:
+        from vault import web as vault_web_
+        cfg_ = vault_web_.config()
+        return any(cfg_.get(k_) for k_ in ("primary", "secondary"))
+    except Exception:
+        return False
+
+def photo_wont_open(row):
+
+    import photostore
+    n_ = row["name"]
+    if folder_lost():
+        return f"Your photos folder looks empty or not connected, so {n_} can't be opened now. Connect it again, then try again."
+    here_, places_ = photostore.whole_here(row), _any_places()
+    what_ = f"{n_} is damaged on this machine." if here_ else f"{n_} isn't on this machine now."
+    if row["id"] in photostore.LOCKED:
+        return (f"{n_} can't be opened, and neither can its copy in your backup location. If you restored an older backup, run "
+                "`python -m vault.cli relink-photos` with your master key (see Operations in the docs), then try again.")
+    if not places_ or row["id"] in photostore.NOWHERE:
+        return what_ + (" No copy was found in your backup locations." if places_ else "") + " Upload it again from your original."
+    return what_ + " The app is looking for a good copy in your backup locations. Try again shortly."
+
+def _photo_refused(row):
+    session["notice_refused"] = True
+    session["notice"] = photo_wont_open(row)
+    return redirect(stage_url(row["session_id"]) if row["session_id"] else url_for("home"))
 
 DOWNLOAD_VERIFY_MAX = 512 << 20
 
@@ -12321,28 +14950,15 @@ def photo_download(fid):
         first = next(gen)
     except StopIteration:
         first = b""
-    except FileNotFoundError:
-        session["notice_refused"] = True
-        session["notice"] = (f"{row['name']} isn't in the photos folder yet. After a restore, the app copies photos back "
-                             "from the backup location on its next pass (within the hour, while unlocked); try again then.")
-        return redirect(stage_url(row["session_id"]))
     except Exception:
-        session["notice_refused"] = True
-        session["notice"] = (f"{row['name']} won't open with the key this database has. If you restored a backup made "
-                             "before a key rotation, run `python -m vault.cli relink-photos` with your master key (see "
-                             "Operations in the docs), then try again.")
-        return redirect(stage_url(row["session_id"]))
+        return _photo_refused(row)
     if row["size"] <= DOWNLOAD_VERIFY_MAX:
         try:
             photostore.verify(row)
         except Exception as e:
             app.logger.error("Photo %s did not check out: %s", fid, e or type(e).__name__)
-            session["notice_refused"] = True
-            session["notice"] = (f"{row['name']} is damaged in the photos folder and can't be downloaded. Upload it "
-                                 "again from your own copy, or restore it from a backup.")
-            return redirect(stage_url(row["session_id"]))
+            return _photo_refused(row)
     audit(f"Downloaded {row['name']} for editing", sid=row["session_id"])
-    from urllib.parse import quote as _qu
 
     def body():
         yield first
@@ -12350,8 +14966,11 @@ def photo_download(fid):
             yield from gen
         except Exception as e:
             app.logger.error("Download of photo %s stopped part way: %s", fid, e or type(e).__name__)
+            raise DownloadBroken() from None
     return app.response_class(body(), mimetype="application/octet-stream", headers={
-        "Content-Disposition": f"attachment; filename*=UTF-8''{_qu(row['name'])}", "Content-Length": str(row["size"])})
+        "Content-Disposition": attachment(row["name"]), "Content-Length": str(row["size"])})
+
+ASIDE_STAYS = "{name} is an older file that the app keeps, so nothing was deleted. See Alerts to take it off the list."
 
 @app.post("/photo/<fid>/delete")
 def photo_delete(fid):
@@ -12362,20 +14981,40 @@ def photo_delete(fid):
     try:
         row = con.execute("SELECT * FROM photo_files WHERE id=?", (fid,)).fetchone() or abort(404)
         import locks
-        lk = locks.photo(fid)
-        if not lk.acquire(blocking=False):
-            msg_ = f"{row['name']} is still uploading. Stop that upload first, then delete it."
+
+        def refuse(msg_):
             if fetch_:
                 return {"ok": False, "message": msg_}, 409
             session["notice"] = msg_
             g.refused = True
-            return redirect(safe_back(request.form.get("back")) or stage_url(row["session_id"]) + "#photos")
+            return redirect(safe_back(request.form.get("back")) or (stage_url(row["session_id"]) + "#photos" if row["session_id"]
+                                                                   else url_for("alerts_view")))
+        if row["state"] == "aside":
+            return refuse(ASIDE_STAYS.format(name=photostore.aside_name(row)))
+        lk = locks.photo(fid)
+        if not lk.acquire(blocking=False):
+            return refuse(f"{row['name']} is still uploading. Stop that upload first, then delete it.")
         try:
-            photostore.delete(con, row)
+            row = con.execute("SELECT * FROM photo_files WHERE id=?", (fid,)).fetchone() or abort(404)
+            if row["state"] == "aside":
+                return refuse(ASIDE_STAYS.format(name=photostore.aside_name(row)))
+            try:
+                kept_ = photostore.spare(con, row)
+            except photostore.NotRead as e:
+                return refuse(str(e))
+            if not kept_:
+                photostore.delete(con, row)
         finally:
             lk.release()
     finally:
         con.close()
+    if kept_:
+        msg_ = (f"{row['name']} was whole after all, so it was kept. Delete it again if you don't want it." if kept_ == "finished" else
+                f"The unfinished upload of {row['name']} is gone. An older file under that name is kept: see Alerts.")
+        if fetch_:
+            return {"ok": kept_ == "aside", "message": msg_}, 200 if kept_ == "aside" else 409
+        session["notice"] = msg_
+        return redirect(safe_back(request.form.get("back")) or stage_url(row["session_id"]) + "#photos")
     audit(f"Deleted {row['name']}", sid=row["session_id"])
     if fetch_:
         return {"ok": True, "message": f"Deleted {row['name']}."}
@@ -12423,6 +15062,10 @@ def photos_delete_many(sid):
         return redirect(back)
     if what == "pick" and not picked:
         return refuse("Tick the photos to delete first; nothing was deleted.")
+    for p_ in picked if what == "pick" else ():
+        r_ = q("SELECT * FROM photo_files WHERE id=? AND session_id=? AND state='aside'", (p_, sid), one=True)
+        if r_:
+            return refuse(ASIDE_STAYS.format(name=photostore.aside_name(r_)))
     if not rows:
         return refuse("There are no files like that here now; nothing was deleted.")
     if what == "pick" and (len(rows) != len(picked) or request.form.get("n", "") not in ("", str(len(picked)))):
@@ -12433,7 +15076,7 @@ def photos_delete_many(sid):
                       "nothing was deleted. Look at them again, then delete.")
     if int(sid) in locks.SEALING:
         return refuse("This session's photos are being sealed right now. Try again in a few minutes.")
-    held, gone, done = [], [], []
+    held, gone, done, unread = [], [], [], ""
     con = connect()
     try:
         for r_ in rows:
@@ -12442,7 +15085,11 @@ def photos_delete_many(sid):
                 continue
             held.append(lk)
             row = con.execute("SELECT * FROM photo_files WHERE id=? AND session_id=?", (r_["id"], sid)).fetchone()
-            if row:
+            try:
+                kept_ = not row or photostore.spare(con, row)
+            except photostore.NotRead as e:
+                kept_ = unread = str(e)
+            if not kept_:
                 gone += photostore.delete(con, row, commit=False)
                 done.append(row)
         con.commit()
@@ -12452,7 +15099,7 @@ def photos_delete_many(sid):
             lk.release()
     photostore.destroy_files(gone)
     if not done:
-        return refuse("Those files are still uploading. Stop the upload first, then delete them.")
+        return refuse(unread or "Those files are still uploading. Stop the upload first, then delete them.")
     n_, label = len(done), _bulk_label(done)
     names = sorted((r_["name"] for r_ in done), key=file_name_order)
     note = ", ".join(names[:3]) + (f" and {n_ - 3} more" if n_ > 3 else "")
@@ -12460,7 +15107,8 @@ def photos_delete_many(sid):
           route="photos-delete", data=json.dumps(dict(names=names[:500])))
     left = len(rows) - n_
     session["notice"] = (f"Deleted {n_:,} {label}." if n_ > 1 else f"Deleted {names[0]}.") + (
-        f" {left} still uploading {'was' if left == 1 else 'were'} left as {'it is' if left == 1 else 'they are'}." if left else "")
+        "" if not left else f" {left} {'was' if left == 1 else 'were'} kept: the disk of your photos folder didn't answer. Try again." if unread else
+        f" {left} still uploading {'was' if left == 1 else 'were'} left as {'it is' if left == 1 else 'they are'}.")
     return redirect(back)
 
 def photo_mark_words(r):
@@ -12501,7 +15149,7 @@ def _photo_of(sid, fid):
         r_ = con.execute("SELECT rowid, * FROM photo_files WHERE id=? AND session_id=?", (fid, sid)).fetchone()
         if r_ is not None and r_["kind"] == "version" and r_["version_of"]:
             r_ = con.execute("SELECT rowid, * FROM photo_files WHERE id=? AND session_id=?", (r_["version_of"], sid)).fetchone()
-        if r_ is None or r_["kind"] not in ("raw", "export", "version"):
+        if r_ is None or r_["kind"] not in ("raw", "export", "version") or r_["state"] == "aside":
             return None, []
         vers = []
         if r_["kind"] != "raw":
@@ -12573,6 +15221,10 @@ def originals_to_selection(sid, fid):
         return redirect(back)
     try:
         data = photostore.plain_bytes(item)
+    except Exception:
+        g.refused = True
+        return _photo_refused(item)
+    try:
         got = store_photo(sid, "export", item["name"], data)
     except photostore.UploadError as e:
         session["notice"] = str(e)
@@ -12588,6 +15240,8 @@ def originals_to_selection(sid, fid):
         session["notice"] = f"{item['name']} was already in the selection."
     return redirect(back)
 
+ZIP_MISSING = "NOT IN THIS ZIP.txt"
+
 @app.get("/session/<int:sid>/originals.zip", endpoint="originals_zip")
 def originals_zip(sid):
 
@@ -12601,6 +15255,11 @@ def originals_zip(sid):
                            (sid,)).fetchall()
     finally:
         con.close()
+    if rows and folder_lost():
+        g.refused = True
+        session["notice_refused"] = True
+        session["notice"] = "Your photos folder looks empty or not connected, so there is nothing to download now. Connect it again, then try again."
+        return redirect(stage_url(sid) + "#photos")
     if not rows:
         session["notice"] = "Nothing in Originals to download."
         g.refused = True
@@ -12624,9 +15283,15 @@ def originals_zip(sid):
 
     def body():
         out = _Out()
-        used = set()
+        used, left = {ZIP_MISSING.lower()}, []
         with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
             for r_ in rows:
+                try:
+                    photostore.verify(r_)
+                except Exception:
+                    left.append(f"{r_['name']}: " + ("damaged on the studio's machine" if photostore.whole_here(r_) else
+                                                    "not on the studio's machine now"))
+                    continue
                 nm, k_ = r_["name"], 2
                 while nm.lower() in used:
                     st_, ext_ = os.path.splitext(r_["name"])
@@ -12639,19 +15304,24 @@ def originals_zip(sid):
                             if len(out.buf) >= (1 << 20):
                                 yield bytes(out.buf)
                                 out.buf.clear()
+                except GeneratorExit:
+                    raise
                 except Exception as e:
                     app.logger.error("Originals zip of session %s stopped at %s: %s", sid, r_["name"], e or type(e).__name__)
-                    return
+                    raise DownloadBroken() from None
                 if out.buf:
                     yield bytes(out.buf)
                     out.buf.clear()
+            if left:
+                zf.writestr(ZIP_MISSING, f"{len(left)} of the {len(rows)} originals {'is' if len(left) == 1 else 'are'} not in this zip, because "
+                            f"{'it' if len(left) == 1 else 'they'} could not be opened:\n\n" + "\n".join(left)
+                            + "\n\nLumen Aureum looks for good copies in the backup locations. See Alerts there, and download again later.\n")
         if out.buf:
             yield bytes(out.buf)
     import re as _re
-    from urllib.parse import quote as _qu
     fname = _re.sub(r"[^A-Za-z0-9 _.-]+", "", f"{s_['household']} originals.zip").strip() or "originals.zip"
     return app.response_class(body(), mimetype="application/zip", headers={
-        "Content-Disposition": f"attachment; filename*=UTF-8''{_qu(fname)}", "Cache-Control": "no-store, private"})
+        "Content-Disposition": attachment(fname), "Cache-Control": "no-store, private"})
 
 _MIRROR_LOCK = threading.Lock()
 
@@ -12661,9 +15331,26 @@ def mirror_photos():
     from vault import sync as vault_sync, web as vault_web_
     if not datakey.is_unlocked() or not _MIRROR_LOCK.acquire(blocking=False):
         return
+    try:
+        scan_missing_photos()
+    except Exception:
+        app.logger.exception("missing photos scan")
     if _demo.on():
         _MIRROR_LOCK.release()
         return
+    try:
+        con = connect()
+        try:
+            photostore.settle_folder(con, make=False)
+            if json.loads(setting("photos_missing") or "{}") or photostore.damaged_ids(con):
+                n_ = photostore.bring_all_back(con, _photo_places())
+                if n_:
+                    app.logger.info("photos: brought back %d that were not on this machine, or damaged", n_)
+                scan_missing_photos()
+        finally:
+            con.close()
+    except Exception:
+        app.logger.exception("bringing photos back")
     try:
         try:
             cfg_ = vault_web_.config()
@@ -12681,6 +15368,7 @@ def mirror_photos():
                             (today().isoformat(),))
             x_err = ""
         except Exception as e:
+            con.rollback()
             c_ = f_ = r_ = 0
             import errtext
             x_err = errtext.named(e)
@@ -12692,6 +15380,10 @@ def mirror_photos():
             settle_backups()
         if f_:
             app.logger.info("photo mirror: fetched back %d photos missing here", f_)
+            try:
+                scan_missing_photos()
+            except Exception:
+                app.logger.exception("missing photos scan")
     finally:
         _MIRROR_LOCK.release()
 
@@ -12711,6 +15403,10 @@ def _advance_loop():
                         update_tick()
                     except Exception:
                         app.logger.exception("update check")
+                    try:
+                        seller_tick()
+                    except Exception:
+                        app.logger.exception("seller check")
                     if clock_ok():
                         destroy_recently_deleted()
         except Exception:
@@ -12720,6 +15416,15 @@ def _advance_loop():
 def _mirror_now():
     with app.app_context():
         mirror_photos()
+
+def _hash_some(seconds=60):
+    import photostore
+    import time as _t
+    con = connect()
+    try:
+        return photostore.hash_some(con, lambda: any(_t.time() - at_ < 60 for at_ in list(_PIECE_AT.values())), seconds)
+    finally:
+        con.close()
 
 def _mirror_loop():
     import time as _t
@@ -12734,11 +15439,16 @@ def _mirror_loop():
         except Exception:
             app.logger.exception("photo mirror loop")
         try:
+            if datakey.is_unlocked() and not _demo.on():
+                _hash_some()
+        except Exception:
+            app.logger.exception("reading older photos")
+        try:
             if datakey.is_unlocked() and swept_on != date.today():
                 if sweep_photo_orphans():
                     app.logger.info("removed sealed photos no record points to (30 days after a reset or a restore)")
                 with app.app_context():
-                    if clock_ok() and _restore.expire(today()):
+                    if clock_ok() and _restore.expire(today(), lambda day_: clockcheck.since(db(), day_)):
                         app.logger.info("removed data set aside at a restore 30 days ago")
                 swept_on = date.today()
         except Exception:
@@ -12753,7 +15463,7 @@ BUCKET_WORDS = {
             "Drop everything from the shoot here to keep it in Originals, or"),
     "export": ("Selection", "photo", "photos",
                "The photos {client} sees, each in its newest version: the gallery is built from these.",
-               "Drop your finished photos here for {client}'s gallery, or"),
+               "Drop the edited photos here for {client}'s gallery, or"),
 }
 SELECTION_IS_DELIVERY = "These are what {client} receives, each in its newest version (no picking round for this session)."
 
@@ -12883,6 +15593,8 @@ def _thumbs_forget(fid=None):
         for k_ in [k_ for k_ in _THUMBS if k_[0] == fid]:
             _THUMB_BYTES[0] -= len(_THUMBS.pop(k_))
 
+import sidestore as _sidestore
+datakey.ON_LOCK.append(_sidestore.forget_all)
 datakey.ON_LOCK.append(_thumbs_forget)
 
 def _photostore_hooks():
@@ -13038,7 +15750,10 @@ def backup_state(sid):
 def settle_backup(sid):
 
     st = backup_state(sid)
-    if not (st["two"] and st["n"] and st["both"] == st["n"]):
+    if not (st["two"] and st["n"] and st["both"] == st["n"]) or photos_missing(sid, ("raw",)):
+        return False
+    import photostore
+    if not all(map(photostore.whole_here, q("SELECT * FROM photo_files WHERE session_id=? AND kind='raw' AND state='done'", (sid,)))):
         return False
     open_ = q("SELECT id FROM tasks WHERE session_id=? AND own=0 AND title='Back up photos' AND done IS NULL", (sid,))
     for r_ in open_:
@@ -13086,7 +15801,7 @@ def version_arrived(sid, row):
 
 def settle_by_exports(sid):
 
-    open_ = q("SELECT id, title FROM tasks WHERE session_id=? AND own=0 AND title IN ('Cull','Edit') AND done IS NULL ORDER BY sort",
+    open_ = [] if photos_missing(sid, ("export",)) else q("SELECT id, title FROM tasks WHERE session_id=? AND own=0 AND title IN ('Cull','Edit') AND done IS NULL ORDER BY sort",
               (sid,))
     if not open_:
         return ""
@@ -13150,15 +15865,36 @@ def retouch_refused(sid):
         return ""
     st = retouch_state(s_)
     if st["all_in"]:
+        online_ = app.config.get("retouched_online")
+        if st["n"] and callable(online_) and online_(sid) is False:
+            return ("The gallery online doesn't hold the retouched photos yet. Build it again and upload it: this is done by itself then. "
+                    "Sent them another way? Press Skip.")
         return ""
-    return (f"Not done yet: {st['n_in']} of {st['n']} photos are marked retouched. Drop the retouched versions on the "
+    return (f"{st['n_in']} of {st['n']} photos are marked retouched, so this stays open. Drop the retouched versions on the "
             "Retouch row first, or mark a photo Retouched on its page.")
+
+def retouch_delivered(sid):
+
+    s_ = q("SELECT id, retouch_picks FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_:
+        return False
+    st = retouch_state(s_)
+    if not (st["all_in"] and st["n_fin"]):
+        return False
+    open_ = q("SELECT id FROM tasks WHERE session_id=? AND title=? AND done IS NULL", (sid, RETOUCH_TASK))
+    for r_ in open_:
+        x("UPDATE tasks SET done=?, outcome='done' WHERE id=? AND done IS NULL", (today().isoformat(), r_["id"]))
+    if open_:
+        audit(f"Send retouched photos done: the download gallery online holds the {st['n_fin']} retouched version"
+              f"{'' if st['n_fin'] == 1 else 's'}", sid=sid, who="Lumen Aureum")
+    return bool(open_)
 
 app.jinja_env.globals["retouch_state"] = retouch_state
 app.config["retouch_refused"] = retouch_refused
+app.config["retouch_delivered"] = retouch_delivered
 
-BACKUP_ELSEWHERE_ASK = ("Mark Upload original photos done? A copy you made outside the app isn't encrypted by it. The app keeps its "
-                        "own copies encrypted; keeping yours safe is up to you.")
+BACKUP_ELSEWHERE_ASK = ('Mark "Upload original photos" done? Lumen Aureum doesn\'t encrypt or back up a copy you keep '
+                        "elsewhere.")
 
 @app.post("/session/<int:sid>/backup/elsewhere")
 def backup_elsewhere(sid):
@@ -13167,9 +15903,8 @@ def backup_elsewhere(sid):
     back = safe_back(request.form.get("back")) or stage_url(sid)
     if not request.form.get("sure"):
         g.refused = True
-        return render_template("confirm_post.html", question="Mark Upload original photos done?",
-                               detail=("A copy you made outside the app isn't encrypted by it. The app keeps its own "
-                                       "copies encrypted; keeping yours safe is up to you."),
+        return render_template("confirm_post.html", question='Mark "Upload original photos" done?',
+                               detail="Lumen Aureum doesn't encrypt or back up a copy you keep elsewhere.",
                                action=url_for("backup_elsewhere", sid=sid), fields=list(request.form.items(multi=True)),
                                confirm_name="sure", yes="I backed it up another way", cancel=back)
     x("UPDATE tasks SET done=?, outcome='done' WHERE session_id=? AND own=0 AND title='Back up photos' AND done IS NULL",
@@ -13233,6 +15968,10 @@ def delivery_another(sid):
             return redirect(back)
     record_delivery(sid, step, DELIVERY_HOW[how] + (f" ({note})" if note else ""), on,
                     physical=how in PHYSICAL_HOW and not s_["sd_shipped"])
+
+    if (step == "letter_mailed" and how in PHYSICAL_HOW and not s_["sd_shipped"]
+            and C.delivery_method(s_["type"], s_["delivery_method"]) in PHYSICAL_HOW):
+        record_delivery(sid, "sd_shipped", DELIVERY_HOW[how] + (f" ({note})" if note else ""), on, physical=True)
     session["notice"] = "Recorded: " + DELIVERY_HOW[how] + "."
     if how == "email" and f.get("mail"):
         return redirect(draft)
@@ -13280,7 +16019,7 @@ def contact_email(sid):
     em = (request.form.get("email") or "").strip()[:200]
     who = household_contact(q("SELECT * FROM people WHERE household_id=? ORDER BY id", (s_["household_id"],)))
     if not who or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em):
-        session["notice"] = "That doesn't look like an email address." if who else "Add a grown-up to this client first."
+        session["notice"] = "That doesn't look like an email address." if who else "Add an adult to this client first."
         session["notice_refused"] = True
     elif (who["email"] or "").strip():
         session["notice"] = (f"{who['name']} already has an email on file ({who['email']}), added since this page was "
@@ -13308,18 +16047,24 @@ def quote_version(vid):
              expires_long=long_date(r["expires"]), type_label=v.get("type_label") or C.SESSION_TYPES.get(v["type"], v["type"]),
              shoot_date_long=long_date(v.get("shoot_date")), back=stage_url(r["session_id"]),
 
-             reviewed=doc_reviewed("terms", v["type"]), approve=None,
+             reviewed=quote_reviewed(r["id"], r["session_id"], v["type"]), approve=None,
              review=review_url("terms", v["type"]))
     newer_ = q("SELECT id FROM quote_versions WHERE session_id=? AND id>? ORDER BY id LIMIT 1", (r["session_id"], r["id"]), one=True)
     v["replaced_by"] = dict(id=newer_["id"], no=quote_no(newer_["id"])) if newer_ else None
+    if not v["reviewed"] and doc_reviewed("terms", v["type"]):
+        v["old_words"] = "open" if _quote_open(r["session_id"], r["id"]) else "kept"
     return v
 
 @app.get("/quote/<int:vid>")
 def quote_doc(vid):
     v = quote_version(vid)
+    if not v["replaced_by"]:
+        a_ = q("""SELECT id FROM documents WHERE session_id=? AND kind='quote'
+                  AND CAST(json_extract(fields, '$.quote') AS INTEGER)=?""", (v["sid"], vid), one=True)
+        v["acceptance"] = a_["id"] if a_ else 0
     who = v.get("business") or v.get("photographer") or "your photographer"
     total_ = v.get("total") or 0
-    facts = [f"Your quote for {_for_what(v.get('type_label'), v.get('shoot_date_long'))}: "
+    facts = [f"Here is your quote for {_your_session(v['sid'], v.get('type_label'), v.get('shoot_date_long'), 'the')}: "
              + (money(total_) if total_ > 0.005 else "no charge")
              + (f", with a {money(v['deposit'])} deposit to hold the date." if v.get("deposit") else "."),
              f"It is good through {v['expires_long']}."]
@@ -13380,8 +16125,24 @@ def license_words(s):
         lic_bits.append("It is not exclusive.")
     return lic_bits
 
+def plan_terms(s_, price, deposit):
+
+    p_ = C.POLICY[s_["type"]]
+    out = []
+    if price > 0.005:
+        rule_ = balance_rule(s_["type"], s_["id"], old=False).replace("comes with this agreement", "comes with its quote")
+        out.append((f"{money(deposit)} deposit. " if deposit > 0.005 else "") + f"Balance {rule_}.")
+    out.append(f"Photos within {C.promise_words(*promise_of(s_['id'], s_['type']), full=True)}.")
+    if p_["free_reschedule"]:
+        out.append("One free reschedule" + (f" with {C._notice(p_['notice_hours'])} notice" if p_["notice_hours"] else "")
+                   + (f", then {C._money(C.RESCHEDULE_FEE)} each." if price > 0.005 else "."))
+    else:
+        out.append("A new date depends on my availability.")
+    return C.dw(" ".join(out))
+
 def agreement_ctx(sid):
     s = session_full(sid)
+    words_ = _words_said(sid)
     last = q("SELECT * FROM quote_versions WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,), one=True)
     t = totals(sid)
     ppl = q("""SELECT p.* FROM people p JOIN session_people sp ON sp.person_id=p.id WHERE sp.session_id=?
@@ -13412,10 +16173,13 @@ def agreement_ctx(sid):
         for r_ in plan_sessions(sid):
             pt, pd, pq = price_of(r_["id"])
             plan.append(dict(label=(r_["title"] or C.SESSION_TYPES.get(r_["type"], r_["type"])), when=long_date(r_["shoot_date"]),
-                             price=pt, deposit=pd, quote_id=pq))
+                             price=pt, deposit=pd, quote_id=pq,
+                             **({"terms": plan_terms(r_, pt, pd)} if words_ > 1 else {})))
     total, deposit, qid = price_of(sid)
     if plan:
         total, deposit, qid = round(sum(p_["price"] for p_ in plan), 2), round(sum(p_["deposit"] for p_ in plan), 2), None
+
+    deposit_in = deposit > 0.005 and all(totals(i_)["paid"] >= price_of(i_)[1] - 0.005 for i_ in covers)
     event = bool(q("SELECT 1 FROM lines WHERE session_id=? AND fee_key='event'", (sid,), one=True))
     intake_ = json.loads(s["intake"] or "{}")
     venue_ = (intake_.get("venue") or "").strip()
@@ -13424,39 +16188,267 @@ def agreement_ctx(sid):
     return dict(sid=sid, client=company_of(s["household_id"]) or s["household"], signer=oxford(signers), signers=signers, plan=plan,
                 gallery=session_gallery_planned(sid), **guard_,
                 lic_scope=(" " + " ".join(lic_bits)) if lic_bits else "", scope=scope if s["type"] in C.LICENSE_TYPES else [],
+                exclusive=bool(s["lic_exclusive"]),
                 products=s["type"] in C.PRODUCT_TYPES,
-                portfolio_no=bool(s["portfolio_no"]),
+                portfolio_no=bool(s["portfolio_no"]), each=event_each(s) if words_ > 1 else "",
                 portfolio_discount=bool(q("SELECT 1 FROM lines WHERE session_id=? AND kind='portfolio'", (sid,), one=True)),
                 company=company_of(s["household_id"]),
                 people=oxford(p["name"] for p in ppl) if s["type"] in C.SUBJECT_TYPES else "",
                 job_address=(intake_.get("address") or "").strip().splitlines()[0] if (intake_.get("address") or "").strip() else "",
-                minor=bool(guard_["guardian_for"]) or any(minor_on(p, d_) for p in ppl for d_ in (
-                    [s["shoot_date"]] + [r_["shoot_date"] for r_ in plan_sessions(sid)] if plan else [s["shoot_date"]])),
+                only_minors="" if words_ < 3 or guard_["guardian_for"] else _only_minors_said(sid, covers), group=bool(s["event_id"] or s["payer_event"]),
+                minor=bool(guard_["guardian_for"]) or minors_photographed(sid) > 0, minors_said=_minors_said(sid),
+                **({"parents": agrees_for_minors(sid, signers)} if words_ > 1 else {}),
                 type_label=(lambda ev_: ev_["name"] if ev_ else C.doc_label(s["type"]))(
                     q("SELECT name FROM events WHERE id=?", (s["event_id"] or s["payer_event"],), one=True) if (s["event_id"] or s["payer_event"]) else None),
                 shoot_date_long=long_date(s["shoot_date"]), start_time=clock(s["start_time"]),
                 stops=", ".join([venue_] * bool(venue_) + [l_.strip() for l_ in (s["stops"] or "").splitlines() if l_.strip() and l_.strip() != venue_]),
-                total=total, deposit=deposit, quote_id=qid, net_days=C.BALANCE_NET_DAYS, balance_rule=balance_rule(s["type"], sid),
+                total=total, deposit=deposit, deposit_in=deposit_in, deposit_paid=_deposit_said(sid, deposit_in), quote_id=qid, net_days=C.BALANCE_NET_DAYS, balance_rule=balance_rule(s["type"], sid, old=words_ < 2 or _type_words_19(s["type"])),
                 schedule=[] if plan else payment_schedule(sid),
-                gallery_days=C.gallery_days(s["type"]), delivery_days=C.EVENT_DELIVERY_DAYS if event and not C.POLICY[s["type"]].get("delivery_days") else C.delivery_days(s["type"]),
+                gallery_days=C.gallery_days(s["type"]), delivery_days=promise_of(sid, s["type"], bool(event))[0],
+                **({"delivery_unit": "business"} if promise_of(sid, s["type"], bool(event))[1] == "business" else {}),
                 reschedule_fee=C.RESCHEDULE_FEE, retouch_picks=C.RETOUCH_PICKS if C.OFFER_RETOUCH and not retouch_dropped(sid) else 0,
-                proofs=any(st[:2] == ("auto", "favorites") for v_ in flow_for(sid).values() for st in v_), marketing_picks=C.MARKETING_PICKS,
+                proofs=offers_proofs(sid, s), marketing_picks=C.MARKETING_PICKS,
                 license=s["type"] in C.LICENSE_TYPES, kind=C.TYPE_KIND[s["type"]], payment=C.payment_text(setting("business_name")),
                 free=total <= 0.005 and not plan,
-                cancel=C.cancel_text(s["type"], total <= 0.005 and not plan), late=C.late_text(s["type"], total <= 0.005 and not plan), outfits=C.POLICY[s["type"]]["outfits"], animals=s["type"] in C.ANIMAL_TYPES, stype=s["type"],
+                words=words_, **dict(zip(("cancel", "late"), agreed_terms(s["type"], total <= 0.005 and not plan, old=words_ < 2))),
+                outfits=C.POLICY[s["type"]]["outfits"], animals=s["type"] in C.ANIMAL_TYPES, stype=s["type"],
                 delivery=session_delivery_text(sid), keep_raw=C.fill(s["type"], "keep_raw"),
                 keep_selection=C.fill(s["type"], "keep_selection"),
                 link_days=C.gallery_days(s["type"]) if C.delivery_method(s["type"], s["delivery_method"]) == "link"
-                and C.galleries_on() else None,
+                and C.galleries_on() and not s["delivery"] else None,
                 license_use=C.fill(s["type"], "license_use"),
-                event_rights=event_rights_text(s["event_id"] or s["payer_event"], voice="organizer" if s["payer_event"] else "photographer"),
+                event_rights=event_rights_text(s["event_id"] or s["payer_event"], voice="organizer" if s["payer_event"] else "photographer", old=words_ < 2),
                 photographer=setting("photographer_name") or "[YOUR NAME]", business=setting("business_name"),
                 law=setting("governing_law") or "the place where I do business",
-                reviewed=doc_reviewed("agreement", s["type"]), review=review_url("agreement", s["type"]), back=stage_url(sid),
+                reviewed=bool(kept_agreement_words(sid)) or doc_reviewed("agreement", s["type"]),
+                review=review_url("agreement", s["type"]), back=stage_url(sid),
 
                 approve=None if q("SELECT 1 FROM documents WHERE session_id=? AND kind='agreement' AND status='signed'", (sid,), one=True)
                 else dict(doc="agreement", type=s["type"]),
                 unsigned=bool(q("SELECT 1 FROM documents WHERE session_id=? AND kind='agreement' AND status!='signed'", (sid,), one=True)))
+
+def minors_photographed(head):
+
+    ppl = q("SELECT p.* FROM people p JOIN session_people sp ON sp.person_id=p.id WHERE sp.session_id=?", (head,))
+    days = [r_["shoot_date"] for r_ in plan_sessions(head)]
+    return sum(1 for p_ in ppl if any(minor_on(p_, d_) for d_ in days))
+
+def only_minors(sids):
+
+    marks = ",".join("?" * len(sids))
+    ppl = [p_ for p_ in q(f"""SELECT DISTINCT p.* FROM people p JOIN session_people sp ON sp.person_id=p.id
+                              WHERE sp.session_id IN ({marks}) ORDER BY p.name COLLATE NOCASE""", tuple(sids))
+           if p_["role"] != "pet" and (p_["relation"] or "") not in ANIMAL_REL]
+    days = [r_["shoot_date"] for r_ in q(f"SELECT shoot_date FROM sessions WHERE id IN ({marks})", tuple(sids))]
+    if not ppl or not all(any(minor_on(p_, d_) for d_ in days) for p_ in ppl):
+        return ""
+    names = [n_ for n_ in ((p_["name"] or "").strip() for p_ in ppl) if n_]
+    left = len(ppl) - len(names)
+    return oxford(names + (["the minor" if left == 1 else "the minors"] if left else []))
+
+NOT_PARENT_REL = NOT_GUARDIAN_REL | {"sister", "brother", "friend", "planner"} | STUDIO_HELP
+
+def agrees_for_minors(head, names):
+
+    if _words_said(head) < 2:
+        return list(names)
+    s_ = q("SELECT household_id, type FROM sessions WHERE id=?", (head,), one=True)
+    if company_of(s_["household_id"]) or s_["type"] in C.COUPLE_TYPES:
+        return []
+    rel_ = {p_["name"]: (p_["relation"] or "").strip().lower()
+            for p_ in q("SELECT name, relation FROM people WHERE household_id=?", (s_["household_id"],))}
+    return [n_ for n_ in names if rel_.get(n_, "") not in NOT_PARENT_REL]
+
+def parent_question(sid):
+
+    head = plan_head(sid)
+    if agreement_out(head) or _words_said(head) < 3 or not minors_photographed(head):
+        return None
+    s_ = q("SELECT household_id, type FROM sessions WHERE id=?", (head,), one=True)
+    if company_of(s_["household_id"]) or s_["type"] in C.COUPLE_TYPES:
+        return None
+    rows, names = agreement_signers(head)
+    if not rows:
+        return None
+    days = [r_["shoot_date"] for r_ in plan_sessions(head)] or [None]
+    young = lambda p_: any(minor_on(p_, d_) for d_ in days)
+    ask = next((p_ for n_ in names for p_ in q("SELECT * FROM people WHERE household_id=? AND name=? ORDER BY id",
+                                               (s_["household_id"], n_))[:1]
+                if not (p_["relation"] or "").strip() and p_["role"] not in ("parent", "child", "pet") and not young(p_)), None)
+    if ask is None:
+        return None
+    kids = [p_ for p_ in q("""SELECT p.* FROM people p JOIN session_people sp ON sp.person_id=p.id WHERE sp.session_id=?
+                              ORDER BY p.name COLLATE NOCASE""", (head,)) if young(p_)]
+    named = [n_ for n_ in ((p_["name"] or "").strip() for p_ in kids) if n_]
+    left = len(kids) - len(named)
+    minors = oxford(named + (["the minor" if left == 1 else "the minors"] if left else []))
+    return dict(text=f"Is {ask['name']} the parent or legal guardian of {minors}?", person=ask["id"], name=ask["name"], minors=minors,
+                post=url_for("parent_answer", sid=head),
+                answers=[("Yes", dict(person=ask["id"], answer="yes")), ("No, someone else is", dict(person=ask["id"], answer="no"))])
+
+@app.post("/session/<int:sid>/parent")
+def parent_answer(sid):
+
+    ask, f = parent_question(sid), request.form
+    back = safe_back(f.get("back")) or stage_url(sid)
+    if not ask or f.get("person") != str(ask["person"]) or f.get("answer") not in ("yes", "no"):
+        g.refused = True
+        return redirect(back)
+    if f["answer"] == "yes":
+        x("UPDATE people SET relation=?, role='parent' WHERE id=?", (IS_PARENT, ask["person"]))
+        audit(f"Recorded that {ask['name']} is the parent or legal guardian of {ask['minors']}", sid=sid)
+        for r_ in q("SELECT id FROM people WHERE household_id=(SELECT household_id FROM people WHERE id=?)", (ask["person"],)):
+            releases_follow(pid=r_["id"])
+    else:
+        x("UPDATE people SET relation=? WHERE id=?", (NOT_THE_PARENT, ask["person"]))
+        audit(f"Recorded that {ask['name']} is not the parent or legal guardian of {ask['minors']}", sid=sid)
+        session["notice"] = (f"The agreement now says {ask['name']} does not agree to it for {ask['minors']}. Next, add the parent "
+                             "or guardian under People, on the client's details, so they can sign the release.")
+    return redirect(back)
+
+QUIET_ENDPOINTS.add("parent_answer")
+app.jinja_env.globals["parent_question"] = parent_question
+
+def agreement_out(ref):
+
+    return bool(q("SELECT 1 FROM documents WHERE session_id=? AND kind='agreement' AND (sent IS NOT NULL OR status!='needed')",
+                  (ref,), one=True))
+
+def agreements_unsigned(stype=None):
+
+    n_ = 0
+    for r_ in q("""SELECT DISTINCT s.id, s.type FROM documents x JOIN sessions s ON s.id=x.session_id WHERE x.kind='agreement'
+                   AND x.sent IS NOT NULL AND x.status!='signed' AND s.stage NOT IN ('closed','lost')"""):
+        n_ += r_["type"] == stype if stype else not C.POLICY[r_["type"]].get("delivery_days")
+    return n_
+
+app.jinja_env.globals["agreements_unsigned"] = agreements_unsigned
+
+def _agreement_goes_again(ref):
+
+    if ref in g.get("agreement_as_sent", ()) or q(
+            "SELECT 1 FROM documents WHERE session_id=? AND kind='agreement' AND status='signed'", (ref,), one=True):
+        return False
+    return ref in g.get("agreement_again", ()) or bool(agreement_changed(ref))
+
+@contextmanager
+def _reading(flag, ref):
+
+    was = g.get(flag, ())
+    setattr(g, flag, (*was, ref))
+    try:
+        yield
+    finally:
+        setattr(g, flag, was)
+
+def _sent_facts(ref):
+    r_ = q("SELECT data FROM doc_snapshots WHERE kind='agreement_sent' AND ref=?", (ref,), one=True)
+    try:
+        got = json.loads(r_["data"]) if r_ else None
+    except ValueError:
+        got = None
+    return got if isinstance(got, dict) else {}
+
+def _deposit_said(ref, deposit_in):
+
+    if agreement_out(ref) and not _agreement_goes_again(ref):
+        return _sent_facts(ref).get("deposit_paid") is True
+    return bool(deposit_in) and _words_now(ref) > 1
+
+def _minors_said(ref):
+
+    if agreement_out(ref) and not _agreement_goes_again(ref):
+        return _sent_facts(ref).get("minors") is True
+    return minors_photographed(ref) > 1 and _words_now(ref) > 1
+
+def _only_minors_said(ref, covers):
+
+    if agreement_out(ref) and not _agreement_goes_again(ref):
+        return str(_sent_facts(ref).get("only_minors") or "")
+    return only_minors(covers)
+
+def _words_said(ref):
+
+    if agreement_out(ref) and not _agreement_goes_again(ref):
+        return said_ if (said_ := _sent_facts(ref).get("words")) in (2, 3, 4) else 1
+    return _words_now(ref)
+
+def _words_now(ref):
+    return 1 if _from_before_20(ref) and not _terms_moved(ref) else 4
+
+TERMS_MOVED = "terms_moved"
+
+def _terms_moved(ref):
+
+    if not str(ref).isdigit():
+        return False
+    if int(ref) in _terms_moved_list():
+        return True
+    s_ = q("SELECT type FROM sessions WHERE id=?", (int(ref),), one=True)
+    return bool(s_) and not q("SELECT 1 FROM quote_versions WHERE session_id=?", (int(ref),), one=True) \
+        and not _words_of_19(ref, s_["type"])
+
+def _terms_moved_list():
+    try:
+        got = json.loads(setting(TERMS_MOVED) or "[]")
+    except ValueError:
+        got = []
+    return got if isinstance(got, list) else []
+
+def _note_terms_moved(sid):
+
+    if not _from_before_20(sid):
+        return
+    was = set(_terms_moved_list())
+    now_ = was - {sid} if _words_of_19(sid, q("SELECT type FROM sessions WHERE id=?", (sid,), one=True)["type"]) else was | {sid}
+    if now_ != was:
+        _put_setting(TERMS_MOVED, json.dumps(sorted(now_)))
+
+def _agreement_terms_old(ref):
+
+    if not _from_before_20(ref):
+        return False
+    return (_sent_facts(ref).get("words") or 1) == 1 if agreement_out(ref) else _words_now(ref) == 1
+
+def agreement_terms_behind(sid):
+
+    ref = plan_head(sid)
+    if not agreement_out(ref) or not _agreement_terms_old(ref) or not _terms_moved(ref):
+        return ""
+    return "signed" if q("SELECT 1 FROM documents WHERE session_id=? AND kind='agreement' AND status='signed'", (ref,), one=True) else "sent"
+
+app.jinja_env.globals["agreement_terms_behind"] = agreement_terms_behind
+SIGNED_TERMS_BEHIND = "The signed agreement has your earlier terms, and the quote has the ones you approved since. Tell the client, or have it signed again."
+SENT_TERMS_BEHIND = "The agreement you sent has your earlier terms, and this quote has the ones you approved since. Send the agreement again."
+app.jinja_env.globals["SIGNED_TERMS_BEHIND"] = SIGNED_TERMS_BEHIND
+
+def _type_words_19(stype):
+
+    m = _setting_dict(REVIEW_MARKS).get(_review_key("terms", stype)) or {}
+    return bool(m) and not m.get("by") and bool(m.get("as_")) and doc_reviewed("terms", stype)
+
+def agreed_terms(stype, free=False, old=False):
+
+    old = old or _type_words_19(stype)
+    if old or free:
+        return C.cancel_text(stype, free, old=old), C.late_text(stype, free, old=old)
+    said = dict(printed_terms(stype))
+    return said.get("Cancellation", ""), said.get("Running late", "")
+
+def _from_before_20(ref):
+    return str(ref).isdigit() and int(ref) <= int(setting("sids_before_20") or 0)
+
+def keep_deposit_said(ref, again=False):
+
+    if agreement_out(ref) and not again:
+        return
+    with _reading("agreement_again", ref):
+        a_ = agreement_ctx(ref)
+    data = dict(_sent_facts(ref) if again else {}, deposit_paid=bool(a_.get("deposit_in")) and _words_now(ref) > 1,
+                only_minors=a_.get("only_minors") or "",
+                minors=minors_photographed(ref) > 1 and _words_now(ref) > 1, words=_words_now(ref))
+    x("INSERT OR REPLACE INTO doc_snapshots (kind, ref, at, data) VALUES ('agreement_sent',?,?,?)",
+      (ref, today().isoformat(), json.dumps(data)))
 
 def agreement_guardian(s, sig_rows, signers, days):
 
@@ -13478,16 +16470,28 @@ def agreement_view(sid):
 
     import wording
     a = agreement_ctx(sid)
-    text_ = own_wording("agreement", q("SELECT type FROM sessions WHERE id=?", (sid,), one=True)["type"])
+    text_ = kept_agreement_words(sid) or own_wording("agreement", q("SELECT type FROM sessions WHERE id=?", (sid,), one=True)["type"])
+
+    if text_.split() in (wording.STANDARD["agreement"].split(), wording.AGREEMENT_2_0_SECOND.split()):
+        text_ = {1: wording.AGREEMENT_1_9, 2: wording.AGREEMENT_2_0_FIRST,
+                 3: wording.AGREEMENT_2_0_SECOND}.get(a["words"], text_)
+    text_ = wording.session_text(text_, "If the weather turns" in a["cancel"], a["group"])
     if a.get("free"):
         text_ = wording.free_text(text_)
     if not a.get("gallery", True):
         text_ = wording.no_link_text(text_)
     if not a.get("proofs", True):
         text_ = wording.no_proofs_text(text_)
+    if a.get("portfolio_no"):
+        text_ = wording.no_portfolio_text(text_)
     if a.get("keep_selection") and a["keep_selection"] != a.get("keep_raw"):
         text_ = wording.two_keeps_text(text_)
-    a["custom"] = C.dw(wording.render(text_, agreement_fields(a)))
+    if a.get("delivery_unit") == "business":
+        text_ = text_.replace("[DELIVERY DAYS] days", "[DELIVERY DAYS] business day" + ("" if a["delivery_days"] == 1 else "s")
+                              + " (Monday to Friday)")
+    elif a["words"] > 1 and a["delivery_days"] == 1:
+        text_ = text_.replace("[DELIVERY DAYS] days", "[DELIVERY DAYS] day")
+    a["custom"] = C.dw(wording.render(text_, agreement_fields(dict(a, says_link="[THE LINK]" in text_))))
 
     return a
 
@@ -13496,9 +16500,10 @@ def agreement_fields(a):
     if a["kind"] == "property":
         provide = "I photograph what we agreed on, at the place and time we agreed on."
     else:
-        provide = ("I photograph your animals, and you with them if you like, in the style you have asked for, at the places"
+        who_ = a.get("only_minors") or "you"
+        provide = (f"I photograph your animals, and {who_} with them if you like, in the style you have asked for, at the places"
                    " and times we have agreed on." if a["animals"] else
-                   "I photograph you in the style you have asked for, at the places and times we have agreed on.")
+                   f"I photograph {who_} in the style you have asked for, at the places and times we have agreed on.")
         if a["outfits"]:
             provide += (f" The look of the session is yours to plan: {C.wear_text(a.get('stype'))}, and any props."
                         " You are welcome to change outfits as often as you like within your session time.")
@@ -13510,7 +16515,8 @@ def agreement_fields(a):
     elif a["license"] and a["kind"] == "property":
         photos = (f"I keep the copyright. Your license covers {a['license_use']}."
                   + (" " + C.MLS_SENTENCE if C.is_place(a.get("stype")) else "")
-                  + " Anyone else who wants to use the photos needs their own license from me.") + a["lic_scope"]
+                  + ("" if a.get("exclusive") and a.get("words", 1) > 1 else
+                     " Anyone else who wants to use the photos needs their own license from me.")) + a["lic_scope"]
     elif a["license"] and C.TYPE_KIND.get(a.get("stype")) != "property" and not a["lic_scope"] \
             and a["license_use"] == C.DEFAULT_POLICY["license_use"]:
         photos = ("I keep the copyright. Once the balance is paid, you, and the people photographed, receive a permanent,"
@@ -13538,21 +16544,33 @@ def agreement_fields(a):
             use = ("I will not show any photo from your session in my portfolio, on my website, on social media, or anywhere"
                    " else." + names)
         else:
-            use = (C.portfolio_choice(a["marketing_picks"])
-                   + (" Your price includes my portfolio permission discount. If, before the photos are delivered, you"
+            new_ = a.get("words", 1) > 1
+            use = (C.portfolio_choice(a["marketing_picks"], a.get("each", ""), old=a.get("words", 1) < 3)
+                   + (" Your price includes my portfolio permission discount. If, before the photos are delivered"
+                      + (" and before you have paid in full" if new_ else "") + ", you"
                       " withdraw permission, or say no to so many photos that I cannot show any, the discount is added back"
-                      " to your balance. After delivery, the discount stays, whatever you later ask me to take down."
+                      " to your balance. After " + ("either one" if new_ else "delivery")
+                      + ", the discount stays, whatever you later ask me to take down."
                       if a.get("portfolio_discount") else "")
                    + ("" if a["license"] else " This permission continues after the copyright transfers to you.")
                    + (" When a child in these photos becomes an adult, they may ask me to take down any photo of them, and I will."
                       if a["minor"] else "")
                    + " I show no other photo from your session anywhere." + names)
+        if a.get("words", 1) > 1:
+            use += (" If you, or someone photographed, signs a separate photo consent, that consent decides for the photos of"
+                    " the person it names.")
     if a.get("free"):
         photos = photos.replace("Once the balance is paid, you, and", "You, and")
         photos = photos.replace("When the balance is paid in full, I transfer to you all copyright in the final edited photos I deliver.",
                                 "When I deliver the final edited photos, I transfer to you all copyright in them.")
     me = a["photographer"] + (f", working through {a['business']}" if a["business"] else "")
-    deliver = a["delivery"] + (f" (the gallery stays up {a['gallery_days']} days after you first open it)" if a["kind"] != "property" and "gallery" in a["delivery"] else "")
+    new_ = a.get("words", 1) > 1
+    year_ = C.days_words(C.GALLERY_UNOPENED_DAYS)
+
+    deliver = a["delivery"] + ("" if a["kind"] == "property" or "gallery" not in a["delivery"] or
+                               (new_ and a.get("link_days") and a.get("says_link")) else
+                               f" (the gallery stays up {a['gallery_days']} days after you first open it"
+                               + (f", or {year_} if nobody opens it)" if new_ else ")"))
     gf_ = a.get("guardian_for")
     gn_ = oxford(n_ for n_ in a.get("guardian_names") or [] if n_)
     client_ = ((gn_ + ", parent or legal guardian") if gn_ else "the parent or legal guardian") + \
@@ -13560,8 +16578,12 @@ def agreement_fields(a):
     minors_ = (f"{gf_} is under {majority_age()}. Their parent or legal guardian signs this agreement on their behalf,"
                f" agrees to it for them, and is present for the whole session. Where this agreement says \"you\", it means"
                f" {gf_} and the parent or guardian who signs." if gf_ else
-               "A parent or guardian signs this agreement, agrees to it on behalf of the minor photographed, and is present"
-               " for the whole session." if a["minor"] else "")
+               f"A parent or guardian signs this agreement, agrees to it on behalf of the {'minors' if a.get('minors_said') else 'minor'}"
+               " photographed, and is present"
+               " for the whole session." if a["minor"] and a.get("parents", True) else
+               ("Minors are" if a.get("minors_said") else "A minor is") + " photographed at this session. Whoever signs this"
+               f" agreement does not agree to it for them: {'a parent or legal guardian of each' if a.get('minors_said') else 'their parent or legal guardian'} signs a separate release before"
+               " the session, and a parent, a guardian, or an adult they choose stays for the whole session." if a["minor"] else "")
     return {"CLIENT": client_, "PHOTOGRAPHER": me, "SESSION": a["type_label"], "DATE": a["shoot_date_long"] or "",
             "PRICE": money(a["total"]), "DEPOSIT": money(a["deposit"]), "BALANCE DUE": a["balance_rule"],
             "PAYMENT": a["payment"], "CANCELLATION": a["cancel"] + (" " + a["late"] if a["late"] else ""),
@@ -13569,10 +16591,16 @@ def agreement_fields(a):
             "WHAT I PROVIDE": provide, "HOW YOU DELIVER": deliver, "DELIVERY DAYS": str(a["delivery_days"]),
 
             "THE LINK": (f"The link stays open for {a['link_days']} days after you first open it; ask once and I'll extend"
-                         " it.") if a.get("link_days") else "",
+                         " it." + (f" If nobody opens it, it closes after {year_}." if new_ else "")) if a.get("link_days") else "",
             "HOW LONG": a["keep_raw"], "HOW LONG EDITED": a.get("keep_selection") or a["keep_raw"], "THE PHOTOS": photos, "HOW I MAY USE THEM": use,
             "MINORS": minors_,
-            "PRODUCTS": ("I handle the products you lend me with care and return them as we agreed. While they are in my care,"
+            "PRODUCTS": ("" if not a["products"] else "I handle the products you lend me with care and return them as we"
+                         " agreed. If one is lost or damaged in my care, I pay to repair or replace it, up to "
+                         + ("its fair value." if a.get("free") else "the price of this session.")
+                         + " This limit does not cover harm I cause through gross negligence or on purpose."
+                         + ("" if a.get("free") else " Tell me before the session if anything is worth more."))
+            if a.get("words", 1) > 1 else
+                        ("I handle the products you lend me with care and return them as we agreed. While they are in my care,"
                          " my responsibility for loss or damage is limited to the price of this session.") if a["products"] else "",
             "LAW": a["law"], "RECORDS YEARS": str(C.CLOSED_CLIENT_YEARS)}
 
@@ -13601,12 +16629,15 @@ def _write_plain(path, text):
 
 def _write_plain_locked(path, text):
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f_:
-        f_.write(text)
-        f_.flush()
-        os.fsync(f_.fileno())
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f_:
+            f_.write(text)
+            f_.flush()
+            os.fsync(f_.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def _number_marks():
     marks = {}
@@ -13674,7 +16705,7 @@ def _seal_missing_photo_keys():
     try:
         n = 0
         for r_ in con.execute("SELECT * FROM photo_files WHERE state='done'").fetchall():
-            if not photostore.key_path(r_["id"]).exists() and photostore.path_of(r_["id"]).exists():
+            if not photostore.key_path(r_["id"]).exists() and photostore.key_fits(r_):
                 photostore.write_key(r_, pub)
                 n += 1
         if n:
@@ -13696,6 +16727,14 @@ def _seed_number_marks():
 
     with _ID_LOCK:
         _seed_number_marks_locked()
+
+def _note_numbers_first():
+
+    try:
+        with app.app_context():
+            _seed_number_marks()
+    except Exception:
+        app.logger.exception("noting the numbers before a restore")
 
 def _seed_number_marks_locked():
     marks = _number_marks()
@@ -13741,6 +16780,15 @@ def _audit_quote_id(data):
 def _save_number_marks(marks):
 
     try:
+        try:
+            json.loads(NUMBERS_JSON.read_text())
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            aside_ = NUMBERS_JSON.with_name("doc-numbers.unreadable.json")
+            if not aside_.exists():
+                os.replace(NUMBERS_JSON, aside_)
+                app.logger.warning("doc-numbers.json could not be read: kept aside as %s", aside_.name)
         _write_plain(NUMBERS_JSON, json.dumps(marks))
     except Exception:
         app.logger.exception("saving the document number marks")
@@ -13842,11 +16890,19 @@ def _seed_id_marks():
             top_ = max(top_, con.execute("SELECT COALESCE(MAX(event_id), 0) FROM audit").fetchone()[0])
         _raise_id_mark(table_, int(top_))
 
+_ISSUING = threading.Lock()
+
 def doc_number(sid, kind, prefix=None):
 
     r = q("SELECT number FROM doc_numbers WHERE session_id=? AND kind=?", (sid, kind), one=True)
     if r:
         return r["number"]
+    if g.get("tx"):
+        return _issue_number(sid, kind, prefix)
+    with _ISSUING:
+        return _issue_number(sid, kind, prefix)
+
+def _issue_number(sid, kind, prefix):
     yr = today().isoformat()[:4]
     pre = f"{prefix or kind}-{yr}-"
     for _ in range(5):
@@ -13854,19 +16910,151 @@ def doc_number(sid, kind, prefix=None):
         n = q("SELECT COALESCE(MAX(CAST(substr(number, ?) AS INTEGER)), 0) + 1 AS n FROM doc_numbers WHERE number LIKE ?",
               (len(pre) + 1, pre + "%"), one=True)["n"]
         with _ID_LOCK:
-            marks = _number_marks()
-            n = max(n, int(marks.get(pre, 0)) + 1)
-            marks[pre] = n
-            _save_number_marks(marks)
+            n = max(n, int(_number_marks().get(pre, 0)) + 1,
+                    _db_run_mark(pre) + 1)
+
         try:
             x("INSERT INTO doc_numbers (session_id, kind, number, issued) VALUES (?,?,?,?)", (sid, kind, f"{pre}{n:04d}", today().isoformat()))
         except sqlite3.IntegrityError:
+            if not g.get("tx"):
+                db().rollback()
             r = q("SELECT number FROM doc_numbers WHERE session_id=? AND kind=?", (sid, kind), one=True)
             if r:
                 return r["number"]
             continue
+        if g.get("tx"):
+            g.setdefault("issued_numbers", []).append((pre, n))
+        else:
+            _note_issued([(pre, n)])
         return f"{pre}{n:04d}"
     abort(503)
+
+def _note_issued(kept):
+    with _ID_LOCK:
+        marks = _number_marks()
+        up = {pre: n for pre, n in sorted(kept, key=lambda k_: k_[1]) if n > int(marks.get(pre, 0))}
+        if up:
+            _save_number_marks(dict(marks, **up))
+
+def _raise_issued(con, issued):
+
+    try:
+        con.rollback()
+        kept = [(pre, n) for pre, n in issued
+                if con.execute("SELECT 1 FROM doc_numbers WHERE number=?", (f"{pre}{n:04d}",)).fetchone()]
+        _note_issued(kept)
+    except Exception:
+        app.logger.exception("noting the numbers issued")
+
+DOC_RUNS = (("INV", "next_invoice", "invoice"), ("R", "next_receipt", "receipt"))
+DOC_NUMBER_TOP = 999999
+
+def _db_run_mark(pre):
+
+    return _db_id_mark(db(), pre)
+
+def _run_next(pre, marks):
+
+    n_ = q("SELECT COALESCE(MAX(CAST(substr(number, ?) AS INTEGER)), 0) AS n FROM doc_numbers WHERE number LIKE ?",
+           (len(pre) + 1, pre + "%"), one=True)["n"]
+    return max(int(n_ or 0), int(marks.get(pre, 0)), _db_run_mark(pre)) + 1
+
+def next_doc_numbers():
+
+    yr = today().isoformat()[:4]
+    with _ID_LOCK:
+        marks = _number_marks()
+        out = {}
+        for kind_, _f, _w in DOC_RUNS:
+            n_ = _run_next(f"{kind_}-{yr}-", marks)
+            out[kind_] = (n_, f"{kind_}-{yr}-{n_:04d}")
+        return out
+
+app.jinja_env.globals["next_doc_numbers"] = next_doc_numbers
+
+def raise_doc_numbers(wanted, save=True):
+
+    yr = today().isoformat()[:4]
+    with _ID_LOCK:
+        marks = _number_marks()
+        errs, changes = {}, []
+        for kind_, _f, word_ in DOC_RUNS:
+            if kind_ not in wanted:
+                continue
+            pre = f"{kind_}-{yr}-"
+            now_, n_ = _run_next(pre, marks), int(wanted[kind_])
+            if n_ > DOC_NUMBER_TOP:
+                errs[kind_] = f"That is more than the highest number allowed ({DOC_NUMBER_TOP}). Nothing was saved."
+            elif n_ == now_:
+                errs[kind_] = f"{n_} is already the next {word_} number. Type a higher one, or leave this blank."
+            elif n_ < now_:
+                errs[kind_] = (f"The next {word_} number can only go up, so no number is ever used twice. It is {now_} now: "
+                               f"type {now_ + 1} or higher, or leave this blank.")
+            else:
+                changes.append((kind_, f"{pre}{now_:04d}", f"{pre}{n_:04d}"))
+                marks[pre] = n_ - 1
+        if errs or not changes:
+            return errs, []
+        if not save:
+            return {}, changes
+        for kind_, _was, now_ in changes:
+            pre = now_.rsplit("-", 1)[0] + "-"
+            db().execute("INSERT INTO id_marks (name, n) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET n=MAX(n, excluded.n)",
+                         (pre, marks[pre]))
+        _write_plain(NUMBERS_JSON, json.dumps(marks))
+    return {}, changes
+
+@app.post("/settings/numbers", endpoint="settings_numbers")
+def settings_numbers():
+
+    f = request.form
+    here = url_for("setup_step", step="money")
+    wanted, bad = {}, False
+    for kind_, field_, _w in DOC_RUNS:
+        v_ = (f.get(field_) or "").strip().replace(",", "")
+        if not v_:
+            continue
+        if not is_id(v_) or int(v_) < 1:
+            _field_refused(field_, "Type a whole number, such as 1048. Nothing was saved.")
+            bad = True
+        else:
+            wanted[kind_] = int(v_)
+    sure = bool(f.get("sure"))
+    errs, changes = ({}, []) if bad else raise_doc_numbers(wanted, save=sure) if wanted else ({}, [])
+    for kind_, field_, _w in DOC_RUNS:
+        if kind_ in errs:
+            _field_refused(field_, errs[kind_])
+    if bad or errs:
+        g.refused = True
+        session["numbers_typed"] = {k_: (f.get(k_) or "")[:20] for _k, k_, _w in DOC_RUNS}
+        return redirect(here + "?edit=numbers#numbers-dlg")
+    if not changes:
+        g.pop("audit", None)
+        return redirect(here + "#numbers")
+    words_ = {k_: w_ for k_, _f, w_ in DOC_RUNS}
+    if not sure:
+
+        g.refused = True
+        return render_template("confirm_post.html",
+                               question="Set " + " and ".join(f"the next {words_[k_]} number to {now_}"
+                                                              for k_, _was, now_ in changes) + "?",
+                               detail="It can't be lowered again this year." if len(changes) == 1 else
+                                      "Neither can be lowered again this year.",
+                               action=url_for("settings_numbers"),
+                               fields=[(k_, v_) for k_, v_ in f.items(multi=True) if k_ != "sure"],
+                               confirm_name="sure", yes="Set the number" if len(changes) == 1 else "Set the numbers",
+                               cancel=here + "#numbers")
+    g.audit = ("Set " + " and ".join(f"the next {words_[k_]} number to {now_} (was {was_})" for k_, was_, now_ in changes),
+               None, None, None, "")
+    return redirect(here + "?saved=numbers#numbers")
+
+def numbers_typed():
+
+    if "numbers_typed_" not in g:
+        g.numbers_typed_ = session.pop("numbers_typed", None) or {}
+    return g.numbers_typed_
+
+app.jinja_env.globals["numbers_typed"] = numbers_typed
 
 BILL_LIVE_KEYS = ("issue_url", "back", "review", "reviewed", "approve", "pdf_url")
 
@@ -13932,10 +17120,28 @@ def _freeze_bill_pages():
         except Exception:
             app.logger.exception("freezing issued document %s", r_["number"])
 
+def receipt_thanks(s):
+
+    owner = photo_owner(s["id"])
+    if s["event_id"]:
+        return ("How you may use your photos is set out in your release." if owner == "custom" else
+                "Your photos are yours to print, share, and post for personal use.")
+    if not _signed_on(plan_head(s["id"]), "agreement"):
+        moved = owner != "studio" and q("SELECT 1 FROM documents WHERE session_id=? AND kind='transfer' AND status='signed'",
+                                        (s["id"],), one=True)
+        return "The copyright in your delivered photos passes to you as your signed copyright transfer says." if moved else ""
+    if s["payer_event"]:
+        return "Who owns the photos, and how each of you may use them, is set out in your agreement."
+    return ("Your license to use the photos is set out in your agreement." if owner == "studio" else
+            "The copyright in your delivered photos passes to you as your signed agreement says.")
+
 def bill_ctx(sid, receipt=False, live=False):
 
     kind_ = "R" if receipt else "INV"
     num_ = q("SELECT number FROM doc_numbers WHERE session_id=? AND kind=?", (sid, kind_), one=True)
+    old_ = deposit_invoice_answered(sid) if num_ and not receipt else None
+    if old_:
+        num_ = None
     if num_ and not live:
         frozen_ = freeze_bill(sid, receipt, num_["number"])
         v = dict(frozen_, **_bill_nav(sid, receipt))
@@ -13961,14 +17167,17 @@ def bill_ctx(sid, receipt=False, live=False):
         payer = dict(name=couple)
     last = q("SELECT id FROM quote_versions WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,), one=True)
     inv_ = q("SELECT issued FROM doc_numbers WHERE session_id=? AND kind='INV'", (sid,), one=True)
-    bd = balance_due_date(s["shoot_date"], s["type"], issued=(inv_["issued"] if inv_ else (today().isoformat() if not receipt else None)))
+    inv_ = (old_ or _replaced_deposit_invoice(sid) or inv_) if not receipt else inv_
+    bd = balance_due_date(s["shoot_date"], s["type"], issued=(inv_["issued"] if inv_ else (today().isoformat() if not receipt else None)), terms_of=sid)
+    if not receipt and bd and s["type"] in C.BEFORE_TYPES:
+        bd = max(bd, today().isoformat())
     net = s["type"] in C.NET_TERMS_TYPES
-    lic = s["type"] in C.LICENSE_TYPES
+    lic = photo_owner(sid) != "client"
     when_paid = max((p_["received"] for p_ in q("SELECT received FROM payments WHERE session_id=? AND voided IS NULL", (sid,))), default=None)
 
     dep_ = round(t["deposit_short"], 2) if (not receipt and s["stage"] in ("inquiry", "quoted", "booked")
                                            and t["deposit_short"] > 0.005 and t["due"] > 0.005) else 0.0
-    dep_ = min(dep_, round(t["due"], 2))
+    dep_ = min(dep_, round(max(t["due"], 0.0), 2))
     rest_ = round(max(t["due"], 0.0) - dep_, 2)
     rest_when = (f"by {long_date(bd)}" if (net or s["type"] in C.BEFORE_TYPES) and bd else "on delivery")
     dep_words = C.dw(f"The {money(dep_)} deposit is due now and holds your date."
@@ -13998,12 +17207,15 @@ def bill_ctx(sid, receipt=False, live=False):
                 license=lic, event_family=bool(s["event_id"]), checks="check" in C.PAYMENT_METHODS,
 
                 agreement_signed=bool(_signed_on(plan_head(sid), "agreement")),
+                **({"thanks": receipt_thanks(s)} if receipt else {}),
                 pay_words=(lambda w: w[:1].upper() + w[1:])(C._or_list(C.payment_methods()) or "ask me how to pay"),
-                pay_details=" ".join((C.pay_details() or "").split()),
+                pay_details=pay_details_sentence(),
+                **({"payment_link": pl_} if (pl_ := payment_link()) else {}),
                 photographer=setting("photographer_name"), business=setting("business_name"), address=setting("business_address"),
                 tax_id=setting("business_tax_id"), bank=setting("bank_details"), po=(s["po_number"] or "").strip(),
                 quote_id=last["id"] if last else None, back=stage_url(sid),
-                replaces=(lambda r_: r_["number"] if r_ else "")(q(
+                **({"replaces_deposit": True} if old_ else {}),
+                replaces=old_["number"] if old_ else (lambda r_: r_["number"] if r_ else "")(q(
                     "SELECT number FROM doc_numbers WHERE session_id=? AND kind LIKE ? ORDER BY issued DESC, number DESC",
                     (sid, kind_ + "-replaced:%"), one=True)),
                 reviewed=doc_reviewed("terms", s["type"]), approve=dict(doc="terms", type=s["type"]), review=review_url("terms", s["type"]),
@@ -14071,7 +17283,7 @@ def statement_ctx(hid, month):
                           for p_ in p_pays if p_["sid"] in p_info], key=lambda p_: p_["received"] or "")
     opening = round(sum(i_["amount"] for i_ in invs if (i_["issued"] or "") < a_) - sum(p_["amount"] for p_ in pays if (p_["received"] or "") < a_), 2)
     inv_rows = [dict(date=long_date(i_["issued"]), number=i_["number"] or i_.get("kind", ""), what=label(i_), amount=i_["amount"],
-                     due_on="" if not i_["number"] else long_date(balance_due_date(i_["shoot_date"], i_["type"], issued=i_["issued"])) or "")
+                     due_on="" if not i_["number"] else long_date(balance_due_date(i_["shoot_date"], i_["type"], issued=i_["issued"], sid=i_["sid"])) or "")
                 for i_ in invs if a_ <= (i_["issued"] or "") < b_]
     pay_rows = [dict(date=long_date(p_["received"]), what=label(p_), kind=("refund" if p_["amount"] < 0 and p_["kind"] in PAYMENT_KINDS else p_["kind"]),
                      method=p_["method"], amount=p_["amount"]) for p_ in pays if a_ <= (p_["received"] or "") < b_]
@@ -14097,7 +17309,7 @@ def statement_ctx(hid, month):
                 bill_to=company or (payer["name"] if payer else h["name"]), attn=payer["name"] if payer and company else "",
                 client_address=h["address"] or "", photographer=setting("photographer_name"), business=setting("business_name"),
                 address=setting("business_address"), pay_words=(lambda w: w[:1].upper() + w[1:])(C._or_list(C.payment_methods()) or "ask me how to pay"),
-                pay_details=" ".join((C.pay_details() or "").split()),
+                pay_details=pay_details_sentence(),
                 tax_id=setting("business_tax_id"), bank_details=setting("bank_details"),
                 prev=(first - timedelta(days=1)).strftime("%Y-%m"), next=nxt.strftime("%Y-%m"),
                 back=url_for("client_view", hid=hid), pdf_url=url_for("statement_pdf", hid=hid, m=month))
@@ -14117,55 +17329,58 @@ PLUGIN_WORDS = {
     "print_core": ("Print order safekeeping", "Collects every print order a client sends and keeps print money in "
                                               "Finances, even while Print orders is off or not added."),
     "retention": ("Keeping and deleting shoot files", "Deletes a shoot's unedited files on the day your agreement names, "
-                                                      "with a reminder on Today a week before."),
+                                                      "with a reminder a week before."),
     "studio_page": ("Studio page", "A small public website for your studio, with home, about, and contact pages."),
 }
 
-BUILT_IN = "Built into Lumen Aureum."
+BUILT_IN = "Built in"
+FROM_LA = "From Lumen Aureum (signed)"
+NOT_LA = "Not from Lumen Aureum"
 
 def _plugin_origin(name, got=None):
 
     if name in ADDED or name in ADDED_OFF or (got and got.get("added")):
-        version_ = (got or {}).get("version") or (ADDED_OFF.get(name) or {}).get("version") or ""
-        return "Added from Lumen Aureum." + (f" Version {version_}." if version_ else "")
+        return FROM_LA
+    if name in FOLDER_PLUGINS or (got and got.get("third")):
+        return NOT_LA
     if got:
-        built_in_ = got["built_in"]
-    else:
-        built_in_ = (ROOT / "plugins" / f"{name}.py").is_file()
-    if built_in_:
-        return BUILT_IN
-    folder_ = (got or {}).get("folder") or next((str(d_) for d_ in PLUGIN_DIRS[1:] if (d_ / f"{name}.py").is_file()), "")
-    return "Your own plugin, not signed" + (f", from {folder_}." if folder_ else ".")
+        return BUILT_IN if got["built_in"] else NOT_LA
 
-ADDED_KEPT = ("It is kept only in your studio's encrypted database, and runs from there once you sign in: its code is "
-              "never on the disk in the clear.")
+    return BUILT_IN if (ROOT / "plugins" / f"{name}.py").is_file() else NOT_LA
+
+ADDED_KEPT = "It is kept inside your studio's encrypted records, never as a file anyone can read."
 
 def _plugin_rows():
     names = [p_["name"] for p_ in PLUGINS_LOADED] + sorted(n_ for n_ in DISABLED_PLUGINS
                                                            if n_ not in {p_["name"] for p_ in PLUGINS_LOADED})
 
     names = [n_ for n_ in names if n_ not in ADDED] + sorted(set(ADDED) | set(ADDED_OFF))
+    names += sorted(n_ for n_ in FOLDER_PLUGINS if n_ not in names)
     rows = []
     for n_ in names:
+        f_ = FOLDER_PLUGINS.get(n_)
+        if f_ and not f_["loaded"] and not f_["dev"]:
+            rows.append(_folder_off_row(n_))
+            continue
         if n_ in ADDED_OFF:
             a_ = ADDED_OFF[n_]
-            rows.append(dict(name=n_, label=_added_label(n_), built_in=False, about="While it is off, nothing of it runs.", origin=_plugin_origin(n_),
+            rows.append(dict(name=n_, label=_added_label(n_), built_in=False, about="While it is off, none of it runs.", origin=_plugin_origin(n_),
                              status="On at the next start" if added_switch(n_) else "Off",
                              tech=f"Added in Settings, Plugins. Version {a_['version']}. {ADDED_KEPT}",
                              switch=True, on=added_switch(n_), next="", links=[]))
             continue
         sw = SWITCHES.get(n_)
         got = next((p_ for p_ in PLUGINS_LOADED if p_["name"] == n_), None)
-        where = f"File: {got['label'] if got else n_}.py."
+
         if n_ in CORE_PLUGINS:
-            status, switch, tech = "Always on", False, f"Part of the core of Lumen Aureum: it can't be turned off. {where}"
+            status, switch, tech = "Always on", False, "Part of Lumen Aureum itself: it can't be turned off."
         elif n_ in DISABLED_PLUGINS:
             status, switch = "Off for this install", False
-            tech = (f"An administrator turned this plugin off with CRM_PLUGINS_OFF, so the switch here can't turn the "
-                    f"plugin on. {where}")
+            tech = ("Whoever installed Lumen Aureum turned this plugin off with a setting, so the switch here can't turn "
+                    "it on.")
         else:
             status, switch = (("On" if plugin_on(n_) else "Off"), True) if sw else ("On", False)
-            tech = f"An administrator can keep this plugin off for the whole install with CRM_PLUGINS_OFF. {where}"
+            tech = "Whoever installed Lumen Aureum can also keep this plugin off for good, with a setting."
         label, about = PLUGIN_WORDS.get(n_, (n_, ""))
         if got and got.get("added"):
             tech = f"Added in Settings, Plugins. Version {got['version']}. {ADDED_KEPT}"
@@ -14182,15 +17397,125 @@ def _plugin_rows():
                 app.logger.exception("plugin %s: when_on failed", n_)
                 nxt, links = "", []
         origin_ = _plugin_origin(n_, got)
-        rows.append(dict(name=n_, label=(sw or {}).get("label") or label, built_in=origin_ == BUILT_IN,
-                         about=(sw or {}).get("about") or about, origin=origin_,
-                         status=status, tech=tech, switch=switch, on=on, next=nxt, links=links))
+        row_ = dict(name=n_, label=(sw or {}).get("label") or label, built_in=origin_ == BUILT_IN,
+                    about=(sw or {}).get("about") or about, origin=origin_,
+                    status=status, tech=tech, switch=switch, on=on, next=nxt, links=links)
+        decl_ = builtin_declaration(n_) if origin_ == BUILT_IN else \
+            dict(network=ADDED[n_].get("network"), declared=True) if ADDED.get(n_, {}).get("network") else None
+        if not f_ and decl_ and decl_.get("declared") and not decl_.get("problem"):
+            import plugin_guard
+            row_["network"] = plugin_guard.network_words(decl_, plugin_server(n_))
+        if f_:
+            _folder_running_row(n_, f_, row_)
+        rows.append(row_)
     return rows
+
+def plugin_before_off(name):
+
+    sw = SWITCHES.get(name) or {}
+    if not sw.get("before_off") or not plugin_on(name):
+        return ""
+    try:
+        return sw["before_off"]() or ""
+    except Exception:
+        app.logger.exception("plugin %s: before_off failed", name)
+        return ""
+
+app.jinja_env.globals["plugin_before_off"] = plugin_before_off
+
+def _blocked_words(name):
+
+    import plugin_guard
+    b_ = plugin_guard.blocks(name)
+    if not b_:
+        return ""
+    when_ = datetime.fromtimestamp(b_["at"], TZ).strftime("%H:%M")
+    what_ = f"{b_['what']} {b_['host']}" if b_["host"] else b_["what"]
+    return (f"Blocked {b_['n']} time{'s' if b_['n'] != 1 else ''} since the last start, most recently {what_} at "
+            f"{clock(when_)}. History has each one.")
+
+def _folder_label(name, decl):
+    return f"{decl['label']} ({name}.py)" if decl.get("label") else f"{name}.py"
+
+def _folder_off_row(name):
+
+    import plugin_guard
+    f_ = FOLDER_PLUGINS[name]
+    data, sha = folder_file(name)
+    code, files, problem = folder_code(name)
+    decl = plugin_guard.declaration(data) if data is not None else dict(label="", network=None, declared=False,
+                                                                        problem="its file can't be read")
+    rec = folder_trust(name)
+    same = bool(rec.get("on") and rec.get("sha256") == sha and not problem and rec.get("code") == code)
+    if data is None:
+        status = "Its file can't be read"
+    elif problem:
+        status = f"Off: {problem}"
+    elif same:
+        status = "On at the next start"
+    elif rec.get("on") and rec.get("sha256") == sha:
+        status = f"Off: {_code_changed(rec, files) or 'a code file'} in its folder changed after it was turned on"
+    elif rec.get("changed") or rec.get("on"):
+        status = "Off: " + (rec.get("off_why") or "its file changed after it was turned on")
+    else:
+        status = "Off"
+    net = plugin_guard.network_words(decl, plugin_server(name))
+    return dict(name=name, label=_folder_label(name, decl), built_in=False, origin=NOT_LA,
+                about="While it is off, its file is never run.", status=status,
+                tech=(f"File: {f_['path']}. From a folder named in the CRM_PLUGIN_DIRS setting, without a signature check. "
+                      f"SHA-256 of the file: {sha or 'none'}. SHA-256 of the code files in its folder "
+                      f"({len(files)}): {code or 'none'}."),
+                switch=data is not None and not problem and not same, on=same, next="", links=[], network=net,
+                blocked=_blocked_words(name), sha=sha, code=code,
+                confirm=f"{plugin_guard.WARNING} {net} It runs from the next start: Lumen Aureum restarts, so you sign "
+                        f"in again.")
+
+def _folder_running_row(name, f_, row_):
+
+    import plugin_guard
+    data, sha = folder_file(name)
+    decl = plugin_guard.declaration(data) if data is not None else dict(label="", network=None, declared=False,
+                                                                        problem="")
+    row_["blocked"] = _blocked_words(name)
+    if f_["dev"]:
+        row_["network"] = plugin_guard.network_words(decl, plugin_server(name))
+        row_["tech"] = ("Loaded at every start, whatever its file says now, from a developer's folder (named in both "
+                        f"CRM_PLUGIN_DIRS and CRM_PLUGIN_DEV_DIRS), without a signature check. {row_['tech']}")
+        return
+    rec = folder_trust(name)
+    row_["label"] = _folder_label(name, dict(label=(SWITCHES.get(name) or {}).get("label") if
+                                             (SWITCHES.get(name) or {}).get("label") not in (None, "", name) else
+                                             decl.get("label")))
+    row_["network"] = plugin_guard.network_words(plugin_guard.watching().get(name, rec.get("network") or ()),
+                                                 plugin_server(name))
+    row_["tech"] = (f"File: {f_['path']}. From a folder named in the CRM_PLUGIN_DIRS setting, without a signature check; "
+                    f"turned on in Settings, Plugins. SHA-256 of the code running: {f_['sha256']}.")
+    row_["switch"] = True
+    row_["sha"] = sha
+    code, files, problem = folder_code(name)
+    row_["code"] = code
+    row_["confirm"] = (f"{plugin_guard.WARNING} {plugin_guard.network_words(decl)} It runs from the next start: "
+                       "Lumen Aureum restarts, so you sign in again.")
+    if sha != f_["sha256"]:
+        row_["status"] = row_["status"] + ". Its file changed since it was turned on: it turns off at the next start"
+    elif problem:
+        row_["status"] = row_["status"] + f". It turns off at the next start: {problem}"
+    elif code != f_.get("code"):
+        row_["status"] = (row_["status"] + f". {_code_changed(dict(files=f_.get('files') or {}), files) or 'A code file'}"
+                          " in its folder changed since it was turned on: it turns off at the next start")
 
 def _added_label(name):
 
+    title_ = (ADDED.get(name) or ADDED_OFF.get(name) or {}).get("title")
+    if title_:
+        return title_
     try:
-        return setting(f"plugin_label_{name}") or name
+        import plugin_catalog as K_
+        kept_ = setting(f"plugin_label_{name}")
+        if kept_:
+            return kept_
+        cat_, _checked = K_.kept(db())
+        return next((e_["title"] for e_ in (cat_ or {}).get("plugins") or [] if e_["name"] == name), "") or name
     except Exception:
         return name
 
@@ -14198,7 +17523,7 @@ def _remember_added_labels():
 
     for n_ in ADDED:
         label_ = (SWITCHES.get(n_) or {}).get("label") or ""
-        if label_ and label_ != n_:
+        if label_ and label_ != n_ and not ADDED[n_].get("title"):
             try:
                 con = connect()
                 try:
@@ -14224,12 +17549,16 @@ def plugins_settings():
         name = request.form.get("name", "")
         sw = SWITCHES.get(name)
         added_ = name in ADDED or name in ADDED_OFF
-        if name in DISABLED_PLUGINS or not (name in ADDED_OFF or (sw and any(p_["name"] == name for p_ in PLUGINS_LOADED))):
+        folder_ = name in FOLDER_PLUGINS and not FOLDER_PLUGINS[name]["dev"]
+        if name in DISABLED_PLUGINS or not (name in ADDED_OFF or folder_ or
+                                            (sw and any(p_["name"] == name for p_ in PLUGINS_LOADED))):
             session["notice"] = "That plugin has no switch here."
             g.refused = True
             return redirect(url_for("plugins_settings"))
         sw = sw or {}
         on = request.form.get("turn") == "on"
+        if folder_:
+            return _folder_switch(name, on, sw)
         if on == (added_switch(name) if added_ else plugin_on(name)):
             g.refused = True
             return redirect(url_for("plugins_settings"))
@@ -14254,10 +17583,71 @@ def plugins_settings():
             if sw.get("on_off"):
                 sw["on_off"]()
         if added_:
-            _plugins_changed(f"Turned {sw.get('label') or name} {'on' if on else 'off'}.")
+            _plugins_changed(f"Turned {_added_label(name)} {'on' if on else 'off'}.")
             return redirect(url_for("plugins_settings"))
         return redirect(safe_back(request.form.get("back")) or url_for("plugins_settings"))
     return _plugins_page(ask)
+
+def _folder_on(name):
+
+    rec = folder_trust(name)
+    f_ = FOLDER_PLUGINS[name]
+    if f_["loaded"]:
+        return bool(rec.get("on"))
+    code, _files, problem = folder_code(name)
+    return bool(rec.get("on")) and rec.get("sha256") == folder_file(name)[1] and not problem and rec.get("code") == code
+
+def _folder_switch(name, on, sw):
+
+    import plugin_guard
+    if on == _folder_on(name):
+        g.refused = True
+        return redirect(url_for("plugins_settings", tab="installed"))
+    rec = folder_trust(name)
+    if on:
+        data, sha = folder_file(name)
+        code, files, problem = folder_code(name)
+        if problem:
+            g.refused = True
+            session["notice"] = f"{name}.py was not turned on: {problem}."
+            session["notice_refused"] = True
+            return redirect(url_for("plugins_settings", tab="installed"))
+        if data is None or not secrets.compare_digest(sha, (request.form.get("sha") or "").strip().lower()) or \
+                not secrets.compare_digest(code, (request.form.get("code_sha") or "").strip().lower()):
+            g.refused = True
+            session["notice"] = (f"{name}.py or a code file in its folder changed since this page was shown, so it was "
+                                 f"not turned on. Look at it again, then turn it on if you trust it.")
+            session["notice_refused"] = True
+            return redirect(url_for("plugins_settings", tab="installed"))
+        why = _owner_confirms(request.form, "Plugins")
+        if why:
+            g.refused = True
+            session["notice"] = why.replace("Nothing was changed.", f"{name}.py was not turned on.")
+            session["notice_refused"] = True
+            return redirect(url_for("plugins_settings", tab="installed"))
+        decl = plugin_guard.declaration(data)
+        rec = dict(on=True, sha256=sha, code=code, files=files, network=decl.get("network") or [],
+                   at=datetime.now(TZ).isoformat(timespec="seconds"), who="Owner", file=str(FOLDER_PLUGINS[name]["path"]))
+        g.audit_note = f"SHA-256 {sha[:16]}...; code files {len(files)}, SHA-256 {code[:16]}...; " + \
+            plugin_guard.network_words(decl)
+    else:
+        if sw.get("before_off") and request.form.get("anyway") != "1":
+            words = sw["before_off"]() or ""
+            if words:
+                g.refused = True
+                return _plugins_page(dict(name=name, words=words, finish=url_for("home")))
+        rec = dict(rec, on=False, off_at=datetime.now(TZ).isoformat(timespec="seconds"), who="Owner")
+        rec.pop("changed", None)
+        rec.pop("off_why", None)
+    _folder_trust_set(db(), name, rec)
+    x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      (f"plugin_on_{name}", "1" if on else "0"))
+    if not on and sw.get("on_off") and FOLDER_PLUGINS[name]["loaded"]:
+        sw["on_off"]()
+    if on and FOLDER_PLUGINS[name]["loaded"]:
+        return redirect(url_for("plugins_settings", tab="installed"))
+    _plugins_changed(f"Turned {name}.py {'on' if on else 'off'}.")
+    return redirect(url_for("plugins_settings", tab="installed"))
 
 @app.get("/settings/plugin/<name>")
 def plugin_page(name):
@@ -14277,17 +17667,32 @@ def plugin_page(name):
                            back=url_for("plugin_page", name=name))
 
 app.config.setdefault("ep_words", {})["plugins_settings"] = lambda f: (
-    f"Turned {(SWITCHES.get(f.get('name')) or {}).get('label') or f.get('name')} {'on' if f.get('turn') == 'on' else 'off'}")
+    (f"Turned {'on' if f.get('turn') == 'on' else 'off'} the plugin {f.get('name')}.py, which Lumen Aureum did not make"
+     if f.get("name") in FOLDER_PLUGINS and not FOLDER_PLUGINS[f.get("name")]["dev"] else
+     f"Turned {_plugin_words_name(f.get('name'))} {'on' if f.get('turn') == 'on' else 'off'}"))
+
+def _plugin_words_name(name):
+
+    if name in ADDED or name in ADDED_OFF:
+        return _added_label(name)
+    return (SWITCHES.get(name) or {}).get("label") or name
 
 def _plugins_page(ask=None):
 
     rows = _plugin_rows()
     tab = "installed" if ask or request.args.get("tab") == "installed" else "discover"
+    if tab == "installed" and request.method == "GET":
+        try:
+            if q("SELECT 1 FROM settings WHERE key LIKE 'license\\_note\\_%' ESCAPE '\\'", one=True):
+                x("DELETE FROM settings WHERE key LIKE 'license\\_note\\_%' ESCAPE '\\'")
+        except Exception:
+            app.logger.exception("license notes")
     page = _added_page()
     return render_template("plugins.html", tab=tab, rows=rows, rows_by={r_["name"]: r_ for r_ in rows},
                            added_names={a_["name"] for a_ in page["added"]},
                            installed_n=len({r_["name"] for r_ in rows} | {a_["name"] for a_ in page["added"]}), ask=ask,
-                           plugin_errors=PLUGIN_ERRORS, publisher=__import__("plugin_catalog").PUBLISHER, **page)
+                           plugin_errors=PLUGIN_ERRORS, publisher=__import__("plugin_catalog").PUBLISHER, from_la=FROM_LA,
+                           folder_notices=FOLDER_NOTICES, **page)
 
 def _added_page():
 
@@ -14307,16 +17712,18 @@ def _added_page():
         if n_ in errs:
             st_ = f"Didn't load at the last start: {errs[n_]}."
         elif n_ in ADDED_OFF and n_ in rec:
-            st_ = f"Version {ADDED_OFF[n_]['version']}. Off: nothing of it runs until you turn it on."
+            st_ = f"Version {ADDED_OFF[n_]['version']}. Off: none of it runs until you turn it on."
         elif have_ and n_ not in rec:
-            st_ = f"Version {have_}. Removed: it goes at the next start."
+            st_ = f"Version {have_}. Removed: it will be gone after the next restart."
         elif have_ and want_ and want_ != have_:
             st_ = f"Version {have_}. Version {want_} loads at the next start."
         elif have_:
             st_ = f"Version {have_}."
         else:
             st_ = f"Version {want_ or '?'}. It loads at the next start."
-        added.append(dict(name=n_, status=st_))
+        title_ = (ADDED.get(n_) or ADDED_OFF.get(n_) or {}).get("title") or \
+            ((rec.get(n_) or {}).get("manifest") or {}).get("title")
+        added.append(dict(name=n_, status=st_, label=title_ or _added_label(n_)))
     pkey = ""
     try:
         pkey = P_.plugin_key(db(), create=True)
@@ -14345,14 +17752,25 @@ def _owner_password(f, what):
     if th is not None and th.ip_blocked(ip_):
         return "Too many wrong tries. Try again later. Nothing was changed."
     try:
-        k_ = owner_auth.unwrap_password_limited(f.get("current", "") or "")
-    except (owner_auth.Busy, ValueError):
+        k_ = owner_auth.unwrap_password_limited(f.get("current", "") or "", wait=owner_auth.OWNER_WAIT)
+    except owner_auth.Busy:
+        return "Busy checking other sign-ins. Try again in a moment. Nothing was changed."
+    except ValueError:
         k_ = None
     if not k_ or not secrets.compare_digest(k_, datakey.dk()):
         if th is not None:
             th.fail(ip_, f"current password on {what}")
-        return "Your current password, please. Nothing was changed."
+
+        return ("That password isn't right. Nothing was changed." if (f.get("current") or "").strip()
+                else "Your current password, please. Nothing was changed.")
     return ""
+
+def code_refused_words(code):
+
+    used_ = app.config.get("second_factor_just_used")
+    if used_ and used_(session.get("uid"), (code or "").strip()):
+        return "That code was just used. Wait for the next one on your phone. Nothing was changed."
+    return "That two-factor code didn't work. Nothing was changed."
 
 def _owner_code(f, what):
 
@@ -14365,17 +17783,18 @@ def _owner_code(f, what):
     if not second or not second(session.get("uid"), (f.get("code") or "").strip()):
         if th is not None:
             th.fail(ip_, f"two-factor code on {what}")
-        return "That two-factor code didn't work. Nothing was changed."
+        return code_refused_words(f.get("code"))
     return ""
 
 def _plugins_changed(words):
 
     import plugin_install as P_
     if P_.restart_soon():
-        session["notice"] = words + " The studio restarts now for it to take effect, so sign in again in a moment."
+        session["notice"] = words + " Lumen Aureum restarts now for it to take effect, so sign in again in a moment."
+        session["restarting"] = words
     else:
         PLUGIN_CHANGES.append(True)
-        session["notice"] = words + " Restart the studio for it to take effect."
+        session["notice"] = words + " Restart Lumen Aureum for it to take effect."
     session["notice_refused"] = "warn"
 
 @app.post("/settings/restart")
@@ -14386,15 +17805,16 @@ def studio_restart():
         g.refused = True
         session["notice"] = "Nothing is waiting for a restart."
     elif P_.restart_soon():
-        session["notice"] = "The studio restarts now, so sign in again in a moment."
+        session["notice"] = "Lumen Aureum restarts now, so sign in again in a moment."
         session["notice_refused"] = "warn"
+        session["restarting"] = ""
     else:
         g.refused = True
-        session["notice"] = "The studio can't restart itself here. Restart it the way it was started."
+        session["notice"] = "Lumen Aureum can't restart itself here. Restart it the way it was started."
         session["notice_refused"] = True
     return redirect(url_for("plugins_settings"))
 
-app.config.setdefault("ep_words", {})["studio_restart"] = lambda f: "Restarted the studio"
+app.config.setdefault("ep_words", {})["studio_restart"] = lambda f: "Restarted Lumen Aureum"
 
 _ADDING = threading.Lock()
 UNLOCKED_POSTS.add("plugin_add")
@@ -14414,6 +17834,8 @@ def plugin_add():
             __import__("sidestore").put("plugin_link", (f.get("link") or "").strip()[:2000])
         if f.get("how") == "catalog":
             return redirect(url_for("plugins_settings", edit="get-" + (f.get("name") or "")))
+        if f.get("how") == "seller" and __import__("sellers").ID_RE.fullmatch(f.get("seller") or ""):
+            return redirect(url_for("seller_messages", sid=f["seller"]) + "#updates")
         return redirect(url_for("plugins_settings", edit="add") + "#add")
     th = app.config.get("auth_throttle")
     if th is not None and th.ip_blocked(request.remote_addr or ""):
@@ -14422,13 +17844,26 @@ def plugin_add():
         return refuse("Another plugin is being added. Try again in a moment.")
     try:
 
+        order_link_ = _order_link(f)
+        if order_link_:
+            return order_link_
         why = _owner_password(f, "Plugins")
         if why:
             return refuse(why)
         taken = taken_plugin_names()
         listed = None
+        extra_ = {}
+        how_ = f.get("how")
+        if how_ == "add":
+            up_ = request.files.get("package")
+            has_file_, has_link_ = bool(up_ and up_.filename), bool((f.get("link") or "").strip())
+            if has_file_ and has_link_:
+                return refuse("Use the link or the file, not both. Nothing was added.")
+            if not has_file_ and not has_link_:
+                return refuse("Paste the plugin's link, or choose its file. Nothing was added.")
+            how_ = "file" if has_file_ else "link"
         try:
-            if f.get("how") == "catalog":
+            if how_ == "catalog":
                 import plugin_catalog as K_
                 listed = K_.entry(db(), f.get("name") or "")
                 if not listed:
@@ -14447,25 +17882,83 @@ def plugin_add():
                     break
                 if m is None:
                     raise last_
-            elif f.get("how") == "file":
+            elif how_ == "seller":
+                import plugin_catalog as K_
+                import sellers as SL_
+                sid_ = f.get("seller") or ""
+                cat_, _checked = K_.kept(db())
+                if not SL_.ID_RE.fullmatch(sid_):
+                    raise P_.Refused(SL_.NOT_ON_PAGE)
+                m, data, files = SL_.fetch_update(db(), cat_, sid_, f.get("name") or "", P_.studio_keys(db()),
+                                                  taken=taken, extra=extra_)
+                source = "the seller's page"
+            elif how_ == "pickup":
+                import plugin_catalog as K_
+                import sellers as SL_
+                sid_ = f.get("seller") or ""
+                cat_, _checked = K_.kept(db())
+                if not SL_.ID_RE.fullmatch(sid_):
+                    raise P_.Refused(SL_.NOT_ON_PAGE)
+                m, data, files = SL_.fetch_pickup(db(), cat_, sid_, f.get("name") or "", P_.studio_keys(db()),
+                                                  taken=taken, extra=extra_)
+                source = "the seller's pickup file"
+            elif how_ == "file":
                 up = request.files.get("package")
                 if not up or not up.filename:
                     return refuse("Choose the plugin's file first. Nothing was added.")
                 data = up.stream.read(max(P_.MAX_PACKAGE, P_.max_sealed()) + 1)
                 if not P_.is_sealed(data) and len(data) > P_.MAX_PACKAGE:
                     raise P_.Refused(P_.TOO_BIG)
-                m, data, files = P_.verify_any(data, P_.studio_keys(db()), taken=taken)
+                m, data, files = P_.verify_any(data, P_.studio_keys(db()), taken=taken, extra=extra_)
                 source = "a file"
             else:
                 link = (f.get("link") or "").strip()
-                m, data, files = P_.from_link(link, taken=taken, keys=P_.studio_keys(db()))
+                import plugin_catalog as K_
+                import sellers as SL_
+                page_ = SL_.page_link_words(link, K_.kept(db())[0])
+                if page_:
+                    raise P_.Refused(page_)
+                m, data, files = P_.from_link(link, taken=taken, keys=P_.studio_keys(db()), extra=extra_)
                 source = P_.link_for_history(link)
+            why_lic_ = _license_refusal(m, extra_.get("license"))
+            if why_lic_:
+                raise P_.Refused(why_lic_)
         except P_.Refused as e:
             return refuse(e.words)
         why = _owner_code(f, "Plugins")
         if why:
             return refuse(why)
+        terms_ = _terms_needed(m, files)
+        if terms_:
+            return _hold_for_terms(m, data, source, listed, extra_, f.get("turn_on") == "1", terms_, f.get("how"),
+                                   f.get("seller") or "")
+        return _save_added(m, data, source, listed, extra_, f.get("turn_on") == "1", refuse,
+                           pickup_seller=f.get("seller") if how_ == "pickup" else "")
+    finally:
+        _ADDING.release()
+
+def _license_refusal(m, lic):
+
+    import plugin_install as P_
+    import plugin_license as L_
+    if not P_.needs_license(m):
+        return ""
+    kids_ = L_.kids_of(db())
+    why_ = L_.why_not(lic, m["name"], kids_) if isinstance(lic, dict) else L_.NEEDED
+    if not why_:
+        return ""
+    return "" if L_.best(db(), m["name"]) else why_
+
+def _save_added(m, data, source, listed, extra_, turn_on, refuse, pickup_seller="", terms=None):
+
+    import locks
+    import plugin_install as P_
+    import plugin_license as L_
+    f = dict(turn_on="1" if turn_on else "")
+    if True:
         name, version = m["name"], m["version"]
+        label_ = P_.display_name(m)
+        seller_cat = _seller_list(extra_.get("seller"))
         turned_on = False
         if not locks.WRITES.acquire(timeout=45):
             return refuse("Busy finishing another change. Try again in a moment. Nothing was added.")
@@ -14474,7 +17967,15 @@ def plugin_add():
             try:
                 had = (P_.stored(con).get(name) or {}).get("manifest") or {}
                 if had.get("version") and not P_.newer(version, had["version"]):
-                    return refuse(f"This studio already has {name} {had['version']}, so nothing was added. Only a "
+                    if isinstance(extra_.get("license"), dict) and L_.keep(con, name, extra_["license"]):
+                        __import__("sellers").order_came(con, name, extra_, pickup_seller,
+                                                         paid=(L_.best(con, name) or {}).get("kind") in ("paid", "reissue"))
+                        con.commit()
+                        audit(f"Kept the license that came with {label_} {version}")
+                        session["notice"] = (f"This studio already has {label_} {had['version']}. The license that "
+                                             "came with this copy is kept.")
+                        return redirect(url_for("plugins_settings", tab="installed") + "#added")
+                    return refuse(f"This studio already has {label_} {had['version']}, so nothing was added. Only a "
                                   "newer version replaces it.")
                 con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
                             "value=excluded.value", (P_.SETTING + name, P_.record(m, data, source)))
@@ -14482,29 +17983,531 @@ def plugin_add():
                     con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
                                 "value=excluded.value", (f"plugin_on_{name}", "1"))
                     turned_on = True
-                if listed:
+                if m.get("title"):
+                    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
+                                "value=excluded.value", (f"plugin_label_{name}", m["title"]))
+                elif listed:
                     con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING",
                                 (f"plugin_label_{name}", listed["title"][:80]))
                 if name in MOVED_PLUGINS:
                     con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING",
                                 (f"plugin_moved_seen_{name}", datetime.now().isoformat(timespec="seconds")))
+                lic_ = extra_.get("license")
+
+                vouched_ = (isinstance(lic_, dict) and
+                                                  bool(L_.for_studio([lic_], name, L_.kids_of(con))))
+                if isinstance(lic_, dict):
+                    __import__("sellers").keep_order_name(con, extra_)
+                if seller_cat:
+                    import sellers as SL_
+                    sid_kept = SL_.keep_link(con, seller_cat, extra_["seller"], name, vouched=vouched_)
+                    if sid_kept:
+                        SL_.mark_plugin(con, name, sid_kept)
+                        con.execute("DELETE FROM settings WHERE key=?", (SL_.PENDING + name,))
+                elif extra_.get("seller"):
+                    import sellers as SL_
+                    SL_.set_pending(con, name, extra_["seller"], m.get("title") or (listed or {}).get("title") or
+                                    setting(f"plugin_label_{name}") or name, vouched=vouched_)
+                if isinstance(extra_.get("license"), dict):
+                    L_.keep(con, name, extra_["license"])
+                __import__("sellers").order_came(con, name, extra_, pickup_seller,
+                                                 paid=(L_.best(con, name) or {}).get("kind") in ("paid", "reissue"))
+                if terms:
+                    con.execute("INSERT INTO plugin_terms (plugin, version, title, sha256, text, accepted, who) VALUES "
+                                "(?,?,?,?,?,?,?)", (name, version, terms["title"], terms["sha256"], terms["text"],
+                                                    datetime.now().isoformat(timespec="seconds"),
+                                                    session.get("user") or "Owner"))
                 con.commit()
             finally:
                 con.close()
-            audit((f"Added the plugin {name} {version}" if not had else
-                   f"Updated the plugin {name} from {had.get('version')} to {version}") + f", from {source}"
+            if terms:
+                audit(f"Accepted the license for {label_} {version} ({terms['title']})")
+            audit((f"Added the plugin {label_} {version}" if not had else
+                   f"Updated the plugin {label_} from {had.get('version')} to {version}") + f", from {source}"
                   + (", and turned it on" if turned_on else ""))
             db().commit()
         finally:
             locks.WRITES.release()
+    was_on = setting(f"plugin_on_{name}") == "1"
+    _plugins_changed(f"Updated {label_} to {version}." if had else
+                     f"Added {label_} {version} and turned it on." if turned_on else
+                     f"Added {label_} {version}. It is on, as it was before." if was_on else
+                     f"Added {label_} {version}. It stays off until you turn it on.")
+    return redirect(url_for("plugins_settings", tab="installed") + "#added")
+
+def _seller_list(link):
+
+    if not link:
+        return None
+    import plugin_catalog as K_
+    import sellers as SL_
+    cat_, _checked = K_.kept(db())
+    return cat_ if SL_.seller_for(link, cat_)[0] else None
+
+TERMS_HELD = {}
+TERMS_MINUTES = 10
+TERMS_GONE = "That took longer than 10 minutes, so nothing was added. Add it again."
+
+def _terms_needed(m, files):
+
+    import hashlib
+    path_ = m.get("terms")
+    if not path_ or path_ not in (files or {}):
+        return None
+    raw_ = files[path_]
+    sha_ = hashlib.sha256(raw_).hexdigest()
+    if q("SELECT 1 FROM plugin_terms WHERE plugin=? AND sha256=?", (m["name"], sha_), one=True):
+        return None
+    text_ = raw_.decode("utf-8", errors="replace")
+    title_ = next((ln.strip() for ln in text_.splitlines() if ln.strip()), "its license")[:120]
+    return dict(title=title_, sha256=sha_, text=text_)
+
+def _hold_for_terms(m, data, source, listed, extra_, turn_on, terms, how, seller):
+
+    import time
+    import plugin_install as P_
+    now_ = time.monotonic()
+    for k_ in [k_ for k_, v_ in TERMS_HELD.items() if now_ - v_["at"] > TERMS_MINUTES * 60]:
+        TERMS_HELD.pop(k_, None)
+    tok_ = secrets.token_urlsafe(24)
+    TERMS_HELD[tok_] = dict(uid=session.get("uid"), at=now_, m=m, data=data, source=source, listed=listed,
+                            extra=dict(extra_), turn_on=turn_on, terms=terms,
+                            seller=seller if how == "pickup" else "")
+    return render_template("plugin_terms.html", token=tok_, title=P_.display_name(m), terms=terms, error="")
+
+@app.post("/settings/plugins/accept")
+def plugin_accept():
+
+    import time
+    import plugin_install as P_
+    tok_ = request.form.get("token") or ""
+    h_ = TERMS_HELD.get(tok_)
+
+    def refuse(words):
+        session["notice"] = words
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(url_for("plugins_settings", edit="add") + "#add")
+    if not h_ or h_["uid"] != session.get("uid") or time.monotonic() - h_["at"] > TERMS_MINUTES * 60:
+        TERMS_HELD.pop(tok_, None)
+        return refuse(TERMS_GONE)
+    title_ = P_.display_name(h_["m"])
+    if request.form.get("accept") != "1":
+        g.refused = True
+        return render_template("plugin_terms.html", token=tok_, title=title_, terms=h_["terms"],
+                               error=f"Tick I accept this license to add {title_}. Nothing was added.")
+    TERMS_HELD.pop(tok_, None)
+    if not _ADDING.acquire(blocking=False):
+        return refuse("Another plugin is being added. Try again in a moment.")
+    try:
+        return _save_added(h_["m"], h_["data"], h_["source"], h_["listed"], h_["extra"], h_["turn_on"], refuse,
+                           pickup_seller=h_["seller"], terms=h_["terms"])
     finally:
         _ADDING.release()
-    was_on = setting(f"plugin_on_{name}") == "1"
-    _plugins_changed(f"Updated {name} to {version}." if had else
-                     f"Added {name} {version} and turned it on." if turned_on else
-                     f"Added {name} {version}. It is on, as it was before." if was_on else
-                     f"Added {name} {version}. It stays off until you turn it on.")
-    return redirect(url_for("plugins_settings", tab="installed") + "#added")
+
+app.config.setdefault("quiet_endpoints", set()).add("plugin_accept")
+
+@app.get("/settings/plugins/license/<name>")
+def plugin_terms_text(name):
+
+    from flask import Response
+    r_ = q("SELECT text, accepted FROM plugin_terms WHERE plugin=? ORDER BY id DESC", (name,), one=True) or abort(404)
+    if request.args.get("original"):
+        return Response(r_["text"], mimetype="text/plain")
+    return render_template("plugin_license_text.html", name=name, title=_added_label(name), text=r_["text"],
+                           accepted=_long_date(r_["accepted"]))
+
+import legaltext as _legaltext
+app.jinja_env.globals["legal_reading"] = _legaltext.reading
+
+def _plugin_license_info(name):
+
+    try:
+        line_ = license_line(name)
+        buy_ = url_for("plugin_buy", name=name) if _paid_entry(name) and "trial" in line_.lower() and \
+            not _order_state(name)["state"] else ""
+        terms_ = bool(q("SELECT 1 FROM plugin_terms WHERE plugin=?", (name,), one=True))
+    except Exception:
+        return dict(line="", buy="", terms=False)
+    return dict(line=line_, buy=buy_, terms=terms_)
+
+app.jinja_env.globals["plugin_license_info"] = _plugin_license_info
+
+def _paid_entry(name):
+
+    import plugin_catalog as K_
+    try:
+        return K_.paid(db(), name)
+    except Exception:
+        return None
+
+@app.route("/settings/plugins/buy/<name>", methods=["GET", "POST"])
+def plugin_buy(name):
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    e_ = _paid_entry(name)
+    if not e_:
+        session["notice"] = "That plugin isn't on the plugin list. Press Browse plugins to get the list again."
+        g.refused = True
+        return redirect(url_for("plugins_settings"))
+    seller_ = SL_.entries(K_.kept(db())[0]).get(e_["seller"]) or {}
+    return render_template("store_open.html", title=e_["title"], host=seller_.get("host") or "the store",
+                           go=url_for("plugin_buy_go", name=name), back=url_for("plugin_buy_unopened", name=name))
+
+@app.get("/settings/plugins/buy/<name>/go")
+def plugin_buy_go(name):
+
+    import plugin_catalog as K_
+    import plugin_install as P_
+    import sellers as SL_
+    e_ = _paid_entry(name)
+    if not e_:
+        return redirect(url_for("plugins_settings"))
+    con = db()
+    seller_ = SL_.entries(K_.kept(con)[0]).get(e_["seller"]) or {}
+    number_ = SL_.opened(con, e_["seller"], name)
+    if not number_:
+        session["notice"] = _too_many_orders(seller_.get("name") or "the seller")
+        g.refused = True
+        return redirect(url_for("plugins_settings", tab="installed"))
+    _commit()
+    audit(f"Opened the store for {e_['title']}, at {seller_.get('host') or 'the seller'}")
+    return redirect(K_.buy_address(e_, P_.plugin_key(con, create=True)) + "#n=" + number_, code=303)
+
+def _too_many_orders(seller):
+    import sellers as SL_
+    return (f"This studio is already waiting for {SL_.MAX_WAITS} orders from {seller}. Add the ones that are ready, then try "
+            "again.")
+
+@app.post("/settings/plugins/buy/<name>/unopened")
+def plugin_buy_unopened(name):
+
+    import sellers as SL_
+    e_ = _paid_entry(name) or abort(404)
+    SL_.unopened(db(), e_["seller"], name)
+    _commit()
+    return "", 204
+
+app.config.setdefault("writing_gets", set()).add("plugin_buy_go")
+
+@app.post("/settings/plugins/buy/<name>/look")
+def plugin_buy_look(name):
+
+    from flask import jsonify
+    import plugin_catalog as K_
+    import sellers as SL_
+    e_ = _paid_entry(name)
+    if not e_ or _demo.on():
+        return jsonify(changed=False)
+    sid_, cat_ = e_["seller"], K_.kept(db())[0]
+    before_ = SL_.order_state(db(), cat_, name)["state"]
+    if before_:
+        return jsonify(changed=True)
+    if not _seller_write(lambda c_: SL_.may_look(c_, sid_, name), timeout=5):
+        return jsonify(changed=False)
+    got_ = SL_.check_wait(connect, _seller_write, cat_, sid_, quick=True)
+    con = connect()
+    try:
+        now_ = SL_.order_state(con, cat_, name)["state"]
+    finally:
+        con.close()
+    return jsonify(changed=now_ != before_ or got_ in ("found", "license"))
+
+UNLOCKED_POSTS.add("plugin_buy_look")
+
+def _which_wait(sid):
+
+    import sellers as SL_
+    ws_ = SL_.waits_at(db(), sid) if SL_.ID_RE.fullmatch(sid) else {}
+    what_ = request.form.get("what") or (next(iter(ws_)) if len(ws_) == 1 else "")
+    return what_ if what_ in ws_ else ""
+
+@app.post("/settings/plugins/bought/<sid>")
+def order_bought(sid):
+
+    import sellers as SL_
+    what_ = _which_wait(sid)
+    if not what_:
+        g.refused = True
+        return redirect(url_for("plugins_settings"))
+    yes_ = request.form.get("paid") == "1"
+    if request.form.get("paid") == "remove":
+        w_ = SL_.waits(db()).get((sid, what_)) or {}
+        if not w_ or SL_.looking(w_) or w_.get("found"):
+            g.refused = True
+        else:
+            SL_.end_wait(db(), sid, what_)
+            _commit()
+        return redirect(url_for("plugins_settings", tab="installed"))
+    SL_.say(db(), sid, what_, "yes" if yes_ else "no")
+    _commit()
+    if yes_:
+        session["notice"] = ("Good. Once your order is approved, usually within a business day, it arrives here, ready to "
+                             "add.")
+    return redirect(url_for("plugins_settings", tab="installed" if request.form.get("back") == "installed" else None))
+
+app.config.setdefault("quiet_endpoints", set()).update({"plugin_buy", "plugin_buy_unopened", "plugin_buy_look", "order_bought",
+                                                        "order_finish_send", "seller_look_again"})
+
+def _order_sellers():
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    return [e_ for e_ in SL_.entries(K_.kept(db())[0]).values() if e_.get("order")]
+
+def _orders_taken():
+
+    try:
+        return bool(_order_sellers())
+    except Exception:
+        return False
+
+app.jinja_env.globals["orders_taken"] = _orders_taken
+
+def _order_link(f):
+
+    import sellers as SL_
+    link_ = (f.get("link") or "").strip()
+    if f.get("how") not in ("add", "link") or not link_:
+        return None
+    if SL_.ORDER_NO_RE.fullmatch(link_) and any(ch_.isdigit() for ch_ in link_):
+        return redirect(url_for("order_finish", o=link_))
+    return None
+
+@app.get("/settings/plugins/finish")
+def order_finish(error=""):
+
+    import plugin_catalog as K_
+    sellers_ = _order_sellers()
+    want_ = request.values.get("seller") or ""
+    return render_template("order_finish.html", sellers=sellers_, listed=bool(K_.kept(db())[0]), error=error, order=request.values.get("o") or "",
+                           was=request.values.get("was") or "",
+                           seller=next((e_ for e_ in sellers_ if e_["id"] == want_), sellers_[0] if sellers_ else None))
+
+INVOICE_TYPED = ("That is the invoice number. Enter the Transaction ID from your receipt email instead. It starts with txn_. "
+                 "Nothing was sent.")
+NOT_A_TRANSACTION = ("That doesn't look like a Transaction ID. It's in your receipt email and starts with txn_. Nothing "
+                     "was sent.")
+
+@app.post("/settings/plugins/finish")
+def order_finish_send():
+
+    import plugin_install as P_
+    import sellers as SL_
+    order_ = "".join((request.form.get("o") or "").split())
+    e_ = next((x_ for x_ in _order_sellers() if x_["id"] == (request.form.get("seller") or "")), None)
+
+    def refuse(words):
+        g.refused = True
+        return order_finish(error=words)
+    if not e_:
+        return refuse("Get Lumen Aureum's plugin list first, so the app knows who to send it to. Nothing was sent.")
+    sid_ = e_["id"]
+    if SL_.INVOICE_NO.fullmatch(order_):
+        return refuse(INVOICE_TYPED)
+    if not SL_.ORDER_NO_RE.fullmatch(order_) or not SL_.long_enough(order_):
+        return refuse(NOT_A_TRANSACTION)
+    was_ = request.form.get("was") or ""
+    if SL_.what_of(order=was_) not in SL_.waits_at(db(), sid_) and not SL_.room(db(), sid_, SL_.what_of(order=order_)):
+        return refuse(_too_many_orders(e_["name"]) + " Nothing was sent.")
+    try:
+        SL_.send_order(e_, order_, P_.plugin_key(db(), create=True))
+    except SL_.NotOpened as x_:
+        g.refused = True
+        return order_finish(error=f"The order couldn't be sent: {x_.words}. Nothing changed. Try again in a moment.")
+    SL_.start_waiting(db(), sid_, order=order_, instead=was_)
+    _commit()
+    audit(f"Sent {e_['name']} this studio's plugin key for order {order_}")
+    session["notice"] = (f"Sent, for Transaction ID {order_}. Once your order is approved, usually within a business day, your plugin "
+                         "arrives here, ready to add.")
+    return redirect(url_for("plugins_settings", tab="installed"))
+
+@app.post("/settings/plugins/look-again/<sid>")
+def seller_look_again(sid):
+
+    import sellers as SL_
+    what_ = _which_wait(sid)
+    if not what_:
+        g.refused = True
+        return redirect(url_for("plugins_settings", tab="installed"))
+    w_ = SL_.waits_at(db(), sid)[what_]
+    SL_.start_waiting(db(), sid, plugin=w_.get("plugin") or "", order="" if w_.get("plugin") else w_["order"])
+    SL_.say(db(), sid, what_, "yes")
+    _commit()
+    audit("Looked again for an order from a seller")
+    return redirect(url_for("plugins_settings", tab="installed"))
+
+def _order_waits():
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    try:
+        ws_ = SL_.waits(db())
+        if not ws_:
+            return []
+        cat_ = K_.kept(db())[0]
+        named_ = SL_.entries(cat_)
+    except Exception:
+        return []
+    out = []
+    for (sid_, key_), w_ in sorted(ws_.items()):
+        e_ = named_.get(sid_)
+        if not e_ or w_.get("found"):
+            continue
+        if key_[0] != "#" and not w_.get("order") and SL_.sold_by(cat_, sid_) == [key_] and any(
+                s_ == sid_ and k_[0] == "#" for s_, k_ in ws_):
+            continue
+        if SL_.looking(w_):
+            when_ = _checked_when((w_.get("checked") or "").replace("Z", ""))
+        what_ = _added_label(w_["plugin"]) if w_.get("plugin") else "your order"
+        id_ = f" (Transaction ID {w_['order']})" if w_.get("order") else ""
+        row_ = dict(id=f"{sid_}-{key_.lstrip('#')}", seller=sid_, what=key_, name=e_["name"], order=w_.get("order") or "", contact=e_.get("contact") or "", again=False,
+                    undo=False, remove=False)
+        paid_ = w_.get("said") == "yes" or bool(w_.get("order"))
+        if not paid_ and (SL_.looking(w_) or w_.get("said") == "no"):
+            continue
+        if SL_.looking(w_):
+            row_.update(undo=not w_.get("order"),
+                        line=f"Waiting for {what_} from {e_['name']}{id_}. It is approved by hand, usually within a business "
+                             "day." + (f" Last looked {when_}." if when_ else ""))
+        else:
+            row_.update(again=True, undo=not paid_, remove=paid_, line=f"Stopped looking for {what_} from {e_['name']}{id_} after two weeks."
+                        + ("" if paid_ else " If you paid, press Look again, or use the link in your order email."))
+        out.append(row_)
+    return out
+
+app.jinja_env.globals["order_waits"] = _order_waits
+
+def _license_today():
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    out = []
+    try:
+        cat_, _checked = K_.kept(db())
+        for f_ in SL_.found(db(), cat_) if cat_ else []:
+            out.append(dict(text=f"{f_['title'] or f_['name']} is ready to add", verb="Add",
+                            link=url_for("plugins_settings", tab="installed", edit=f"pick-{f_['seller']}-{f_['name']}")
+                            + f"#pick-{f_['seller']}-{f_['name']}-dlg"))
+        for name_, what_ in sorted(SL_.notes(db()).items()):
+            title_ = _added_label(name_)
+            if what_ == "arrived":
+                out.append(dict(text=f"Your license for {title_} arrived. Thank you.",
+                                link=url_for("plugins_settings", tab="installed") + f"#plg-{name_}"))
+            elif what_ == "used":
+                buy_ = url_for("plugins_settings", tab="installed") + f"#plg-{name_}"
+                out.append(dict(text=f"Your free trial of {title_} is used up", verb="Buy", link=buy_))
+    except Exception:
+        app.logger.exception("license lines on Today")
+    return out
+
+hooks.today.append(_license_today)
+
+def _pickups():
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    try:
+        cat_, _checked = K_.kept(db())
+        return SL_.found(db(), cat_) if cat_ else []
+    except Exception:
+        return []
+
+app.jinja_env.globals["license_pickups"] = _pickups
+
+UNLOCKED_POSTS.add("seller_check")
+app.config.setdefault("quiet_endpoints", set()).update({"seller_check", "seller_not_now"})
+
+def _connect_words(done, dropped):
+    out = [f"Connected {t_} to {n_}: its answers and new versions show on your Today page." for t_, n_ in done]
+    out += [f"The link that came with {t_} isn't from a seller on Lumen Aureum's plugin list, so it was removed. "
+            "You still have the plugin." for t_ in dropped]
+    return " ".join(out)
+
+@app.post("/settings/plugins/seller-check")
+def seller_check():
+
+    import locks
+    import plugin_catalog as K_
+    import plugin_install as P_
+    import sellers as SL_
+    back_ = safe_back(request.form.get("back")) or url_for("plugins_settings", tab="installed")
+    try:
+        cat_ = K_.fetch(db())
+    except P_.Refused as e:
+        g.refused = True
+        session["notice"], session["notice_refused"] = e.words, True
+        return redirect(back_)
+    if not locks.WRITES.acquire(timeout=45):
+        g.refused = True
+        session["notice"] = "Busy finishing another change. Try again in a moment. Nothing changed."
+        return redirect(back_)
+    try:
+        con = connect()
+        try:
+            K_.save(con, cat_)
+            done_, dropped_ = SL_.connect_pending(con, cat_)
+            con.commit()
+        except P_.Refused as e:
+            con.rollback()
+            g.refused = True
+            session["notice"], session["notice_refused"] = e.words, True
+            return redirect(back_)
+        finally:
+            con.close()
+        audit("Checked Lumen Aureum's plugin list" + (f", and connected {len(done_)} plugin link to its seller"
+                                                     if done_ else ""))
+        db().commit()
+    finally:
+        locks.WRITES.release()
+    session["notice"] = _connect_words(done_, dropped_) or "Nothing was waiting to be connected."
+    if dropped_:
+        session["notice_refused"] = "warn"
+    return redirect(back_)
+
+@app.post("/settings/plugins/seller-not-now")
+def seller_not_now():
+
+    import sellers as SL_
+    SL_.not_now(db())
+    session["notice"] = "Not connected yet. Check now is in Settings, Plugins whenever you want it."
+    return redirect(safe_back(request.form.get("back")) or url_for("home"))
+
+def _seller_waiting():
+
+    import sellers as SL_
+    try:
+        return SL_.pending(db())
+    except Exception:
+        return {}
+
+app.jinja_env.globals["seller_waiting"] = _seller_waiting
+
+def _sellers_kept():
+
+    import plugin_catalog as K_
+    import plugin_install as P_
+    import sellers as SL_
+    try:
+        cat_, _checked = K_.kept(db())
+        named_ = SL_.entries(cat_)
+        out = []
+        for sid_ in sorted(SL_.kept_links(db())):
+            if sid_ not in named_:
+                continue
+            mine_ = SL_.plugins_from(db(), sid_)
+            out.append(dict(id=sid_, name=named_[sid_]["name"], plugins=mine_,
+                            titles=[setting(f"plugin_label_{n_}") or n_ for n_ in mine_]))
+        return out
+    except Exception:
+        return []
+
+def _seller_of_plugin(name):
+
+    return next((s_ for s_ in _sellers_kept() if name in s_["plugins"]), None)
+
+app.jinja_env.globals["seller_of_plugin"] = _seller_of_plugin
 
 @app.post("/settings/plugins/remove")
 def plugin_remove():
@@ -14522,11 +18525,14 @@ def plugin_remove():
         session["notice"] = why.replace("Nothing was changed.", "Nothing was removed.")
         g.refused = True
         return redirect(url_for("plugins_settings", tab="installed") + "#added")
+    label_ = ((P_.stored(db()).get(name) or {}).get("manifest") or {}).get("title") or _added_label(name)
     for k_ in (P_.SETTING + name, f"plugin_on_{name}"):
         x("DELETE FROM settings WHERE key=?", (k_,))
+    import sellers as SL_
+    forgot_ = SL_.after_remove(db(), name)
     db().commit()
-    audit(f"Removed the plugin {name}")
-    _plugins_changed(f"Removed {name}.")
+    audit(f"Removed the plugin {label_}" + (", and stopped checking its seller's page" if forgot_ else ""))
+    _plugins_changed(f"Removed {label_}.")
     return redirect(url_for("plugins_settings", tab="installed") + "#added")
 
 STORE_CATEGORIES = ["Clients", "Shoot day", "Money", "Connections"]
@@ -14540,6 +18546,7 @@ def _open_link(name):
         for w_, ep_ in sw_.get("links") or []:
             if ep_ in app.view_functions:
                 return url_for(ep_), w_
+        return url_for("plugins_settings", tab="installed") + f"#plg-{name}", "See it in Installed"
     return url_for("plugins_settings", tab="installed") + f"#plg-{name}", "Turn on"
 
 def _size_words(n):
@@ -14550,9 +18557,34 @@ def _store_entry(e_, rec, taken, have_app):
     import plugin_install as P_
     name_, ver_ = e_["name"], e_["version"]
     had_ = ((rec.get(name_) or {}).get("manifest") or {}).get("version")
-    needs_ = bool(P_.VERSION_RE.fullmatch(have_app or "")) and P_.newer(e_["min_app"], have_app)
+    needs_ = P_.app_too_old(e_["min_app"], have_app or "")
+    paid_ = e_.get("price") == "paid"
+    import plugin_catalog as K_
+    price_ = K_.price_words(e_) if paid_ else ""
+    lic_ = license_line(name_) if paid_ and had_ else ""
+    order_ = _order_state(name_) if paid_ else dict(state="", seller="")
+    trial_ = lic_.startswith("Free trial")
     if name_ in taken:
         chip_, tone_, act_, st_ = "Installed", "done", "open", "Already part of this studio."
+    elif paid_ and (trial_ or not had_) and order_["state"] == "ready":
+        chip_, tone_, act_, st_ = "Ready to add", "done", "ready", "Your order is here, ready to add."
+    elif paid_ and (trial_ or not had_) and order_["state"] == "ordered":
+        chip_, tone_, act_ = "", "attention", "ordered"
+        st_ = "Ordered. Orders are approved by hand, usually within a business day. Then it arrives here, ready to add."
+    elif paid_ and not had_ and _owns(name_):
+        chip_, tone_, act_ = "Yours", "done", "owned"
+        st_ = "This studio has a license for it. Add it again from the link in your order email."
+    elif paid_ and had_ and trial_:
+        chip_, tone_, act_, st_ = "Trial", "attention", "buy", lic_
+    elif paid_ and needs_ and not had_:
+        chip_, tone_, act_ = f"Needs {e_['min_app']}", "attention", ""
+        st_ = f"Version {ver_} needs Lumen Aureum {e_['min_app']} or newer."
+    elif paid_ and not had_:
+
+        chip_, tone_, act_ = price_, "neutral", "buy"
+        st_ = (f"{price_}. " if price_ else "") + "Every update is free."
+    elif paid_:
+        chip_, tone_, act_, st_ = "Installed", "done", "open", f"Added. Version {had_}."
     elif P_.is_withdrawn(name_, ver_):
         chip_, tone_, act_, st_ = "Withdrawn", "attention", "", f"Version {ver_} was withdrawn."
     elif had_ and not P_.newer(ver_, had_):
@@ -14575,7 +18607,12 @@ def _store_entry(e_, rec, taken, have_app):
               for r_ in e_.get("reach") or []] + [STUDIO_RECORDS + ("info",)]
     return dict(name=name_, title=e_["title"], line=e_["about"], tagline=e_.get("tagline") or e_["about"],
                 version=ver_, category=e_.get("category") if e_.get("category") in STORE_CATEGORIES else "",
-                chip=chip_, tone=tone_, state=st_, act=act_, act_label={"get": "Get", "update": "Update"}.get(act_, ""),
+                chip=chip_, tone=tone_, state=st_, act=act_,
+                act_label={"get": "Get", "update": "Update", "buy": "Buy" + (f", {price_}" if price_ else "")}.get(act_, ""),
+                price=price_, seller=order_["seller"], what=order_.get("what", ""), opened=order_.get("opened", False),
+                look=order_.get("look", False),
+                buy=url_for("plugin_buy", name=name_) if act_ == "buy" else "",
+                buy_host=_seller_host(e_.get("seller")) if act_ == "buy" else "",
                 dlg_title=f"Update {e_['title']} to {ver_}" if act_ == "update" else f"Add {e_['title']}",
                 open=_open_link(name_) if act_ == "open" else ("", ""),
                 href=url_for("plugin_detail", name=name_), back=url_for("plugins_settings", tab="installed") + "#added",
@@ -14583,7 +18620,55 @@ def _store_entry(e_, rec, taken, have_app):
                 adds=e_.get("adds") or [], reach=reach_, whatsnew=e_.get("whatsnew") or "",
                 facts=[("Version", ver_), ("Released", released_), ("Needs", f"Lumen Aureum {e_['min_app']} or newer"),
                        ("Size", _size_words(e_["size"]) if e_.get("size") else ""),
-                       ("License", f"{e_['license']}, free" if e_.get("license") else "")], source=e_.get("source") or "")
+                       ("License", (f"{e_['license']}, free" if not paid_ else e_["license"]) if e_.get("license")
+                        else "")], source=e_.get("source") or "")
+
+def _order_state(name):
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    try:
+        return SL_.order_state(db(), K_.kept(db())[0], name)
+    except Exception:
+        app.logger.exception("order state")
+        return dict(state="", seller="")
+
+app.jinja_env.globals["order_state"] = _order_state
+
+def _owns(name):
+
+    import plugin_license as L_
+    try:
+        return (L_.best(db(), name) or {}).get("kind") in ("paid", "reissue")
+    except Exception:
+        return False
+
+app.jinja_env.globals["owns_plugin"] = _owns
+
+def _plugin_note(name):
+
+    import sellers as SL_
+    try:
+        return SL_.plugin_note(db(), name)
+    except Exception:
+        return []
+
+app.jinja_env.globals["plugin_note"] = _plugin_note
+
+def _buy_again(name):
+
+    return url_for("plugin_buy", name=name) if _paid_entry(name) and not _order_state(name)["state"] else ""
+
+app.jinja_env.globals["buy_again"] = _buy_again
+
+def _seller_host(sid):
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    try:
+        return (SL_.entries(K_.kept(db())[0]).get(sid) or {}).get("host", "")
+    except Exception:
+        return ""
 
 def _browse_page(rec):
 
@@ -14597,7 +18682,7 @@ def _browse_page(rec):
     if not cat:
         return dict(catalog=None)
     taken, have_app = taken_plugin_names(), P_.app_version()
-    rows = [_store_entry(e_, rec, taken, have_app) for e_ in cat["plugins"] if e_["price"] == "free"]
+    rows = [_store_entry(e_, rec, taken, have_app) for e_ in cat["plugins"] if e_["price"] in ("free", "paid")]
     try:
         at_ = datetime.strptime(checked, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(TZ)
         when_ = ("today" if at_.date() == today() else nice(at_.strftime("%Y-%m-%d"))) if checked else ""
@@ -14616,7 +18701,8 @@ def plugin_detail(name):
     except Exception:
         app.logger.exception("plugin list")
         cat = None
-    e_ = next((x_ for x_ in (cat or {}).get("plugins") or [] if x_["name"] == name and x_["price"] == "free"), None)
+    e_ = next((x_ for x_ in (cat or {}).get("plugins") or [] if x_["name"] == name and x_["price"] in ("free", "paid")),
+              None)
     if not e_:
         session["notice"] = "That plugin isn't on the plugin list. Press Browse plugins to get the list again."
         return redirect(url_for("plugins_settings"))
@@ -14657,7 +18743,10 @@ def plugin_browse():
         g.refused = True
         session["notice"] = words
         session["notice_refused"] = True
-        return redirect(url_for("plugins_settings"))
+        return redirect(back_)
+
+    back_ = url_for("order_finish", o=(request.form.get("o") or "")[:300] or None) \
+        if request.form.get("to") == "finish" else url_for("plugins_settings")
     try:
         cat = K_.fetch(db())
     except P_.Refused as e:
@@ -14668,6 +18757,8 @@ def plugin_browse():
         con = connect()
         try:
             K_.save(con, cat)
+            import sellers as SL_
+            done_, dropped_ = SL_.connect_pending(con, cat)
             con.commit()
         except P_.Refused as e:
             con.rollback()
@@ -14675,10 +18766,12 @@ def plugin_browse():
         finally:
             con.close()
         audit("Checked Lumen Aureum's plugin list")
+        if done_ or dropped_:
+            session["notice"] = _connect_words(done_, dropped_)
         db().commit()
     finally:
         locks.WRITES.release()
-    return redirect(url_for("plugins_settings"))
+    return redirect(back_)
 
 MOVED_PLUGINS = {
     "equipment": ("Equipment", "Your equipment records and packing lists are kept."),
@@ -14723,6 +18816,8 @@ app.config.setdefault("ep_words", {})["plugin_moved_dismiss"] = lambda f: (
 
 def issue_bill(sid, receipt=False):
 
+    if not receipt:
+        _retire_deposit_invoice(sid)
     had = q("SELECT 1 FROM doc_numbers WHERE session_id=? AND kind=?", (sid, "R" if receipt else "INV"), one=True)
     number = doc_number(sid, "R" if receipt else "INV")
     freeze_bill(sid, receipt, number, fresh=not had)
@@ -14744,6 +18839,8 @@ def bill_issue(sid, kind):
     t_ = totals(sid)
     word = "Receipt" if kind == "receipt" else "Invoice"
     had = q("SELECT number FROM doc_numbers WHERE session_id=? AND kind=?", (sid, "R" if kind == "receipt" else "INV"), one=True)
+    if kind == "invoice" and deposit_invoice_answered(sid):
+        had = None
     if kind == "receipt" and _receipt_waits(sid):
         session["notice"] = ("There is nothing to pay for this session, so it needs no receipt. Nothing was issued."
                              if nothing_to_pay(sid, t_) else "A receipt is for a session paid in full. Nothing was issued.")
@@ -14784,14 +18881,15 @@ def _bill_page(sid, receipt):
     if not receipt and not v["number"] and not v.get("lines"):
         return render_template("invoice.html", v=dict(v, waiting=True, unpriced=True), send=None, notice=session.pop("notice", None))
     word = "Receipt" if receipt else "Invoice"
-    what_ = _for_what(v.get("type_label"), v.get("shoot_date_long"))
     if receipt:
-        lines_ = [f"Receipt {v['number']} for {what_}: {money(v.get('total') or 0)}, paid in full. Thank you."]
+        lines_ = [f"Here is your receipt{' ' + v['number'] if v['number'] else ''} for "
+                  f"{_your_session(sid, v.get('type_label'), v.get('shoot_date_long'))}: {money(v.get('total') or 0)}, paid in full. Thank you."]
     else:
         t_ = totals(sid)
         due_ = max(t_["due"], 0.0)
         free_ = nothing_to_pay(sid, t_)
-        lines_ = [f"Invoice {v['number']} for {what_}: " + ("no charge." if free_ else f"{money(v.get('total') or 0)}.")
+        lines_ = [f"Here is {('invoice ' + v['number']) if v['number'] else 'the invoice'} for "
+                  f"{_your_session(sid, v.get('type_label'), v.get('shoot_date_long'))}: " + ("no charge." if free_ else f"{money(v.get('total') or 0)}.")
                   + (f" Paid so far: {money(t_['paid'])}. Balance: {money(due_)}." if t_["paid"] > 0.005 else "")]
 
         due_line_ = bill_ctx(sid, live=True).get("due_sentence") if v["number"] else v.get("due_sentence")
@@ -14801,6 +18899,9 @@ def _bill_page(sid, receipt):
     then = session.pop("doc_then", None) if v["number"] else None
     sample_ok = session.pop("doc_sample_ok", None) if then == "email" else None
     send_ = send_ctx(sid, "receipt" if receipt else "invoice", f"{word} {v['number']}" if v["number"] else word, lines_)
+    s_bb_ = q("SELECT type, stage FROM sessions WHERE id=?", (sid,), one=True)
+    if not receipt and send_.get("task") and s_bb_ and balance_before_step(s_bb_) and totals(sid)["deposit_short"] > 0.005:
+        send_["task"] = None
     if not receipt and not send_.get("task"):
         st_ = q("SELECT stage FROM sessions WHERE id=?", (sid,), one=True)
         if st_ and st_["stage"] in ("quoted", "booked"):
@@ -14888,22 +18989,27 @@ def details_ctx(sid):
                 date_long=long_date(s["shoot_date"]), meet=meet.strip(), stops=stops,
                 length=(f"{mins // 60} hr {mins % 60} min" if mins % 60 and mins >= 60 else f"{mins // 60} hr" if mins >= 60 else f"{mins} min").replace(" 0 min", ""),
                 photographer=setting("photographer_name"), business=setting("business_name"), back=stage_url(sid),
-                outfits=C.POLICY[s["type"]]["outfits"], wear=C.wear_text(s["type"]), weather=C.fill(s["type"], "weather"),
+                outfits=C.POLICY[s["type"]]["outfits"], wear=C.wear_text(s["type"]), home=C.home_type(s["type"]),
+                weather=C.fill(s["type"], "weather"),
                 animals=s["type"] in C.ANIMAL_TYPES,
                 reviewed=doc_reviewed("terms", s["type"]), approve=dict(doc="terms", type=s["type"]), review=review_url("terms", s["type"]))
 
 @app.get("/session/<int:sid>/details")
 def session_details(sid):
     v = details_ctx(sid)
-    facts = [f"Your session sheet: {_for_what(v.get('type_label'), v.get('date_long'))}."
-             + (f" Meet: {v['meet']}." if v.get("meet") else "") + (f" About {v['length']}." if v.get("length") else "")]
+    s_ = q("SELECT start_time FROM sessions WHERE id=?", (sid,), one=True)
+    facts = [f"Here is the session sheet for {_this_session(sid)}."
+             + (f" We meet at {clock(s_['start_time'])}{' at ' + v['stops'][0]['name'] if v['stops'] else ''}." if s_["start_time"]
+                else (f" We meet at {v['stops'][0]['name']}." if v["stops"] else "") + " The time is to be confirmed.")
+             + ("" if v["stops"] else " The place is to be confirmed.")
+             + (f" It takes about {v['length']}." if v.get("length") else "")]
     return render_template("session_details.html", v=v, send=send_ctx(sid, "details", "Your session sheet", facts))
 
 @app.get("/session/<int:sid>/details.pdf")
 def session_details_pdf(sid):
     return html_pdf(render_template("session_details.html", v=details_ctx(sid), pdf=True), file_slug("session-details", client_slug(sid), today().isoformat()) + ".pdf")
 
-def event_rights_text(eid, voice="photographer", photographer="", person="", minor=False):
+def event_rights_text(eid, voice="photographer", photographer="", person="", minor=False, old=True):
 
     e = q("SELECT * FROM events WHERE id=?", (eid,), one=True) if eid else None
     if not e:
@@ -14917,13 +19023,17 @@ def event_rights_text(eid, voice="photographer", photographer="", person="", min
             return f'{photographer or "The photographer"}\'s terms for the event photos: "{note_}"'
         return note_
     if voice == "release":
+        use_ = r_ == "organizer" and not old
         if people_:
-            return C.EVENT_RIGHTS_RELEASE_PEOPLE[r_].format(
+            return (C.EVENT_RIGHTS_RELEASE_PEOPLE[r_] + (C.ORGANIZER_USE_RELEASE_PEOPLE if use_ else "")).format(
                 photographer=photographer or "The photographer",
                 receiver=f"{person} receives" if minor and person else "I receive",
                 own="their own" if minor and person else "my own",
                 whose=_possessive(person) if minor and person else "my")
-        return C.EVENT_RIGHTS_RELEASE[r_].format(photographer=photographer or "The photographer", person=person or "my child")
+        return (C.EVENT_RIGHTS_RELEASE[r_] + (C.ORGANIZER_USE_RELEASE if use_ else "")).format(
+            photographer=photographer or "The photographer", person=person or "my child")
+    if voice == "organizer" and r_ == "organizer" and not old:
+        return (C.EVENT_RIGHTS_ORGANIZER_PEOPLE if people_ else C.EVENT_RIGHTS_ORGANIZER)[r_] + C.ORGANIZER_USE
     if people_:
         if voice == "organizer":
             return C.EVENT_RIGHTS_ORGANIZER_PEOPLE.get(r_) or C.EVENT_RIGHTS_PEOPLE.get(r_, "")
@@ -14947,7 +19057,7 @@ def release_ctx(did):
     return dict(person=dc["person"] or s["household"], minor=minor_ if not ck else ck == "minor",
                 guest=ck in ("guest", "minor"), property=ck == "property" or dc["kind"] == "property release",
                 client=s["household"], portfolio_no=bool(s["portfolio_no"]), signer=("" if (dc["signer"] or "").strip() in ("Parent (required)", "Parent or guardian (required)") else re.sub(r"^Parent(?: or guardian)?:\s*", "", dc["signer"] or "")),
-                event_rights=event_rights_text(s["event_id"], voice="release", person=dc["person"] or s["household"],
+                event_rights=event_rights_text(s["event_id"], voice="release", old=_from_before_20(s["id"]), person=dc["person"] or s["household"],
                                                photographer=setting("photographer_name") or setting("business_name"),
                                                minor=minor_ if not ck else ck == "minor"),
                 people_event=bool(ev) and event_nouns(ev)[0] == "person",
@@ -14956,7 +19066,7 @@ def release_ctx(did):
                 event=bool(ev), what=ev["name"] if ev else C.doc_label(s["type"]),
                 date_long=long_date(ev["date"] if ev else s["shoot_date"]),
                 photographer=setting("photographer_name") or "[YOUR NAME]", business=setting("business_name"),
-                reviewed=doc_reviewed("release", s["type"]), review=review_url("release", s["type"]),
+                reviewed=bool(kept_words("release", did, s["type"])) or doc_reviewed("release", s["type"]), review=review_url("release", s["type"]),
                 approve=dict(doc="release", type=s["type"]) if dc["status"] != "signed" else None,
                 did=did, unsigned=dc["status"] != "signed",
                 back=stage_url(s["id"]), pdf_url=url_for("release_pdf", did=did))
@@ -15048,8 +19158,7 @@ def release_view(did):
     v = release_ctx(did)
     v["money"] = C.dw(_family_money(did))
     import wording
-    own = own_wording("release", q("SELECT s.type FROM documents d JOIN sessions s ON s.id=d.session_id WHERE d.id=?",
-                                   (did,), one=True)["type"])
+    own = kept_words("release", did, v["stype"]) or own_wording("release", v["stype"])
     who = "the family" if v["minor"] else "me"
     used = f"The edited photos are delivered to {who}"
     if v["guest"] or v["property"]:
@@ -15076,13 +19185,16 @@ def release_view(did):
                     f" under the license in the session agreement, which covers {use_}. {co_} may use my name and job title"
                     " with them")
     names_ = f"names{', school' if v['minor'] else ''} or location"
+
+    sid_ = q("SELECT session_id FROM documents WHERE id=?", (did,), one=True)["session_id"]
+    told_ = "" if _words_said(plan_head(sid_)) < 3 else f"the photographer will tell {'us' if v['minor'] else 'me'} which one, and "
     if v.get("portfolio_no"):
         used += (". The photographer shows no photo from the session in a portfolio, on a website, on social media, or anywhere"
                  f" else, and does not publish {names_} with them.")
     else:
         used += (f". The photographer may show up to {C.MARKETING_PICKS} photos from the session in a portfolio, on a website, and on the"
                  f" business's social media accounts, chosen by the photographer; {'we' if v['minor'] else 'I'} may suggest favorites."
-                 f" Before a photo is first shown, {'we' if v['minor'] else 'I'} may say no to it, and it will not be shown; after that, a"
+                 f" Before a photo is first shown, {told_}{'we' if v['minor'] else 'I'} may say no to it, and it will not be shown; after that, a"
                  " written request to take a photo down is honored within 14 days."
                  f" The photographer shows no other photo from the session, and does not publish {names_} with the photos"
                  " the photographer shows.")
@@ -15103,8 +19215,7 @@ def release_doc(did):
     sid_ = q("SELECT session_id FROM documents WHERE id=?", (did,), one=True)["session_id"]
     who = setting("photographer_name") or setting("business_name") or "your photographer"
     send = send_ctx(sid_, "release", f"Photo release from {who}",
-                    [f"The photo release for {v.get('person') or 'your session'}"
-                     + (f", {v['date_long']}" if v.get("date_long") else "") + "."
+                    [_release_line(v)
                      + ("" if not v.get("unsigned") else " Please sign it and send it back.")])
     _doc_sent_state(send, sid_, "release", did)
     return render_template("release.html", v=v, send=send, signed_on=_signed_on(None, None, did))
@@ -15137,14 +19248,13 @@ def agreement(sid):
     a = signed_copy("agreement", sid) or legacy_signed("agreement", sid, agreement_view(sid))
     who = setting("photographer_name") or setting("business_name") or "your photographer"
     send = send_ctx(sid, "agreement", f"Your session agreement with {who}",
-                    [f"Your session agreement for {_for_what(a.get('type_label'), a.get('shoot_date_long'))}"
-                     + (f": {money(a['total'])}" if a.get("total") else "")
-                     + (f", with a {money(a['deposit'])} deposit to hold the date" if a.get("deposit") else "") + "."
+                    [f"Here is the agreement for {_your_session(sid, a.get('type_label'), a.get('shoot_date_long'))}."
                      + ("" if not a.get("unsigned") else " Please read it, sign it, and send it back.")])
     _doc_sent_state(send, sid, "agreement")
     rows_, _ = agreement_signers(sid)
     pending = [dict(did=r_["id"], name=r_["pname"] or "") for r_ in rows_ if r_["status"] != "signed"]
-    return render_template("agreement.html", a=a, send=send, signed_on=_signed_on(sid, "agreement"), pending=pending,
+    ask = parent_question(sid)
+    return render_template("agreement.html", a=a, send=None if ask else send, ask=ask, signed_on=_signed_on(sid, "agreement"), pending=pending,
                            signed_n=sum(1 for r_ in rows_ if r_["status"] == "signed"))
 
 def _signed_on(sid, kind, did=None):
@@ -15200,11 +19310,3171 @@ def agreement_pdf(sid):
                                     or legacy_signed("agreement", plan_head(sid), agreement_view(sid)), pdf=True,
                                     signed_on=_signed_on(plan_head(sid), "agreement")), file_slug("agreement", client_slug(sid), today().isoformat()) + ".pdf")
 
+import studiodocs
+
+SDOC_PAPER = "On paper"
+SDOC_QUIET = ("sdoc_new", "sdoc_save", "sdoc_studio_sign", "sdoc_studio_unsign", "sdoc_sent", "sdoc_signed",
+              "sdoc_unsign", "sdoc_delete", "sdoc_wording", "sdoc_review", "sdoc_check")
+
+def sdoc(did):
+
+    r_ = q("SELECT * FROM documents WHERE id=?", (did,), one=True)
+    if not r_ or not studiodocs.is_studio(r_["kind"]):
+        abort(404)
+    return r_
+
+def sdoc_values(r_):
+
+    try:
+        v_ = json.loads(r_["fields"] or "{}")
+    except (ValueError, TypeError):
+        v_ = {}
+    return {**studiodocs.defaults(r_["kind"]), **(v_ if isinstance(v_, dict) else {})}
+
+def sdoc_title(r_):
+
+    if r_["status"] == "signed" and r_["signed_copy"]:
+        try:
+            return json.loads(r_["signed_copy"]).get("title") or studiodocs.title(r_["kind"])
+        except ValueError:
+            pass
+    return studiodocs.title(r_["kind"], sdoc_values(r_))
+
+def sdoc_heading(r_):
+
+    t_ = sdoc_title(r_)
+    if studiodocs.KINDS[r_["kind"]].signs == "subject" and r_["about_person"]:
+        p_ = q("SELECT name FROM people WHERE id=?", (r_["about_person"],), one=True)
+        if p_:
+            return f"{t_} for {p_['name']}"
+    return t_
+
+def doc_kind_label(d_):
+
+    if studiodocs.is_studio(d_["kind"]):
+        return sdoc_title(d_)
+    return "property release" if (d_["covers_kind"] if "covers_kind" in d_.keys() else "") == "property" else d_["kind"]
+
+app.jinja_env.globals["doc_kind_label"] = doc_kind_label
+app.jinja_env.globals["is_studio_doc"] = studiodocs.is_studio
+
+def _fingerprint(text):
+
+    h_ = hashlib.sha256(str(text or "").encode()).hexdigest()[:16]
+    return " ".join(h_[i_:i_ + 4] for i_ in range(0, 16, 4))
+
+def studio_signed_now():
+
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+def studio_signed_local(value):
+
+    try:
+        dt_ = datetime.fromisoformat(str(value or "").strip())
+    except ValueError:
+        return None
+    return dt_.astimezone(TZ).replace(tzinfo=None) if dt_.tzinfo else dt_
+
+def studio_signed_words(value):
+
+    dt_ = studio_signed_local(value)
+    return (nice(dt_.date().isoformat()), clock(dt_), dt_.date().isoformat()) if dt_ else ("", "", "")
+
+def _person_email(pid):
+    r_ = q("SELECT email FROM people WHERE id=?", (pid,), one=True) if pid else None
+    return ((r_["email"] if r_ else "") or "").strip()
+
+def _sdoc_name(r_):
+
+    t_ = sdoc_title(r_)
+    if r_["kind"] == "custom":
+        return t_
+    if studiodocs.KINDS[r_["kind"]].signs == "subject" and r_["about_person"]:
+        p_ = q("SELECT name FROM people WHERE id=?", (r_["about_person"],), one=True)
+        if p_:
+            return f"{t_.lower()} for {p_['name']}"
+    return t_.lower()
+
+def copyright_letter(sid, doc=None):
+
+    import wording
+    s = q("""SELECT s.*, h.name AS household, h.address AS address, h.company AS company FROM sessions s
+             JOIN households h ON h.id=s.household_id WHERE s.id=?""", (sid,), one=True)
+    if not s:
+        return None
+    subjects = q("""SELECT p.* FROM people p JOIN session_people sp ON sp.person_id=p.id
+                    WHERE sp.session_id=? ORDER BY p.is_minor, p.name COLLATE NOCASE""", (sid,))
+    adults = q("""SELECT * FROM people WHERE household_id=? AND is_minor=0 AND role IN ('parent','adult')
+                  ORDER BY role='parent' DESC, id""", (s["household_id"],))
+    name_studio, photographer = (setting("studio_name") or "").strip(), (setting("photographer_name") or "").strip()
+    owner = photographer or name_studio
+    realestate = (doc == "license") if doc else (licensed(sid) or bool(s["event_id"]))
+
+    places = C.TYPE_KIND.get(s["type"]) == "property"
+    kind = C.doc_label(s["type"])
+    picks = C.MARKETING_PICKS
+    if s["portfolio_no"]:
+        favorites = "I will not show any photo from this session in my portfolio, on my website, on social media, or anywhere else."
+        portfolio = favorites
+    else:
+        each_ = "" if _from_before_20(sid) else event_each(s)
+        first_ = _words_said(plan_head(sid)) < 3
+        favorites = (C.portfolio_choice(picks, each_, old=first_) + " This permission continues after this transfer. I show no other photo"
+                     " from your session anywhere.")
+        portfolio = C.portfolio_choice(picks, each_, old=first_) + " I show no other photo from your session anywhere."
+    portfolio = portfolio if not places else \
+        "I may show these photos in my portfolio and on my website, never with private details."
+    facts = [("Client" if realestate else "Family", s["household"])] + ([] if places else [
+             ("Photographed", oxford([p["name"] for p in subjects if p["name"]]) or "-")]) + [
+             ("Session", kind + (f", {long_date(s['shoot_date'])}" if s["shoot_date"] else "")),
+             ("Photographer", f"{photographer}, {name_studio}" if photographer and name_studio else owner)]
+    doc_ = "license" if realestate else "transfer"
+    ag = agreement_ctx(sid) if realestate else {}
+    old_ = _from_before_20(sid)
+    values = {"PHOTOGRAPHER": owner,
+              "FAVORITES": favorites,
+              "WHAT THE LICENSE COVERS": C.fill(s["type"], "license_use"),
+              "LICENSE SCOPE": ag.get("lic_scope", ""), "PORTFOLIO": portfolio,
+              "OTHER USES": (" ".join(x_ for x_ in (
+                                 (C.MLS_SENTENCE if old_ else C.MLS_SENTENCE.replace("This includes", "Your license includes", 1))
+                                 if C.is_place(s["type"]) else "",
+                                 "" if s["lic_exclusive"] and not old_ else
+                                 "Anyone else who wants to use the photos needs their own license from me.") if x_) if places else
+                             "The people photographed share this license."
+
+                             + (" It is permanent, and you may crop the photos or apply filters for these uses." if not old_
+                                and not ag.get("lic_scope") and C.fill(s["type"], "license_use") == C.DEFAULT_POLICY["license_use"]
+                                else "")
+                             + " Anything else, such as selling the photos or"
+                             + (" using them to advertise a business," if C.fill(s["type"], "license_use")
+                                == C.DEFAULT_POLICY["license_use"] else " licensing them to others,")
+                             + " needs my written permission."),
+              "PRINT RELEASE": ("" if places else f"This is a print release: any print lab may print these photos for"
+                                                  f" {s['household']} and the people photographed.")}
+    kept_ = kept_words(doc_, sid, s["type"])
+    sections = wording.sections(kept_ or own_wording(doc_, s["type"]), values)
+    organizer_ = event_rights_agreed(s)
+    if organizer_:
+        facts[0] = ("Client", s["household"])
+        sections = [("The photos", organizer_), ("Portfolio", portfolio if realestate else favorites)] + (
+            [] if realestate else [("Printing", "If a print lab asks whether you may print these photos, show them this"
+                                                " page: they belong to you.")])
+    if s["event_id"]:
+        ev_ = q("SELECT * FROM events WHERE id=?", (s["event_id"],), one=True)
+        rights_ = event_rights_text(s["event_id"]) or (
+            C.EVENT_RIGHTS_PEOPLE["families"] if ev_ and event_nouns(ev_)[0] == "person" else
+            "I keep the copyright in the event photos. Each family receives a permanent personal license to its own"
+            " photos and to group photos that include its child.")
+        sections = [("Your photos", rights_), ("Printing", values["PRINT RELEASE"] or
+                     f"This is a print release: any print lab may print these photos for {s['household']}.")]
+    company = company_of(s["household_id"])
+    return dict(doc=doc_, s=s, company=company, head=(name_studio or photographer).upper(),
+                title="Photo License" if realestate else "Copyright Transfer", facts=facts, sections=sections,
+                photographer=photographer,
+                contacts=[n_ + (f", for {company}" if company else "")
+                          for n_ in (agreement_signers(plan_head(sid))[1] or [adults[0]["name"] if adults else ""])],
+                draft=not (kept_ or doc_reviewed(doc_, s["type"])))
+
+def session_client_signers(sid):
+
+    head = plan_head(sid)
+    rows, names = agreement_signers(head)
+    got = [(r_["about_person"], r_["pname"]) for r_ in rows if r_["pname"]]
+    if got:
+        return got
+    s_ = q("SELECT household_id, type FROM sessions WHERE id=?", (head,), one=True)
+    if not s_:
+        return []
+    ch = signer_choices(s_["household_id"], agreement_days(head), s_["type"])
+    if ch:
+        return [(ch[0]["id"], ch[0]["name"])]
+    ad = q("""SELECT id, name FROM people WHERE household_id=? AND is_minor=0 AND role IN ('parent','adult')
+              ORDER BY role='parent' DESC, id LIMIT 1""", (s_["household_id"],), one=True)
+    return [(ad["id"], ad["name"])] if ad else []
+
+def guardian_of(p_):
+
+    return next((r_ for r_ in q("""SELECT id, name, email, relation FROM people WHERE household_id=? AND role='parent'
+                                   ORDER BY id""", (p_["household_id"],))
+                 if (r_["relation"] or "").strip().lower() not in NOT_GUARDIAN_REL), None)
+
+def custom_fill(r_, signers=None):
+
+    import wording
+    vals = sdoc_values(r_)
+    text = vals.get("text") or ""
+    photographer, business = setting("photographer_name"), setting("business_name")
+    values = {"PAYMENT": C.payment_text(business), "LAW": setting("governing_law") or "the place where I do business",
+              "RECORDS YEARS": str(C.CLOSED_CLIENT_YEARS)}
+    if photographer or business:
+        values["PHOTOGRAPHER"] = (photographer or business) + (f", working through {business}" if photographer and business else "")
+    session_keys = {k_ for _, fs_ in wording.CUSTOM_FIELDS[1:2] for k_, _ in fs_}
+    if r_["session_id"]:
+        a_ = agreement_ctx(r_["session_id"])
+        values.update({k_: v_ for k_, v_ in agreement_fields(a_).items() if k_ in session_keys})
+    signers = sdoc_signers(r_) if signers is None else signers
+    if signers:
+        values["SIGNER"] = oxford(s_["name"] for s_ in signers)
+    known = {k_ for _, fs_ in wording.CUSTOM_FIELDS for k_, _ in fs_}
+    problems = []
+    for w_ in dict.fromkeys(wording.FIELD.findall(text)):
+        if w_ not in known:
+            problems.append(f"[{w_}] is not a field the app knows: use one from the Fields list, or take off the brackets.")
+        elif w_ in session_keys and not r_["session_id"]:
+            problems.append(f"[{w_}] fills in only on a document tied to a session.")
+        elif w_ == "PHOTOGRAPHER" and w_ not in values:
+            problems.append("[PHOTOGRAPHER] needs your name or your business name, in Settings.")
+        elif w_ == "SIGNER" and w_ not in values:
+            problems.append("[SIGNER] needs someone to sign it: name who signs it first.")
+    return values, problems
+
+def agreement_reference(sid):
+
+    head = plan_head(sid)
+    rows, names = agreement_signers(head)
+    if not rows:
+        return None
+    all_signed = all(r_["status"] == "signed" for r_ in rows)
+    signed = max((r_["signed"] or "" for r_ in rows), default="") if all_signed else ""
+    sent = min((r_["sent"] for r_ in rows if r_["sent"]), default="")
+    booked = (q("SELECT MIN(at) a FROM stage_log WHERE session_id=? AND stage='booked'", (head,), one=True)["a"] or "")[:10]
+    a_ = (signed_copy("agreement", head) if signed else None) or agreement_view(head)
+    signers = []
+    for r_ in rows:
+        name_ = (r_["signer"] or "").strip() or (r_["pname"] or "")
+        if name_:
+            signers.append(dict(name=name_, email=_person_email(r_["about_person"]), person_id=r_["about_person"],
+                                document_id=r_["id"], signed=r_["status"] == "signed"))
+    if not signers:
+        signers = [dict(name=n_, email="", person_id=None, document_id=rows[0]["id"], signed=all_signed) for n_ in names]
+    what = a_.get("type_label") or "session"
+    when = a_.get("shoot_date_long") or ""
+    head_words = f"the session agreement for the {what}" + (f" on {when}" if when else "")
+    said = (f"signed {long_date(signed)}" if signed else f"sent {long_date(sent)}, not signed yet" if sent else
+            f"agreed at booking on {long_date(booked)}, not signed yet" if booked else "not signed yet")
+    return dict(head=head, signed=signed, sent=sent, booked=booked, fingerprint=signed_number(head) if signed else "",
+                words_mark=_fingerprint(a_.get("custom")),
+                total=float(a_.get("total") or 0), plan=bool(a_.get("plan")), what=what, when=when,
+                where=" ".join(str(a_.get("stops") or "").split()),
+                client=a_.get("company") or oxford(s_["name"] for s_ in signers) or a_.get("client") or "",
+                words=f"{head_words} ({said})", said=said[:1].upper() + said[1:], signers=signers)
+
+def addendum_names(sid):
+
+    ref_ = agreement_reference(sid)
+    if not ref_:
+        return None
+    return dict(what=ref_["what"], when=ref_["when"], where=ref_["where"],
+                dated=ref_["signed"] or ref_["sent"] or ref_["booked"] or "",
+                fingerprint=ref_["fingerprint"], words_mark=ref_["words_mark"], total=ref_["total"], plan=ref_["plan"])
+
+def addendum_names_stale(r_):
+
+    if r_["kind"] != "addendum" or r_["status"] == "signed" or not r_["session_id"]:
+        return None
+    was_ = sdoc_values(r_).get("agreement")
+    now_ = addendum_names(r_["session_id"])
+    if not now_ or not isinstance(was_, dict):
+        return None
+
+    moved = (was_.get("words_mark", was_.get("fingerprint")) != now_["words_mark"]
+             or (was_.get("words_mark") and was_.get("fingerprint") and was_["fingerprint"] != now_["fingerprint"]) or abs(float(was_.get("total") or 0) - now_["total"]) > 0.005
+             or (was_.get("when") or "") != (now_["when"] or "")
+             or ("where" in was_ and (was_.get("where") or "") != (now_["where"] or "")))
+    return now_ if moved else None
+
+ADDENDUM_MATCH = "Change the session to match: the addendum doesn't change its date, place, length, or price by itself."
+app.jinja_env.globals["ADDENDUM_MATCH"] = ADDENDUM_MATCH
+
+def addendum_open(r_):
+
+    none_ = dict(open=[], sure=[])
+    if r_["kind"] != "addendum" or r_["status"] != "signed" or not r_["session_id"]:
+        return none_
+    s_ = q("SELECT stage, shoot_date, start_time, stops FROM sessions WHERE id=?", (r_["session_id"],), one=True)
+    if not s_ or s_["stage"] in ("closed", "lost"):
+        return none_
+    vals = sdoc_values(r_)
+    later = [sdoc_values(o_) for o_ in q("SELECT * FROM documents WHERE session_id=? AND kind='addendum' AND status='signed' AND id>?",
+                                         (r_["session_id"], r_["id"]))]
+    want = [k_ for k_ in studiodocs.CHANGE_FIELDS if vals.get(k_) and not any(o_.get(k_) for o_ in later)]
+    was = vals.get("agreement") if isinstance(vals.get("agreement"), dict) else {}
+    old_total = 0.0 if was.get("plan") else float(was.get("total") or 0)
+    said = {"new_date": (s_["shoot_date"] or "")[:10] == vals.get("new_date"),
+            "new_time": (s_["start_time"] or "")[:5] == str(vals.get("new_time") or "")[:5],
+            "new_place": " ".join(str(vals.get("new_place") or "").split()).casefold()
+            in " ".join((s_["stops"] or "").split()).casefold()}
+    if old_total > 0.005:
+        said["price_change"] = abs(totals(r_["session_id"])["quoted"] - old_total) > 0.005
+    return dict(open=[k_ for k_ in want if not said.get(k_)], sure=[k_ for k_ in want if k_ in said and not said[k_]])
+
+app.jinja_env.globals["addendum_open"] = lambda d_: addendum_open(sdoc(d_["id"])) if d_["kind"] == "addendum" and d_["id"] else dict(open=[], sure=[])
+
+CHANGE_NAMES = dict(new_date="the date", new_time="the start time", new_place="the place", hours="the length",
+                    price_change="the price", other="the other change it names")
+
+def addendum_left(d_):
+
+    got = addendum_open(sdoc(d_["id"])) if d_["kind"] == "addendum" and d_["id"] else dict(open=[], sure=[])
+    names = lambda ks_: oxford([CHANGE_NAMES[k_] for k_ in ks_])
+    look = [k_ for k_ in got["open"] if k_ not in got["sure"]]
+    return " ".join(([f"Still different on the session: {names(got['sure'])}."] if got["sure"] else [])
+                    + ([f"Check on the session: {names(look)}."] if look else []))
+
+app.jinja_env.globals["addendum_left"] = addendum_left
+
+def host_changing_words():
+
+    out = []
+    for fn in hooks.host_changing:
+        try:
+            w_ = fn()
+        except Exception:
+            app.logger.exception("host_changing")
+            continue
+        out += [str(w_)] if w_ else []
+    return out
+
+app.jinja_env.globals["host_changing_words"] = host_changing_words
+
+def _agreement_words(n_):
+
+    return ("the session agreement" + (f" dated {long_date(n_['dated'])}" if n_.get("dated") else "")
+            + f" for the {n_['what']}" + (f" on {n_['when']}" if n_.get("when") else ""))
+
+def acceptance_quote(r_):
+
+    vid = sdoc_values(r_).get("quote")
+    if not is_id(str(vid or "")) or not q("SELECT 1 FROM quote_versions WHERE id=? AND session_id=?",
+                                          (int(vid), r_["session_id"]), one=True):
+        return None
+    return quote_version(int(vid))
+
+def acceptance_waiting(r_):
+
+    return _acceptance_why(r_)[1]
+
+def _acceptance_why(r_):
+
+    vals = sdoc_values(r_)
+    vid = int(vals["quote"]) if is_id(str(vals.get("quote") or "")) else 0
+    v_ = q("SELECT * FROM quote_versions WHERE id=? AND session_id=?", (vid, r_["session_id"]), one=True)
+    no = vals.get("no") or (quote_no(vid) if v_ else "")
+    if not v_:
+        return "quote_gone", "The quote it accepts is no longer on the session: remove this."
+    newer = q("SELECT id FROM quote_versions WHERE session_id=? AND id>? ORDER BY id DESC LIMIT 1", (r_["session_id"], vid),
+              one=True)
+    if newer:
+        return "replaced", (f"Quote {no} was replaced by quote {quote_no(newer['id'])}: remove this, and add the acceptance"
+                            f" of quote {quote_no(newer['id'])}.")
+    rp_ = replacing(r_["session_id"])
+    if rp_ and (vid == rp_["old_vid"] or (v_["at"] or "") < rp_["at"]):
+        return "replaced", (f"Quote {no} was canceled to replace it: remove this, and add the acceptance of the new quote"
+                            " once it is numbered.")
+    lines, total = quote_lines_now(r_["session_id"])
+    if not _still_says(r_["session_id"], v_, lines, total):
+        return "quote_changed", f"The session's quote changed since quote {no}: prepare the new quote, and have that one signed."
+    return None, ""
+
+def quote_accepted(r_, day):
+
+    sid, vals = r_["session_id"], sdoc_values(r_)
+    x("UPDATE tasks SET done=?, outcome='done' WHERE session_id=? AND title='Client said yes' AND done IS NULL", (day, sid))
+    vid = int(vals["quote"]) if is_id(str(vals.get("quote") or "")) else None
+    if vid and not quote_sent_on(vid):
+        _mark_quote_sent(vid, sid)
+        x("UPDATE tasks SET done=?, outcome='done' WHERE session_id=? AND title=? AND done IS NULL",
+          (day, sid, SEND_TASKS["quote"]))
+    s_ = q("SELECT stage FROM sessions WHERE id=?", (sid,), one=True)
+    if s_ and s_["stage"] in ("inquiry", "quoted"):
+        move_on(sid, "booked", f"the client signed the acceptance of quote {vals.get('no') or ''}".strip())
+    rp_ = replacing(sid)
+    if vid and rp_ and s_ and s_["stage"] not in ("inquiry", "quoted", "closed", "lost") and vid != rp_["old_vid"]:
+        _rebook_on(sid, rp_, vid)
+
+def sdoc_signers(r_):
+
+    k_ = studiodocs.kind(r_["kind"])
+    done = r_["status"] == "signed"
+    if k_.signs == "agreement signers":
+        ref_ = agreement_reference(r_["session_id"]) if r_["session_id"] else None
+        return [dict(s_, document_id=r_["id"], signed=done) for s_ in (ref_["signers"] if ref_ else [])]
+    if k_.signs == "studio":
+        return []
+    if k_.signs == "client" or (k_.signs == "chosen" and r_["session_id"] and sdoc_values(r_).get("signs") == "client"):
+        if not r_["session_id"]:
+            return []
+        return [dict(name=n_, email=_person_email(pid_), person_id=pid_, document_id=r_["id"], signed=done)
+                for pid_, n_ in session_client_signers(r_["session_id"])]
+    if k_.signs == "subject":
+        p_ = q("SELECT * FROM people WHERE id=?", (r_["about_person"],), one=True) if r_["about_person"] else None
+        typed = (r_["signer"] or "").strip()
+        if typed:
+            return [dict(name=typed, email=(r_["signer_email"] or "").strip(), person_id=None, document_id=r_["id"],
+                         signed=done)]
+        if not p_:
+            return []
+        day_ = (q("SELECT shoot_date FROM sessions WHERE id=?", (r_["session_id"],), one=True) or {"shoot_date": None})["shoot_date"]
+        if minor_on(p_, day_):
+            g_ = guardian_of(p_)
+            return [dict(name=g_["name"], email=(g_["email"] or "").strip(), person_id=g_["id"], document_id=r_["id"],
+                         signed=done)] if g_ else []
+        return [dict(name=p_["name"], email=(p_["email"] or "").strip(), person_id=p_["id"], document_id=r_["id"], signed=done)]
+    p_ = q("SELECT name, email FROM people WHERE id=?", (r_["about_person"],), one=True) if r_["about_person"] else None
+    name_ = (r_["signer"] or "").strip() or (p_["name"] if p_ else "")
+    email_ = (r_["signer_email"] or "").strip() or (((p_["email"] or "").strip()) if p_ else "")
+    return [dict(name=name_, email=email_, person_id=r_["about_person"], document_id=r_["id"], signed=done)] if name_ else []
+
+def sdoc_names_signer(r_):
+
+    k_ = studiodocs.kind(r_["kind"])
+    return k_.signs == "named" or (k_.signs == "chosen" and (not r_["session_id"] or sdoc_values(r_).get("signs") == "named"))
+
+def _a(role):
+    return ("an " if role[:1] in "aeiou" else "a ") + role
+
+def sdoc_view(did, row=None):
+
+    import wording
+    r_ = row or sdoc(did)
+    base = dict(did=did, kind=r_["kind"], unsigned=r_["status"] != "signed", status=r_["status"],
+                back=url_for("sdoc_page", did=did), pdf_url=url_for("sdoc_pdf", did=did),
+                signed_on=long_date(r_["signed"]) if r_["status"] == "signed" else "",
+                signed_at=r_["signed"] if r_["status"] == "signed" else "",
+                signed_source=r_["signed_source"] or "")
+    if r_["status"] == "signed" and r_["signed_copy"]:
+        try:
+            v = json.loads(r_["signed_copy"])
+        except ValueError:
+            v = None
+        if isinstance(v, dict):
+            v.update(base, approve=None)
+            v["custom"] = Markup(v.get("custom") or "")
+            return v
+    k_ = studiodocs.kind(r_["kind"])
+    vals = sdoc_values(r_)
+    s_ = session_full(r_["session_id"]) if r_["session_id"] else None
+    photographer = setting("photographer_name") or "[YOUR NAME]"
+    business = setting("business_name")
+    me = photographer + (f", working through {business}" if business else "")
+    signers = sdoc_signers(r_)
+    facts, values, letter, stype, holes, quote_ = [], {}, None, None, [], None
+    if r_["kind"] == "addendum":
+
+        live_ = agreement_reference(r_["session_id"]) if r_["session_id"] else None
+        ref_ = vals.get("agreement") if isinstance(vals.get("agreement"), dict) else None
+        ref_ = ref_ or (addendum_names(r_["session_id"]) if live_ else None)
+        facts.append(("Client", (live_ or {}).get("client") or (s_["household"] if s_ else "")))
+        if ref_:
+            facts.append(("Agreement", f"{ref_['what'][:1].upper() + ref_['what'][1:]}" + (f", {ref_['when']}" if ref_["when"] else "")
+                          + (f". Dated {long_date(ref_['dated'])}." if ref_.get("dated") else ".")))
+
+            number_ = ref_.get("fingerprint") if "words_mark" in ref_ or r_["sent"] or r_["status"] != "needed" else ""
+            if number_:
+                facts.append(("Its fingerprint", number_))
+        hours = vals.get("hours")
+        if hours:
+            facts.append(("Added time", f"{hours:g} hour" + ("" if hours == 1 else "s")))
+        if vals.get("new_date"):
+            facts.append(("New date", long_date(vals["new_date"])))
+        if vals.get("new_time"):
+            facts.append(("New start time", clock(vals["new_time"])))
+        if vals.get("new_place"):
+            facts.append(("New place", vals["new_place"]))
+        change = float(vals.get("price_change") or 0)
+        pay_ = ""
+        if abs(change) > 0.005:
+            new_total = round(float(ref_["total"] or 0) + change, 2) if ref_ and not ref_.get("plan") and float(ref_.get("total") or 0) > 0.005 else None
+            facts.append(("Price change", f"{money(abs(change))} {'more' if change > 0 else 'less'}"))
+            if new_total is not None:
+                facts.append(("New price", money(new_total)))
+            to_ = f", to {money(new_total)}" if new_total is not None else ""
+            pay_ = (f"The price goes up by {money(change)}{to_}. The added amount is due with the balance, as the agreement"
+                    " sets out." if change > 0 else
+                    f"The price goes down by {money(-change)}{to_}. If you have already paid more than the new price, I"
+                    " refund the difference within 14 days.")
+        if vals.get("other"):
+            facts.append(("Other changes", vals["other"]))
+        values = {"AGREEMENT": _agreement_words(ref_) if ref_ else "the session agreement",
+                  "CLIENT": (agreement_guardian_words(live_["head"])[1] if live_ else "") or (live_ or {}).get("client") or (s_["household"] if s_ else "you"),
+                  "PHOTOGRAPHER": me, "PAYMENT": pay_}
+    elif r_["kind"] == "associate":
+        role = vals.get("role") or studiodocs.ROLES[0]
+        name_ = signers[0]["name"] if signers else ""
+        studio_ = business or photographer
+        covers = []
+        if s_:
+            place_ = next((l_.strip() for l_ in (s_["stops"] or "").splitlines() if l_.strip()), "")
+            covers.append(f"the {C.doc_label(s_['type'])}" + (f" on {long_date(s_['shoot_date'])}" if s_["shoot_date"] else "")
+                          + (f" at {place_}" if place_ else ""))
+        covers += [l_.strip() for l_ in (vals.get("work") or "").splitlines() if l_.strip()]
+        pay = vals.get("pay")
+        paid_when = vals.get("paid_when") or ""
+        pay_words = ((f"{money(pay)} {vals.get('pay_per') or studiodocs.PAY_PER[0]}" if pay not in (None, "") else
+                      "the amount we agree on in writing before each session") + (f", {paid_when}" if paid_when else ""))
+        days = int(vals.get("files_days") or 3)
+        facts = [("Studio", me), ("Works with the studio", name_ or "Not named yet"), ("Works as", role.capitalize()),
+                 ("Covers", (lambda c_: c_[:1].upper() + c_[1:])("; ".join(covers)) if covers else "Not set yet"), ("Pay", pay_words[:1].upper() + pay_words[1:]),
+                 ("Files handed over", f"Within {days} day{'s' if days != 1 else ''} after each session")]
+        values = {"STUDIO": me, "ASSOCIATE": name_ or "the person named below", "ROLE": _a(role),
+                  "WORK": oxford(_lead_lower(c_, _typed_before(r_, c_)) for c_ in covers) if covers else "the dates and sessions we agree on in writing",
+                  "PAY": pay_words, "FILES DAYS": f"{days} day{'s' if days != 1 else ''}",
+                  "CREDIT": vals.get("credit") or (f"{name_}, {role} for {studio_}" if name_ else f"{role.capitalize()} for {studio_}"),
+                  "LAW": setting("governing_law") or "the place where the studio does business"}
+    elif r_["kind"] == "quote":
+        quote_ = acceptance_quote(r_)
+    elif r_["kind"] in ("license", "transfer"):
+        lt = copyright_letter(r_["session_id"], doc=r_["kind"])
+        letter = {k2_: lt[k2_] for k2_ in ("head", "title", "facts", "sections", "photographer", "draft")}
+        letter["company"] = lt["company"]
+        stype = lt["s"]["type"]
+        facts = lt["facts"]
+    elif r_["kind"] == "vendor":
+        name_ = signers[0]["name"] if signers else ""
+        biz = vals.get("business") or ""
+        studio_ = business or photographer
+        if s_ and vals.get("photos") != studiodocs.VENDOR_PHOTOS[1]:
+            what = f"the photos from the {C.doc_label(s_['type'])}" + (f" on {long_date(s_['shoot_date'])}" if s_["shoot_date"] else "")
+        else:
+            what = _lead_lower(vals.get("chosen") or "", _typed_before(r_, vals.get("chosen") or "")) or "the photos described above"
+        uses = [u_ for k2_, u_ in (("web", "on your business's website and social media"),
+                                   ("print", "in your printed marketing, such as brochures, cards, ads, and displays"))
+                if vals.get(k2_)]
+        days = int(vals.get("takedown_days") or 7)
+        credit = vals.get("credit") or f"Photo: {studio_}"
+        facts = [("Studio", me), ("Vendor", biz or "Not filled in yet"), ("Signs for the vendor", name_ or "Not named yet")]
+        if s_:
+            facts.append(("Session", f"{s_['household']}, {C.doc_label(s_['type'])}" + (f", {long_date(s_['shoot_date'])}" if s_["shoot_date"] else "")))
+        facts += [("Photos", what[:1].upper() + what[1:]),
+                  ("May be used", "; ".join(u_[:1].upper() + u_[1:] for u_ in uses) if uses else "Not chosen yet"),
+                  ("Contests", "Yes" if vals.get("contests") else "No"), ("Credit line", credit),
+                  ("Taken down within", f"{days} day{'s' if days != 1 else ''}")]
+        values = {"STUDIO": me, "VENDOR": (f"{name_}, for {biz}" if name_ and biz else biz or name_ or "the vendor named above"),
+                  "PHOTOS": what, "USES": oxford(uses) if uses else "only as we agree in writing",
+                  "CONTESTS": ("You may enter them in contests and awards, naming the studio as the photographer." if vals.get("contests")
+                               else "You may not enter them in contests or awards."),
+                  "CREDIT": credit, "TAKEDOWN DAYS": f"{days} day{'s' if days != 1 else ''}",
+                  "LAW": setting("governing_law") or "the place where the studio does business"}
+    elif r_["kind"] == "consent":
+        p_ = q("SELECT * FROM people WHERE id=?", (r_["about_person"],), one=True) if r_["about_person"] else None
+        who = p_["name"] if p_ else "the person photographed"
+        day_ = s_["shoot_date"] if s_ else None
+        minor = bool(p_ and minor_on(p_, day_))
+        occasion = (f"the {C.doc_label(s_['type'])}" + (f" on {long_date(s_['shoot_date'])}" if s_["shoot_date"] else "")) if s_ else "the session"
+        choices = [(lab_, bool(vals.get(k2_))) for k2_, lab_ in (("website", "On the photographer's website and portfolio"),
+                                                                  ("social", "On social media"),
+                                                                  ("print", "In print and on display"),
+                                                                  ("contests", "In contests and publications"))]
+        signer_ = signers[0]["name"] if signers else ""
+        facts = [("Photographed", who), ("Session", (s_["household"] + ", " + occasion[4:]) if s_ else "")]
+        if minor:
+            facts.append(("Signed by", (signer_ + ", parent or guardian") if signer_ else "A parent or guardian"))
+        facts += [(lab_, "Yes" if yes_ else "No") for lab_, yes_ in choices]
+        values = {"PERSON": who, "PHOTOGRAPHER": me, "OCCASION": occasion,
+                  "CHOICES": "\n".join(f"{lab_}: {'yes' if yes_ else 'no'}." for lab_, yes_ in choices),
+                  "GUARDIAN": (f"{who} is under {majority_age()}. I am {who}'s parent or legal guardian, I make these choices"
+                               f" for them, and I may change them later as this form says." if minor else "")}
+    elif r_["kind"] == "waiver":
+        p_ = q("SELECT * FROM people WHERE id=?", (r_["about_person"],), one=True) if r_["about_person"] else None
+        who = p_["name"] if p_ else "the person taking part"
+        minor = bool(p_ and minor_on(p_, s_["shoot_date"] if s_ else None))
+        place_ = next((l_.strip() for l_ in ((s_["stops"] or "") if s_ else "").splitlines() if l_.strip()), "")
+        occasion = ((f"the {C.doc_label(s_['type'])}" + (f" on {long_date(s_['shoot_date'])}" if s_["shoot_date"] else "")
+                     + (f" at {place_}" if place_ else "")) if s_ else "the session")
+        risks = [w_ for k2_, w_ in studiodocs.WAIVER_RISKS if vals.get(k2_)]
+        risks += [l_.strip() for l_ in (vals.get("other_risks") or "").splitlines() if l_.strip()]
+        signer_ = signers[0]["name"] if signers else ""
+        activity = (vals.get("activity") or "").strip()
+        facts = [("Taking part", who)]
+        if s_:
+            facts.append(("Session", f"{s_['household']}, {C.doc_label(s_['type'])}"
+                          + (f", {long_date(s_['shoot_date'])}" if s_["shoot_date"] else "")))
+        if place_:
+            facts.append(("Where", place_))
+        if minor:
+            facts.append(("Signed by", (signer_ + ", parent or guardian") if signer_ else "A parent or guardian"))
+        if vals.get("emergency"):
+            facts.append(("Emergency contact", vals["emergency"]))
+        values = {"PARTICIPANT": who, "PHOTOGRAPHER": me, "OCCASION": occasion,
+                  "ACTIVITY": (activity[:1].upper() + activity[1:] + ("" if activity[-1:] in ".!?" else ".")) if activity else "",
+                  "RISKS": "\n".join(f"- {_lead_lower(r2_, _typed_before(r_, r2_))}" for r2_ in risks),
+                  "EMERGENCY": (f"In an emergency, the photographer may also call {vals['emergency']}."
+                                if vals.get("emergency") else ""),
+                  "LAW": setting("governing_law") or "the place where the photographer does business",
+                  "GUARDIAN": (f"{who} is under {majority_age()}. I am {who}'s parent or legal guardian, I agree to this"
+                               f" form for them, and I make the statements in it on their behalf." if minor else "")}
+    elif r_["kind"] == "custom":
+        values, holes = custom_fill(r_, signers)
+        if s_:
+            facts.append(("Client", s_["household"]))
+            facts.append(("Session", C.doc_label(s_["type"]) + (f", {long_date(s_['shoot_date'])}" if s_["shoot_date"] else "")))
+    studio_signs = studiodocs.studio_signs(r_["kind"], vals)
+    _, at_time, at_day = studio_signed_words(r_["studio_signed"])
+    studio = dict(signs=studio_signs, name=r_["studio_name"] or "", at=r_["studio_signed"] or "",
+                  on=long_date(at_day) if at_day else "", time=at_time, day=at_day)
+    out = dict(base, title=studiodocs.title(r_["kind"], vals), name=k_.name, photographer=photographer, business=business,
+               signers=signers, studio=studio, session_id=r_["session_id"], client=s_["household"] if s_ else "",
+               approve=dict(doc=r_["kind"], type=None) if r_["status"] != "signed" else None)
+    if r_["kind"] == "quote":
+        out.update(quote=quote_, facts=[], custom="", reviewed=bool(quote_ and quote_["reviewed"]),
+                   review=quote_["review"] if quote_ else "", approve=None)
+        return out
+    if letter is not None:
+        out.update(letter=letter, facts=facts, custom="", reviewed=not letter["draft"], review=review_url(r_["kind"], stype),
+                   approve=dict(doc=r_["kind"], type=stype) if r_["status"] != "signed" else None)
+        return out
+    if r_["kind"] == "custom":
+        out.update(custom=wording.render(vals.get("text") or "", values), reviewed=bool(vals.get("reviewed")),
+                   review=url_for("sdoc_wording", did=did), approve=None, holes=holes)
+    else:
+        kept_ = kept_words(r_["kind"], did)
+        out.update(custom=wording.render(kept_ or own_wording(r_["kind"]), values), reviewed=kept_reviewed(r_["kind"], did) or doc_reviewed(r_["kind"]),
+                   review=review_url(r_["kind"]))
+    out["facts"] = [f_ for f_ in facts if f_[1]]
+    return out
+
+def sdoc_render(v, pdf=True, **kw):
+
+    if v.get("letter"):
+        lt_ = v["letter"]
+        contacts = [s_["name"] + (f", for {lt_['company']}" if lt_.get("company") else "") for s_ in v.get("signers") or []]
+        sig = dict(name=v["studio"]["name"] if v["studio"].get("at") else "",
+                   on=_short_day(v["studio"].get("day") or v["studio"]["at"]) if v["studio"].get("at") else "",
+                   contacts=contacts or ([""] if v["kind"] == "license" else []),
+                   signed_on=_short_day(v["signed_at"]) if v.get("signed_at") else "")
+        return render_template("copyright_letter.html", **{k_: lt_[k_] for k_ in ("head", "title", "facts", "sections",
+                                                                                   "photographer", "draft")},
+                               sig=sig, v=v, screen=not pdf, **kw)
+    if v["kind"] == "quote":
+        if not v.get("quote"):
+            abort(404)
+        accept = dict(no=v["quote"]["no"], signers=v.get("signers") or [], signed_on=v.get("signed_on") or "",
+                      company=v["quote"].get("client_company") or "")
+        return render_template("quote_doc.html", v=v["quote"], pdf=pdf, accept=accept, sv=v, **kw)
+    return render_template("studio_doc.html", v=v, pdf=pdf, **kw)
+
+def _short_day(iso):
+
+    try:
+        d_ = date.fromisoformat(str(iso)[:10])
+    except ValueError:
+        return ""
+    return f"{d_.month}/{d_.day}/{d_.year}"
+
+def sdoc_html(did, pdf=True):
+
+    return sdoc_render(sdoc_view(did), pdf=pdf)
+
+def sdoc_print_hash(did):
+
+    v_ = sdoc_view(did)
+    v_["studio"] = dict(v_["studio"], name="", at="", on="", time="", day="")
+    v_["reviewed"] = True
+    if isinstance(v_.get("letter"), dict):
+        v_["letter"] = dict(v_["letter"], draft=False)
+    if isinstance(v_.get("quote"), dict):
+        v_["quote"] = dict(v_["quote"], reviewed=True)
+    try:
+        return pagemark.says(sdoc_render(v_, pdf=True))
+    except NotFound:
+        return ""
+
+def _carry_print_marks():
+
+    for r_ in q("SELECT id, kind, studio_print, sent_print FROM documents WHERE status!='signed' AND (COALESCE(studio_print, '')!='' "
+                "OR COALESCE(sent_print, '')!='')"):
+        old = [c_ for c_ in ("studio_print", "sent_print") if r_[c_] and ":" not in r_[c_]]
+        if not old or not studiodocs.is_studio(r_["kind"]):
+            continue
+        try:
+            now_ = sdoc_print_hash(r_["id"])
+        except Exception:
+            app.logger.exception("what document %s says", r_["id"])
+            continue
+        for c_ in old if now_ else ():
+            x("UPDATE documents SET " + dbmod.ident(c_) + "=? WHERE id=?", (now_, r_["id"]))
+
+def sdoc_drift(r_):
+
+    if not r_ or not studiodocs.is_studio(r_["kind"]) or r_["status"] == "signed":
+        return None, {}
+    studio_ = bool(r_["studio_signed"] and r_["studio_print"])
+    sent_ = bool(r_["sent"] and r_["sent_print"])
+    if not (studio_ or sent_):
+        return None, {}
+    now_ = sdoc_print_hash(r_["id"])
+    if studio_ and pagemark.moved(r_["studio_print"], now_):
+        return "studio", dict(studio_name="", studio_signed=None, studio_print="", sent=None, sent_print="", status="needed")
+    if sent_ and pagemark.moved(r_["sent_print"], now_):
+        return "sent", dict(sent=None, sent_print="", status="needed")
+    return None, {}
+
+def sdoc_shown(did):
+
+    r_ = sdoc(did)
+    what, cols = sdoc_drift(r_)
+    if not what:
+        return r_, ""
+    return {**dict(r_), **cols}, ("It has changed since you sent it. Send it again." if what != "studio" else
+                                  "It has changed since you signed it. Sign it again" + (", then send it again." if r_["sent"]
+                                                                                         else "."))
+
+def sdoc_settle(did):
+
+    r_ = q("SELECT * FROM documents WHERE id=?", (did,), one=True)
+    what, cols = sdoc_drift(r_)
+    if not what:
+        return []
+    if what == "studio":
+        took = ["the studio's signature was taken off: sign it again"] + (["it needs sending again"] if r_["sent"] else [])
+        since = "the studio signed it"
+    else:
+        took, since = ["it needs sending again"], "it was sent"
+    if r_["session_id"] and (q("SELECT archived FROM sessions WHERE id=?", (r_["session_id"],), one=True) or {"archived": 0}
+                             )["archived"]:
+        return took
+    x("UPDATE documents SET " + ", ".join(dbmod.ident(k_) + "=?" for k_ in cols) + " WHERE id=?", (*cols.values(), did))
+    _sdoc_audit(r_, f"The {_sdoc_name(r_)} reads differently now than when {since}: " + " and ".join(took))
+    return took
+
+def sdoc_waiting(r_):
+
+    return sdoc_waiting_why(r_)[1]
+
+WAITING_CODES = ("event_letter", "wrong_letter", "no_words", "no_signer", "unfilled_field", "quote_gone", "replaced",
+                 "quote_changed", "no_agreement", "stale", "incomplete", "studio_first")
+
+def sdoc_waiting_why(r_):
+
+    k_ = studiodocs.kind(r_["kind"])
+    vals = sdoc_values(r_)
+    if r_["kind"] in ("license", "transfer"):
+        lt_ = q("SELECT event_id FROM sessions WHERE id=?", (r_["session_id"],), one=True) if r_["session_id"] else None
+        if not lt_ or lt_["event_id"]:
+            return "event_letter", "A family at a group event receives the event's own license letter: it is not signed."
+        if r_["kind"] == "license" and not licensed(r_["session_id"]):
+            return "wrong_letter", ("This session's client receives the copyright, not a license: remove this and add the"
+                                    " copyright transfer.")
+        if r_["kind"] == "transfer" and photo_owner(r_["session_id"]) == "custom":
+            return "wrong_letter", ("This event has ownership terms in your own words: remove this and add the photo"
+                                    " license, which says them.")
+        if r_["kind"] == "transfer" and licensed(r_["session_id"]):
+            return "wrong_letter", "You keep the copyright for this session: remove this and add the photo license."
+    if r_["kind"] == "custom":
+        if not (vals.get("text") or "").strip():
+            return "no_words", "Write it first."
+        import wording
+        if wording.CUSTOM_STARTER in " ".join(vals["text"].split()):
+            return "no_words", f'Write what is agreed first. It still says "{wording.CUSTOM_STARTER}"'
+        if not sdoc_signers(r_):
+            return "no_signer", ("First, name who signs it." if sdoc_names_signer(r_) else
+                                 "Add an adult to the client's record first: they sign it.")
+        problems = custom_fill(r_)[1]
+        if problems:
+            return "unfilled_field", " ".join(problems)
+    if r_["kind"] == "quote":
+        code, why = _acceptance_why(r_)
+        if why:
+            return code, why
+    if k_.signs == "agreement signers":
+        if not r_["session_id"] or not agreement_reference(r_["session_id"]):
+            return "no_agreement", "This session has no agreement for it to change."
+        if addendum_names_stale(r_):
+            return "stale", ("The agreement it changes reads differently now than when this addendum was made (its wording,"
+                             " price, date or place): open the addendum and save it, so it names the agreement as it"
+                             " reads now.")
+        minor_, for_ = agreement_guardian_words(plan_head(r_["session_id"]))
+        if minor_ and not for_:
+            return "no_signer", (f"{minor_} is a minor: add a parent or guardian to the client's record first. They sign"
+                                 " this for them, as they do the agreement.")
+        if not studiodocs.has_change(vals):
+            return "incomplete", "Fill in at least one change first."
+    elif k_.signs == "subject" and not sdoc_signers(r_):
+        p_ = q("SELECT name FROM people WHERE id=?", (r_["about_person"],), one=True) if r_["about_person"] else None
+        return "no_signer", (f"{p_['name']} is a minor: add a parent or guardian to the client's record, or type who signs"
+                             " for them." if p_ else "Type who signs it first.")
+    elif k_.signs == "client" and not sdoc_signers(r_):
+        return "no_signer", "Add an adult to the client's record first: they sign it."
+    elif k_.signs != "studio" and not sdoc_signers(r_):
+        return "no_signer", "First, name who signs it."
+    if r_["kind"] == "waiver" and not ((vals.get("other_risks") or "").strip()
+                                       or any(vals.get(k2_) for k2_, _ in studiodocs.WAIVER_RISKS)):
+        return "incomplete", "Tick or write at least one risk first."
+    if r_["kind"] == "associate" and not r_["session_id"] and not (vals.get("work") or "").strip():
+        return "incomplete", "Fill in the dates or sessions it covers first."
+    if r_["kind"] == "vendor":
+        if not (vals.get("business") or "").strip():
+            return "incomplete", "Fill in their business first."
+        if not r_["session_id"] and not (vals.get("chosen") or "").strip():
+            return "incomplete", "Describe the photos they receive under The photos, in words, first."
+        if vals.get("photos") == studiodocs.VENDOR_PHOTOS[1] and not (vals.get("chosen") or "").strip():
+            return "incomplete", "Say which photos they receive first."
+        if not (vals.get("web") or vals.get("print") or vals.get("contests")):
+            return "incomplete", "Choose at least one way they may use the photos first."
+        if not vals.get("agreed") and not _vendor_out_before_20(r_):
+            return "incomplete", ("Ask the client first: tick that they, and everyone who can be recognized in the photos,"
+                                  " agreed in writing to this use.")
+    if studiodocs.studio_signs(r_["kind"], vals) and not r_["studio_signed"]:
+        return "studio_first", "Sign it for the studio first: the studio signs before the other side."
+    return None, ""
+
+def _vendor_out_before_20(r_):
+
+    try:
+        was = json.loads(setting("vendor_out_before_20") or "[]")
+    except ValueError:
+        was = []
+    return r_["id"] in was and bool(r_["sent"] or r_["studio_signed"])
+
+def _sdoc_audit(r_, words, **kw):
+
+    hid_ = None
+    if not r_["session_id"] and r_["about_person"]:
+        p_ = q("SELECT household_id FROM people WHERE id=?", (r_["about_person"],), one=True)
+        hid_ = p_["household_id"] if p_ else None
+    audit(words, sid=r_["session_id"], hid=hid_, **kw)
+
+def _sdoc_back(r_, default=None):
+    return safe_back(request.form.get("back")) or default or url_for("sdoc_page", did=r_["id"])
+
+def sdoc_copy(did):
+
+    v_ = dict(sdoc_view(did))
+    for k_ in ("back", "pdf_url", "approve", "review", "unsigned", "status", "signed_on", "signed_at", "signed_source", "did"):
+        v_.pop(k_, None)
+    v_["custom"] = str(v_.get("custom") or "")
+    v_["signers"] = [dict(s_, signed=True) for s_ in v_.get("signers") or []]
+    v_["signed_logo"] = keep_signed_logo()
+    if isinstance(v_.get("quote"), dict):
+        sid_ = v_["quote"].get("schedule_id")
+        v_["quote"] = dict(v_["quote"], price_list=sched_name(sid_).lower() if not sched_code(sid_) else
+                           f"{sched_name(sid_)} ({sched_code(sid_)})", prices_sample=bool(sid_) and not prices_approved(sid_),
+                           signed_logo=v_["signed_logo"])
+    return json.dumps(v_, default=str)
+
+def _how_signed(source):
+
+    return ", on paper" if source == SDOC_PAPER else f" ({source})"
+
+TYPED_BEFORE = "typed_as_before"
+
+def _typed_items(r_):
+
+    vals = sdoc_values(r_)
+    lines = [str(vals.get(k_) or "") for k_ in {"associate": ("work",), "vendor": ("chosen",), "waiver": ("other_risks",)}[r_["kind"]]]
+    return [l_.strip() for v_ in lines for l_ in (v_.splitlines() if r_["kind"] != "vendor" else [v_]) if l_.strip()]
+
+def _typed_mark(text):
+    return hashlib.sha256(text.strip().encode()).hexdigest()[:12]
+
+def _keep_typed_before():
+
+    if setting(TYPED_BEFORE, None) is None:
+        out = {}
+        early = _setting_dict("typed_before") if setting("typed_before", None) is not None else None
+        for r_ in q("SELECT * FROM documents WHERE kind IN ('associate','vendor','waiver')"):
+            marks = [_typed_mark(t_) for t_ in _typed_items(r_) if _lead_lower(t_, True) != _lead_lower(t_)]
+            if marks and (early is None or str(r_["id"]) in early):
+                out[str(r_["id"])] = marks
+        _put_setting(TYPED_BEFORE, json.dumps(out))
+
+def _typed_before(r_, text):
+
+    if setting(TYPED_BEFORE, None) is None:
+        return True
+    return _typed_mark(text) in _setting_dict(TYPED_BEFORE).get(str(r_["id"]), ())
+
+def _lead_lower(text, before=False):
+
+    if before:
+        return text[:1].lower() + text[1:] if text[:1].isupper() and not text[1:2].isupper() else text
+    first = text.split(" ", 1)[0]
+    return first.lower() + text[len(first):] if first in LEAD_WORDS else text
+
+LEAD_WORDS = {"The", "A", "An", "All", "Any", "Every", "Each", "Both", "Some", "Our", "My", "Your", "Their"}
+
+def sdoc_mark_signed(did, source, day=None):
+
+    r_ = sdoc(did)
+    if r_["status"] == "signed":
+        return "It is already marked signed."
+    took_ = sdoc_settle(did)
+    if took_:
+        return ("It reads differently now than when it was signed for the studio or sent, so the copy that was signed is"
+                " not this one: " + " and ".join(took_) + ".")
+    why = sdoc_waiting(r_)
+    if why:
+        return why
+    day = (day or today().isoformat())[:10]
+    if not _past_day(day):
+        return "A signing date can't be in the future."
+    studio_day = studio_signed_words(r_["studio_signed"])[2]
+    if studio_day and day < studio_day:
+        return f"The studio signed it on {nice(studio_day)}: the other signature can't be dated earlier."
+    copy_ = sdoc_copy(did)
+    source = " ".join(str(source or SDOC_PAPER).split())[:200] or SDOC_PAPER
+    took = db().execute("""UPDATE documents SET status='signed', signed=?, sent=COALESCE(sent, ?), signed_source=?,
+                           signed_copy=? WHERE id=? AND status!='signed'""", (day, day, source, copy_, did)).rowcount
+    _commit()
+    if not took:
+        return "It is already marked signed."
+    who = oxford(s_["name"] for s_ in sdoc_signers(r_))
+    total_ = f"; its total {money(float(sdoc_values(r_).get('total') or 0))}" if r_["kind"] == "quote" else ""
+    _sdoc_audit(r_, f"Marked the {_sdoc_name(r_)} signed" + (f" by {who}" if who else "")
+                + (f" on {nice(day)}" if day != today().isoformat() else "") + _how_signed(source) + total_)
+    if r_["kind"] == "quote":
+        quote_accepted(r_, day)
+    return ""
+
+@app.get("/documents")
+def documents_list():
+
+    rows = q("""SELECT d.*, p.name AS pname, h.name AS household, s.shoot_date FROM documents d
+                LEFT JOIN people p ON p.id=d.about_person LEFT JOIN sessions s ON s.id=d.session_id
+                LEFT JOIN households h ON h.id=s.household_id
+                WHERE d.kind IN (SELECT value FROM json_each(?))
+                ORDER BY COALESCE(d.created, '') DESC, d.id DESC""", (json.dumps(list(studiodocs.NEW_KINDS)),))
+    docs = [dict(id=r_["id"], title=sdoc_heading(r_), who=", ".join(s_["name"] for s_ in sdoc_signers(r_)) or (r_["signer"] or ""),
+                 status=r_["status"], signed=r_["signed"], sent=r_["sent"], created=(r_["created"] or "")[:10],
+                 session=(r_["household"] + (f", {nice(r_['shoot_date'])}" if r_["shoot_date"] else "")) if r_["session_id"] else "",
+                 row=r_) for r_ in rows]
+    n_ = q("SELECT COUNT(*) n FROM documents WHERE session_id IS NOT NULL AND kind IN ('agreement', 'release')", one=True)["n"]
+    return render_template("documents.html", n_papers=n_, alone=[d_ for d_ in docs if not d_["session"]],
+                           on_sessions=[d_ for d_ in docs if d_["session"]], choices=new_doc_choices())
+
+def new_doc_choices(sid=None):
+
+    import wording
+    kinds = []
+    if sid is not None:
+        s_ = q("SELECT id, event_id FROM sessions WHERE id=?", (sid,), one=True)
+        if s_ and not s_["event_id"]:
+            k_ = "license" if licensed(sid) else "transfer"
+            if not q("SELECT 1 FROM documents WHERE session_id=? AND kind=?", (sid, k_), one=True):
+                kinds.append((k_, "Photo license, for the client to sign" if k_ == "license" else
+                              "Copyright transfer, signed by the studio"))
+        lq_ = q("SELECT id FROM quote_versions WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,), one=True)
+        if lq_ and not q("""SELECT 1 FROM documents WHERE session_id=? AND kind='quote'
+                            AND CAST(json_extract(fields, '$.quote') AS INTEGER)=?""", (sid, lq_["id"]), one=True):
+            kinds.append((f"quote:{lq_['id']}", f"Acceptance of quote {quote_no(lq_['id'])}, for the client to sign"))
+        if agreement_reference(sid):
+            kinds.append(("addendum", "Addendum to the agreement"))
+        kinds += [("associate", "Second shooter agreement"), ("vendor", "Vendor image-sharing agreement"),
+                  ("consent", "Portfolio and social media consent, for each person photographed"),
+                  ("waiver", "Liability waiver, for each person taking part")]
+    else:
+        kinds += [("associate", "Second shooter agreement"), ("vendor", "Vendor image-sharing agreement")]
+    own = [("custom", "Custom document: a blank page")]
+    own += [(f"custom:sample:{k_}", f"Custom document: {t_} (sample)") for k_, (t_, _, _) in wording.CUSTOM_SAMPLES.items()]
+    seen = set()
+    for r_ in q("SELECT * FROM documents WHERE kind='custom' ORDER BY id DESC"):
+        t_ = sdoc_title(r_)
+        text_ = (sdoc_values(r_).get("text") or "").strip()
+        if t_.lower() not in seen and text_ and text_ != wording.CUSTOM_BLANK.strip():
+            seen.add(t_.lower())
+            own.append((f"custom:{r_['id']}", f"Custom document: from your {t_}"))
+    return [("Documents", kinds), ("Write your own", own)]
+
+app.jinja_env.globals["new_doc_choices"] = new_doc_choices
+
+def _sdoc_create(kind_, sid=None, start=""):
+
+    k_ = studiodocs.kind(kind_)
+    if not k_ or k_.builtin:
+        abort(400)
+    if sid is None and k_.session == "required":
+        abort(400)
+    if k_.signs == "agreement signers" and not agreement_reference(sid):
+        return "", "This session has no agreement for an addendum to change."
+    vals = studiodocs.defaults(kind_)
+    if kind_ in ("license", "transfer"):
+        s_ = q("SELECT event_id FROM sessions WHERE id=?", (sid,), one=True)
+        if s_["event_id"]:
+            return "", "A family at a group event receives the event's own license letter: it is not signed."
+        if (kind_ == "license") != licensed(sid):
+            return "", ("This session's client receives the copyright, not a license." if kind_ == "license" else
+                        "You keep the copyright for this session: its client receives a photo license.")
+        had = q("SELECT id FROM documents WHERE session_id=? AND kind=?", (sid, kind_), one=True)
+        if had:
+            return "", "This session already has one: it is on its Paperwork."
+    if kind_ == "custom":
+        vals.update(custom_start(start, sid))
+    if kind_ == "addendum":
+        vals["agreement"] = addendum_names(sid)
+    if kind_ == "quote":
+        v_ = q("SELECT * FROM quote_versions WHERE session_id=? AND id=?", (sid, int(start)), one=True) if is_id(start) else \
+            q("SELECT * FROM quote_versions WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,), one=True)
+        if not v_:
+            return "", "This session has no quote to accept yet: prepare the quote first."
+        if q("""SELECT 1 FROM documents WHERE session_id=? AND kind='quote'
+                AND CAST(json_extract(fields, '$.quote') AS INTEGER)=?""", (sid, v_["id"]), one=True):
+            return "", f"Quote {quote_no(v_['id'])} already has its acceptance: it is on the Paperwork."
+        try:
+            total_ = float(json.loads(v_["data"] or "{}").get("total") or 0)
+        except (ValueError, AttributeError):
+            total_ = 0.0
+        vals.update(quote=v_["id"], no=quote_no(v_["id"]), total=total_)
+    did = x("""INSERT INTO documents (session_id, kind, signer, status, fields, created) VALUES (?,?,?,?,?,?)""",
+            (sid, kind_, "", "needed", json.dumps(vals), now_local()))
+    return did, ""
+
+def custom_start(start, sid=None):
+
+    import wording
+    start = str(start or "")
+    out = dict(title="Custom document", text=wording.CUSTOM_BLANK, signs="client", studio_signs=False)
+    if start.startswith("sample:") and start[7:] in wording.CUSTOM_SAMPLES:
+        t_, signs_, text_ = wording.CUSTOM_SAMPLES[start[7:]]
+        out.update(title=t_, text=text_, signs=signs_)
+    elif is_id(start):
+        r_ = q("SELECT * FROM documents WHERE id=? AND kind='custom'", (int(start),), one=True)
+        if r_:
+            v_ = sdoc_values(r_)
+            out.update(title=v_.get("title") or out["title"], text=v_.get("text") or out["text"],
+                       signs=v_.get("signs") if v_.get("signs") in studiodocs.CUSTOM_SIGNS else "client",
+                       studio_signs=bool(v_.get("studio_signs")))
+    if sid is None:
+        out["signs"] = "named"
+    return out
+
+def person_documents(hid):
+
+    rows = q("""SELECT d.*, p.name AS pname FROM documents d JOIN people p ON p.id=d.about_person
+                WHERE p.household_id=? AND d.kind IN (SELECT value FROM json_each(?)) ORDER BY d.id DESC""",
+             (hid, json.dumps([k_ for k_ in studiodocs.NEW_KINDS if studiodocs.KINDS[k_].signs in ("named", "chosen")])))
+    return [dict(id=r_["id"], title=sdoc_title(r_), who=r_["pname"], status=r_["status"], signed=r_["signed"],
+                 sent=r_["sent"]) for r_ in rows]
+
+@app.post("/documents/new")
+def sdoc_new():
+
+    import wording
+    f = request.form
+    sid = int(f["sid"]) if is_id(f.get("sid", "")) else None
+    if sid is not None:
+        q("SELECT 1 FROM sessions WHERE id=?", (sid,), one=True) or abort(404)
+    p_ = q("SELECT * FROM people WHERE id=?", (int(f["person"]),), one=True) if is_id(f.get("person", "")) else None
+    if is_id(f.get("person", "")) and not p_:
+        abort(404)
+    kind_, _, start = (f.get("kind") or "").partition(":")
+    back_ = safe_back(f.get("back")) or (stage_url(sid) if sid else url_for("documents_list"))
+    if kind_ in ("consent", "waiver"):
+        return _consent_new(sid, p_, back_, kind_)
+    did, why = _sdoc_create(kind_, sid, start)
+    if did and p_ and sdoc_names_signer(sdoc(did)):
+        x("UPDATE documents SET about_person=?, signer=?, signer_email=? WHERE id=?",
+          (p_["id"], p_["name"], (p_["email"] or "").strip(), did))
+    if not did:
+        session["notice"] = why + " Nothing was added."
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(back_)
+    r_ = sdoc(did)
+    _sdoc_audit(r_, f"Added {_a(_sdoc_name(r_))}" + ("" if sid else ", not tied to a session"))
+    if kind_ == "custom":
+        session["notice"] = wording.CUSTOM_SCOPE
+    return redirect(url_for("sdoc_page", did=did))
+
+def _consent_new(sid, person, back_, kind_="consent"):
+
+    if sid is None:
+        abort(400)
+    if person is not None:
+        who = [person]
+    else:
+        ids = [r_["person_id"] for r_ in q("SELECT person_id FROM session_people WHERE session_id=?", (sid,))]
+        ids += [pid_ for pid_, _ in session_client_signers(sid) if pid_]
+        who = [p_ for p_ in (q("SELECT * FROM people WHERE id=?", (i_,), one=True) for i_ in dict.fromkeys(ids)) if p_]
+    have = {r_["about_person"] for r_ in q("SELECT about_person FROM documents WHERE session_id=? AND kind=?", (sid, kind_))}
+    who = [p_ for p_ in who if p_["role"] != "pet" and p_["id"] not in have]
+    if not who:
+        session["notice"] = (("Everyone photographed has one already." if kind_ == "consent" else
+                              "Everyone taking part has one already.") if have else
+                             "Add who is photographed to the session first.") + " Nothing was added."
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(back_)
+    made = []
+    for p_ in who:
+        did, _ = _sdoc_create(kind_, sid)
+        x("UPDATE documents SET about_person=? WHERE id=?", (p_["id"], did))
+        r_ = sdoc(did)
+        _sdoc_audit(r_, f"Added {_a(_sdoc_name(r_))}")
+        made.append(did)
+    if len(made) == 1:
+        return redirect(url_for("sdoc_page", did=made[0]))
+    session["notice"] = (f"Added {len(made)} " + ("consents" if kind_ == "consent" else "liability waivers")
+                         + ": one for each person " + ("photographed." if kind_ == "consent" else "taking part."))
+    return redirect(url_for("session_edit", sid=sid) + "#paperwork")
+
+@app.get("/documents/<int:did>")
+def sdoc_page(did):
+
+    r_, drift_ = sdoc_shown(did)
+    if drift_:
+        session["notice"] = drift_
+    k_ = studiodocs.kind(r_["kind"])
+    s_ = session_full(r_["session_id"]) if r_["session_id"] else None
+    named = sdoc_names_signer(r_)
+    ppl = q("""SELECT p.id, p.name, p.email, h.name AS household FROM people p JOIN households h ON h.id=p.household_id
+               WHERE p.role IN ('parent', 'adult') ORDER BY p.name COLLATE NOCASE, p.id""") if named else []
+    vals = sdoc_values(r_)
+    about = q("SELECT * FROM people WHERE id=?", (r_["about_person"],), one=True) if k_.signs == "subject" and r_["about_person"] else None
+
+    fields = [f_ for f_ in k_.fields if not (r_["kind"] == "custom" and f_.key == "signs" and not r_["session_id"])
+              and not (r_["kind"] == "vendor" and f_.key == "photos" and not r_["session_id"])]
+    import wording
+    return render_template("studio_doc_edit.html", d=r_, k=k_, vals=vals, s=s_, title=sdoc_title(r_), fields=fields,
+                           waiver_note=wording.WAIVER_NOTE,
+                           heading=sdoc_heading(r_),
+                           signers=sdoc_signers(r_), waiting=sdoc_waiting(r_), people=ppl, named=named, about=about,
+                           online=sdoc_online(r_["id"]) if not r_["session_id"] and r_["status"] != "signed" else 0,
+                           studio_signs=studiodocs.studio_signs(r_["kind"], vals),
+                           ref=agreement_reference(r_["session_id"]) if k_.signs == "agreement signers" and s_ else None,
+                           stale=addendum_names_stale(r_), studio_when=" at ".join(studio_signed_words(r_["studio_signed"])[:2]),
+                           studio_default=setting("photographer_name") or setting("business_name"),
+                           back=stage_url(s_["id"]) + "#paperwork" if s_ else url_for("documents_list"))
+
+@app.post("/documents/<int:did>/save")
+def sdoc_save(did):
+
+    r_ = sdoc(did)
+    f = request.form
+    back = _sdoc_back(r_)
+    if r_["status"] == "signed":
+        session["notice"] = "A signed document can't be changed. Mark it not signed first."
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(back)
+    k_ = studiodocs.kind(r_["kind"])
+    vals, err = studiodocs.clean(r_["kind"], f)
+    if err:
+        session["notice"] = err + " Nothing was saved."
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(back)
+    for key_ in studiodocs.KEEP:
+        old_ = sdoc_values(r_).get(key_)
+        if old_ not in (None, ""):
+            vals[key_] = old_
+    if r_["kind"] == "custom" and not r_["session_id"]:
+        vals["signs"] = "named"
+    pid, name_, email_ = r_["about_person"], r_["signer"] or "", r_["signer_email"] or ""
+    if k_.signs == "subject" and "signer_name" in f:
+        name_ = " ".join((f.get("signer_name") or "").split())[:200]
+        email_ = (f.get("signer_email") or "").strip()[:200] if name_ else ""
+        if email_ and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", email_):
+            session["notice"] = "That email doesn't look right. Nothing was saved."
+            session["notice_refused"] = True
+            g.refused = True
+            return redirect(back)
+    elif k_.signs in ("named", "chosen") and "signer_name" in f:
+        pid = int(f["person"]) if is_id(f.get("person", "")) else None
+        p_ = q("SELECT name, email FROM people WHERE id=?", (pid,), one=True) if pid else None
+        if pid and not p_:
+            abort(400)
+        name_ = " ".join((f.get("signer_name") or "").split())[:200]
+        email_ = (f.get("signer_email") or "").strip()[:200]
+        if pid != r_["about_person"]:
+            if name_ == " ".join((r_["signer"] or "").split()):
+                name_ = ""
+            if email_ == (r_["signer_email"] or "").strip():
+                email_ = ""
+        name_ = name_ or (p_["name"] if p_ else "")
+        email_ = email_ or ((p_["email"] or "").strip() if p_ else "")
+        if email_ and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", email_):
+            session["notice"] = "That email doesn't look right. Nothing was saved."
+            session["notice_refused"] = True
+            g.refused = True
+            return redirect(back)
+    old_vals = {k2_: v2_ for k2_, v2_ in sdoc_values(r_).items() if v2_ not in ("", None)}
+    new_vals = {**studiodocs.defaults(r_["kind"]), **vals}
+    changed = old_vals != {k2_: v2_ for k2_, v2_ in new_vals.items() if v2_ not in ("", None)} or \
+        (pid, name_, email_) != (r_["about_person"], r_["signer"] or "", r_["signer_email"] or "")
+    changed = changed or bool(addendum_names_stale(r_))
+    if not changed:
+        return redirect(back)
+    if r_["kind"] == "addendum" and r_["session_id"]:
+        vals["agreement"] = addendum_names(r_["session_id"]) or vals.get("agreement")
+    took = []
+    if r_["studio_signed"]:
+        took.append("the studio's signature was taken off: sign it again")
+    if r_["sent"]:
+        took.append("it needs sending again")
+    x("""UPDATE documents SET fields=?, about_person=?, signer=?, signer_email=?, studio_name='', studio_signed=NULL,
+         studio_print='', sent=NULL, sent_print='', status='needed' WHERE id=?""", (json.dumps(vals), pid, name_, email_, did))
+    if (pid, name_, email_) != (r_["about_person"], r_["signer"] or "", r_["signer_email"] or ""):
+        _signer_changed(did, r_["about_person"] if pid != r_["about_person"] else None)
+    _sdoc_audit(r_, f"Changed the {_sdoc_name(q('SELECT * FROM documents WHERE id=?', (did,), one=True))}"
+                + (": " + " and ".join(took) if took else ""))
+    session["notice"] = "Saved" + (": " + " and ".join(took) + "." if took else ".")
+    return redirect(back)
+
+@app.post("/documents/<int:did>/studio-sign")
+def sdoc_studio_sign(did):
+
+    sdoc_settle(did)
+    r_ = sdoc(did)
+    back = _sdoc_back(r_)
+    name_ = " ".join((request.form.get("studio_name") or "").split())[:120]
+    if not studiodocs.studio_signs(r_["kind"], sdoc_values(r_)) or r_["status"] == "signed" or r_["studio_signed"]:
+        g.refused = True
+        return redirect(back)
+    if not name_:
+        session["notice"] = "Type your name to sign. Nothing was signed."
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(back)
+    x("UPDATE documents SET studio_name=?, studio_signed=? WHERE id=?", (name_, studio_signed_now(), did))
+    x("UPDATE documents SET studio_print=? WHERE id=?", (sdoc_print_hash(did), did))
+    _sdoc_audit(r_, f"Signed the {_sdoc_name(r_)} for the studio, as {name_}")
+    return redirect(back)
+
+@app.post("/documents/<int:did>/studio-unsign")
+def sdoc_studio_unsign(did):
+
+    r_ = sdoc(did)
+    back = _sdoc_back(r_)
+    if r_["status"] == "signed" or not r_["studio_signed"]:
+        g.refused = True
+        return redirect(back)
+    x("""UPDATE documents SET studio_name='', studio_signed=NULL, studio_print='', sent=NULL, sent_print='',
+         status='needed' WHERE id=?""", (did,))
+    _sdoc_audit(r_, f"Took the studio's signature off the {_sdoc_name(r_)}")
+    return redirect(back)
+
+@app.post("/documents/<int:did>/sent")
+def sdoc_sent(did):
+
+    sdoc_settle(did)
+    r_ = sdoc(did)
+    back = _sdoc_back(r_)
+    why = sdoc_waiting(r_)
+    if why or r_["sent"]:
+        if why:
+            session["notice"] = why + " It was not marked sent."
+            session["notice_refused"] = True
+        g.refused = True
+        return redirect(back)
+    x("UPDATE documents SET sent=?, status=CASE WHEN status='needed' THEN 'sent' ELSE status END WHERE id=?",
+      (today().isoformat(), did))
+    x("UPDATE documents SET sent_print=? WHERE id=?", (sdoc_print_hash(did), did))
+    _sdoc_audit(r_, f"Marked the {_sdoc_name(r_)} sent")
+    return redirect(back)
+
+def online_link_note(dids):
+
+    ids = [dids] if isinstance(dids, int) else [i_ for i_ in dids if i_]
+    n_ = sum(1 for i_ in ids if hooks.document_online and sdoc_online(i_))
+    return "" if not n_ else (" It was shared to be signed online: that link stops working." if n_ == 1 else
+                              " They were shared to be signed online: those links stop working.")
+
+app.jinja_env.globals["online_link_note"] = online_link_note
+
+def sdoc_online(did):
+
+    n_ = 0
+    for fn in hooks.document_online:
+        try:
+            n_ += int((fn([did]) or {}).get("n") or 0)
+        except Exception:
+            app.logger.exception("document_online")
+    return n_
+
+@app.post("/documents/<int:did>/check")
+def sdoc_check(did):
+
+    r_ = sdoc(did)
+    back = _sdoc_back(r_)
+    got, more, failed, read = [], [], False, False
+    for fn in hooks.document_checks:
+        try:
+            out_ = fn([did]) or {}
+        except Exception:
+            app.logger.exception("document_checks")
+            failed = True
+            continue
+        got += [str(w_) for w_ in out_.get("got") or []]
+        more += [str(w_) for w_ in out_.get("more") or []]
+        failed, read = failed or bool(out_.get("failed")), read or bool(out_.get("read"))
+    if failed and not got and not read:
+        session["notice"] = " ".join([CANT_CHECK] + more)
+        return redirect(back)
+    session["notice"] = ((oxford(got)[:1].upper() + oxford(got)[1:] + ".") if got else "Nothing new yet.") + (
+        " Some of it could not be read now; the regular check tries again." if failed else "") + "".join(" " + w_ for w_ in more)
+    return redirect(back)
+
+@app.post("/documents/<int:did>/signed")
+def sdoc_signed(did):
+
+    r_ = sdoc(did)
+    _signed_by_hand("id=?", (did,))
+    why = sdoc_mark_signed(did, SDOC_PAPER, request.form.get("signed_on") or None)
+    if why:
+        session["notice"] = why + " It was not marked signed."
+        session["notice_refused"] = True
+        g.refused = True
+    elif addendum_open(sdoc(did))["open"]:
+        session["notice"] = "Marked signed. " + ADDENDUM_MATCH
+    return redirect(_sdoc_back(r_))
+
+@app.post("/documents/<int:did>/unsign")
+def sdoc_unsign(did):
+
+    r_ = sdoc(did)
+    back = _sdoc_back(r_)
+    if r_["status"] != "signed":
+        g.refused = True
+        return redirect(back)
+    _sdoc_unsign(r_)
+    session["notice"] = "Marked not signed. Mark it signed again once the new signed copy is back."
+    return redirect(back)
+
+def _sdoc_unsign(r_, why=""):
+
+    try:
+        old = json.loads(r_["old_copies"] or "[]")
+    except ValueError:
+        old = []
+    if r_["signed_copy"]:
+        old.append(dict(moved=today().isoformat(), signed=r_["signed"], source=r_["signed_source"], data=r_["signed_copy"]))
+    x("""UPDATE documents SET status=?, signed=NULL, signed_source='', signed_copy=NULL, old_copies=? WHERE id=?""",
+      ("sent" if r_["sent"] else "needed", json.dumps(old), r_["id"]))
+    _sdoc_audit(r_, f"Marked the {_sdoc_name(r_)} not signed; its signed copy is kept" + (f" ({why})" if why else ""))
+    if r_["kind"] == "quote" and r_["session_id"]:
+        s_ = q("SELECT stage FROM sessions WHERE id=?", (r_["session_id"],), one=True)
+        if s_ and s_["stage"] not in ("inquiry", "quoted"):
+            _sdoc_audit(r_, f"The session stays {C.STAGE_LABELS.get(s_['stage'], s_['stage'])} and its Client said yes "
+                            "step stays done: marking the acceptance not signed does not undo the booking. To undo it, "
+                            "move the session back to Quoted.")
+
+def sdoc_old_copies(r_):
+
+    try:
+        v_ = json.loads(r_["old_copies"] or "[]")
+    except (ValueError, TypeError):
+        return [{}]
+    return v_ if isinstance(v_, list) else [{}]
+
+def sdoc_is_record(r_):
+
+    return r_["status"] == "signed" or bool(sdoc_old_copies(r_))
+
+def _sdoc_remove(r_):
+
+    if r_["status"] == "signed":
+        return "A signed document is a record and stays. Mark it not signed first if it was marked by mistake."
+    if sdoc_old_copies(r_):
+        return ("It was signed before, and that signed copy is kept with it: it is a record and stays. Change it and have "
+                "it signed again instead.")
+    if not _removing(r_["id"]):
+        return JUST_SIGNED
+    _sdoc_audit(r_, f"Removed the {_sdoc_name(r_)}")
+    x("DELETE FROM documents WHERE id=?", (r_["id"],))
+    return ""
+
+@app.post("/documents/<int:did>/delete")
+def sdoc_delete(did):
+
+    r_ = sdoc(did)
+    why = _sdoc_remove(r_)
+    if why:
+        session["notice"] = why
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(_sdoc_back(r_))
+    return redirect(stage_url(r_["session_id"]) + "#paperwork" if r_["session_id"] else url_for("documents_list"))
+
+@app.get("/documents/<int:did>/document")
+def sdoc_doc(did):
+
+    r_, drift_ = sdoc_shown(did)
+    if drift_:
+        session["notice"] = drift_
+    v = sdoc_view(did, row=r_)
+    send = None
+    waiting = sdoc_waiting(r_)
+    k_ = studiodocs.kind(r_["kind"])
+    to_client = bool(r_["session_id"]) and (k_.signs in ("agreement signers", "client", "studio")
+                                           or (k_.signs == "chosen" and not sdoc_names_signer(r_))
+                                           or (k_.signs == "subject" and not (v["signers"] and v["signers"][0].get("email"))))
+    if to_client:
+        who = setting("photographer_name") or setting("business_name") or "your photographer"
+        t_ = v["title"].lower() if r_["kind"] != "custom" else v["title"]
+        for_ = _this_session(r_["session_id"])
+        line = {"addendum": f"Here is the {t_} for {for_}. It says what changes.",
+                "transfer": f"Here is the copyright transfer for {for_}, signed by me. The photos are yours.",
+                "quote": f"Here is quote {(v.get('quote') or {}).get('no', '')} for {for_}"
+                         + (", with a line to sign to accept it." if v["unsigned"] else ".")}.get(
+                    r_["kind"], f"Here is the {t_} for {for_}.")
+        send = send_ctx(r_["session_id"], r_["kind"], f"{v['title']} from {who}",
+                        [line + ("" if not v["unsigned"] or k_.signs == "studio" else " Please read it, sign it, and send it back.")])
+    elif v["signers"] and v["signers"][0].get("email"):
+        from urllib.parse import quote as _qu
+        sign_ = setting("photographer_name") or setting("business_name")
+        first = (v["signers"][0]["name"].split() or [""])[0]
+        t_ = v["title"].lower() if r_["kind"] != "custom" else v["title"]
+        body = "\n\n".join([f"Hi {first}," if first else "Hello,", f"Here is the {t_}." + (
+                            " Please read it, sign it, and send it back." if v["unsigned"] else ""), f"Thank you,\n{sign_}" if sign_ else "Thank you"])
+        send = dict(mailto=f"mailto:{_qu(v['signers'][0]['email'], safe='@')}?subject={_qu(v['title'])}&body={_qu(body)}",
+                    to=v["signers"][0]["email"], sid=None, phone="", sms="", task=None, sent="", back=request.full_path.rstrip("?"))
+    if send is not None:
+        send.update(task=None, sent=nice(r_["sent"]) if r_["sent"] else "",
+                    mark_url="" if r_["sent"] or waiting else url_for("sdoc_sent", did=did))
+    return sdoc_render(v, pdf=False, send=send, waiting=waiting, edit_url=url_for("sdoc_page", did=did))
+
+@app.route("/documents/<int:did>/wording", methods=["GET", "POST"])
+def sdoc_wording(did):
+
+    import wording
+    r_ = sdoc(did)
+    if r_["kind"] != "custom":
+        abort(404)
+    vals = sdoc_values(r_)
+    here = url_for("sdoc_wording", did=did)
+    if request.method == "POST":
+        if r_["status"] == "signed":
+            session["notice"] = "A signed document can't be changed. Mark it not signed first."
+            session["notice_refused"] = True
+            g.refused = True
+            return redirect(here)
+        text = wording.clean(request.form.get("text", ""))
+        if not text:
+            session["notice"] = "The wording can't be empty: nothing was saved."
+            session["notice_refused"] = True
+            g.refused = True
+            return redirect(here)
+        if text == (vals.get("text") or "").strip():
+            return redirect(url_for("sdoc_wording", did=did, saved=1))
+        took = (["the studio's signature was taken off: sign it again"] if r_["studio_signed"] else []) + \
+            (["it needs sending again"] if r_["sent"] else [])
+        x("""UPDATE documents SET fields=?, studio_name='', studio_signed=NULL, studio_print='', sent=NULL, sent_print='',
+             status='needed' WHERE id=?""", (json.dumps({**json.loads(r_["fields"] or "{}"), "text": text}), did))
+        _sdoc_audit(r_, f"Changed the wording of the {_sdoc_name(r_)}" + (": " + " and ".join(took) if took else ""))
+        if took:
+            session["notice"] = "Saved: " + " and ".join(took) + "."
+        return redirect(url_for("sdoc_wording", did=did, saved=1))
+    s_ = q("SELECT household_id FROM sessions WHERE id=?", (r_["session_id"],), one=True) if r_["session_id"] else None
+    return render_template("wording_edit.html", doc="custom", label=sdoc_title(r_), text=vals.get("text") or "", own=True,
+                           stype=None, typed=[], all_types=[], per_type=False, fields=[], saved=request.args.get("saved"),
+                           custom=dict(did=did, reviewed=nice(vals["reviewed"]) if vals.get("reviewed") else "",
+                                       signed=r_["status"] == "signed", session=bool(s_), problems=custom_problems(r_),
+                                       groups=wording.CUSTOM_FIELDS, howto=wording.CUSTOM_HOWTO, scope=wording.CUSTOM_SCOPE,
+                                       back=url_for("sdoc_page", did=did)))
+
+@app.post("/documents/<int:did>/review")
+def sdoc_review(did):
+
+    r_ = sdoc(did)
+    if r_["kind"] != "custom" or r_["status"] == "signed":
+        abort(400)
+    _sdoc_reviewed(r_)
+    return redirect(safe_back(request.form.get("back")) or url_for("sdoc_wording", did=did))
+
+def _sdoc_reviewed(r_):
+
+    vals = json.loads(r_["fields"] or "{}")
+    if not vals.get("reviewed"):
+        x("UPDATE documents SET fields=? WHERE id=?", (json.dumps({**vals, "reviewed": today().isoformat()}), r_["id"]))
+        _sdoc_audit(r_, f"Reviewed the wording of the {_sdoc_name(r_)}")
+
+@app.get("/documents/<int:did>/document.pdf")
+def sdoc_pdf(did):
+
+    r_ = sdoc(did)
+    if custom_problems(r_):
+        session["notice"] = " ".join(custom_problems(r_)) + " It was not printed."
+        session["notice_refused"] = True
+        g.refused = True
+        return redirect(url_for("sdoc_doc", did=did))
+    v = sdoc_view(did, row=sdoc_shown(did)[0])
+    who = v["signers"][0]["name"] if v.get("signers") else v.get("client") or ""
+    return html_pdf(sdoc_render(v, pdf=True), file_slug(v["title"], who, today().isoformat()) + ".pdf")
+
+def custom_problems(r_):
+
+    if r_["kind"] != "custom" or r_["status"] == "signed":
+        return []
+    if not (sdoc_values(r_).get("text") or "").strip():
+        return ["It's still blank."]
+    return custom_fill(r_)[1]
+
+QUIET_ENDPOINTS.update(SDOC_QUIET)
+
+add_nav("documents", "Documents", "documents_list", "sessions", lambda: True, pages=("sdoc_page", "sdoc_wording"))
+
+def _forget_in_copy(data, pid):
+
+    try:
+        v_ = json.loads(data)
+    except (TypeError, ValueError):
+        return data
+    if not isinstance(v_, dict):
+        return data
+    for s_ in v_.get("signers") or []:
+        if isinstance(s_, dict) and s_.get("person_id") == pid:
+            s_.update(email="", person_id=None)
+    return json.dumps(v_, default=str)
+
+def _purge_doc_rows(con, hid):
+
+    rows = con.execute("""SELECT d.*, NULL AS removed_person, p.name AS pname, s.household_id AS shid FROM documents d
+                          JOIN people p ON p.id=d.about_person LEFT JOIN sessions s ON s.id=d.session_id
+                          WHERE p.household_id=? AND d.kind IN (SELECT value FROM json_each(?)) ORDER BY d.id""",
+                       (hid, json.dumps(list(studiodocs.NEW_KINDS)))).fetchall()
+
+    rows += [r_ for r_ in con.execute("""SELECT d.*, r.person_id AS removed_person, '' AS pname, s.household_id AS shid
+                          FROM removed_signers r JOIN documents d ON d.id=r.document_id LEFT JOIN sessions s ON s.id=d.session_id
+                          WHERE r.client_id=? AND r.link_id='' AND d.about_person IS NULL ORDER BY d.id""", (hid,)).fetchall()
+             if sdoc_is_record(r_)]
+    mine, others = [], []
+    for r_ in rows:
+        (others if r_["session_id"] and r_["shid"] is not None and r_["shid"] != hid else mine).append(r_)
+    return mine, others
+
+def sdoc_purge_household(con, hid):
+
+    mine, others = _purge_doc_rows(con, hid)
+    for r_ in mine:
+        con.execute("DELETE FROM documents WHERE id=?", (r_["id"],))
+    about = {k_ for k_ in studiodocs.NEW_KINDS if studiodocs.KINDS[k_].signs == "subject"}
+    for r_ in others:
+        pid_ = r_["about_person"] or r_["removed_person"]
+        if sdoc_is_record(r_):
+            old_ = sdoc_old_copies(r_)
+            for c_ in old_:
+                if isinstance(c_, dict) and c_.get("data"):
+                    c_["data"] = _forget_in_copy(c_["data"], pid_)
+            con.execute("""UPDATE documents SET signer=?, signer_email='', about_person=NULL, signed_copy=?, old_copies=?
+                           WHERE id=?""",
+                        ((r_["signer"] or "").strip() or r_["pname"] or "",
+                         _forget_in_copy(r_["signed_copy"], pid_) if r_["signed_copy"] else r_["signed_copy"],
+                         json.dumps(old_, default=str) if r_["old_copies"] not in (None, "", "[]") else r_["old_copies"],
+                         r_["id"]))
+        elif r_["kind"] in about:
+            con.execute("DELETE FROM documents WHERE id=?", (r_["id"],))
+        else:
+            con.execute("UPDATE documents SET signer='', signer_email='', about_person=NULL WHERE id=?", (r_["id"],))
+
+def purge_kept_documents(hid):
+
+    _mine, others = _purge_doc_rows(db(), hid)
+    out = []
+    for r_ in others:
+        if sdoc_is_record(r_):
+            s_ = q("""SELECT s.shoot_date, h.name FROM sessions s JOIN households h ON h.id=s.household_id
+                      WHERE s.id=?""", (r_["session_id"],), one=True)
+            out.append(dict(title=sdoc_title(r_), who=(r_["signer"] or "").strip() or r_["pname"] or "someone removed since",
+                            client=s_["name"] if s_ else "", day=nice(s_["shoot_date"]) if s_ and s_["shoot_date"] else ""))
+    return out
+
+app.jinja_env.globals["purge_kept_documents"] = purge_kept_documents
+
+def _remember_removed(pid, hid):
+    rows = q("SELECT id FROM documents WHERE about_person=? AND kind IN (SELECT value FROM json_each(?))",
+             (pid, json.dumps(list(studiodocs.NEW_KINDS))))
+    for did in [r_["id"] for r_ in rows]:
+        for link_ in ["", *signinglinks.of_document(q, did)]:
+            x("INSERT INTO removed_signers (client_id, person_id, document_id, link_id) VALUES (?,?,?,?)", (hid, pid, did, link_))
+
+def _signer_changed(did, was=None):
+
+    x("DELETE FROM removed_signers WHERE document_id=? AND link_id=''", (did,))
+    p_ = q("SELECT household_id FROM people WHERE id=?", (was,), one=True) if was else None
+    for link_ in signinglinks.of_document(q, did) if p_ else ():
+        if not q("SELECT 1 FROM removed_signers WHERE link_id=?", (link_,), one=True):
+            x("INSERT INTO removed_signers (client_id, person_id, document_id, link_id) VALUES (?,?,?,?)",
+              (p_["household_id"], was, did, link_))
+
+def _sdoc_purge_people(pids):
+
+    about = [k_ for k_ in studiodocs.NEW_KINDS if studiodocs.KINDS[k_].signs == "subject"]
+    for pid_ in pids:
+        x("""DELETE FROM documents WHERE about_person=? AND status!='signed' AND COALESCE(old_copies, '[]') IN ('', '[]')
+             AND kind IN (SELECT value FROM json_each(?))""", (pid_, json.dumps(about)))
+        x("""UPDATE documents SET signer='', signer_email='', about_person=NULL
+             WHERE about_person=? AND status!='signed' AND COALESCE(old_copies, '[]') IN ('', '[]')
+             AND kind IN (SELECT value FROM json_each(?))""", (pid_, json.dumps(list(studiodocs.NEW_KINDS))))
+
+def _document_wording(kind_, rows, session_id):
+
+    r0 = rows[0]
+    stype, doc = None, kind_
+    if kind_ in ("agreement", "release", "license", "transfer"):
+        s_ = q("SELECT type FROM sessions WHERE id=?", (session_id,), one=True) if session_id else None
+        stype = s_["type"] if s_ else None
+    if kind_ == "quote":
+        vid = sdoc_values(r0).get("quote")
+        v_ = q("SELECT data FROM quote_versions WHERE id=? AND session_id=?", (int(vid), r0["session_id"]), one=True) \
+            if is_id(str(vid or "")) else None
+        doc, stype = "terms", (json.loads(v_["data"]).get("type") if v_ else None)
+        reviewed, wording_ = (quote_reviewed(int(vid), r0["session_id"], stype), dict(doc=doc, type=stype)) if v_ else (False, None)
+        if v_ and not reviewed and (doc_reviewed(doc, stype) or not _says_terms(r0["session_id"], v_["data"], printed_terms(stype))):
+            wording_ = None
+    elif kind_ == "custom":
+        reviewed, wording_ = bool(sdoc_values(r0).get("reviewed")), dict(doc="custom", type=None)
+    else:
+        own = stype if stype and _review_key(doc, stype) != f"{doc}:*" else None
+        ref_ = session_id if kind_ in ("agreement", "license", "transfer") else r0["id"]
+        reviewed = doc_reviewed(doc, stype) or kept_reviewed(kind_, ref_, stype)
+        wording_ = dict(doc=doc, type=own)
+    if not any(r_["status"] == "signed" for r_ in rows):
+        return reviewed, wording_
+    if kind_ in ("agreement", "release"):
+        copy_ = signed_copy(kind_, session_id if kind_ == "agreement" else r0["id"])
+    else:
+        try:
+            copy_ = json.loads(r0["signed_copy"]) if r0["signed_copy"] else None
+        except ValueError:
+            copy_ = None
+    return (bool(copy_["reviewed"]) if isinstance(copy_, dict) and "reviewed" in copy_ else reviewed), None
+
+def _document_about(kind_, r0, session_id):
+
+    if kind_ == "release":
+        ck = (r0["covers_kind"] or "") if (r0["covers"] or "").strip() else ""
+        if ck == "property":
+            return dict(person_id=None, name=" ".join(r0["covers"].split()), minor=False)
+        if ck:
+            return dict(person_id=None, name=" ".join(r0["covers"].split()), minor=ck == "minor")
+    elif studiodocs.kind(kind_).signs != "subject":
+        return None
+    p_ = q("SELECT * FROM people WHERE id=?", (r0["about_person"],), one=True) if r0["about_person"] else None
+    if not p_:
+        return None
+    s_ = q("SELECT shoot_date, event_id FROM sessions WHERE id=?", (session_id,), one=True) if session_id else None
+    day_ = s_["shoot_date"] if s_ else None
+    if kind_ == "release" and s_ and not day_ and s_["event_id"]:
+        ev_ = q("SELECT date FROM events WHERE id=?", (s_["event_id"],), one=True)
+        day_ = ev_["date"] if ev_ else None
+    return dict(person_id=p_["id"], name=" ".join((p_["name"] or "").split()), minor=bool(minor_on(p_, day_)))
+
+def _person_on_record(household_id, name):
+
+    name = (name or "").strip()
+    if not household_id or not name:
+        return None, ""
+    p_ = q("""SELECT id, email FROM people WHERE household_id=? AND name=?
+              ORDER BY COALESCE(email, '')='' , role='parent' DESC, id LIMIT 1""", (household_id, name), one=True)
+    return (p_["id"], (p_["email"] or "").strip()) if p_ else (None, "")
+
+def _document_session(kind_, session_id):
+
+    if not session_id:
+        return None
+    s_ = q("""SELECT s.id, s.type, s.shoot_date, s.event_id, s.payer_event, h.name AS client FROM sessions s
+              JOIN households h ON h.id=s.household_id WHERE s.id=?""", (session_id,), one=True)
+    if not s_:
+        return None
+    ev_id = s_["event_id"] if kind_ == "release" else (s_["event_id"] or s_["payer_event"])
+    ev_ = q("SELECT name, date FROM events WHERE id=?", (ev_id,), one=True) if ev_id else None
+    day_ = (ev_["date"] if ev_ else s_["shoot_date"]) if kind_ == "release" else s_["shoot_date"]
+    return dict(id=s_["id"], client=s_["client"] or "", what=ev_["name"] if ev_ else C.doc_label(s_["type"]),
+                date=day_ or None)
+
+def _agreement_signs_for(head):
+
+    s_ = q("SELECT * FROM sessions WHERE id=?", (head,), one=True)
+    if not s_:
+        return ""
+    sig_rows, names = agreement_signers(head)
+    plan_ = plan_sessions(head) if q("SELECT 1 FROM sessions WHERE plan_of=?", (head,), one=True) else []
+    days_ = [s_["shoot_date"]] + [r_["shoot_date"] for r_ in plan_] if plan_ else [s_["shoot_date"]]
+    return agreement_guardian(s_, sig_rows, names, days_)["guardian_for"] or ""
+
+def agreement_guardian_words(head):
+
+    minor_ = _agreement_signs_for(head)
+    if not minor_:
+        return "", ""
+    names = oxford(n_ for n_ in dict.fromkeys((r_["signer"] or "").strip() for r_ in agreement_signers(head)[0])
+                   if n_ and n_ != minor_)
+    return minor_, f"{names}, parent or legal guardian of {minor_}, signing on their behalf" if names else ""
+
+def _agreement_signer_list(rows, head):
+
+    s_ = q("SELECT household_id, type FROM sessions WHERE id=?", (head,), one=True)
+    hid_ = s_["household_id"] if s_ else None
+    out = []
+    for r_ in rows:
+        name_ = (r_["signer"] or "").strip() or (r_["pname"] or "")
+        pid_, email_ = r_["about_person"], _person_email(r_["about_person"])
+        if not pid_ and name_:
+            pid_, email_ = _person_on_record(hid_, name_)
+        out.append(dict(name=name_, email=email_, person_id=pid_, document_id=r_["id"], signed=r_["status"] == "signed"))
+    if len(out) == 1 and not out[0]["name"] and s_:
+        ch_ = signer_choices(s_["household_id"], agreement_days(head), s_["type"])
+        if ch_:
+            out[0].update(name=ch_[0]["name"], email=(ch_[0]["email"] or "").strip(), person_id=ch_[0]["id"])
+    return out
+
+def _release_signing(r0, session_id, about_):
+
+    raw = (r0["signer"] or "").strip()
+    typed = "" if raw in ("Parent (required)", "Parent or guardian (required)") else \
+        re.sub(r"^Parent(?: or guardian)?:\s*", "", raw).strip()
+    s_ = q("SELECT household_id, shoot_date, event_id FROM sessions WHERE id=?", (session_id,), one=True) \
+        if session_id else None
+    minor_ = bool(about_ and about_["minor"])
+    child_ = about_["name"] if minor_ else ""
+    done_ = r0["status"] == "signed"
+
+    def one(name_, email_, pid_):
+        return [dict(name=name_, email=email_, person_id=pid_, document_id=r0["id"], signed=done_)]
+    if typed:
+        pid_, email_ = _person_on_record(s_["household_id"] if s_ else None, typed)
+        return one(typed, email_, pid_), child_
+    ck = (r0["covers_kind"] or "") if (r0["covers"] or "").strip() else ""
+    p_ = q("SELECT * FROM people WHERE id=?", (r0["about_person"],), one=True) if r0["about_person"] and not ck else None
+    if p_:
+        ev_ = q("SELECT date FROM events WHERE id=?", (s_["event_id"],), one=True) if s_ and s_["event_id"] else None
+        line_ = release_signer(p_, (s_["shoot_date"] if s_ else None) or (ev_["date"] if ev_ else None))
+        who_ = (p_["name"] or "").strip()
+        if not line_:
+            return one(who_, (p_["email"] or "").strip(), p_["id"]), ""
+        if line_ == "Parent or guardian (required)":
+            return [], who_
+        parent_ = line_.split(":", 1)[1].strip()
+        pp_ = q("SELECT id, email FROM people WHERE household_id=? AND role='parent' AND name=? ORDER BY id",
+                (p_["household_id"], parent_), one=True)
+        return one(parent_, (pp_["email"] or "").strip() if pp_ else "", pp_["id"] if pp_ else None), who_
+    if ck == "guest":
+        return one(" ".join(r0["covers"].split()), "", None), ""
+    return [], child_
+
+def _signs_for_company(kind_, r0, signs, session_id):
+
+    if kind_ == "vendor":
+        return " ".join((sdoc_values(r0).get("business") or "").split())
+    if signs not in ("client", "agreement signers") or not session_id:
+        return ""
+    s_ = q("SELECT household_id FROM sessions WHERE id=?", (session_id,), one=True)
+    return " ".join(company_of(s_["household_id"]).split()) if s_ else ""
+
+def _signable_entry(kind_, rows, session_id):
+
+    k_ = studiodocs.kind(kind_)
+    r0 = rows[0]
+    if not k_.builtin and sdoc_settle(r0["id"]):
+        r0 = q("SELECT * FROM documents WHERE id=?", (r0["id"],), one=True)
+        rows = [r0]
+    reviewed, wording_ = _document_wording(kind_, rows, session_id)
+    about_ = _document_about(kind_, r0, session_id)
+    session_ = _document_session(kind_, session_id)
+    if session_id:
+        hid_ = (q("SELECT household_id FROM sessions WHERE id=?", (session_id,), one=True) or {"household_id": None})["household_id"]
+    else:
+        hid_ = (q("SELECT household_id FROM people WHERE id=?", (r0["about_person"],), one=True) or {"household_id": None}
+                )["household_id"] if r0["about_person"] else None
+    signs_ = k_.signs
+    if signs_ == "chosen":
+        signs_ = "client" if session_id and sdoc_values(r0).get("signs") == "client" else "named"
+    more = dict(reviewed=reviewed, wording=wording_, about=about_, session=session_, household_id=hid_, signs=signs_,
+                company=_signs_for_company(kind_, r0, signs_, session_id))
+    if k_.builtin:
+        if kind_ == "agreement":
+            signers = _agreement_signer_list(rows, session_id)
+            more["signs_for"] = _agreement_signs_for(session_id)
+
+            for_ = agrees_for_minors(session_id, [s_["name"] for s_ in signers])
+            n_ = minors_photographed(session_id)
+            signers = [dict(s_, minors=n_ if s_["name"] in for_ else 0) for s_ in signers]
+            more["minors"] = n_ if for_ else 0
+            more["ask"] = parent_question(session_id)
+            href, title_ = url_for("agreement", sid=session_id), k_.name
+        else:
+            signers, more["signs_for"] = _release_signing(r0, session_id, about_)
+            href, title_ = url_for("release_doc", did=r0["id"]), ("Property release" if r0["covers_kind"] == "property" else k_.name)
+        status = "signed" if all(r_["status"] == "signed" for r_ in rows) else "sent" if any(r_["sent"] for r_ in rows) else "needed"
+        short_ = "property release" if kind_ == "release" and r0["covers_kind"] == "property" else k_.short
+        return dict(id=r0["id"], kind=kind_, name=k_.name, title=title_, short=short_, session_id=session_id, status=status,
+                    sent=min((r_["sent"] for r_ in rows if r_["sent"]), default=None),
+                    signed=max((r_["signed"] for r_ in rows if r_["signed"]), default=None) if status == "signed" else None,
+                    signers=signers, studio=dict(signs=False, name="", signed_at=None), waiting="", waiting_code=None,
+                    ready=status != "signed", href=href, signed_source=r0["signed_source"] or "", **more)
+    code, waiting = sdoc_waiting_why(r0)
+    title_ = sdoc_title(r0)
+    more["signs_for"] = about_["name"] if signs_ == "subject" and about_ and about_["minor"] else ""
+    short_ = title_ if kind_ == "custom" else k_.short
+    if kind_ == "associate":
+        short_ = title_[:1].lower() + title_[1:]
+    return dict(id=r0["id"], kind=kind_, name=k_.name, title=title_, short=short_,
+                session_id=session_id, status=r0["status"], sent=r0["sent"], signed=r0["signed"], signers=sdoc_signers(r0),
+                studio=dict(signs=studiodocs.studio_signs(kind_, sdoc_values(r0)), name=r0["studio_name"] or "",
+                            signed_at=r0["studio_signed"]),
+                waiting=waiting, waiting_code=code, ready=r0["status"] != "signed" and not waiting,
+                href=url_for("sdoc_doc", did=r0["id"]), signed_source=r0["signed_source"] or "", **more)
+
+def signable_documents(session_id=None):
+
+    out = []
+    if session_id is None:
+        for r_ in q("SELECT * FROM documents WHERE session_id IS NULL ORDER BY id"):
+            if studiodocs.is_studio(r_["kind"]):
+                out.append(_signable_entry(r_["kind"], [r_], None))
+        return out
+    if not q("SELECT 1 FROM sessions WHERE id=?", (session_id,), one=True):
+        return []
+    head = plan_head(session_id)
+    agr = q("""SELECT d.*, p.name AS pname FROM documents d LEFT JOIN people p ON p.id=d.about_person
+               WHERE d.session_id=? AND d.kind='agreement' ORDER BY d.id""", (head,))
+    if agr:
+        out.append(_signable_entry("agreement", agr, head))
+    for r_ in q("SELECT * FROM documents WHERE session_id=? AND kind!='agreement' ORDER BY id", (session_id,)):
+        if studiodocs.kind(r_["kind"]):
+            out.append(_signable_entry(r_["kind"], [r_], session_id))
+    return out
+
+def documents_of_client(household_id):
+
+    mine, others = _purge_doc_rows(db(), household_id)
+    gone = {r_["id"] for r_ in mine + others if r_["removed_person"]}
+    return sorted(gone | {r_["id"] for r_ in q("""SELECT id FROM documents WHERE session_id IN (SELECT id FROM sessions WHERE household_id=?)
+                                    OR about_person IN (SELECT id FROM people WHERE household_id=?)""",
+                                 (household_id, household_id))})
+
+def _signable_rows(document_id):
+
+    r_ = q("SELECT * FROM documents WHERE id=?", (document_id,), one=True)
+    if not r_ or not studiodocs.kind(r_["kind"]):
+        return None
+    if r_["kind"] == "agreement":
+        rows = q("""SELECT d.*, p.name AS pname FROM documents d LEFT JOIN people p ON p.id=d.about_person
+                    WHERE d.session_id=? AND d.kind='agreement' ORDER BY d.id""", (r_["session_id"],))
+        return "agreement", rows, r_["session_id"]
+    return r_["kind"], [r_], r_["session_id"]
+
+def signable_document(document_id):
+
+    got = _signable_rows(document_id)
+    return _signable_entry(*got) if got else None
+
+def printable_document(document_id, approved=False, again=False):
+
+    got = _signable_rows(document_id)
+    if not got:
+        return None
+    if again and got[0] == "agreement":
+        with _reading("agreement_again", got[2]):
+            return printable_document(document_id, approved)
+    kind_, rows, sid_ = got
+    e_ = _signable_entry(kind_, rows, sid_)
+
+    def as_approved(v_):
+
+        if not approved or e_["wording"] is None:
+            return v_
+        v_ = dict(v_, reviewed=True)
+        if isinstance(v_.get("letter"), dict):
+            v_["letter"] = dict(v_["letter"], draft=False)
+        if isinstance(v_.get("quote"), dict):
+            v_["quote"] = dict(v_["quote"], reviewed=True)
+        return v_
+    price_ = None
+    if kind_ == "agreement":
+        v_ = as_approved(signed_copy("agreement", sid_) or legacy_signed("agreement", sid_, agreement_view(sid_)))
+        html_ = render_template("agreement.html", a=v_, pdf=True, printable=True, signed_on=_signed_on(sid_, "agreement"))
+
+        price_ = dict(total=float(v_.get("total") or 0), deposit=float(v_.get("deposit") or 0),
+                      balance_rule=v_.get("balance_rule") or "", plan=bool(v_.get("plan")),
+                      deposit_paid=bool(float(v_.get("deposit") or 0) > 0.005 and deposit_held(sid_) <= 0.005))
+    elif kind_ == "release":
+        did_ = rows[0]["id"]
+        v_ = as_approved(signed_copy("release", did_) or legacy_signed("release", did_, release_view(did_)))
+        html_ = render_template("release.html", v=v_, pdf=True, printable=True, signed_on=_signed_on(None, None, did_))
+    else:
+        if custom_problems(rows[0]):
+            return dict(e_, html=None, fingerprint=None, sample=not e_["reviewed"], price=None)
+        v_ = as_approved(sdoc_view(rows[0]["id"]))
+        html_ = sdoc_render(v_, pdf=True, printable=True)
+    return dict(e_, html=html_, fingerprint=pagemark.says(html_), sample=not v_.get("reviewed"),
+                price=price_)
+
+def approve_document_wording(document_id):
+
+    got = _signable_rows(document_id)
+    if not got:
+        raise ValueError("There is no such document.")
+    kind_, rows, sid_ = got
+    _archived_refusal(sid_)
+    reviewed, wording_ = _document_wording(kind_, rows, sid_)
+    if wording_ is None:
+        if any(r_["status"] == "signed" for r_ in rows):
+            raise ValueError("It is signed: it keeps the wording it was signed with.")
+        if acceptance_quote(rows[0]):
+            raise ValueError(QUOTE_OLD_WORDS if doc_reviewed("terms", acceptance_quote(rows[0])["type"]) else QUOTE_OLDER_WORDS)
+        raise ValueError("The quote it accepts is no longer on the session: there is no wording to approve.")
+    if not reviewed:
+        if wording_["doc"] == "custom":
+            _sdoc_reviewed(rows[0])
+        elif wording_["doc"] in ("agreement", "release", "license", "transfer"):
+            s_ = q("SELECT type FROM sessions WHERE id=?", (sid_,), one=True)
+            review_wording(wording_["doc"], s_["type"] if s_ else None)
+        else:
+            review_wording(wording_["doc"], wording_["type"])
+    return signable_document(document_id)
+
+def _archived_refusal(session_id):
+
+    if session_id and q("SELECT 1 FROM sessions WHERE id=? AND archived IS NOT NULL AND archived != ''", (session_id,),
+                        one=True):
+        raise ValueError("Its session is archived, so nothing on it changes. Unarchive the session first.")
+
+def release_signed_by(document_id):
+
+    e_ = signable_document(document_id) or {}
+    who_ = oxford([s_["name"] for s_ in e_.get("signers") or [] if s_["name"]])
+    child_ = e_.get("signs_for") or ""
+    return who_ + (f" for {child_}" if who_ and child_ and child_ != who_ else "")
+
+def mark_document_signed(document_id, source, day=None, fingerprint=None, document_sha256=None):
+
+    if document_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", str(document_sha256)):
+        raise ValueError("document_sha256 is a SHA-256, in hex.")
+    source = " ".join(str(source or "").split())[:200]
+    if not source:
+        raise ValueError("Say how it was signed.")
+    got = _signable_rows(document_id)
+    if not got:
+        raise ValueError("There is no such document.")
+    kind_, rows, sid_ = got
+    _archived_refusal(sid_)
+    if not studiodocs.is_studio(kind_):
+        e0_ = _signable_entry(kind_, rows, sid_)
+        if not [s_ for s_ in e0_["signers"] if s_["document_id"] == document_id and (s_["name"] or "").strip()]:
+            raise ValueError("Nobody is named to sign it yet: say who signs it on its own page first.")
+    if fingerprint is not None:
+        now_ = printable_document(document_id)
+        if now_ and now_["html"] is None:
+            raise ValueError(now_["waiting"] or "It can't be printed as final yet.")
+        if not now_ or now_["fingerprint"] != fingerprint:
+            raise ValueError("The document has changed since that copy: it was not marked signed.")
+    day = (day or today().isoformat())[:10]
+    if not _past_day(day):
+        raise ValueError("A signing date can't be in the future.")
+    if studiodocs.is_studio(kind_):
+        why = sdoc_mark_signed(document_id, source, day)
+        if why:
+            raise ValueError(why)
+        return signable_document(document_id)
+    r_ = q("SELECT d.*, p.name AS pname FROM documents d LEFT JOIN people p ON p.id=d.about_person WHERE d.id=?",
+           (document_id,), one=True)
+    if r_["status"] == "signed":
+        raise ValueError("It is already marked signed.")
+    if kind_ == "agreement":
+        keep_deposit_said(r_["session_id"])
+    took = db().execute("""UPDATE documents SET status='signed', signed=?, sent=COALESCE(sent, ?), signed_source=?
+                           WHERE id=? AND status!='signed'""", (day, day, source, document_id)).rowcount
+    _commit()
+    if not took:
+        raise ValueError("It is already marked signed.")
+    who = (r_["pname"] or (r_["signer"] or "").strip()) if kind_ != "release" else release_signed_by(document_id)
+    audit(f"Marked the {'property release' if r_['covers_kind'] == 'property' else kind_} signed" + (f" by {who}" if who else "")
+          + (f" on {nice(day)}" if day != today().isoformat() else "") + _how_signed(source), sid=r_["session_id"])
+    if r_["session_id"]:
+        settle_steps(r_["session_id"])
+    try:
+        _snapshot_signed()
+        if kind_ == "agreement":
+            _keep_signed_number(r_["session_id"], document_id, document_sha256)
+    except Exception:
+        app.logger.exception("signed-document snapshot")
+    return signable_document(document_id)
+
+def _keep_signed_number(ref, document_id, sha):
+
+    r_ = q("SELECT data FROM doc_snapshots WHERE kind='agreement' AND ref=?", (ref,), one=True)
+    data = json.loads(r_["data"]) if r_ else {}
+    if not r_ or data.get("legacy"):
+        return
+    kept = data.get("signed_numbers") if isinstance(data.get("signed_numbers"), dict) else {}
+    kept.pop(str(document_id), None)
+    if sha:
+        kept[str(document_id)] = sha
+    x("UPDATE doc_snapshots SET data=? WHERE kind='agreement' AND ref=?", (json.dumps(dict(data, signed_numbers=kept)), ref))
+
+def signed_number(ref):
+
+    rows = q("SELECT id, status, signed_source FROM documents WHERE session_id=? AND kind='agreement'", (ref,))
+    r_ = q("SELECT data FROM doc_snapshots WHERE kind='agreement' AND ref=?", (ref,), one=True)
+    kept = (json.loads(r_["data"]) if r_ else {}).get("signed_numbers") or {}
+    got = {kept.get(str(d_["id"])) if d_["status"] == "signed" and (d_["signed_source"] or "").strip() else None for d_ in rows}
+    sha = got.pop() if len(got) == 1 else None
+    return " ".join(sha[i_:i_ + 4] for i_ in range(0, 16, 4)) if sha else ""
+
+def mark_document_sent(document_id, source, again=False):
+
+    source = " ".join(str(source or "").split())[:200]
+    if not source:
+        raise ValueError("Say how it was sent.")
+    got = _signable_rows(document_id)
+    if not got:
+        raise ValueError("There is no such document.")
+    kind_, _rows, sid_ = got
+    _archived_refusal(sid_)
+    r_ = q("SELECT d.*, p.name AS pname FROM documents d LEFT JOIN people p ON p.id=d.about_person WHERE d.id=?",
+           (document_id,), one=True)
+    if r_["status"] == "signed":
+        raise ValueError("It is already marked signed.")
+    day = today().isoformat()
+    if studiodocs.is_studio(kind_):
+        sdoc_settle(document_id)
+        r_ = sdoc(document_id)
+        why = sdoc_waiting(r_)
+        if why:
+            raise ValueError(why)
+        if r_["sent"]:
+            return signable_document(document_id)
+        x("UPDATE documents SET sent=?, status=CASE WHEN status='needed' THEN 'sent' ELSE status END WHERE id=?",
+          (day, document_id))
+        x("UPDATE documents SET sent_print=? WHERE id=?", (sdoc_print_hash(document_id), document_id))
+        _sdoc_audit(r_, f"Marked the {_sdoc_name(r_)} sent ({source})")
+        return signable_document(document_id)
+    where_ = ("session_id=? AND kind='agreement'", (sid_,)) if kind_ == "agreement" else ("id=?", (document_id,))
+    if again and kind_ == "agreement" and agreement_out(sid_) and not any(d_["status"] == "signed" for d_ in _rows):
+        keep_deposit_said(sid_, again=True)
+        x("UPDATE documents SET sent=? WHERE session_id=? AND kind='agreement' AND sent IS NOT NULL", (day, sid_))
+        keep_agreement_sent(sid_)
+    if kind_ == "agreement":
+        keep_deposit_said(sid_)
+    took = db().execute("UPDATE documents SET sent=?, status=CASE WHEN status='needed' THEN 'sent' ELSE status END "
+                        f"WHERE {where_[0]} AND sent IS NULL AND status!='signed'", (day,) + where_[1]).rowcount
+    _commit()
+    if took:
+        if kind_ == "agreement":
+            keep_agreement_sent(sid_)
+        what = "property release" if r_["covers_kind"] == "property" else kind_
+        who = (r_["pname"] or (r_["signer"] or "").strip()) if kind_ == "release" else ""
+        audit(f"Marked the {what} sent" + (f" for {who}" if who else "") + f" ({source})", sid=sid_)
+    return signable_document(document_id)
+
+def mark_document_unsigned(document_id, source):
+
+    source = " ".join(str(source or "").split())[:200]
+    if not source:
+        raise ValueError("Say why it is no longer signed.")
+    got = _signable_rows(document_id)
+    if not got:
+        raise ValueError("There is no such document.")
+    kind_ = got[0]
+    _archived_refusal(got[2])
+    r_ = q("SELECT d.*, p.name AS pname FROM documents d LEFT JOIN people p ON p.id=d.about_person WHERE d.id=?",
+           (document_id,), one=True)
+    if r_["status"] != "signed":
+        raise ValueError("It is not marked signed.")
+    if studiodocs.is_studio(kind_):
+        _sdoc_unsign(r_, source)
+    else:
+        x("UPDATE documents SET status=?, signed=NULL, signed_source='' WHERE id=?",
+          ("sent" if r_["sent"] else "needed", document_id))
+        who = (r_["pname"] or (r_["signer"] or "").strip()) if kind_ == "agreement" else ""
+        what = "property release" if r_["covers_kind"] == "property" else kind_
+        audit(f"Marked the {what} not signed" + (f" for {who}" if who else "") + f" ({source})", sid=r_["session_id"])
+    try:
+        _snapshot_signed()
+    except Exception:
+        app.logger.exception("signed-document snapshot")
+    return signable_document(document_id)
+
+def _any_context(fn):
+
+    import functools
+
+    @functools.wraps(fn)
+    def run(*a_, **k_):
+        if has_request_context():
+            return fn(*a_, **k_)
+        with _job_request():
+            return fn(*a_, **k_)
+    return run
+
+@contextmanager
+def _job_request():
+
+    with app.test_request_context("/", environ_overrides={"crm.callers_save": bool(g.get("tx") or g.get("write_lock"))}):
+        yield
+
+@contextmanager
+def _own_changes():
+
+    if not g.get("tx") or ("db" in g and g.db.in_transaction):
+        if has_request_context():
+            yield
+        else:
+            with _job_request():
+                yield
+        return
+    with app.app_context():
+        yield
+
+def _one_writer(fn):
+
+    import functools
+
+    @functools.wraps(fn)
+    def run(*a_, **k_):
+        import locks
+        if not locks.WRITES.acquire(timeout=45):
+            raise ValueError("The app is busy saving something else just now: nothing changed. Try again.")
+        try:
+            return fn(*a_, **k_)
+        finally:
+            locks.WRITES.release()
+    return run
+
+class SignableDocuments:
+
+    @staticmethod
+    def kinds():
+
+        return [dict(key=k_.key, name=k_.name, short=k_.short, signs=k_.signs, studio_signs=k_.studio_signs,
+                     session=k_.session, builtin=k_.builtin) for k_ in studiodocs.KINDS.values()]
+
+    signable = staticmethod(_any_context(signable_documents))
+    document = staticmethod(_any_context(signable_document))
+    of_client = staticmethod(_any_context(documents_of_client))
+    printable = staticmethod(_any_context(printable_document))
+    mark_signed = staticmethod(_any_context(_one_writer(mark_document_signed)))
+    mark_unsigned = staticmethod(_any_context(_one_writer(mark_document_unsigned)))
+    mark_sent = staticmethod(_any_context(_one_writer(mark_document_sent)))
+    approve_wording = staticmethod(_any_context(_one_writer(approve_document_wording)))
+
+DOCUMENTS_API = SignableDocuments()
+
+LINK_FOLDER = re.compile(r"s-[A-Za-z0-9_-]{23}/(?!\.\.?$)[^/]+")
+
+LINK_STATIC = re.compile(r"[A-Za-z0-9_-]+\.(?:html|js|css|json|txt|png|jpg|jpeg|webp|pdf|zip|las)", re.IGNORECASE)
+LINK_SCRIPT = re.compile(r"[A-Za-z0-9_-]+\.php", re.IGNORECASE)
+
+def _link_owner(link_id):
+
+    r_ = q("SELECT plugin FROM link_owners WHERE link_id=?", (link_id,), one=True)
+    return r_["plugin"] if r_ else None
+
+def _links_of_former_signers(hid, plugin):
+    return [r_["link_id"] for r_ in q("""SELECT DISTINCT r.link_id FROM removed_signers r JOIN link_owners o ON o.link_id=r.link_id
+                                         WHERE r.client_id=? AND o.plugin=? ORDER BY r.link_id""", (hid, plugin))]
+
+def _link_owner_set(link_id, plugin):
+    x("INSERT INTO link_owners (link_id, plugin, created) VALUES (?,?,?)", (link_id, plugin, now_local()))
+
+class _LinkFiles:
+
+    def __init__(self, h, owner=None):
+        self._h = h
+        self._owner = owner
+
+    @staticmethod
+    def _name(name, folder=False):
+        name = str(name or "")
+        ok = (name.endswith("/") and name.startswith("s-") and signata.LINK_ID.fullmatch(name[:-1])) if folder \
+            else LINK_FOLDER.fullmatch(name)
+        if not ok:
+            raise ValueError("not a name in a session link's folder")
+        return name
+
+    def _own(self, name, folder=False):
+
+        name = self._name(name, folder)
+        link_id = name.split("/", 1)[0]
+        if not self._owner or _any_context(_link_owner)(link_id) != self._owner:
+            raise ValueError("not a link this plugin made (ctx.links.new_id): only the plugin that made a link writes there")
+        return name
+
+    def put(self, name, data, content_type="application/octet-stream"):
+        name = self._own(name)
+        data = bytes(data)
+        if self._owner in FOLDER_PLUGINS:
+            file_ = name.split("/", 1)[1]
+            if not LINK_STATIC.fullmatch(file_):
+                import hostcheck
+                if not (LINK_SCRIPT.fullmatch(file_) and data == bytes(hostcheck.page_scripts()["sealed_php"])):
+                    raise ValueError("a plugin not made by Lumen Aureum puts only static files in a link folder (a plain "
+                                     "name ending .html, .js, .css, .json, .txt, .png, .jpg, .webp, .pdf, .zip or .las), "
+                                     "and the app's own host script")
+        self._h.put_stream(name, io.BytesIO(data), content_type=content_type)
+
+    def get(self, name):
+        buf = io.BytesIO()
+        self._h.get_stream(self._name(name), buf)
+        return buf.getvalue()
+
+    def list(self, folder):
+
+        return list(self._h.list(self._name(folder, folder=True)))
+
+    def delete(self, name):
+        self._h.delete(self._own(name))
+
+    def remove_folder(self, folder):
+
+        folder = self._own(folder, folder=True)
+        rd = getattr(getattr(self._h, "backend", self._h), "remove_dir", None) or getattr(self._h, "remove_dir", None)
+        if callable(rd):
+            rd(folder)
+
+class PluginLinks:
+
+    def __init__(self, owner=None):
+        self._owner = owner
+
+    @staticmethod
+    def _galleries():
+        return app.config.get("gallery_module")
+
+    def ready(self):
+
+        try:
+            g_ = self._galleries()
+            return bool(g_) and g_.has_host() and not g_.static_host() and g_.gallery_host() is not None
+        except Exception:
+            return False
+
+    def host(self, place=None):
+
+        g_ = self._galleries()
+        if not g_:
+            raise RuntimeError("no web host configured")
+        if place and place != g_.host_fingerprint():
+            cfg_ = g_.host_cfg_for(place)
+            if not cfg_:
+                raise LookupError("the app no longer has the settings of that web host")
+            return _LinkFiles(g_.open_host(cfg_), self._owner)
+        return _LinkFiles(g_.gallery_host(), self._owner)
+
+    def place(self):
+
+        g_ = self._galleries()
+        from vault import web as VW_
+        return dict(id=g_.host_fingerprint(), name=g_.host_label(VW_.config().get("gallery_host")))
+
+    @staticmethod
+    def base_url():
+
+        return (setting("gallery_base_url") or "").strip()
+
+    PHONE_FORM = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, "
+                                "like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                  "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9",
+                  "Content-Type": "application/x-www-form-urlencoded"}
+
+    PHONE_GET = {k_: v_ for k_, v_ in PHONE_FORM.items() if k_ != "Content-Type"}
+
+    def fetch(self, url, timeout=10, form=None, phone=False):
+
+        base = self.base_url()
+        base = base if base.endswith("/") else base + "/"
+        if base == "/" or not str(url).startswith(base):
+            raise ValueError("only addresses on the studio's own web host")
+        import hostcheck
+        if form is None:
+            st, _h, body = hostcheck._http("GET", url, headers=dict(self.PHONE_GET) if phone else None, timeout=timeout)
+            return st, bytes(body)
+        from urllib.parse import urlencode, urlsplit
+        if not isinstance(form, dict):
+            raise ValueError("a form is a dict of names and values")
+        parts = urlsplit(base)
+        data = urlencode([(str(k_), str(v_)) for k_, v_ in form.items()]).encode("ascii")
+        st, _h, body = hostcheck._http("POST", url, headers=dict(self.PHONE_FORM, Origin=f"{parts.scheme}://{parts.netloc}"),
+                                       data=data, timeout=timeout)
+        return st, bytes(body)
+
+    def of_former_signers(self, household_id):
+
+        return _any_context(_links_of_former_signers)(household_id, self._owner)
+
+    @staticmethod
+    @_any_context
+    def can_come_back(link_id):
+
+        return bool(signata.LINK_ID.fullmatch(str(link_id or "")) and
+                    q("SELECT 1 FROM deleted_sessions WHERE instr(data, ?) > 0", (str(link_id),), one=True))
+
+    def new_id(self):
+
+        link_id = signata.link_id("s")
+        if self._owner:
+            _any_context(_link_owner_set)(link_id, self._owner)
+        return link_id
+
+    @staticmethod
+    def scripts():
+
+        import hostcheck
+        return hostcheck.page_scripts()
+
+    @staticmethod
+    def studio_key():
+
+        import studiokey
+        return studiokey.public_raw(studiokey.current_pem(lambda k_: setting(k_), _studio_key_add))
+
+    @staticmethod
+    def open_reply(envelope, link_id, link_key):
+
+        import studiokey
+        return signata.open_studio("reply", studiokey.opening_keys(lambda k_: setting(k_)), bytes(envelope),
+                                  gid=link_id, link_key=bytes(link_key))
+
+    @staticmethod
+    def seal_reply(data, link_id, link_key):
+
+        import studiokey
+        return signata.seal_studio("reply", studiokey.public_raw(studiokey.current_pem(lambda k_: setting(k_), _studio_key_add)),
+                                  bytes(data), gid=str(link_id), link_key=bytes(link_key))
+
+    @staticmethod
+    def open_receipt(envelope):
+
+        import studiokey
+        return signata.open_studio("receipt", studiokey.opening_keys(lambda k_: setting(k_)), bytes(envelope))
+
+    def passphrase(self):
+
+        return self._galleries().suggest_codeword()
+
+    def passphrase_key(self, link_key, link_id, words):
+
+        return self._galleries().codeword_key(link_key, link_id, words)
+
+def _studio_key_add(k_, v_):
+    x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING", (k_, v_))
+
+LINKS_API = PluginLinks()
+
+PLUGIN_FILES_BEFORE = {"equipment": ("receipt",)}
+
+class PluginFiles:
+
+    MAX = 256 << 20
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def _row(self, con, ref):
+        import photostore
+        if not isinstance(ref, str) or not re.fullmatch(r"[0-9a-f]{32}", ref):
+            return None
+        kinds = (photostore.plugin_kind(self._owner),) + PLUGIN_FILES_BEFORE.get(self._owner, ())
+        return con.execute(f"SELECT * FROM photo_files WHERE id=? AND session_id IS NULL AND state != 'aside' AND kind IN "
+                           f"({','.join('?' * len(kinds))})", (ref, *kinds)).fetchone()
+
+    def keep(self, name, data):
+
+        import photostore
+        from vault import keys as VK
+        if isinstance(data, (bytearray, memoryview)):
+            data = bytes(data)
+        if not isinstance(data, bytes):
+            raise TypeError("ctx.files.keep takes the file's bytes")
+        if not data:
+            raise ValueError("The file is empty.")
+        if len(data) > self.MAX:
+            raise ValueError(f"The file is over {self.MAX >> 20} MB.")
+        kind = photostore.plugin_kind(self._owner)
+        con = connect()
+        try:
+            row = photostore.keep(con, kind, str(name or "file"), data, master_pub=VK.master_pub(con),
+                                  label=photostore.other_label(kind))
+        finally:
+            con.close()
+        return row["id"]
+
+    def info(self, ref):
+
+        con = connect()
+        try:
+            row = self._row(con, ref)
+        finally:
+            con.close()
+        if row is None or row["state"] != "done":
+            return None
+        return dict(name=row["name"], size=row["size"], kept=row["done_at"] or row["created"])
+
+    def read(self, ref):
+
+        import photostore
+        con = connect()
+        try:
+            row = self._row(con, ref)
+        finally:
+            con.close()
+        if row is None or row["state"] != "done":
+            raise ValueError("No such file of this plugin's.")
+        return photostore.plain_bytes(row)
+
+    def delete(self, ref):
+
+        import photostore
+        con = connect()
+        try:
+            row = self._row(con, ref)
+            if row is None:
+                return False
+            photostore.delete(con, row)
+        finally:
+            con.close()
+        return True
+
+LICENSE_NOUNS = {}
+LICENSED = set()
+
+class PluginLicense:
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def noun(self, one, many):
+
+        if isinstance(one, str) and isinstance(many, str) and 0 < len(one) <= 30 and 0 < len(many) <= 30:
+            LICENSE_NOUNS[self._owner] = (one.strip(), many.strip())
+
+    def state(self):
+
+        import plugin_license as L_
+        return L_.state(db(), self._owner, self._owner in LICENSED)
+
+    def may_start(self):
+
+        import plugin_license as L_
+        return L_.may_start(self.state())
+
+    def count(self, key):
+
+        import plugin_license as L_
+        if self._owner in LICENSED:
+            before_ = self.state()
+            L_.count(db(), self._owner, key)
+            after_ = self.state()
+            if before_["kind"] == "trial" and before_["left"] > 0 and after_["left"] == 0:
+                x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                  ("license_note_" + self._owner, "used"))
+            _commit()
+        return self.state()["left"]
+
+    def buy_link(self):
+
+        return url_for("plugin_buy", name=self._owner) if _paid_entry(self._owner) else ""
+
+def license_line(name):
+
+    import plugin_license as L_
+    if name not in LICENSED:
+        return ""
+    try:
+        st_ = L_.state(db(), name, True)
+    except Exception:
+        app.logger.exception("license line")
+        return ""
+    one_, many_ = LICENSE_NOUNS.get(name) or ("use", "uses")
+    if st_["kind"] == "paid":
+        import sellers as SL_
+        no_ = SL_.order_name(db(), st_["order"])
+        return f"Licensed to this studio. {'Transaction ID' if SL_.long_enough(no_) else 'Order'} {no_}."
+    if st_["kind"] == "trial" and st_["left"] > 0:
+        return f"Free trial: {st_['left']} of {st_['limit']} {one_ if st_['limit'] == 1 else many_} left."
+    if st_["kind"] == "trial":
+        return (f"Free trial used: {st_['limit']} of {st_['limit']} {one_ if st_['limit'] == 1 else many_}. Anything "
+                "already sent can still finish, and everything finished stays available.")
+    return ""
+
+class SignedCopies:
+
+    MAX = 32 << 20
+    LABEL_RE = re.compile(r"[a-z][a-z ()'-]{0,58}[a-z)]", re.I)
+    NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def keep(self, document_id, data, name, label="document"):
+
+        if isinstance(data, (bytearray, memoryview)):
+            data = bytes(data)
+        if not isinstance(data, bytes) or not data or len(data) > self.MAX:
+            raise ValueError(f"A signed copy is the file's bytes, not empty, at most {self.MAX >> 20} MB.")
+        if not isinstance(name, str) or not self.NAME_RE.fullmatch(name) or ".." in name:
+            raise ValueError("A signed copy's file name is letters, digits, dots, dashes and underscores.")
+        if not isinstance(label, str) or not self.LABEL_RE.fullmatch(label.strip()):
+            raise ValueError("A signed copy's label is a few plain words, such as \"agreement\".")
+        if not isinstance(document_id, int) or not q("SELECT 1 FROM documents WHERE id=?", (document_id,), one=True):
+            raise ValueError("No such document.")
+        was = q("SELECT plugin FROM signed_copies WHERE document_id=?", (document_id,), one=True)
+        if was and was["plugin"] != self._owner:
+            raise ValueError("Another plugin keeps this document's signed copy.")
+        x("""INSERT INTO signed_copies (document_id, plugin, label, name, data, kept) VALUES (?,?,?,?,?,?)
+             ON CONFLICT(document_id) DO UPDATE SET label=excluded.label, name=excluded.name, data=excluded.data,
+             kept=excluded.kept WHERE signed_copies.plugin=excluded.plugin""",
+          (document_id, self._owner, label.strip(), name, data, now_local()))
+
+    def has(self, document_id):
+
+        return bool(q("SELECT 1 FROM signed_copies WHERE document_id=? AND plugin=?", (document_id, self._owner),
+                      one=True))
+
+    def forget(self, document_id):
+
+        if not self.has(document_id):
+            return False
+        x("DELETE FROM signed_copies WHERE document_id=? AND plugin=?", (document_id, self._owner))
+        return True
+
+def signed_online(doc):
+
+    try:
+        r_ = q("SELECT label FROM signed_copies WHERE document_id=?", (doc["id"],), one=True) if doc["id"] else None
+    except sqlite3.OperationalError:
+        return ""
+    return (r_["label"] or "document") if r_ else ""
+
+def signed_copy_action(doc):
+
+    try:
+        r_ = q("SELECT plugin, label FROM signed_copies WHERE document_id=?", (doc["id"],), one=True)
+    except sqlite3.OperationalError:
+        return []
+    if not r_ or (plugin_on(r_["plugin"]) and any(p_["name"] == r_["plugin"] for p_ in PLUGINS_LOADED)):
+        return []
+    return [dict(verb=f"Download the signed {r_['label']} and its record",
+                 href=url_for("signed_copy_file", did=doc["id"]))]
+
+PAPER_MAX = 25 << 20
+PAPER_TYPES = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png", "heic": "image/heic"}
+
+def paper_kind(data):
+
+    if data[:5] == b"%PDF-":
+        return "pdf"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[4:8] == b"ftyp" and data[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"heim", b"heis"):
+        return "heic"
+    return None
+
+def paper_copy(did):
+
+    return q("""SELECT c.* FROM paper_copies c JOIN documents d ON d.id=c.document_id
+                WHERE c.document_id=? AND d.status='signed'""", (int(did),), one=True)
+
+PAPER_KEPT = "paper-copy-kept"
+
+def _paper_aside():
+
+    for r_ in q("""SELECT c.document_id, c.file_id, c.name, c.added, d.* FROM paper_copies c JOIN documents d ON d.id=c.document_id
+                   WHERE d.status != 'signed'"""):
+        what_ = (_sdoc_name(r_) if studiodocs.is_studio(r_["kind"]) else
+                 "property release" if r_["covers_kind"] == "property" else r_["kind"])
+        _sdoc_audit(r_, f"Kept the signed copy of the {what_} added {nice(r_['added'][:10])}, from before it was marked not "
+                    "signed. It is not the signed copy of a later signing", route=PAPER_KEPT,
+                    data=json.dumps(dict(file_id=r_["file_id"], name=r_["name"], document=r_["document_id"])))
+        x("DELETE FROM paper_copies WHERE document_id=?", (r_["document_id"],))
+
+def paper_kept_link(aid):
+
+    if "papers_kept" not in g:
+        g.papers_kept = {r_["id"] for r_ in q("SELECT id FROM audit WHERE route=?", (PAPER_KEPT,))}
+    return url_for("paper_kept_file", aid=aid) if aid in g.papers_kept else ""
+
+app.jinja_env.globals["paper_copy"] = paper_copy
+
+def sweep_paper_copies():
+
+    import photostore
+    con = connect()
+    try:
+        names_ = {r_[0] for r_ in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "paper_copies" not in names_:
+            return 0
+        aside_ = "deleted_sessions" in names_
+        con.execute("DELETE FROM paper_copies WHERE document_id NOT IN (SELECT id FROM documents)")
+        keep_ = {r_[0] for r_ in con.execute("SELECT file_id FROM paper_copies")}
+        if "audit" in names_:
+            for (data_,) in con.execute("SELECT data FROM audit WHERE route=?", (PAPER_KEPT,)):
+                with suppress(ValueError, KeyError, TypeError):
+                    keep_.add(json.loads(data_)["file_id"])
+        gone = []
+        for r_ in con.execute("SELECT * FROM photo_files WHERE session_id IS NULL AND kind='signed' AND state != 'aside'").fetchall():
+            if r_["id"] in keep_:
+                continue
+            if aside_ and con.execute("SELECT 1 FROM deleted_sessions WHERE instr(data, ?) > 0", (r_["id"],)).fetchone():
+                continue
+            gone += photostore.delete(con, r_, commit=False)
+        con.commit()
+        photostore.destroy_files(gone)
+        return len(gone)
+    finally:
+        con.close()
+
+app.config.setdefault("quiet_endpoints", set()).add("paper_copy_add")
+
+@app.post("/documents/<int:did>/paper-copy")
+def paper_copy_add(did):
+
+    import photostore
+    from vault import keys as VK
+    d_ = q("SELECT * FROM documents WHERE id=?", (did,), one=True) or abort(404)
+    sid_ = d_["session_id"]
+    s_ = q("SELECT household_id FROM sessions WHERE id=?", (sid_,), one=True) if sid_ else None
+    back = safe_back(request.form.get("back")) or (url_for("client_stage", hid=s_["household_id"]) + f"?s={sid_}"
+                                                   if s_ else url_for("home"))
+    if d_["status"] != "signed":
+        session["notice"] = "Mark it signed first, then add its signed copy."
+        g.refused = True
+        return redirect(back)
+    f_ = request.files.get("file")
+    data = f_.read(PAPER_MAX + 1) if f_ else b""
+    if not data:
+        session["notice"] = "Nothing was added: choose the PDF or photo of the signed copy."
+        g.refused = True
+        return redirect(back)
+    if len(data) > PAPER_MAX:
+        session["notice"] = f"Nothing was added: the file is over {PAPER_MAX >> 20} MB."
+        g.refused = True
+        return redirect(back)
+    kind_ = paper_kind(data)
+    if not kind_:
+        session["notice"] = "Nothing was added: that isn't a PDF or a photo (JPEG, PNG or HEIC)."
+        g.refused = True
+        return redirect(back)
+    base_ = re.sub(r"[^\w .-]+", "", (f_.filename or "").rsplit(".", 1)[0]).strip()[:80] or f"signed-{d_['kind']}"
+    name_ = f"{base_}.{kind_}"
+    con = connect()
+    try:
+        row = photostore.keep(con, "signed", name_, data, master_pub=VK.master_pub(con),
+                              label=photostore.other_label("signed"))
+    finally:
+        con.close()
+    had_ = paper_copy(did)
+    gone_ = []
+    if had_:
+        old_ = db().execute("SELECT * FROM photo_files WHERE id=? AND session_id IS NULL AND kind='signed' AND state != 'aside'",
+                            (had_["file_id"],)).fetchone()
+        if old_ is not None and old_["id"] != row["id"]:
+            gone_ = photostore.delete(db(), old_, commit=False)
+    x("""INSERT INTO paper_copies (document_id, session_id, file_id, name, added) VALUES (?,?,?,?,?)
+         ON CONFLICT(document_id) DO UPDATE SET session_id=excluded.session_id, file_id=excluded.file_id,
+         name=excluded.name, added=excluded.added""", (did, sid_, row["id"], name_, now_local()))
+    _sdoc_audit(d_, ("Replaced" if had_ else "Added") + " the signed copy of the "
+                + (_sdoc_name(d_) if studiodocs.is_studio(d_["kind"]) else d_["kind"]))
+    db().commit()
+    photostore.destroy_files(gone_)
+    session["notice"] = "Added the signed copy. It is kept encrypted with your photos and backed up with them."
+    return redirect(back)
+
+@app.get("/documents/<int:did>/paper-copy")
+def paper_copy_file(did):
+
+    r_ = paper_copy(did) or abort(404)
+    return _paper_send(r_["file_id"], r_["name"])
+
+@app.get("/history/<int:aid>/paper-copy")
+def paper_kept_file(aid):
+
+    r_ = q("SELECT data FROM audit WHERE id=? AND route=?", (aid, PAPER_KEPT), one=True) or abort(404)
+    d_ = json.loads(r_["data"])
+    return _paper_send(d_["file_id"], d_["name"])
+
+def _paper_send(file_id, name):
+    import photostore
+    from flask import Response
+    con = connect()
+    try:
+        row = con.execute("SELECT * FROM photo_files WHERE id=? AND session_id IS NULL AND kind='signed'",
+                          (file_id,)).fetchone()
+    finally:
+        con.close()
+    if row is None or row["state"] != "done":
+        abort(404)
+    ext_ = name.rsplit(".", 1)[-1].lower()
+    try:
+        data = photostore.plain_bytes(row)
+    except Exception:
+        session["notice_refused"] = True
+        session["notice"] = photo_wont_open(row)
+        return redirect(url_for("documents_list"))
+    return Response(data, mimetype=PAPER_TYPES.get(ext_, "application/octet-stream"),
+                    headers={"Content-Disposition": attachment(name),
+                             "Cache-Control": "no-store, private", "X-Content-Type-Options": "nosniff"})
+
+@app.get("/documents/<int:did>/signed-copy")
+def signed_copy_file(did):
+
+    from flask import Response
+    r_ = q("SELECT name, data FROM signed_copies WHERE document_id=?", (did,), one=True) or abort(404)
+    return Response(bytes(r_["data"]), mimetype="application/octet-stream" if not r_["name"].endswith(".zip")
+                    else "application/zip",
+                    headers={"Content-Disposition": attachment(r_["name"]),
+                             "Cache-Control": "no-store, private"})
+
+HOST_CHECK_KEY = "plugin_host_check_"
+_HOST_CHECK_LOCK = threading.Lock()
+_HOST_CHECK_FAILED = {}
+
+def _host_check_spell(name):
+
+    return setting(f"plugin_off_n_{name}") or "0"
+
+def _host_check_kept(name):
+    try:
+        v_ = json.loads(setting(HOST_CHECK_KEY + name) or "null")
+    except ValueError:
+        return None
+    return v_ if isinstance(v_, dict) else None
+
+def run_host_checks(due=False):
+
+    if not _HOST_CHECK_LOCK.acquire(blocking=False):
+        return
+    try:
+        for name, fn in list(HOST_CHECKS.items()):
+            if not plugin_on(name):
+                continue
+            spell = _host_check_spell(name)
+            if due:
+                kept = _host_check_kept(name)
+                if (kept and kept.get("spell") == spell) or _HOST_CHECK_FAILED.get(name) == spell:
+                    continue
+            try:
+                with _own_changes():
+                    got = fn()
+            except Exception:
+                app.logger.exception("web host check of plugin %s", name)
+                _HOST_CHECK_FAILED[name] = spell
+                continue
+            _HOST_CHECK_FAILED.pop(name, None)
+            if not isinstance(got, dict) or not str(got.get("text") or "").strip():
+                continue
+            rec = dict(ok=bool(got.get("ok")), text=str(got["text"]).strip()[:300],
+                       tell=str(got.get("tell") or "").strip()[:800], why=str(got.get("why") or "").strip()[:800],
+                       at=now_local()[:16], spell=spell)
+            with _own_changes():
+                x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                  (HOST_CHECK_KEY + name, json.dumps(rec)))
+    finally:
+        _HOST_CHECK_LOCK.release()
+
+def plugin_host_lines():
+
+    out = []
+    for name in HOST_CHECKS:
+        if not plugin_on(name):
+            continue
+        kept = _host_check_kept(name)
+        if kept and kept.get("text"):
+            out.append(dict(ok=bool(kept.get("ok")), text=str(kept["text"]), tell=str(kept.get("tell") or ""),
+                            why=str(kept.get("why") or ""), at=str(kept.get("at") or "")))
+    return out
+
+hooks.regular_check.append(lambda: run_host_checks(due=True))
+
+SIGNING_LIST = "Signing links still online"
+_SIGNING_LOCK = threading.RLock()
+
+def signatures_running():
+
+    return signinglinks.PLUGIN in LOADED and signinglinks.PLUGIN in HOST_CHECKS
+
+def signatures_off():
+
+    n_ = signinglinks.PLUGIN
+    if signatures_running() and plugin_on(n_):
+        return ""
+    if any(e_.startswith((f"{n_} (added): ", f"{n_}.py: ")) for e_ in PLUGIN_ERRORS):
+        return "Signatures didn't load"
+    return "Signatures is off" if n_ in LOADED or n_ in ADDED_OFF or n_ in DISABLED_PLUGINS else "Signatures isn't added"
+
+def _signing_made():
+    return {r_["link_id"]: r_["created"] for r_ in q("SELECT link_id, created FROM link_owners WHERE plugin=? ORDER BY created, link_id",
+                                                     (signinglinks.PLUGIN,)) if signata.LINK_ID.fullmatch(r_["link_id"] or "")}
+
+def _signing_seen():
+    try:
+        got = json.loads(setting(signinglinks.KEY) or "{}")
+    except ValueError:
+        got = {}
+    return got if isinstance(got, dict) else {}
+
+def _signing_hosts():
+
+    from plugins import gallery as G_
+    cfg = vault_web.config()
+    out = {}
+    for h_ in [cfg.get("gallery_host"), cfg.get("gallery_host_off")] + G_.earlier_host_cfgs(cfg):
+        if h_ and h_.get("type") and h_["type"] != "s3":
+            out.setdefault(G_.fingerprint_of(h_), h_)
+    return out
+
+def _signing_noted(fp):
+
+    if not q("SELECT 1 FROM sqlite_master WHERE type='table' AND name='esign_hosted'", one=True) or \
+            not {"link_id", "up", "host_id"} <= set(dbmod.columns(db(), "esign_hosted")):
+        return []
+    return [r_["link_id"] for r_ in q("SELECT link_id FROM esign_hosted WHERE up=1 AND host_id=?", (fp,))]
+
+def signing_links():
+    from plugins import gallery as G_
+    return signinglinks.State(_signing_made(), _signing_seen(), {fp: G_.host_label(h_) for fp, h_ in _signing_hosts().items()},
+                              signinglinks.collected(q))
+
+def _signing_keep(seen):
+    x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      (signinglinks.KEY, json.dumps(seen)))
+
+def check_signing_links():
+
+    from plugins import gallery as G_
+    with _SIGNING_LOCK:
+        made, was = _signing_made(), _signing_seen().get("hosts") or {}
+        got = {fp: r_ for fp, r_ in was.items() if r_.get("links")}
+        for fp, cfg_ in (_signing_hosts() if made else {}).items():
+            old = was.get(fp) or {}
+            label = G_.host_label(cfg_)
+            try:
+                host = G_.open_host(cfg_)
+                links = {}
+                with host.session():
+                    for i_ in made:
+                        w_ = signinglinks.look(host, i_)
+                        if w_ is not None:
+                            links[i_] = w_
+                got[fp] = dict(label=label, ok=True, at=now_local(), clear=not signatures_running(), links=links)
+            except Exception:
+                app.logger.warning("signing links: %s couldn't be checked", label, exc_info=True)
+                noted = [] if old.get("clear") else _signing_noted(fp)
+                links = {i_: None for i_ in noted if i_ in made} | (old.get("links") or {})
+                got[fp] = dict(label=label, ok=False, at=old.get("at") or "", clear=bool(old.get("clear")), links=links)
+        _signing_keep(dict(at=now_local(), tried=_time.time(), hosts=got))
+
+def signing_links_left(theirs=False):
+
+    if signatures_running() or not _signing_made():
+        return ""
+    try:
+        check_signing_links()
+    except Exception:
+        app.logger.exception("signing links: checking")
+    return signing_links().words(theirs)
+
+def signing_collect_words(ids):
+
+    can = [i_ for i_ in ids if signinglinks.key_kept(q, i_)]
+    aside = [i_ for i_ in ids if i_ not in can and PluginLinks.can_come_back(i_)]
+    out, gone = [], len(ids) - len(can) - len(aside)
+    some = lambda n_, all_: all_ if n_ == len(ids) else f"{n_} of them"
+    if can:
+        off, it = signatures_off(), some(len(can), "it" if len(can) == 1 else "them")
+        out.append(f"Signatures collects {it} at its next check." if not off else
+                   f"Signatures collects {it} once it loads again." if off == "Signatures didn't load" else
+                   f"{'Add Signatures again' if off.endswith('added') else 'Turn Signatures on'} to collect {it}.")
+    if aside:
+        out.append(f"{some(len(aside), 'It' if len(aside) == 1 else 'They')} can only be collected once the session is brought back "
+                   "from Recently deleted.")
+    if gone:
+        out.append(f"{some(gone, 'It' if gone == 1 else 'They')} can't be collected any more: this studio has no record of "
+                   f"{'the link' if gone == 1 else 'the links'}.")
+    return " ".join(out)
+
+def signing_links_note(theirs=False):
+
+    if signatures_running() or not _signing_made():
+        return None
+    st = signing_links()
+    words = st.words(theirs)
+    return dict(words=words, off=signatures_off(), one=st.n == 1) if words else None
+
+def _start_signing_check():
+    import jobs
+    return jobs.start(app, signinglinks.CHECK_JOB, "Checking which signing links are online", lambda job: check_signing_links(), quiet=True)
+
+def _signing_check_due():
+
+    if not has_app_context():
+        with app.app_context():
+            return _signing_check_due()
+    if not signatures_off() or not _signing_made():
+        return
+    age = _time.time() - (_signing_seen().get("tried") or 0)
+    if age < 0 or age >= (signinglinks.RETRY_HOURS * 3600 if signing_links().unread else signinglinks.CHECK_DAYS * 86400):
+        _start_signing_check()
+
+hooks.regular_check.append(_signing_check_due)
+
+def _signing_at_unlock():
+
+    if not _signing_made():
+        return
+    if not signatures_running():
+        _start_signing_check()
+        return
+    seen = _signing_seen()
+    if any(r_.get("clear") for r_ in (seen.get("hosts") or {}).values()):
+        for r_ in seen["hosts"].values():
+            r_["clear"] = False
+        _signing_keep(seen)
+
+AFTER_UNLOCK_HOOKS.append(lambda: _with_app(_signing_at_unlock))
+
+def _signing_today():
+    off = signatures_off()
+    if not off or not _signing_made():
+        return []
+    st = signing_links()
+    words = st.words(lost=False) if st.seen else ""
+    if not words:
+        return []
+    if st.waiting:
+        words += (" A signature is waiting in one of them." if st.waiting == 1 and st.n > 1 else " A signature is waiting in it."
+                  if st.n == 1 else f" Signatures are waiting in {st.waiting} of them.")
+    return [dict(text=f"{off}. {words}".rstrip("."), link=url_for("signing_links_page"))]
+
+hooks.today.append(_signing_today)
+
+def _signing_page(ask=None):
+    import jobs
+    seen, made = _signing_seen(), _signing_made()
+    busy = next((k_ for k_ in (signinglinks.DOWN_JOB, signinglinks.CHECK_JOB) if jobs.running(k_)), "")
+    if made and not busy and not ask and not (signing_links().tried and 0 <= _time.time() - (seen.get("tried") or 0) < 600):
+        _start_signing_check()
+        busy = signinglinks.CHECK_JOB if jobs.running(signinglinks.CHECK_JOB) else ""
+    return render_template("signing_links.html", st=signing_links(), off=signatures_off(), busy=busy, ask=ask,
+                           title=SIGNING_LIST, down=signinglinks.DOWN_JOB,
+                           collect=signing_collect_words)
+
+@app.get("/signing-links")
+def signing_links_page():
+
+    return _signing_page()
+
+@app.post("/signing-links/check")
+def signing_links_check():
+    _start_signing_check()
+    return redirect(url_for("signing_links_page"))
+
+@app.post("/signing-links/take-down")
+def signing_links_down():
+
+    import jobs
+    st = signing_links()
+    picks = [i_ for i_ in dict.fromkeys(request.form.getlist("link")) if i_ in {r_["id"] for r_ in st.rows}]
+    if not picks or jobs.running(signinglinks.DOWN_JOB):
+        g.refused = True
+        return redirect(url_for("signing_links_page"))
+    anyway = set(request.form.getlist("anyway")) & set(picks)
+    waiting = [i_ for i_ in picks if i_ not in anyway and any(r_["id"] == i_ and r_["waiting"] for r_ in st.rows)]
+    if waiting:
+        g.refused = True
+        return _signing_page(dict(picks=picks, waiting=waiting, others=[i_ for i_ in picks if i_ not in waiting]))
+    jobs.start(app, signinglinks.DOWN_JOB, "Taking signing links down", lambda job: _signing_take_down(job, picks, anyway))
+    return redirect(url_for("signing_links_page"))
+
+QUIET_ENDPOINTS.update({"signing_links_check", "signing_links_down"})
+
+def _signing_take_down(job, picks, anyway):
+
+    from plugins import gallery as G_
+    job["total"] = len(picks)
+    said = {}
+    lost = {r_["id"] for r_ in signing_links().rows if r_["waiting"]} & anyway
+    with _SIGNING_LOCK:
+        done = signinglinks.collected(q)
+        for fp, cfg_ in _signing_hosts().items():
+            try:
+                host = G_.open_host(cfg_)
+                with host.session():
+                    for n_, i_ in enumerate(picks, 1):
+                        try:
+                            said.setdefault(i_, set()).add(signinglinks.take_down(host, i_, i_ in anyway,
+                                                                                     {m_ for l_, m_ in done if l_ == i_}))
+                        except Exception:
+                            app.logger.warning("signing links: taking %s down", i_, exc_info=True)
+                            signinglinks.look(host, i_)
+                        job["done"] = n_
+            except Exception:
+                app.logger.warning("signing links: taking down on %s", G_.host_label(cfg_), exc_info=True)
+        check_signing_links()
+        st = signing_links()
+    here = {r_["id"]: r_ for r_ in st.rows if r_["id"] in picks}
+    down = [i_ for i_ in picks if i_ not in here and "down" in said.get(i_, ())]
+    gone = [i_ for i_ in picks if i_ not in here and i_ not in down]
+    waits = [i_ for i_, r_ in here.items() if r_["waiting"] and i_ not in anyway]
+    away = [i_ for i_, r_ in here.items() if r_["host"] in st.unread and i_ not in waits]
+    left = [i_ for i_ in here if i_ not in waits and i_ not in away]
+    out = []
+    if down:
+        n_, k_ = len(down), len([i_ for i_ in down if i_ in lost])
+        audit(f"Took {signinglinks.count(n_)} down: {', '.join(down)}" + (
+            f". {'A signature' if k_ == 1 else f'{k_} signatures'} nobody had collected {'was' if k_ == 1 else 'were'} deleted" if k_ else ""))
+        out.append(f"{signinglinks.count(n_)} {'is' if n_ == 1 else 'are'} down. "
+                   f"{'Its page says' if n_ == 1 else 'Their pages say'} the link is no longer in use.")
+        for fn in hooks.links_taken_down:
+            try:
+                fn(list(down))
+            except Exception:
+                app.logger.exception("links_taken_down")
+    if gone:
+        out.append(f"{signinglinks.count(len(gone))} {'was' if len(gone) == 1 else 'were'} down already.")
+    if waits:
+        n_ = len(waits)
+        out.append(f"{signinglinks.count(n_)} {'stays' if n_ == 1 else 'stay'} online: a signature is waiting in "
+                   f"{'it' if n_ == 1 else 'each'}. Press Take down again if you want to delete {'it' if n_ == 1 else 'them'}.")
+    if away:
+        n_ = len(away)
+        out.append(f"{signinglinks.count(n_)} may still be online: {signinglinks.and_words(st.unread)} couldn't be reached. "
+                   "Press Take down again later.")
+    if left:
+        out.append(f"{signinglinks.count(len(left))} couldn't be taken down. Delete {'this folder' if len(left) == 1 else 'these folders'} "
+                   f"on your web host: {', '.join(left)}.")
+    return " ".join(out)
+
+app.jinja_env.globals.update(signing_links_note=signing_links_note, signing_links_made=lambda: bool(_signing_made()))
+app.config["plugin_host_checks"] = run_host_checks
+app.jinja_env.globals["plugin_host_lines"] = plugin_host_lines
+
+SERVER_SETTING = "plugin_server_"
+
+def _server_tag(name, host):
+
+    import hmac
+    return hmac.new(datakey.subkey("plugin-server"), f"{name}\0{host}".encode(), hashlib.sha256).hexdigest()[:32]
+
+def _server_value(name, host):
+    return json.dumps(dict(host=host, tag=_server_tag(name, host)), sort_keys=True)
+
+def _server_of(name, raw):
+
+    try:
+        v_ = json.loads(raw or "{}")
+        host = str(v_.get("host") or "")
+        return host if host and secrets.compare_digest(str(v_.get("tag") or ""), _server_tag(name, host)) else ""
+    except Exception:
+        return ""
+
+def plugin_server(name):
+
+    try:
+        con = connect()
+        try:
+            r_ = con.execute("SELECT value FROM settings WHERE key=?", (SERVER_SETTING + name,)).fetchone()
+        finally:
+            con.close()
+        return _server_of(name, r_[0] if r_ else "")
+    except Exception:
+        return ""
+
+def _owner_post(address):
+
+    if not has_request_context() or request.method != "POST":
+        return False
+    uid_ = session.get("uid")
+    if not uid_ or owner_auth.SESSIONS.get(session.get("sid")) != uid_:
+        return False
+    want = str(address).strip()
+    return any(str(v_).strip() == want for k_ in request.form for v_ in request.form.getlist(k_))
+
+def _plugin_word(name):
+    sw_ = SWITCHES.get(name) or {}
+    label_ = sw_.get("label") if sw_.get("label") not in (None, "", name) else ""
+    return f"{label_} ({name})" if label_ else name
+
+class PluginNetwork:
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def server(self):
+
+        if has_request_context():
+            return _server_of(self._owner, setting(SERVER_SETTING + self._owner))
+        return plugin_server(self._owner)
+
+    def set_server(self, address):
+
+        import plugin_guard
+        host = plugin_guard.server_host(address)
+        if plugin_guard.SERVER not in _declared_places(self._owner):
+            raise ValueError(f"The plugin {self._owner} does not declare \"{plugin_guard.SERVER}\" in NETWORK.")
+        if not _owner_post(address):
+            raise ValueError("A plugin's server is set only from its own settings form, as the owner saves it.")
+        if host == self.server():
+            return host
+        x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          (SERVER_SETTING + self._owner, _server_value(self._owner, host)))
+        audit(f"The plugin {_plugin_word(self._owner)} may connect to {host}: the server set in its settings")
+        plugin_guard.server_now(self._owner, host)
+        return host
+
+    def clear_server(self):
+
+        import plugin_guard
+        raw = setting(SERVER_SETTING + self._owner) if has_request_context() else None
+        was = (_server_of(self._owner, raw) or ("a value the app did not set" if raw else "")) if raw is not None \
+            else plugin_server(self._owner)
+        if not was:
+            return
+        words = f"The plugin {_plugin_word(self._owner)} no longer has a server set in its settings ({was})"
+        if has_request_context():
+            x("DELETE FROM settings WHERE key=?", (SERVER_SETTING + self._owner,))
+            audit(words)
+        else:
+            con = connect()
+            try:
+                con.execute("DELETE FROM settings WHERE key=?", (SERVER_SETTING + self._owner,))
+                con.execute("INSERT INTO audit (at, action, note, who) VALUES (?,?,?,?)",
+                            (datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"), words, "", "Lumen Aureum"))
+                con.commit()
+            finally:
+                con.close()
+        plugin_guard.server_now(self._owner, "")
+
+_BUILTIN_DECL = {}
+
+def builtin_declaration(name):
+
+    import plugin_guard
+    if name not in _BUILTIN_DECL:
+        try:
+            _BUILTIN_DECL[name] = plugin_guard.declaration((ROOT / "plugins" / f"{name}.py").read_bytes())
+        except OSError:
+            _BUILTIN_DECL[name] = dict(label="", api="", network=None, declared=False, problem="")
+    return _BUILTIN_DECL[name]
+
+def _declared_places(name):
+
+    import plugin_guard
+    w_ = plugin_guard.watching()
+    if name in w_:
+        return list(w_[name])
+    if name in ADDED:
+        return list(ADDED[name].get("network") or ())
+    if (ROOT / "plugins" / f"{name}.py").is_file():
+        return list(builtin_declaration(name).get("network") or ())
+    return []
+
+def last_backup():
+
+    try:
+        r_ = q("""SELECT MAX(created) m FROM vault_objects WHERE kind IN ('db', 'manual', 'upgrade') AND deleted IS NULL""",
+               one=True)
+        return r_["m"] if r_ and r_["m"] else None
+    except Exception:
+        return None
+
+def pdf_bytes(html, css="@page { size: Letter; margin: 0.5in; }", attachments=(), uncompressed=False):
+
+    import weasyprint
+    import safe_media
+    extra = dict(attachments=[weasyprint.Attachment(file_obj=io.BytesIO(bytes(b_)), name=n_, description=d_)
+                              for n_, b_, d_ in attachments]) if attachments else {}
+    return weasyprint.HTML(string=html, base_url=str(ROOT), url_fetcher=safe_media.pdf_fetcher()).write_pdf(
+        stylesheets=[weasyprint.CSS(string=css)], uncompressed_pdf=uncompressed, **extra)
+
 def fee_groups(only=None):
 
     groups = [(C.SESSION_TYPES[t], tuple(it["key"] for it in current_schedule()["items"] if it.get("type") == t))
               for t in C.SESSION_TYPES if not only or t == only]
-    addons = ("extra_hour", "extra_person", "extra_loc") + (("retouch",) if C.OFFER_RETOUCH else ()) + ("rush",)
+    addons = ("extra_hour", "extra_person", "extra_loc") + (("retouch",) if C.OFFER_RETOUCH else ()) + ("rush", C.MEDIA_FEE)
     return [g_ for g_ in groups if g_[1]] + [("Add-ons", addons),
                                               ("Travel", ("travel",))]
 
@@ -15215,7 +22485,7 @@ def fee_sheet_ctx(pdf=False, stype=None):
 
     def price(it):
         if it.get("unit") == "mile":
-            return f"{rate * 100:g} cents per mile" if not it["amount"] else f"{money(it['amount'])} per mile"
+            return f"{rate * 100:g} cents per mile" if not it["amount"] else f"{C.rate_words(it['amount'])} per mile"
         tail = {"hour": " per hour", "each": " each"}.get(it.get("unit"), "")
         return money(it["amount"]) + tail
 
@@ -15226,7 +22496,8 @@ def fee_sheet_ctx(pdf=False, stype=None):
     for title, keys in fee_groups(stype):
         rows = [(label(it), price(it)) for it in sch["items"]
                 if any(it["key"] == k or (k.endswith("_") and it["key"].startswith(k)) for k in keys)
-                and not (it.get("unit") == "mile" and not it["amount"] and not rate)]
+                and not (it.get("unit") == "mile" and not it["amount"] and not rate)
+                and not (it["key"] == C.MEDIA_FEE and not it["amount"])]
         used |= {it["key"] for it in sch["items"] if any(it["key"] == k or (k.endswith("_") and it["key"].startswith(k)) for k in keys)}
         if rows:
             groups.append((title, rows))
@@ -15234,12 +22505,15 @@ def fee_sheet_ctx(pdf=False, stype=None):
              and not (stype and it.get("type") and it.get("type") != stype)]
     if other:
         groups.append(("Other", other))
-    return dict(sch=sch, groups=groups, as_of=today().strftime("%B %-d, %Y"), hold_days=quote_term(), pdf=pdf,
+    return dict(per_image=any(PER_IMAGE.search(lab_) for _t, g_ in groups for lab_, _p in g_),
+                sch=sch, groups=groups, as_of=today().strftime("%B %-d, %Y"), hold_days=quote_term(), pdf=pdf,
                 stype=stype, type_label=C.SESSION_TYPES.get(stype, "") if stype else "",
-                terms=C.build_terms(stype, setting("business_name")) if stype else C.build_terms(business=setting("business_name")),
+                terms=printed_terms(stype),
                 editing=C.build_editing(stype) if stype else C.EDITING_POLICY,
                 reviewed=doc_reviewed("terms", stype) if stype else doc_reviewed("terms"),
-                who=setting("photographer_name"), studio=setting("studio_name"))
+
+                who=setting("business_name") or setting("studio_name") or setting("photographer_name"),
+                studio=setting("photographer_name") if (setting("business_name") or setting("studio_name")) else "")
 
 @app.get("/fees/sheet")
 def fee_sheet():
@@ -15251,7 +22525,7 @@ def fee_sheet():
         who = setting("photographer_name") or setting("business_name") or "your photographer"
         rows_ = [f"{lab_}: {price_}" for _t, g_ in ctx_["groups"] for lab_, price_ in g_]
         send = send_ctx(sid, "price", f"Price list from {who}", [
-            f"My prices{(' (' + ctx_['type_label'] + ')') if ctx_.get('type_label') else ''}, as of {ctx_['as_of']}:",
+            f"Here are my prices{(' (' + ctx_['type_label'] + ')') if ctx_.get('type_label') else ''}, as of {ctx_['as_of']}:",
             "\n".join(rows_[:20] + ([f"and {len(rows_) - 20} more on the full price list"] if len(rows_) > 20 else []))])
     return render_template("fee_sheet.html", send=send, sid=sid, back_url=stage_url(sid) if send else url_for("settings_view", tab="prices"), **ctx_)
 
@@ -15264,7 +22538,7 @@ def fee_sheet_pdf():
 @app.get("/fees/<int:sched_id>")
 def fees_view(sched_id):
     sch = schedule(sched_id) or abort(404)
-    return render_template("fees.html", sch=sch, current=current_schedule()["id"], rate=setting("mileage_rate"))
+    return render_template("fees.html", sch=sch, terms=printed_terms(), current=current_schedule()["id"], rate=setting("mileage_rate"))
 
 @app.get("/events")
 def events():
@@ -15288,12 +22562,13 @@ def event_add():
     return redirect(url_for("event_view", eid=eid))
 
 @app.get("/event/<int:eid>")
+@_as_it_is_now
 def event_view(eid):
     e = q("SELECT * FROM events WHERE id=?", (eid,), one=True) or abort(404)
     fams = []
     for s in q("""SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id
                   WHERE s.event_id=? ORDER BY h.name""", (eid,)):
-        docs = q("SELECT status FROM documents WHERE session_id=? AND kind='release'", (s["id"],))
+        docs = q("SELECT id, status FROM documents WHERE session_id=? AND kind='release'", (s["id"],))
         subj = q("""SELECT p.name FROM people p JOIN session_people sp ON sp.person_id=p.id
                     WHERE sp.session_id=? ORDER BY p.name COLLATE NOCASE""", (s["id"],))
         parent = q("""SELECT * FROM people WHERE household_id=? AND role IN ('parent','adult')
@@ -15301,7 +22576,7 @@ def event_view(eid):
         fams.append(dict(s=s, subjects=", ".join(p["name"] for p in subj), parent=parent,
                          released=all(dd["status"] == "signed" for dd in docs),
                          t=totals(s["id"]) if e["billing"] == "families" else None,
-                         n_docs=len(docs), n_signed=sum(dd["status"] == "signed" for dd in docs)))
+                         n_docs=len(docs), doc_ids=[dd["id"] for dd in docs if dd["status"] != "signed"], n_signed=sum(dd["status"] == "signed" for dd in docs)))
     payer = q("""SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id WHERE s.payer_event=?""",
               (eid,), one=True)
     c_ = e["contact_hid"] if "contact_hid" in e.keys() else None
@@ -15402,6 +22677,7 @@ def event_edit(eid):
         for srow in q("SELECT id, shoot_date, date_tentative FROM sessions WHERE event_id=? OR payer_event=?", (eid, eid)):
             if srow["shoot_date"] in (None, e["date"]):
                 x("UPDATE sessions SET shoot_date=? WHERE id=?", (new_date, srow["id"]))
+                shoot_date_set(srow["id"], srow["shoot_date"], new_date)
                 date_moved(srow["id"], srow["shoot_date"], was_tentative=srow["date_tentative"])
                 schedule_tasks(srow["id"], fair=True)
         schedule_event(eid, fair=True)
@@ -15420,10 +22696,11 @@ def _event_payer(eid, hid):
 def _billed_on(sid, signed=True):
 
     return q("""SELECT (SELECT COUNT(*) FROM payments WHERE session_id=? AND voided IS NULL)
-                       + (SELECT COUNT(*) FROM documents WHERE session_id=? AND status='signed' AND ?)
+                       + (SELECT COUNT(*) FROM documents WHERE session_id=? AND status='signed' AND ?
+                          AND kind NOT IN (SELECT value FROM json_each(?)))
                        + (SELECT COUNT(*) FROM doc_numbers WHERE session_id=? AND kind LIKE 'INV%')
                        + (SELECT COUNT(*) FROM charges WHERE session_id=?) n""",
-             (sid, sid, 1 if signed else 0, sid, sid), one=True)["n"] > 0
+             (sid, sid, 1 if signed else 0, json.dumps(list(studiodocs.NOT_CLIENT)), sid, sid), one=True)["n"] > 0
 
 def _family_lines(eid):
 
@@ -15535,6 +22812,8 @@ def event_releases(eid):
         g.refused = True
         return redirect(safe_back(request.form.get("back")) or url_for("event_view", eid=eid))
     only = request.form.get("session_id")
+    _signed_by_hand("kind='release' AND session_id IN (SELECT id FROM sessions WHERE event_id=? AND "
+                    + ("id=?)" if only else "stage != 'lost')"), (eid, int(only)) if only else (eid,))
     if only:
         x("""UPDATE documents SET status='signed', signed=?, sent=COALESCE(sent, ?)
              WHERE kind='release' AND status != 'signed' AND session_id IN (SELECT id FROM sessions WHERE event_id=? AND id=?)""",
@@ -15711,7 +22990,7 @@ def event_stage(eid):
     e_ = q("SELECT * FROM events WHERE id=?", (eid,), one=True) or abort(404)
     one_, many_ = event_nouns(e_)
     if stage in ("shot", "delivered", "closed") and e_["date"] and e_["date"] > today().isoformat():
-        msg_ = f"Not yet: the event is {nice(e_['date'])}. {many_.capitalize()} move on from the day itself."
+        msg_ = f"The event is {nice(e_['date'])}. You can move the {many_} from that day on."
         if request.headers.get("X-Fetch"):
             return (msg_, 409, {"Content-Type": "text/plain; charset=utf-8"})
         session["notice"] = msg_
@@ -15821,7 +23100,7 @@ def year_money(year):
                       WHERE substr(p.received,1,4)=? AND p.voided IS NULL
                       UNION ALL SELECT type, amount FROM books WHERE substr(received,1,4)=? AND kind IS NOT 'adjustment')
                     GROUP BY type""", (y, y))
-    exp = q("""SELECT COALESCE(SUM(amount),0) a, COALESCE(SUM(miles),0) m, COALESCE(SUM(ROUND(miles * COALESCE(rate, ?), 2)),0) mc
+    exp = q(f"""SELECT COALESCE(SUM(amount),0) a, COALESCE(SUM(miles),0) m, COALESCE(SUM({trip_sql()}),0) mc
                FROM expenses WHERE substr(date,1,4)=?""", (rate, y), one=True)
     refunds = q("""SELECT COALESCE(SUM(amount),0) v FROM (SELECT amount FROM payments WHERE kind='refund' AND voided IS NULL
                    AND substr(received,1,4)=? UNION ALL SELECT amount FROM books WHERE kind='refund' AND substr(received,1,4)=?)""",
@@ -15841,14 +23120,25 @@ def year_money(year):
                 tax_names=tax_by_name(tax_rows),
                 written_off=written_off, tips=tips)
 
+def print_months(year):
+
+    return {mo_: {k_: v_ / 100 for k_, v_ in m_.items()} for mo_, m_ in (app.config.get("prints_months") or (lambda y_: {}))(year).items()}
+
+PRINTS_TAX = "On print invoices"
+
 @app.get("/money")
 def money_view():
     year = money_year(request.args.get("year"))
     y = str(year)
     ym = year_money(year)
+    by_month = {r_["mo"]: dict(mo=r_["mo"], v=r_["v"], prints=0.0) for r_ in ym["by_month"]}
+    for mo_, m_ in print_months(year).items():
+        if m_["received"] or m_["refunds"]:
+            r_ = by_month.setdefault(mo_, dict(mo=mo_, v=0.0, prints=0.0))
+            r_.update(v=r_["v"] + m_["received"], prints=m_["received"])
 
-    who_ = """SELECT x_.*, h.name AS client, h.id AS hid, s.type AS stype, s.title AS stitle,
-                     ROUND(x_.miles * COALESCE(x_.rate, ?), 2) AS mc_
+    who_ = f"""SELECT x_.*, h.name AS client, h.id AS hid, s.type AS stype, s.title AS stitle,
+                     {trip_sql("x_.")} AS mc_
               FROM expenses x_ LEFT JOIN sessions s ON s.id=x_.session_id LEFT JOIN households h ON h.id=s.household_id
               WHERE substr(x_.date,1,4)=? AND """
 
@@ -15864,9 +23154,9 @@ def money_view():
     for s in q("""SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id
                   WHERE s.stage NOT IN ('lost') ORDER BY s.shoot_date"""):
         tt = totals(s["id"])
-        if owed_now(s["stage"], tt, s["shoot_date"], row_type(s)) and not invoice_went(s["id"]):
+        if owed_now(s["stage"], tt, s["shoot_date"], row_type(s), s["id"]) and not invoice_went(s["id"]):
             to_invoice.append(dict(s=s, t=tt))
-        elif owed_now(s["stage"], tt, s["shoot_date"], row_type(s)):
+        elif owed_now(s["stage"], tt, s["shoot_date"], row_type(s), s["id"]):
             ov_ = overdue(s, tt)
             outstanding.append(dict(s=s, t=tt, due_on=ov_["since"] or balance_when(s, tt), late=ov_["amount"] > 0.005,
                                     late_amt=ov_["amount"], rem=payment_reminder(s, tt)))
@@ -15876,7 +23166,7 @@ def money_view():
             ov_ = overdue(s, tt)
             upcoming.append(dict(s=s, t=tt, rem=rem_, late=ov_["amount"] > 0.005, late_amt=ov_["amount"]))
     return render_template("money.html", net_days=C.BALANCE_NET_DAYS, year=year, received=ym["received"],
-                           total=ym["total"], exp=ym["exp"], rate=ym["rate"], by_month=ym["by_month"],
+                           total=ym["total"], exp=ym["exp"], rate=ym["rate"], by_month=[by_month[k_] for k_ in sorted(by_month)],
                            funnel={r["stage"]: r["n"] for r in funnel}, outstanding=outstanding, to_invoice=to_invoice,
                            upcoming=upcoming, overhead=overhead, refunds=ym["refunds"], lost=lost, today_iso=today().isoformat(),
                            tax_due=ym["tax_due"], tax_adjusted=ym["tax_adjusted"], written_off=ym["written_off"],
@@ -15891,8 +23181,9 @@ def year_corrections(y):
     for r_ in q("SELECT * FROM payments WHERE corrects IS NOT NULL AND voided IS NULL AND substr(received,1,4)=?", (y,)):
         out.append(dict(day=r_["received"], words=correction_words("payments", r_), amount=r_["amount"]))
     rate = float(setting("mileage_rate") or 0)
-    for r_ in q("SELECT * FROM expenses WHERE (corrects IS NOT NULL OR late_from IS NOT NULL) AND substr(date,1,4)=?", (y,)):
-        cost_ = (r_["amount"] or 0) + round((r_["miles"] or 0) * (r_["rate"] if r_["rate"] is not None else rate), 2)
+    for r_ in q(f"""SELECT *, {trip_sql()} AS mc_ FROM expenses
+                   WHERE (corrects IS NOT NULL OR late_from IS NOT NULL) AND substr(date,1,4)=?""", (rate, y)):
+        cost_ = (r_["amount"] or 0) + (r_["mc_"] or 0)
         out.append(dict(day=r_["date"], words=f"{r_['label']}: " + correction_words("expenses", r_), amount=-cost_))
     out += (app.config.get("prints_corrections") or (lambda y_: []))(y)
     return sorted(out, key=lambda r_: r_["day"])
@@ -15961,7 +23252,7 @@ def accounts_files(year):
     pay.sort(key=lambda r_: r_[0] or "")
 
     exp, mil = [], []
-    for r_ in q(f"""SELECT x_.*, {cols}, ROUND(x_.miles * COALESCE(x_.rate, ?), 2) AS mc_ FROM expenses x_ {who}
+    for r_ in q(f"""SELECT x_.*, {cols}, {trip_sql("x_.")} AS mc_ FROM expenses x_ {who}
                     WHERE substr(x_.date,1,4)=? ORDER BY x_.date, x_.id""", (ym["rate"], y)):
         if r_["amount"]:
             exp.append([r_["date"], r_["label"], _client_of(r_), _session_of(r_), _money_cell(r_["amount"]),
@@ -16011,6 +23302,11 @@ def accounts_files(year):
         tax.append(row_ + ["corrections" if what_ == "adjustment" else "payments received", _money_cell(b_["received"]), "", "",
                            _money_cell(b_["tax"]), ""])
 
+    pm = print_months(year)
+    for r_ in ((app.config.get("prints_year") or (lambda y_: None))(year) or {}).get("rows") or []:
+        tax.append([r_["who"] or "", "Print order", "", r_["invoice"]] + ([PRINTS_TAX] if named else [])
+                   + ["print order " + r_["kind"], _money_cell(r_["amount"] / 100), "", "", _money_cell(r_["tax"] / 100), ""])
+
     mo = {f"{y}-{m_:02d}": dict(received=0.0, refunds=0.0, a=0.0, m=0.0, mc=0.0, tax=0.0, wo=0.0, tips=0.0) for m_ in range(1, 13)}
     for r_ in q("""SELECT substr(received,1,7) mo, SUM(amount) v FROM (SELECT received, amount FROM payments WHERE kind='tip'
                    AND voided IS NULL AND substr(received,1,4)=? UNION ALL SELECT received, amount FROM books WHERE kind='tip'
@@ -16028,8 +23324,8 @@ def accounts_files(year):
                    AND substr(received,1,4)=?) GROUP BY mo""", (y, y)):
         if r_["mo"] in mo:
             mo[r_["mo"]]["refunds"] = r_["v"]
-    for r_ in q("""SELECT substr(date,1,7) mo, COALESCE(SUM(amount),0) a, COALESCE(SUM(miles),0) m,
-                          COALESCE(SUM(ROUND(miles * COALESCE(rate, ?), 2)),0) mc FROM expenses WHERE substr(date,1,4)=? GROUP BY mo""",
+    for r_ in q(f"""SELECT substr(date,1,7) mo, COALESCE(SUM(amount),0) a, COALESCE(SUM(miles),0) m,
+                          COALESCE(SUM({trip_sql()}),0) mc FROM expenses WHERE substr(date,1,4)=? GROUP BY mo""",
                 (ym["rate"], y)):
         if r_["mo"] in mo:
             mo[r_["mo"]].update(a=r_["a"], m=r_["m"], mc=r_["mc"])
@@ -16039,15 +23335,23 @@ def accounts_files(year):
             for n_, v_ in (t_.get("parts") or {}).items():
                 mo[t_["day"][:7]].setdefault("by", {}).setdefault(n_, 0.0)
                 mo[t_["day"][:7]]["by"][n_] += v_[0]
+
+    for k_, v_ in mo.items():
+        p_ = v_["prints"] = pm.get(k_) or dict(received=0.0, refunds=0.0, tax=0.0, cost=0.0)
+        for n_ in ("received", "refunds", "tax"):
+            v_[n_] += p_[n_]
+    pt = {n_: sum(p_[n_] for p_ in pm.values()) for n_ in ("received", "refunds", "tax", "cost")}
+    in_ = lambda p_: [_money_cell(p_[n_]) for n_ in ("received", "refunds", "tax", "cost")] if pm else []
     each_ = names_ if named else []
     summary = [[k_, _money_cell(v_["received"]), _money_cell(v_["refunds"]), _money_cell(v_["tips"]), _money_cell(v_["a"]), _qty_cell(v_["m"], 2),
                 _money_cell(v_["mc"]), _money_cell(v_["tax"])] + [_money_cell(v_.get("by", {}).get(n_, 0.0)) for n_ in each_]
-               + [_money_cell(v_["received"] - v_["a"] - v_["mc"] - v_["tax"]), _money_cell(v_["wo"])]
+               + [_money_cell(v_["received"] - v_["a"] - v_["mc"] - v_["tax"] - v_["prints"]["cost"]), _money_cell(v_["wo"])] + in_(v_["prints"])
                for k_, v_ in mo.items()]
     e_ = ym["exp"]
-    summary.append(["Total", _money_cell(ym["total"]), _money_cell(ym["refunds"]), _money_cell(ym["tips"]), _money_cell(e_["a"]), _qty_cell(e_["m"], 2),
-                    _money_cell(e_["mc"]), _money_cell(ym["tax_due"])] + [_money_cell(dict(ym["tax_names"]).get(n_, 0.0)) for n_ in each_]
-                   + [_money_cell(ym["total"] - e_["a"] - e_["mc"] - ym["tax_due"]), _money_cell(ym["written_off"])])
+    all_, tax_all = ym["total"] + pt["received"], ym["tax_due"] + pt["tax"]
+    summary.append(["Total", _money_cell(all_), _money_cell(ym["refunds"] + pt["refunds"]), _money_cell(ym["tips"]), _money_cell(e_["a"]), _qty_cell(e_["m"], 2),
+                    _money_cell(e_["mc"]), _money_cell(tax_all)] + [_money_cell(dict(ym["tax_names"]).get(n_, 0.0)) for n_ in each_]
+                   + [_money_cell(all_ - e_["a"] - e_["mc"] - tax_all - pt["cost"]), _money_cell(ym["written_off"])] + in_(pt))
 
     return [
         ("payments.csv", _csv(["date received", "client", "session", "session date", "invoice", "receipt", "kind", "method",
@@ -16062,7 +23366,10 @@ def accounts_files(year):
          for n_, h_, rows_ in (app.config.get("prints_accounts") or (lambda y_: []))(year)] + [
         ("summary.csv", _csv(["month", "received", "refunds (in received)", "tips (in received, not taxed)", "expenses", "miles", "mileage",
                               "taxes" if named else "sales tax"] + each_ + ["net, after taxes" if named else "net, after sales tax",
-                              "written off (not received)"], summary)),
+                              "written off (not received)"]
+                             + (["print orders (in received)", "print order refunds (in refunds)",
+                                 "print order taxes (in taxes)" if named else "print order sales tax (in sales tax)",
+                                 "print lab cost (taken off net)"] if pm else []), summary)),
     ]
 
 def year_summary(year):
@@ -16071,8 +23378,8 @@ def year_summary(year):
     ym = year_money(year)
     pr = (app.config.get("prints_year") or (lambda y_: None))(year) or {}
     pay_ = q("""SELECT kind, LOWER(COALESCE(method,'')) m, amount FROM payments WHERE voided IS NULL AND substr(received,1,4)=?
-                UNION ALL SELECT kind, '', amount FROM books WHERE substr(received,1,4)=? AND kind IS NOT 'adjustment'""", (y, y))
-    other = round(sum(r_["amount"] for r_ in pay_ if r_["kind"] not in ("refund", "tip") and r_["m"].startswith(("other", "trade"))), 2)
+                UNION ALL SELECT kind, CASE WHEN other THEN 'other' ELSE '' END, amount FROM books WHERE substr(received,1,4)=? AND kind IS NOT 'adjustment'""", (y, y))
+    other = round(sum(r_["amount"] for r_ in pay_ if r_["kind"] not in ("refund", "tip") and paid_other(r_["m"])), 2)
     tips = round(ym["tips"], 2)
     s_refunds = round(-ym["refunds"], 2)
     sessions = round(ym["total"] + s_refunds - tips - other, 2)
@@ -16082,12 +23389,12 @@ def year_summary(year):
     refunds = round(s_refunds + p_refunds, 2)
     tax = round(ym["tax_due"] + (pr.get("tax") or 0) / 100, 2)
     kinds = {}
-    for r_ in q("SELECT label, amount, session_id FROM expenses WHERE substr(date,1,4)=? AND amount > 0", (y,)):
+    for r_ in q("SELECT label, amount, session_id FROM expenses WHERE substr(date,1,4)=? AND amount != 0", (y,)):
         k_ = " ".join((r_["label"] or "").split()).strip() or "Expense"
         k_ = k_[:1].upper() + k_[1:]
         name_, v_ = kinds.get(k_.lower(), (k_, 0.0))
         kinds[k_.lower()] = (name_, v_ + r_["amount"])
-    exp = sorted(kinds.values(), key=lambda kv: -kv[1])
+    exp = sorted((kv for kv in kinds.values() if abs(kv[1]) > 0.005), key=lambda kv: -kv[1])
     if len(exp) > 10:
         exp = exp[:9] + [("Everything else", sum(v_ for _, v_ in exp[9:]))]
     exp = [(k_, round(v_, 2)) for k_, v_ in exp]
@@ -16109,7 +23416,7 @@ def year_summary(year):
                 generated=f"{now_.strftime('%B %-d, %Y')}, {clock(now_.strftime('%H:%M'))}", version=_ab.version(),
                 sessions=sessions, tips=tips, other=other, prints=prints, gross=gross, refunds=refunds,
                 net=round(gross - refunds, 2), tax=tax, expenses=exp, exp_total=round(sum(v_ for _, v_ in exp), 2),
-                tax_names=(ym["tax_names"] + ([("On print invoices", round(pr["tax"] / 100, 2))] if pr.get("tax") else []))
+                tax_names=(ym["tax_names"] + ([(PRINTS_TAX, round(pr["tax"] / 100, 2))] if pr.get("tax") else []))
                 if len(ym["tax_names"]) > 1 else [],
                 tax_word=tax_word([n_ for n_, _v in ym["tax_names"]]),
                 miles=round(float(ym["exp"]["m"] or 0), 1), mileage=round(float(ym["exp"]["mc"] or 0), 2),
@@ -16126,21 +23433,125 @@ def money_summary_pdf():
     r.headers["Cache-Control"] = "no-store"
     return r
 
-@app.get("/money/accounts.zip")
+SEALED_CSV = "text/csv"
+SEALED_JSON = "application/json"
+
+def clients_csv():
+
+    cols = [("client", "Client name"), ("company", "Company"), ("address", "Address"), ("client_notes", "Client notes"),
+            ("labels", "Labels"), ("source", "Source"), ("person", "Person"), ("relationship", "Relationship"), ("email", "Email"), ("phone", "Phone"),
+            ("birth_date", "Birth date"), ("minor", "Minor"), ("person_notes", "Person notes"),
+            ("client_number", "Client number")]
+    header = [h_ for _k, h_ in cols]
+    if [k_ for k_, _h in cols] != CC.guess(header):
+        raise RuntimeError("the export's columns are not the ones Import reads")
+    people_ = {}
+    for p_ in q("SELECT * FROM people ORDER BY id"):
+        people_.setdefault(p_["household_id"], []).append(p_)
+    rows, n_ = [], 0
+    labels_ = {}
+    for l_ in q("SELECT household_id, label FROM client_labels ORDER BY label COLLATE NOCASE"):
+        labels_.setdefault(l_["household_id"], []).append(l_["label"])
+    for h_ in q("SELECT id, name, company, address, notes, source FROM households ORDER BY name COLLATE NOCASE, id"):
+        n_ += 1
+        client_ = [h_["name"] or "", h_["company"] or "", h_["address"] or "", h_["notes"] or "",
+                   ";".join(labels_.get(h_["id"], [])), h_["source"] or ""]
+        number_ = _Num(str(h_["id"]))
+        for p_ in people_.get(h_["id"], []) or [None]:
+            if p_ is None:
+                rows.append(client_ + ["", "", "", "", "", "", ""] + [number_])
+                continue
+            born_ = born_on(p_)
+            pet_ = p_["role"] == "pet" or (p_["relation"] or "") in ANIMAL_REL
+            rows.append(client_ + [p_["name"] or "", p_["relation"] or "", p_["email"] or "", p_["phone"] or "",
+                                   _Num(born_.isoformat()) if born_ else "", "" if pet_ else ("yes" if minor_on(p_) else "no"),
+                                   p_["notes"] or ""] + [number_])
+    return _csv(header, rows), n_
+
+def _sealed_export_page(what, year=None, client=None):
+    return render_template("sealed_export.html", what=what, year=year, client=client,
+                           export_years=accounts_years(year) if what == "accounts" else [])
+
+def _sealed_export_make(what, files, title, download, history, back, hid=None):
+
+    import arca
+    import sidestore
+    used_, named_ = set(), []
+    for i_, f_ in enumerate(files):
+        n_, t_, b_ = f_ if len(f_) == 3 else (f_[0], SEALED_CSV, f_[1])
+        end_ = absoluta.FILE_TYPES[t_]
+        n_ = n_ if absoluta.file_name_ok(n_, t_) and n_.lower() not in used_ else f"file-{i_ + 1}{end_}"
+        used_.add(n_.lower())
+        named_.append((n_, t_, b_))
+    word_ = absoluta.new_passphrase(arca.words_setting(setting("arca_words")))
+    made_ = arca.build_files(named_, word_, title=title)
+    audit(f"{history}: fingerprint {made_.short}", hid=hid)
+    sidestore.put("sealed_export_word", dict(word=word_, what=what, name=download, files=made_.count, back=back,
+                                             groups=absoluta.fp_groups(made_.fingerprint), short=made_.short, saves=[n_ for n_, _t, _b in named_]))
+    sidestore.put("sealed_export_file", dict(data=made_.data, name=download))
+    return redirect(url_for("sealed_export_ready"))
+
+@app.get("/clients/export")
+def clients_export_sealed():
+
+    return _sealed_export_page("clients")
+
+@app.post("/clients/export")
+def clients_export_make():
+    back_ = url_for("clients_export_sealed")
+    why_ = _owner_password(request.form, "Export clients")
+    if why_:
+        return _refuse(why_.replace("Nothing was changed.", "Nothing was exported."), back_)
+    data_, n_ = clients_csv()
+    return _sealed_export_make("clients", [("clients.csv", data_)], "Client list",
+                               f"Lumen Aureum clients {today().isoformat()} (sealed).html",
+                               f"Exported the client list as a sealed file ({n_} client{'' if n_ == 1 else 's'})",
+                               url_for("clients"))
+
+@app.get("/money/accounts")
 def money_accounts():
 
-    import io as _io
-    import zipfile
-    year = money_year(request.args.get("year"))
-    buf = _io.BytesIO()
-    stamp = datetime.now(TZ).timetuple()[:6]
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z_:
-        for name_, data_ in accounts_files(year):
-            z_.writestr(zipfile.ZipInfo(name_, date_time=stamp), data_, compress_type=zipfile.ZIP_DEFLATED)
-    r = app.response_class(buf.getvalue(), mimetype="application/zip")
-    r.headers["Content-Disposition"] = f'attachment; filename="lumen-aureum-{year}-accounts.zip"'
-    audit(f"Exported accounts for {year}")
+    return _sealed_export_page("accounts", money_year(request.args.get("year")))
+
+@app.get("/money/accounts.zip")
+def money_accounts_zip():
+
+    return redirect(url_for("money_accounts", year=request.args.get("year") or None))
+
+@app.post("/money/accounts")
+def money_accounts_make():
+    year = money_year(request.form.get("year"))
+    back_ = url_for("money_accounts", year=year)
+    why_ = _owner_password(request.form, "Details for your accountant")
+    if why_:
+        return _refuse(why_.replace("Nothing was changed.", "Nothing was exported."), back_)
+    return _sealed_export_make("accounts", accounts_files(year), f"Details for your accountant, {year}",
+                               f"Lumen Aureum {year} accounts (sealed).html",
+                               f"Exported accounts for {year} as a sealed file", url_for("money_view", year=year))
+
+@app.get("/export/sealed")
+def sealed_export_ready():
+
+    import sidestore
+    w_ = sidestore.take("sealed_export_word")
+    return render_template("sealed_export_ready.html", w=w_)
+
+@app.get("/export/sealed/file")
+def sealed_export_file():
+
+    import sidestore
+    f_ = sidestore.take("sealed_export_file")
+    if not f_:
+        session["notice"] = "That sealed file is no longer here (it waits 15 minutes at most). Make a new export."
+        session["notice_refused"] = True
+        return redirect(url_for("clients"))
+    sidestore.put("sealed_export_file", f_)
+    r = app.response_class(f_["data"], mimetype="application/octet-stream")
+    r.headers["Content-Disposition"] = 'attachment; filename="%s"' % re.sub(r"[^A-Za-z0-9 ._()-]", "", f_["name"])
     return r
+
+app.config.setdefault("quiet_endpoints", set()).update({"clients_export_make", "money_accounts_make",
+                                                       "client_export_make"})
 
 @app.route("/settings", methods=["GET", "POST"])
 def settings_view():
@@ -16155,18 +23566,27 @@ def settings_view():
         return redirect(url_for("settings_view", tab=_reg.OLD_TABS[tab_], **more_))
     if request.method == "POST":
         for k in ("mileage_rate", "home_base", "photographer_name", "studio_name", "business_name", "business_address", "business_email", "business_phone", "gallery_base_url",
-                  "business_tax_id", "bank_details", "pay_details", "business_website"):
+                  "business_tax_id", "bank_details", "pay_details", "payment_link", "business_website"):
             if k not in request.form:
                 continue
             v = request.form.get(k, "")
+            if k == "payment_link" and v.strip() and not clean_payment_link(v):
+                session["notice"] = ("The payment link wasn't saved: type the whole address of your payment page, "
+                                     "starting with https://. Everything else was saved.")
+                session["notice_refused"] = True
+                session["refill"] = request.path
+                continue
+            if k == "payment_link":
+                v = v.strip()
             if k == "business_website":
                 import settings_io as _sio
-                raw_, v = v, _sio.clean_site(v)
+                v = _sio.clean_site(v)
                 if v is None:
-                    session["notice"] = f"The website wasn't saved: {_sio.site_problem(raw_)}. Everything else was saved."
+                    why_ = "The website wasn't saved: type the whole address, starting with https://. Everything else was saved."
+                    session["notice"] = why_
+                    _field_refused(k, why_)
                     session["notice_refused"] = True
                     session["refill"] = request.path
-                    _field_refused(k, f"Not saved: {_sio.site_problem(raw_)}.")
                     continue
             if k == "gallery_base_url" and v.strip() and not v.strip().startswith("https://"):
                 session["notice"] = ("The gallery address wasn't saved: it must start with https://. Clients' browsers"
@@ -16174,6 +23594,14 @@ def settings_view():
                 session["notice_refused"] = True
                 session["refill"] = request.path
                 continue
+            if k == "gallery_base_url" and v.strip():
+                import hostcheck as _hc
+                why_ = _hc.address_problem(v)
+                if why_:
+                    session["notice"] = f"The gallery address wasn't saved: {why_}."
+                    session["notice_refused"] = True
+                    session["refill"] = request.path
+                    continue
             x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               (k, v))
             if k == "gallery_base_url" and v.strip():
@@ -16186,7 +23614,7 @@ def settings_view():
         if term.isdigit() and 1 <= int(term) <= 365:
             x("INSERT INTO settings (key, value) VALUES ('quote_term_days',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (term,))
         elif term:
-            session["notice"] = "Quotes good for wasn't saved: it is a number of days from 1 to 365."
+            session["notice"] = '"Quotes good for" must be a number of days from 1 to 365. Nothing was saved.'
             session["notice_refused"] = True
 
         main_ = request.form.get("main_posted")
@@ -16199,8 +23627,8 @@ def settings_view():
             if on_ != _gt.setting_on():
                 pq_now_ = _gt.connection_is_pq(request.environ) if on_ else None
                 if on_ and not _gt.groups_supported():
-                    session["notice"] = ("Require post-quantum connections wasn't turned on: this installation can't "
-                                         "limit connections to post-quantum ones, so it could not be enforced here.")
+                    session["notice"] = ('"Require post-quantum connections" couldn\'t be turned on: this installation '
+                                         "can't refuse other connections.")
                     session["notice_refused"] = True
                 elif on_ and pq_now_ is not True:
 
@@ -16208,7 +23636,7 @@ def settings_view():
                                          "be refused. Switch to a browser that does, then turn this on."
                                          if pq_now_ is False else "Require post-quantum connections wasn't turned on: the app can't tell "
                                          "whether your current connection uses post-quantum key exchange, so it might "
-                                         "be refused. Open the studio directly at its own HTTPS address in a current "
+                                         "be refused. Open Lumen Aureum directly at its own HTTPS address in a current "
                                          "Chrome, Edge or Firefox, then turn this on.")
                     session["notice_refused"] = True
                 else:
@@ -16236,7 +23664,7 @@ def settings_view():
             elif v_:
                 session["notice"] = f"That number wasn't saved: it must be a whole number from {lo_} to {hi_}."
                 session["notice_refused"] = True
-                _field_refused(k_, f"Not saved: a whole number from {lo_} to {hi_}.")
+                _field_refused(k_, f"Type a whole number from {lo_} to {hi_}. Nothing was saved.")
         if main_ or request.form.get("clients_posted"):
             am = request.form.get("age_majority", "")
             if am.isdigit() and 14 <= int(am) <= 25:
@@ -16273,6 +23701,8 @@ def settings_view():
             if request.form.get("new_label", "").strip():
                 lab = request.form["new_label"].strip()
                 key = re.sub(r"[^a-z0-9]+", "_", lab.lower()).strip("_")[:30] or "fee"
+                if lab.lower() == C.MEDIA_LABEL.lower() and not any(i_["key"] == C.MEDIA_FEE for i_ in items):
+                    key = C.MEDIA_FEE
                 while any(i_["key"] == key for i_ in items):
                     key += "_"
                 try:
@@ -16284,9 +23714,10 @@ def settings_view():
             for it_ in items:
                 if not it_.get("untaxed"):
                     it_.pop("untaxed", None)
-            if items != cur["items"]:
+            if [_fee_read(i_) for i_ in items] != [_fee_read(i_) for i_ in cur["items"]]:
                 was_ = prices_approved(cur["id"])
-                new_id = x("INSERT INTO fee_schedules (created, items, note) VALUES (?,?,?)", (now_local(), json.dumps(items), ""))
+                new_id = x("INSERT INTO fee_schedules (created, items, note) VALUES (?,?,?)",
+                           (now_local(), json.dumps(items), SAVED_NOTE))
                 if was_:
                     approve_prices(new_id, quiet=True)
         back_ = safe_back(request.form.get("back"))
@@ -16312,11 +23743,12 @@ def settings_view():
     labels_ = q("SELECT label, COUNT(*) n FROM client_labels GROUP BY label ORDER BY lower(label)") if tab_ == "clients" else []
     ron_ = app.config.get("gallery_reset_online")
     reset_online_ = ron_() if tab_ == "system" and callable(ron_) else 0
+    reset_pages_ = reset_pages_online() if tab_ == "system" else 0
     import gunicorn_tls as _gt
     tls_pq_ = dict(on=_gt.setting_on(), proxy=netsec.tls_mode() != "on",
                    held=_gt.groups_supported()) if tab_ == "system" else None
     return render_template("settings.html", plugin_errors=PLUGIN_ERRORS, look=look, look_logos=look_logos, own_font=own_font_,
-                           where_home_form=where_home_, labels=labels_, reset_online=reset_online_, tls_pq=tls_pq_,
+                           where_home_form=where_home_, labels=labels_, reset_online=reset_online_, reset_pages=reset_pages_, tls_pq=tls_pq_,
                            ntfy={r_["key"]: r_["value"] for r_ in q("SELECT key, value FROM settings WHERE key IN ('ntfy_server','ntfy_topic','ntfy_token')")}
                            if tab_ == "notifications" else None,
                            look_pal=settings_io.palette(look["gallery_bg"]), palettes=settings_io.PALETTES, rate=setting("mileage_rate"), home_base=setting("home_base"),
@@ -16333,7 +23765,7 @@ def appearance_settings():
     if v_ in APP_THEMES:
         _put_setting("app_theme", v_)
         return redirect(url_for("settings_view", tab="appearance", saved="appearance-form") + "#save-appearance-form")
-    session["notice"] = "Not saved: pick Dark, Light, or Match this device."
+    session["notice"] = "Pick Dark, Light, or Match this device. Nothing was saved."
     g.refused = True
     return redirect(url_for("settings_view", tab="appearance"))
 
@@ -16457,6 +23889,10 @@ def review_rows():
             st = review_state(doc, types_[0])
             rows.append(dict(label=REVIEW_DOCS[doc].split(" (")[0], for_=oxford([C.SESSION_TYPES[t] for t in types_]),
                              reviewed=st["reviewed"], when=st["when"], url=review_url(doc, types_[0] if doc == "terms" or len(seen) > 1 else None)))
+    for doc in wording.OWN_DOCS:
+        st = review_state(doc)
+        rows.append(dict(label=REVIEW_DOCS[doc], for_="every type", reviewed=st["reviewed"], when=st["when"],
+                         url=review_url(doc)))
     st = review_state("terms")
     rows.append(dict(label="Price list terms", for_="every type", reviewed=st["reviewed"], when=st["when"], url=url_for("settings_view", tab="prices") + "#terms"))
     return rows
@@ -16467,6 +23903,28 @@ def logo_src():
     return f"data:image/png;base64,{v}" if v else ""
 
 app.jinja_env.globals["logo_src"] = logo_src
+
+SIGNED_LOGO = "signed_logo_"
+
+def keep_signed_logo():
+
+    v = setting("logo_png")
+    if not v:
+        return ""
+    h_ = hashlib.sha256(v.encode()).hexdigest()
+    x("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (SIGNED_LOGO + h_, v))
+    return h_
+
+def signed_logo_src(h_):
+
+    if not h_:
+        return ""
+    if not re.fullmatch(r"[0-9a-f]{64}", str(h_)):
+        return logo_src()
+    v = setting(SIGNED_LOGO + h_)
+    return f"data:image/png;base64,{v}" if v else logo_src()
+
+app.jinja_env.globals["signed_logo_src"] = signed_logo_src
 app.jinja_env.globals["iso_today"] = lambda: today().isoformat()
 
 def save_look(form):
@@ -16556,6 +24014,7 @@ def settings_export():
 def settings_import():
 
     import settings_io
+    import wording
     from vault import web as vault_web_
     back = safe_back(request.form.get("back")) or url_for("settings_view")
     f = request.files.get("file")
@@ -16597,12 +24056,19 @@ def settings_import():
         if new_settings.get("gallery_base_url"):
             gal["url"] = new_settings.pop("gallery_base_url")
     notices = list(left_out)
-    own_words = [d_ for d_ in ("agreement", "release", "transfer", "license") if (new_settings.get(f"{d_}_text") or "").strip()
-                 or any((t_.get(f"{d_}_text") or "").strip() for t_ in (new_rules.get("TYPES") or []))]
+
+    types_now = {t_.get("key"): t_ for t_ in C.TYPES}
+
+    def brings_new(d_, t_=None):
+        new_ = ((t_ or new_settings).get(f"{d_}_text") or "").strip()
+        now_ = ((types_now.get(t_.get("key")) or {}).get(f"{d_}_text") if t_ is not None else setting(f"{d_}_text")) or ""
+        return bool(new_) and new_ != now_.strip()
+    own_words = [d_ for d_ in ("agreement", "release", "transfer", "license") + wording.OWN_DOCS
+                 if brings_new(d_) or any(brings_new(d_, t_) for t_ in (new_rules.get("TYPES") or []))]
     if own_words:
         r_ = {k_: v_ for k_, v_ in _reviews().items() if k_.split(":")[0] not in own_words}
         x("INSERT INTO settings (key, value) VALUES ('doc_reviews',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(r_),))
-        notices.append(f"This file brings its own {oxford(own_words)} wording. Those documents print as SAMPLE until you"
+        notices.append(f"This file brings its own {oxford({'associate': 'second shooter or associate agreement', 'vendor': 'vendor image-sharing agreement', 'consent': 'portfolio and social media consent', 'waiver': 'liability waiver'}.get(d_, d_) for d_ in own_words)} wording. Those documents print as SAMPLE until you"
                        " read each one in Settings and press Reviewed.")
     for k, v in new_settings.items():
         x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
@@ -16734,7 +24200,11 @@ def own_wording(doc, stype=None):
     return ((t_ or {}).get(f"{doc}_text") or "").strip() or setting(f"{doc}_text").strip() or wording.STANDARD[doc]
 
 REVIEW_DOCS = {"agreement": "Agreement", "release": "Release", "transfer": "Copyright transfer", "license": "Photo license",
-               "terms": "Terms (quote, invoice, session sheet, price list)"}
+               "terms": "Terms (quote, invoice, session sheet, price list)",
+
+               "addendum": "Addendum", "associate": "Second shooter or associate agreement",
+               "vendor": "Vendor image-sharing agreement", "consent": "Portfolio and social media consent",
+               "waiver": "Liability waiver"}
 
 def _review_key(doc, stype=None):
 
@@ -16763,6 +24233,7 @@ def _freeze_reviewed_wording():
             x("INSERT INTO settings (key, value) VALUES ('agreement_text', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               (wording.AGREEMENT_1_3,))
         x("INSERT INTO settings (key, value) VALUES ('wording_frozen_1_4','1') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    _restore_approved_19()
     if setting("wording_frozen_1_0") == "1":
         return
     r_ = _reviews()
@@ -16772,22 +24243,210 @@ def _freeze_reviewed_wording():
             x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (f"{doc}_text", text))
     x("INSERT INTO settings (key, value) VALUES ('wording_frozen_1_0','1') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
 
+def _restore_approved_19():
+
+    import wording
+    if setting("wording_restored_2_0") == "1":
+        return
+    if setting("wording_frozen_1_0") == "1":
+        for doc, text in wording.SAMPLES_1_9.items():
+            if f"{doc}:*" in _reviews() and not setting(f"{doc}_text").strip():
+                _put_setting(f"{doc}_text", text)
+    _put_setting("wording_restored_2_0", "1")
+
 def _reviews():
     try:
         return dict(json.loads(setting("doc_reviews") or "{}"))
     except (ValueError, TypeError):
         return {}
 
+REVIEW_MARKS = "review_marks"
+
+def terms_mark(stype=None):
+
+    return _words_mark(_terms_words(stype))
+
+def _words_mark(words):
+    return hashlib.sha256(json.dumps(words).encode()).hexdigest()[:16]
+
+def _terms_words(stype=None, old=False):
+    return [list(t_) for t_ in C.build_terms(stype, setting("business_name"), old=old)]
+
+def _mark_terms(stype=None):
+    marks, words = _setting_dict(REVIEW_MARKS), _terms_words(stype)
+    mark = _words_mark(words)
+    marks[_review_key("terms", stype)] = dict(on=today().isoformat(), by="Owner", mark=mark, terms=words, now=mark)
+    _put_setting(REVIEW_MARKS, json.dumps(marks))
+
+def _mark_terms_before_2():
+
+    missing = [k_ for k_ in _reviews() if k_.startswith("terms:") and k_ not in _setting_dict(REVIEW_MARKS)
+               and (k_ == "terms:*" or k_[6:] in C.SESSION_TYPES)]
+    from_19 = setting("from_19") == "1"
+    x("DELETE FROM settings WHERE key='from_19'")
+    if not missing:
+        return
+    if not from_19:
+        for k_ in missing:
+            if k_ != "terms:*":
+                _quotes_at_revert(k_[6:])
+        _put_setting("doc_reviews", json.dumps({k_: v_ for k_, v_ in _reviews().items() if k_ not in missing}))
+        audit("Updated to 2.0: approve your terms again. An earlier 2.0 build did not keep which terms you approved: "
+              + oxford(["the price list" if k_ == "terms:*" else C.SESSION_TYPES[k_[6:]] for k_ in missing]), who="Lumen Aureum")
+        return
+    types = json.loads(json.dumps(C.TYPES))
+    usb = [t_ for t_ in types if f"terms:{t_['key']}" in missing and C.delivery_method(t_["key"]) != C.delivery_default(t_["key"])]
+    for t_ in usb:
+        t_.setdefault("policy", {})["delivery_method"] = C.delivery_method(t_["key"])
+    if usb:
+        _save_rules(TYPES=types)
+    marks = _setting_dict(REVIEW_MARKS)
+    for k_ in missing:
+        stype = None if k_ == "terms:*" else k_[6:]
+        words, now_ = _terms_words(stype, old=True), terms_mark(stype)
+        marks[k_] = dict(on=_reviews()[k_], by="", mark=_words_mark(words), terms=words, now=now_)
+        if now_ != marks[k_]["mark"]:
+            marks[k_]["as_"] = now_
+    _put_setting(REVIEW_MARKS, json.dumps(marks))
+
+def _note_terms(update=False):
+
+    marks, wrote = _setting_dict(REVIEW_MARKS), False
+    for key, m in list(marks.items()):
+        stype = key[6:]
+        if not key.startswith("terms:") or stype != "*" and stype not in C.SESSION_TYPES:
+            continue
+        words = _terms_words(None if stype == "*" else stype)
+        mark = _words_mark(words)
+        if m.get("now") == mark:
+            continue
+        held = m.get("now") in (m["mark"], m.get("as_"))
+        if update and held:
+            m["as_"] = mark
+        elif stype != "*" and held and not m.get("as_"):
+            m.setdefault("approved", m["terms"])
+            m.update(mark=mark, terms=words)
+        elif stype != "*" and held and mark != m["mark"] and key in _reviews():
+            marks["quotes_clean"] = _quotes_approved(stype, marks)
+        m["now"], wrote = mark, True
+    if wrote:
+        _put_setting(REVIEW_MARKS, json.dumps(marks))
+
+def printed_terms(stype=None):
+
+    m = _setting_dict(REVIEW_MARKS).get(_review_key("terms", stype))
+    words = _terms_words(stype)
+    return m["terms"] if m and doc_reviewed("terms", stype) and _words_mark(words) in (m["mark"], m.get("as_")) else words
+
+app.jinja_env.globals["printed_terms"] = printed_terms
+
 def doc_reviewed(doc, stype=None):
 
-    return _review_key(doc, stype) in _reviews()
+    key = _review_key(doc, stype)
+    if key not in _reviews():
+        return False
+    m = _setting_dict(REVIEW_MARKS).get(key) if doc == "terms" and (not stype or stype in C.SESSION_TYPES) else None
+    return not m or bool(stype and not m.get("as_")) or terms_mark(stype) in (m["mark"], m.get("as_"))
+
+def _quote_marks():
+
+    marks = _setting_dict(REVIEW_MARKS)
+    return marks, set(marks.get("quotes_sample") or []), set(marks.get("quotes_clean") or [])
+
+def _quote_open(sid, vid):
+
+    rp_ = replacing(sid)
+    return bool(q("""SELECT 1 FROM sessions s WHERE s.id=? AND (SELECT MAX(id) FROM quote_versions WHERE session_id=s.id)=?
+                     AND (s.stage IN ('inquiry','quoted') OR ?)
+                     AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.session_id=s.id AND d.kind='quote' AND d.status='signed'
+                                     AND CAST(json_extract(d.fields, '$.quote') AS INTEGER)=?)""",
+                  (sid, vid, 1 if rp_ and rp_["old_vid"] != vid else 0, vid), one=True))
+
+def _says_terms(sid, data, words):
+
+    s_ = session_full(sid)
+    return json.loads(data or "{}").get("terms") == json.loads(json.dumps(quote_terms(s_, totals(sid), words)))
+
+def _quotes_at_approval(stype):
+
+    marks, sample, clean = _quote_marks()
+    words = printed_terms(stype)
+    for r_ in q("""SELECT v.id, v.session_id sid, v.data FROM quote_versions v JOIN sessions s ON s.id=v.session_id WHERE s.type=?""",
+                (stype,)):
+        if r_["id"] not in clean:
+            same = _quote_open(r_["sid"], r_["id"]) and _says_terms(r_["sid"], r_["data"], words)
+            (sample.discard if same else sample.add)(r_["id"])
+    _put_setting(REVIEW_MARKS, json.dumps({**marks, "quotes_sample": sorted(sample)}))
+
+def _quotes_at_revert(stype):
+
+    marks = _setting_dict(REVIEW_MARKS)
+    _put_setting(REVIEW_MARKS, json.dumps({**marks, "quotes_clean": _quotes_approved(stype, marks)}))
+
+def _quotes_approved(stype, marks):
+
+    mine = {r_["id"] for r_ in q("SELECT v.id FROM quote_versions v JOIN sessions s ON s.id=v.session_id WHERE s.type=?", (stype,))}
+    return sorted(set(marks.get("quotes_clean") or []) | mine - set(marks.get("quotes_sample") or []))
+
+def quote_reviewed(vid, sid, stype):
+
+    _m, sample, clean = _quote_marks()
+    if vid in clean:
+        return True
+    if vid in sample:
+        same = _quote_open(sid, vid) and _quote_unchanged(sid)
+        return doc_reviewed("terms", stype) and bool(same) and same["id"] == vid
+    return doc_reviewed("terms", stype)
 
 def review_url(doc, stype=None):
     if stype and stype not in {t_["key"] for t_ in C.TYPES}:
         stype = None
     if doc == "terms":
+        if stype and not type_walked(stype):
+
+            import walkthrough as W
+            t_ = next(t_ for t_ in C.TYPES if t_["key"] == stype)
+            return url_for("type_walk", key=stype, n=len(W.steps_for(json.loads(json.dumps(t_)))))
         return url_for("type_edit", key=stype) + "#terms" if stype else url_for("settings_view", tab="prices") + "#terms"
     return url_for("wording_edit", doc=doc, type=stype or None)
+
+def review_from(url, sid):
+
+    base, _, part = url.partition("#")
+    return f"{base}{'&' if '?' in base else '?'}quote={sid}" + (f"#{part}" if part else "")
+
+app.jinja_env.globals["review_from"] = review_from
+
+def _terms_opened(key):
+
+    import time as _t
+    sid = request.args.get("quote", type=int)
+    if sid:
+        session["terms_from"] = [sid, key, int(_t.time())]
+
+def _terms_approved_from(key):
+
+    import time as _t
+    sid, type_, at = session.pop("terms_from", None) or (0, "", 0)
+    say = quote_keeps_terms(sid) if type_ == key and _t.time() - at < 7200 else ""
+    if say:
+        session["terms_note"] = [say, stage_url(sid) + "#billing"]
+
+def quote_keeps_terms(sid):
+
+    s_ = q("SELECT type, stage, delivery_method FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_ or not (s_["stage"] in ("inquiry", "quoted") or replacing(sid)):
+        return ""
+    _s, lines, _t, data = _live_quote(sid)
+    if not lines:
+        return ""
+    last = q("SELECT data FROM quote_versions WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,), one=True)
+    press = "press Prepare updated quote." if last else "press Prepare quote."
+    if C.delivery_method(s_["type"], s_["delivery_method"]) != C.delivery_default(s_["type"]):
+        return f"This changes future quotes. To change this one, edit its Delivery line, then {press}"
+    if last and json.loads(last["data"] or "{}").get("terms") != json.loads(json.dumps(data["terms"])):
+        return f"This changes future quotes. To change this one, {press}"
+    return ""
 
 @app.post("/settings/review/<doc>")
 def doc_review(doc):
@@ -16800,6 +24459,10 @@ def doc_review(doc):
     r_ = _reviews()
     key = _review_key(doc, stype)
     if request.form.get("revert"):
+        if doc != "terms":
+            _keep_words(f"{doc}:*")
+        if doc == "terms" and stype and doc_reviewed("terms", stype):
+            _quotes_at_revert(stype)
         r_.pop(key, None)
         if doc == "terms" and stype:
             types = [dict(t) for t in C.TYPES]
@@ -16815,20 +24478,43 @@ def doc_review(doc):
             x("DELETE FROM settings WHERE key=?", (f"{doc}_text",))
         audit(f"Reverted the {REVIEW_DOCS[doc].split(' (')[0].lower()} to the shipped default" + (f" for {C.SESSION_TYPES[stype]}" if stype else ""))
     else:
-        r_[key] = today().isoformat()
-        if doc in ("agreement", "release", "transfer", "license") and key.endswith(":*") and not setting(f"{doc}_text").strip():
-
-            import wording
-            x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-              (f"{doc}_text", wording.STANDARD[doc]))
-        audit(f"Reviewed the {REVIEW_DOCS[doc].split(' (')[0].lower()} wording" + (f" for {C.SESSION_TYPES[stype]}" if stype else ""))
+        review_wording(doc, stype)
+        if doc == "terms":
+            _terms_approved_from(stype)
+        return redirect(safe_back(request.form.get("back")) or review_url(doc, stype))
     x("INSERT INTO settings (key, value) VALUES ('doc_reviews',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(r_),))
     return redirect(safe_back(request.form.get("back")) or review_url(doc, stype))
 
+def review_wording(doc, stype=None):
+
+    import wording
+    r_ = _reviews()
+    key = _review_key(doc, stype)
+    if doc == "agreement" and key not in r_:
+        _sample_known(key)
+    if doc == "terms" and stype and not doc_reviewed("terms", stype):
+        _quotes_at_approval(stype)
+    r_[key] = today().isoformat()
+    if doc in ("agreement", "release", "transfer", "license") + wording.OWN_DOCS \
+            and key.endswith(":*") \
+            and not setting(f"{doc}_text").strip():
+
+        x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          (f"{doc}_text", wording.STANDARD[doc]))
+    audit(f"Reviewed the {REVIEW_DOCS[doc].split(' (')[0].lower()} wording"
+          + (f" for {C.SESSION_TYPES.get(stype, stype)}" if stype else ""))
+    x("INSERT INTO settings (key, value) VALUES ('doc_reviews',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(r_),))
+    if doc == "terms":
+        _mark_terms(stype)
+
+TERMS_KEPT = "An update reworded the sample. Your approved text stays until you change something it says. After that it prints SAMPLE until you review it."
+
 def review_state(doc, stype=None):
 
-    when = _reviews().get(_review_key(doc, stype))
-    return dict(doc=doc, stype=stype, reviewed=bool(when), when=nice(when) if when else "")
+    when = _reviews().get(_review_key(doc, stype)) if doc_reviewed(doc, stype) else None
+    kept = bool(when and doc == "terms" and stype and (_setting_dict(REVIEW_MARKS).get(f"terms:{stype}") or {}).get("as_"))
+    return dict(doc=doc, stype=stype, reviewed=bool(when), when=nice(when) if when else "",
+                later=TERMS_KEPT if kept else "Changes you make later keep it reviewed.")
 
 app.jinja_env.globals["review_state"] = review_state
 
@@ -16839,7 +24525,7 @@ def wording_edit(doc):
     if doc not in wording.STANDARD:
         abort(404)
     key = f"{doc}_text"
-    stype = request.args.get("type") or ""
+    stype = (request.args.get("type") or "") if doc in wording.PER_TYPE else ""
     types = [dict(t) for t in C.TYPES]
     t_ = next((t for t in types if t["key"] == stype), None)
     if stype and not t_:
@@ -16847,19 +24533,22 @@ def wording_edit(doc):
     general = setting(key).strip() or wording.STANDARD[doc]
     if request.method == "POST":
         text = "" if request.form.get("reset") else wording.clean(request.form.get("text", ""))
+        r_ = _reviews()
         if t_:
-            if text == general.strip():
+            if text == general.strip() and not (f"{doc}:{stype}" in r_ and text == (t_.get(key) or "").strip()):
                 text = ""
             if text:
                 t_[key] = text
             else:
+                if request.form.get("reset"):
+                    _keep_words(f"{doc}:{stype}")
                 t_.pop(key, None)
-                r_ = _reviews()
                 if r_.pop(f"{doc}:{stype}", None):
                     x("INSERT INTO settings (key, value) VALUES ('doc_reviews',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(r_),))
             _save_rules(TYPES=types)
         else:
-            if text == wording.STANDARD[doc].strip():
+            text = text or wording.STANDARD[doc].strip()
+            if text == wording.STANDARD[doc].strip() and f"{doc}:*" not in r_:
                 text = ""
             x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, text))
         audit(f"{'Reset' if request.form.get('reset') else 'Saved'} the {doc} wording" + (f" for {t_['label']}" if t_ else ""))
@@ -16874,7 +24563,10 @@ def wording_edit(doc):
         own = own if own.split() != wording.STANDARD[doc].split() else ""
     return render_template("wording_edit.html", doc=doc, label=wording.LABELS.get(doc, doc.capitalize()), text=text, own=bool(own), stype=t_,
                            typed=[t for t in types if (t.get(key) or "").strip()], all_types=types,
-                           fields=wording.FIELDS[doc], saved=request.args.get("saved"))
+                           per_type=doc in wording.PER_TYPE, fields=wording.FIELDS[doc], saved=request.args.get("saved"),
+                           note=wording.WAIVER_NOTE if doc == "waiver" else "",
+                           improved=doc == "agreement" and any(c_["key"] == _review_key(doc, stype or None)
+                                                               for c_ in sample_changes()))
 
 def wording_here(doc, stype=None):
 
@@ -16894,7 +24586,7 @@ def wording_edit_here(doc):
     import wording
     if doc not in wording.STANDARD:
         abort(404)
-    stype = request.form.get("type") or ""
+    stype = (request.form.get("type") or "") if doc in wording.PER_TYPE else ""
     types = [dict(t) for t in C.TYPES]
     t_ = next((t for t in types if t["key"] == stype), None)
     if stype and not t_:
@@ -16911,16 +24603,157 @@ def wording_edit_here(doc):
     else:
         x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, text))
     r_ = _reviews()
+    if doc == "agreement" and _review_key(doc, stype or None) not in r_:
+        _sample_known(_review_key(doc, stype or None))
     r_[_review_key(doc, stype or None)] = today().isoformat()
     x("INSERT INTO settings (key, value) VALUES ('doc_reviews',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(r_),))
     what = REVIEW_DOCS[doc].split(" (")[0].lower()
     audit(f"Edited and reviewed the {what} wording on the document" + (f" for {t_['label']}" if t_ else ""))
     return redirect(safe_back(request.form.get("back")) or url_for("wording_edit", doc=doc, type=stype or None))
 
+def _setting_dict(key):
+    try:
+        got = json.loads(setting(key) or "{}")
+    except ValueError:
+        got = {}
+    return got if isinstance(got, dict) else {}
+
+def _sample_mark():
+    import wording
+    return wording.words_mark(wording.STANDARD["agreement"])
+
+def _sample_known(key):
+
+    _put_setting("agreement_samples", json.dumps({**_setting_dict("agreement_samples"), key: _sample_mark()}))
+
+def sample_changes():
+
+    import wording
+    known, mark, reviews = _setting_dict("agreement_samples"), _sample_mark(), _reviews()
+    typed = [t for t in C.TYPES if (t.get("agreement_text") or "").strip()]
+    out = []
+    for key, stype, label in [("agreement:*", "", "Every session type without its own wording" if typed else "Every session type")] + \
+            [(f"agreement:{t['key']}", t["key"], t["label"]) for t in typed]:
+        if key not in reviews or known.get(key) == mark:
+            continue
+        secs = wording.differences(own_wording("agreement", stype or None), wording.STANDARD["agreement"])
+        if secs:
+            out.append(dict(key=key, type=stype, label=label, sections=secs))
+    return out
+
+def sample_improved():
+
+    return setting("agreement_sample_told") != _sample_mark() and bool(sample_changes())
+
+def kept_words(doc, ref, stype=""):
+
+    kept = _setting_dict("words_kept")
+    was, mark = ((kept.get("refs") or {}).get(doc) or {}).get(str(ref)) or ("", "")
+    return kept["texts"][mark] if mark and was == (stype or "") else ""
+
+def kept_reviewed(doc, ref, stype=""):
+
+    text = kept_words(doc, ref, stype)
+    return bool(text) and hashlib.sha256(text.encode()).hexdigest()[:16] not in _setting_dict("words_kept").get("samples", [])
+
+def kept_agreement_words(sid):
+    s_ = q("SELECT type FROM sessions WHERE id=?", (sid,), one=True)
+    return kept_words("agreement", sid, s_["type"]) if s_ else ""
+
+def _keep_words(key):
+
+    import wording
+    doc = key.split(":")[0]
+    if key not in _reviews():
+        return
+    out_ = "(sent IS NOT NULL OR studio_signed IS NOT NULL OR status!='needed')"
+    old_ = int(setting("sids_before_20") or 0)
+    if doc in ("agreement", "license", "transfer"):
+        rows = q(f"""SELECT id, type FROM sessions WHERE id<=? OR id IN
+                     (SELECT session_id FROM documents WHERE kind=? AND {out_})""", (old_, doc))
+    elif doc in wording.PER_TYPE:
+        rows = q(f"""SELECT d.id, s.type FROM documents d JOIN sessions s ON s.id=d.session_id
+                     WHERE d.kind=? AND (s.id<=? OR {out_})""", (doc, old_))
+    else:
+        rows = q(f"SELECT id, '' AS type FROM documents WHERE kind=? AND {out_}", (doc,))
+    kept = _setting_dict("words_kept")
+    texts, refs = kept.setdefault("texts", {}), kept.setdefault("refs", {}).setdefault(doc, {})
+    for r_ in rows:
+        was = refs.get(str(r_["id"]))
+        if _review_key(doc, r_["type"]) == key and not (was and was[0] == r_["type"]):
+            text = own_wording(doc, r_["type"])
+            mark = hashlib.sha256(text.encode()).hexdigest()[:16]
+            texts[mark] = text
+            refs[str(r_["id"])] = [r_["type"], mark]
+    _put_setting("words_kept", json.dumps(kept))
+
+def _pass_agreement_words(sid, new):
+
+    kept = _setting_dict("words_kept")
+    refs = (kept.get("refs") or {}).get("agreement") or {}
+    if str(sid) in refs:
+        refs[str(new)] = [q("SELECT type FROM sessions WHERE id=?", (new,), one=True)["type"], refs.pop(str(sid))[1]]
+        _put_setting("words_kept", json.dumps(kept))
+
+@app.get("/settings/wording/agreement/sample")
+def wording_sample():
+
+    changes = sample_changes()
+    if not changes:
+        return redirect(url_for("wording_edit", doc="agreement"))
+    return render_template("wording_sample.html", changes=changes, before_20=bool(setting("sids_before_20")))
+
+@app.post("/settings/wording/agreement/sample")
+def wording_sample_choose():
+
+    import wording
+    one_ = next((c_ for c_ in sample_changes() if c_["key"] == request.form.get("key")), None)
+    do = request.form.get("do")
+    if not one_ or do not in ("use", "keep"):
+        g.refused = True
+        return redirect(url_for("wording_sample"))
+    key, stype = one_["key"], one_["type"]
+    for_ = f" for {one_['label']}" if stype else ""
+    if do == "keep":
+        _sample_known(key)
+        session["notice"] = f"Your agreement wording{for_} is kept."
+        audit(f"Kept the approved agreement wording{for_} instead of the new sample")
+    else:
+        _keep_words(key)
+        r_ = _reviews()
+        r_.pop(key)
+        _put_setting("doc_reviews", json.dumps(r_))
+        if stype:
+            types = [dict(t) for t in C.TYPES]
+            t_ = next(t for t in types if t["key"] == stype)
+            if setting("agreement_text").strip() or "agreement:*" in r_:
+                t_["agreement_text"] = wording.STANDARD["agreement"].strip()
+            else:
+                t_.pop("agreement_text")
+            _save_rules(TYPES=types)
+        else:
+            x("DELETE FROM settings WHERE key='agreement_text'")
+        audit(f"Replaced the agreement wording{for_} with the new sample")
+    _put_setting("agreement_sample_told", _sample_mark())
+    if do == "keep" and sample_changes():
+        return redirect(url_for("wording_sample"))
+    return redirect(url_for("wording_edit", doc="agreement", type=stype or None))
+
+@app.post("/today/sample-improved-hide")
+def sample_improved_hide():
+
+    _put_setting("agreement_sample_told", _sample_mark())
+    return redirect(safe_back(request.form.get("back")) or url_for("home"))
+
+SETTINGS_ENDPOINTS.add("wording_sample")
+app.config.setdefault("quiet_endpoints", set()).add("wording_sample_choose")
+app.config.setdefault("ep_words", {})["sample_improved_hide"] = "Dismissed the note that the sample agreement has improved"
+
 UNAGREED_SQL = """SELECT id FROM sessions WHERE type=? AND stage IN ('inquiry','quoted')
                   AND NOT EXISTS (SELECT 1 FROM quote_versions v WHERE v.session_id=sessions.id)
                   AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.session_id=sessions.id AND p.voided IS NULL)
-                  AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.session_id=sessions.id AND d.status='signed')"""
+                  AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.session_id=sessions.id AND d.status='signed'
+                                  AND d.kind NOT IN (""" + ", ".join(f"'{k_}'" for k_ in studiodocs.NOT_CLIENT) + "))"
 
 def _keep_agreed_plans(key, had, t):
 
@@ -16945,6 +24778,7 @@ def type_walk(key, n):
     steps = W.steps_for(t)
     st = _walk_state()
     mine = st.setdefault(key, {"done": [], "skipped": []})
+    _terms_opened(key)
     if request.method == "POST" and n < len(steps):
         step, act = steps[n], request.form.get("act")
         if act == "save":
@@ -16976,7 +24810,7 @@ def type_walk(key, n):
         if was_ != (None, mine["walked"]):
             _put_setting("walk", json.dumps(st))
         return render_template("walk.html", t=t, steps=steps, n=len(steps), mine=mine, summary=True,
-                               terms=C.build_terms(key, setting("business_name")), rs=review_state("terms", key))
+                               terms=printed_terms(key), rs=review_state("terms", key))
     step = steps[n]
     auto_label = {k_: v_[0] for k_, v_ in AUTO.items()}
     return render_template("walk.html", t=t, steps=steps, n=n, step=step, value=step["get"](), preview=step["preview"](),
@@ -16987,17 +24821,15 @@ def type_walk(key, n):
 def type_walk_approve(key):
 
     t = next((t_ for t_ in C.TYPES if t_["key"] == key), None) or abort(404)
-    r_ = _reviews()
-    r_[_review_key("terms", key)] = today().isoformat()
-    x("INSERT INTO settings (key, value) VALUES ('doc_reviews',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(r_),))
-    audit(f"Reviewed the {REVIEW_DOCS['terms'].split(' (')[0].lower()} wording for {t['label']}")
+    review_wording("terms", key)
     st = _walk_state()
     mine = st.setdefault(key, {"done": [], "skipped": []})
     mine.pop("changed", None)
     mine["finished"] = today().isoformat()
     mine["walked"] = mine.get("walked") or mine["finished"]
     _put_setting("walk", json.dumps(st))
-    session["notice"] = f"{t['label']}'s terms are approved. They no longer print as SAMPLE."
+    session["notice"] = f"The {t['label']} terms are approved. They no longer print as SAMPLE."
+    _terms_approved_from(key)
     return redirect(url_for("type_edit", key=key) + "#terms")
 
 _WALK_PV = {}
@@ -17020,7 +24852,7 @@ def type_walk_preview(key, n):
             rules_ = json.loads(setting("rules") or "{}")
         except ValueError:
             rules_ = {}
-        C2.apply(rules_)
+        C2.apply(rules_, kept_defaults())
         types_ = [json.loads(json.dumps(t_)) for t_ in C.TYPES]
         t_ = next((x_ for x_ in types_ if x_["key"] == key), None)
         if t_ is None:
@@ -17085,7 +24917,7 @@ def _update_check(con):
     try:
         cat_ = K_.fetch(con)
     except P_.Refused as e:
-        return e.words
+        return f"Couldn't check for updates: {e.why}. Try again later." if e.why else e.words
     if not locks.WRITES.acquire(timeout=45):
         return "Busy finishing another change. Try again in a moment."
     try:
@@ -17119,6 +24951,134 @@ def update_tick():
         con.commit()
     finally:
         con.close()
+
+def seller_tick():
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    if _demo.on():
+        return
+    con = connect()
+    try:
+        if not SL_.kept_links(con) and not SL_.waits(con):
+            return
+        cat_, _checked = K_.kept(con)
+    finally:
+        con.close()
+    if not cat_:
+        return
+
+    SL_.check_all(connect, _seller_write, cat_)
+    SL_.check_waits(connect, _seller_write, cat_)
+
+def _seller_write(fn, timeout=45):
+
+    import locks
+    if not locks.WRITES.acquire(timeout=timeout):
+        return None
+    try:
+        c_ = connect()
+        try:
+            out_ = fn(c_)
+            c_.commit()
+            return out_
+        finally:
+            c_.close()
+    finally:
+        locks.WRITES.release()
+
+def _seller_answers_today():
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    if not SL_.kept_links(db()):
+        return []
+    cat_, _checked = K_.kept(db())
+    return [dict(text=f"{u_['name']} answered your question" + ("s" if u_["count"] > 1 else ""),
+                 link=url_for("seller_messages", sid=u_["id"])) for u_ in SL_.unread(db(), cat_)]
+
+hooks.today.append(_seller_answers_today)
+
+def _seller_updates_today():
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    if not SL_.kept_links(db()):
+        return []
+    cat_, _checked = K_.kept(db())
+    return [dict(text=f"{u_['title']} {u_['version']} is ready", verb="Update",
+                 link=url_for("seller_messages", sid=u_["seller"], edit="upd-" + u_["name"]) + f"#upd-{u_['name']}-dlg")
+            for u_ in SL_.updates(db(), cat_)]
+
+hooks.today.append(_seller_updates_today)
+
+def _long_date(iso):
+    try:
+        d_ = datetime.strptime((iso or "")[:10], "%Y-%m-%d")
+    except ValueError:
+        return ""
+    return f"{d_:%B} {d_.day}, {d_.year}"
+
+def _checked_when(iso):
+
+    try:
+        at_ = datetime.strptime((iso or "")[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).astimezone(TZ)
+    except ValueError:
+        return ""
+    clock_ = clock(at_)
+    if at_.date() == today():
+        return f"today at {clock_}"
+    if at_.date() == today() - timedelta(days=1):
+        return f"yesterday at {clock_}"
+    return f"{at_:%B} {at_.day}, {at_.year} at {clock_}"
+
+@app.get("/settings/plugins/messages/<sid>")
+def seller_messages(sid, show=False, refused=""):
+
+    import plugin_catalog as K_
+    import sellers as SL_
+    if not SL_.ID_RE.fullmatch(sid or ""):
+        abort(404)
+    cat_, _checked = K_.kept(db())
+    seller_ = SL_.entries(cat_).get(sid)
+    if not seller_ or sid not in SL_.kept_links(db()):
+        abort(404)
+    st_ = SL_.state(db(), sid)
+    unread_ = set(st_["unread"])
+    thread_ = [dict(m_, when=_long_date(utc_day(m_.get("at")) or m_.get("at")), new=m_.get("h") in unread_) for m_ in st_["thread"]
+               if isinstance(m_, dict) and isinstance(m_.get("text"), str)]
+    got_ = SL_.words_for(db(), cat_, sid) if show else None
+    if unread_ and request.method == "GET":
+        import locks
+        if locks.WRITES.acquire(timeout=10):
+            try:
+                if SL_.mark_read(db(), sid, only=unread_):
+                    db().commit()
+            finally:
+                locks.WRITES.release()
+    ups_ = [u_ for u_ in SL_.updates(db(), cat_) if u_["seller"] == sid]
+    page_ = render_template("seller_messages.html", seller=seller_, thread=thread_, updates=ups_,
+                            error=st_.get("error") or "", checked=_checked_when(st_.get("checked")),
+                            words=got_[2] if got_ else "", refused=refused,
+                            page_link=SL_.kept_links(db())[sid]["link"])
+    resp_ = app.make_response(page_)
+    resp_.headers["Cache-Control"] = "no-store, private"
+    return resp_
+
+app.config.setdefault("quiet_endpoints", set()).add("seller_messages_show")
+
+@app.post("/settings/plugins/messages/<sid>/show")
+def seller_messages_show(sid):
+
+    import sellers as SL_
+    if not SL_.ID_RE.fullmatch(sid or ""):
+        abort(404)
+    why_ = _owner_confirms(request.form, "Plugins")
+    if why_:
+        g.refused = True
+        return seller_messages(sid, refused=why_.replace(" Nothing was changed.", ""))
+    audit("Showed the passphrase for a seller's page")
+    return seller_messages(sid, show=True)
 
 @app.get("/settings/updates")
 def updates_settings():
@@ -17189,6 +25149,12 @@ def _backup_alerts():
     err_ = setting("backup_last_error")
     if err_:
         out.append(_alert(f"The last backup failed: {err_}", to_vault, "fix"))
+    if setting("backup_prune_error"):
+        out.append(_alert("Your backups are made, but older ones could not be removed, so they take up more and more room: "
+                          + setting("backup_prune_error"), to_vault, "fix"))
+    if setting("backup_home_error"):
+        out.append(_alert("A session you keep out of off-site backups still has a copy on your second backup location. It could "
+                          "not be removed: " + setting("backup_home_error"), to_vault, "fix"))
     last_ = (q("""SELECT MAX(created) m FROM vault_objects WHERE kind IN ('db', 'manual', 'upgrade') AND deleted IS NULL""",
                one=True) or {"m": None})["m"]
     if _time.monotonic() - STARTED_AT >= BACKUP_GRACE:
@@ -17312,18 +25278,21 @@ def _setup_alerts():
                           url_for("security") + "#master-pending", "fix", post=url_for("master_pending_cancel"),
                           verb="Cancel the new master key"))
     if setting(owner_auth.ROTATE_DUE):
-        out.append(_alert("Your master key was replaced. Rotate the data key, so the old key can't open your data "
+        out.append(_alert("You restored data with an earlier data key. Rotate the data key, so a password or key from that "
+                          "time can't open your data." if setting("rotate_why") == "restore" else
+                          "Your master key was replaced. Rotate the data key, so the old key can't open your data "
                           "through an earlier backup.", url_for("security") + "#rotate-due", "fix"))
     if owner_auth.master_check_due(db(), today()):
         out.append(_alert("Check you still have your master key. It is the only way back in if your password is lost.",
                           url_for("master_key_check"), post=url_for("master_key_later"), verb="Ask next week"))
     sched_ = current_schedule()["id"]
     if not prices_approved(sched_):
-        out.append(_alert("Your prices are still the starter prices (SAMPLE). Review and approve them.",
+        out.append(_alert("Your prices are still the starter prices (SAMPLE). Review and approve them." if prices_starter(sched_)
+                          else "Your prices are not approved yet, so quotes print SAMPLE. Review and approve them.",
                           url_for("fees_view", sched_id=sched_)))
     for k_, lab_ in C.SESSION_TYPES.items():
         if k_ != C.PERSONAL_TYPE["key"] and not type_walked(k_):
-            out.append(_alert(f"{lab_}: this session type has not been walked through yet.", url_for("type_walk", key=k_, n=0)))
+            out.append(_alert(f"{lab_}: you haven't gone through this session type's settings yet.", url_for("type_walk", key=k_, n=0)))
     said_ = {t_ for t_, _ in urgent_}
     first_ = url_for("contact_new")
     out += [_alert(t_ if t_.endswith(".") else t_ + ".", l_) for t_, l_ in (app.config["finish_items"]() if "finish_items" in app.config else [])
@@ -17335,6 +25304,119 @@ def _health_alerts():
     import health
     return [_alert(health.SAY.get(w_, w_), url_for("settings_view", tab="system"), "fix") for w_ in health.failing()]
 
+def scan_missing_photos(con=None):
+
+    import photostore
+    own_ = con is None
+    con = con or connect()
+    try:
+        out = {}
+        if own_:
+            photostore.settle_folder(con, make=False)
+            for r_ in con.execute("SELECT * FROM photo_files WHERE state='partial'").fetchall():
+                with suppress(OSError):
+                    photostore.finished_after_all(con, r_)
+            for r_ in con.execute("SELECT * FROM photo_files WHERE state='aside'").fetchall():
+                now_ = photostore.back_on_record(con, r_)
+                if now_ is not None:
+                    audit(f"{now_['name']} opens again, so it is back on record", sid=now_["session_id"])
+        for r_ in con.execute("""SELECT id, session_id, mirrored, ct_len, content_hash FROM photo_files WHERE state='done'
+                                 AND session_id IS NOT NULL"""):
+            if not photostore.whole_here(r_):
+                n_ = out.setdefault(str(r_[1]), [0, 0, 0, 0, 0])
+                n_[0] += 1
+                n_[1] += 1 if r_[2] else 0
+                n_[2] += r_[0] in photostore.NOWHERE
+                n_[3] += r_[0] in photostore.LOCKED
+                n_[4] += r_[0] in photostore.NOWHERE and not r_[4]
+        con.execute("INSERT INTO settings (key, value) VALUES ('photos_missing',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(out) if out else "",))
+        con.commit()
+        return out
+    finally:
+        if own_:
+            con.close()
+
+def _missing_photo_alerts():
+
+    import photostore
+    if folder_lost():
+        return [_alert(f"Your photos folder ({photostore.PHOTOS_ROOT}) looks empty or not connected. Nothing is uploaded or copied until it "
+                       "is there. Connect it again: the app then goes on by itself. On a new machine or a new disk, say it is the right one.",
+                       url_for("alerts_view"), "fix", post=url_for("photos_folder_right"), verb="This is the right folder",
+                       confirm="Is this empty folder the right place for your photos? Only on a new machine or a new disk. The app then takes "
+                               "uploads again and brings back the photos your backup locations have.")]
+    try:
+        gone = json.loads(setting("photos_missing") or "{}")
+    except ValueError:
+        return []
+    out = []
+    bad = {}
+    for fid, sid_ in photostore.damaged_ids(db()).items():
+        r_ = q("SELECT * FROM photo_files WHERE id=? AND state='done'", (fid,), one=True)
+        if sid_ and r_:
+            b_ = bad.setdefault(str(sid_), [0, 0, 0, 0])
+            for i_, yes_ in enumerate((True, fid in photostore.NOWHERE, fid in photostore.LOCKED, not photostore.kept_hash(r_))):
+                b_[i_] += bool(yes_)
+
+    def what(sid_):
+        s_ = q("""SELECT s.id, s.title, s.type, h.name FROM sessions s JOIN households h ON h.id=s.household_id
+                  WHERE s.id=?""", (int(sid_),), one=True)
+        return s_ and f"{s_['name']}, " + ((s_["title"] or "").strip() or C.SESSION_TYPES.get(s_["type"], s_["type"]))
+    places_ = _any_places()
+    lines = []
+    for sid_, (n_, mirrored_, *more_) in sorted(gone.items(), key=lambda kv_: int(kv_[0])):
+        what_ = what(sid_)
+        if not what_:
+            continue
+        nowhere_, locked_, unknown_ = (list(more_) + [0, 0, 0])[:3]
+        files_ = f"{n_} file{'' if n_ == 1 else 's'}"
+        some_ = lambda k_: files_ if k_ == n_ else f"{k_} of the {n_} files"
+        if nowhere_:
+            text_ = (f"The photos of {what_} ({some_(nowhere_)}) are not on this machine" + (", and not in your backup locations" if places_ else "")
+                     + f". Copy the photos folder from the old machine into {photostore.PHOTOS_ROOT}"
+                     + ("." if unknown_ == nowhere_ else ", or upload them again.")
+                     + ("" if not unknown_ else " If you upload them again, the app keeps the new files beside these: it can't tell that they "
+                        "are the same." if unknown_ == nowhere_ else f" It keeps {unknown_} of the new files beside the old names: it can't tell "
+                        "that they are the same."))
+        elif locked_:
+            text_ = (f"The photos of {what_} ({some_(locked_)}) are not on this machine. Your backup location has a copy that the app can't open. "
+                     "Your master key may open it: see Operations in the docs, recover-photos.")
+        elif mirrored_ == n_:
+            text_ = (f"The photos of {what_} ({files_}) are not on this machine yet. They come back from the copy on "
+                     f"your backup location once it can be reached.")
+        else:
+            text_ = (f"The photos of {what_} ({files_}) are not on this machine. The app looks for them in your backup "
+                     f"locations and brings back what is there, as soon as they can be reached.")
+        lines.append((text_, int(sid_)))
+    for sid_, (n_, none_, shut_, unknown_) in sorted(bad.items(), key=lambda kv_: int(kv_[0])):
+        what_ = what(sid_)
+        if what_:
+            it_ = "it" if n_ == 1 else "them"
+            lines.append((f"{n_} photo file{'' if n_ == 1 else 's'} of {what_} can't be opened on this machine."
+                          + ("" if not places_ else " The app looks for a good copy in your backup locations." if none_ + shut_ < n_ else
+                             " No good copy was found in your backup locations.")
+                          + (" If you restored an older backup, run relink-photos: see Operations in the docs." if shut_ else "")
+                          + (f" If you have the original, upload {it_} again." if not unknown_ else
+                             f" If you upload {it_} again, the app keeps the new file{'' if n_ == 1 else 's'} beside {it_}."), int(sid_)))
+    for r_ in q("SELECT * FROM photo_files WHERE state='aside' ORDER BY rowid"):
+        what_ = what(r_["session_id"]) if r_["session_id"] else photostore.other_label(r_["kind"])
+        if what_:
+            out.append(_alert(f"The app found an older {photostore.aside_name(r_)} of {what_} that it can't "
+                              "open. Your master key may open it: see recover-photos under Operations in the docs.",
+                              stage_url(r_["session_id"]) if r_["session_id"] else url_for("alerts_view"), "fix",
+                              post=url_for("photo_aside_go", fid=r_["id"]), verb="I don't need this file",
+                              confirm="Take this file off the list? The app then deletes it, with its key and its backup copy, after 30 days."))
+    if len(out) > 5:
+        n_ = len(out) - 5
+        out[5:] = [_alert(f"And {n_} more older file{'' if n_ == 1 else 's'} like this.",
+                          url_for("alerts_view"), "fix")]
+    out += [_alert(t_, stage_url(s_), "fix") for t_, s_ in lines[:5]]
+    if len(lines) > 5:
+        out.append(_alert(f"And {len(lines) - 5} more session{'' if len(lines) == 6 else 's'} whose photos are not on this "
+                          f"machine.", url_for("sessions"), "fix"))
+    return out
+
 def system_alerts():
 
     if "alerts" in g:
@@ -17342,7 +25424,7 @@ def system_alerts():
     out = []
     try:
         if setup_done() and not _demo.on():
-            out += _backup_alerts() + _connection_alerts() + _health_alerts()
+            out += _backup_alerts() + _connection_alerts() + _health_alerts() + _missing_photo_alerts()
             out += [_alert(f"A plugin of yours did not load at the last start: {e_}.", url_for("plugins_settings"), "fix")
                     for e_ in PLUGIN_ERRORS]
             out += _moved_alerts()
@@ -17370,6 +25452,11 @@ app.jinja_env.globals["alert_counts"] = alert_counts
 @app.get("/alerts")
 def alerts_view():
 
+    try:
+        scan_missing_photos()
+    except Exception:
+        app.logger.exception("missing photos scan")
+    g.pop("alerts", None)
     return render_template("alerts.html", alerts=system_alerts())
 
 def type_walked(key, t=None):
@@ -17385,6 +25472,7 @@ def type_edit(key):
 
     types = [dict(t) for t in C.TYPES]
     t = next((t_ for t_ in types if t_["key"] == key), None) or abort(404)
+    _terms_opened(key)
     if request.method == "GET" and not type_walked(key, t) and not request.args.get("all"):
 
         return redirect(url_for("type_walk", key=key, n=0))
@@ -17428,6 +25516,15 @@ def type_edit(key):
                 t[flag] = True
             else:
                 t.pop(flag, None)
+        if f.get("link_alone_shown"):
+            if f.get("link_alone") == "1":
+                if not t.get("link_alone"):
+                    audit(f"{t['label']}: new galleries open with the link alone (no passphrase)")
+                t["link_alone"] = True
+            else:
+                if t.get("link_alone"):
+                    audit(f"{t['label']}: new galleries ask for a passphrase again; galleries already built stay as they are")
+                t.pop("link_alone", None)
         t.pop("portfolio_pct", None); t.pop("portfolio_amount", None)
         pv_ = _int_or_none(f.get("portfolio_value"))
         if pv_ and f.get("portfolio_mode") in ("pct", "amt"):
@@ -17454,12 +25551,13 @@ def type_edit(key):
                            notice_hours=max(0, min(2000, _int_or_none(f.get("notice_hours")) or 0)),
                            late_minutes=max(0, min(2000, _int_or_none(f.get("late_minutes")) or 0)),
                            **_keep_days_from(f, key))
-        if f.get("delivery_method") in C.DELIVERY_METHODS:
-            t["policy"]["delivery_method"] = f["delivery_method"]
+        if (way_ := C.delivery_to_store(key, f.get("delivery_method"))):
+            t["policy"]["delivery_method"] = way_
         dd_ = _int_or_none(f.get("delivery_days"))
-        general_ = C.EVENT_DELIVERY_DAYS if t["kind"] == "event" else C.DELIVERY_DAYS
-        if dd_ and dd_ > 0 and dd_ != general_:
-            t["policy"]["delivery_days"] = min(dd_, 365)
+        general_ = (C.EVENT_DELIVERY_DAYS, C.EVENT_DELIVERY_UNIT) if t["kind"] == "event" else (C.DELIVERY_DAYS, C.DELIVERY_UNIT)
+        unit_ = f.get("delivery_unit") if f.get("delivery_unit") in C.DAY_UNITS else C.delivery_promise(key)[1]
+        if dd_ and dd_ > 0 and (dd_, unit_) != general_:
+            t["policy"].update(delivery_days=min(dd_, 365), delivery_unit=unit_)
         gd_ = _int_or_none(f.get("gallery_days"))
         if gd_ and gd_ > 0 and gd_ != C.GALLERY_DAYS:
             t["policy"]["gallery_days"] = min(gd_, 3650)
@@ -17482,7 +25580,7 @@ def type_edit(key):
     return render_template("type_edit.html", t=t, step_rows=C.step_rows(t, auto_label), stages=C.STEP_STAGES, policy=C.POLICY[key],
                            dep_setup=C.deposit_follows_setup(t) or C.DEPOSIT_RULE.get(key) is None, dep_rule=C.DEPOSIT_RULE.get(key),
                            questions="\n".join(q_[1] for q_ in C.INTAKE[key]), reuse=lambda fid: W.reuse(key, fid),
-                           auto_label=auto_label, saved=request.args.get("saved"),
+                           auto_label=auto_label, saved=request.args.get("saved"), terms_note=session.pop("terms_note", None),
                            type_panels=[Markup(h_) for h_ in (fn(t) for fn in hooks.type_panels) if h_])
 
 def _keep_days_from(f, key):
@@ -17598,19 +25696,61 @@ def settings_reset():
     take_down_ = request.form.get("take_down") == "1"
 
     def work(job):
-        down, noted, left = _reset_work(job, take_down=take_down_)
+        down, noted, left, pages = _reset_work(job, take_down=take_down_)
         out = "Reset done. The old database was sealed into the vault first (kept 30 days)."
         if down:
             out += f" {down} galler{'y' if down == 1 else 'ies'} came down from the web host."
         if noted:
             out += (f" {noted} galler{'y' if noted == 1 else 'ies'} could not come down yet; "
-                    f"{'it is' if noted == 1 else 'they are'} tried again at the next check and listed on Today.")
+                    f"{'it is' if noted == 1 else 'they are'} tried again at the next check and listed on your Today page.")
         if left:
             out += (f" {left} galler{'y stays' if left == 1 else 'ies stay'} online; the app no longer manages "
                     f"{'it' if left == 1 else 'them'}.")
+        p_down, p_noted, p_left = pages
+        if p_down:
+            out += f" {p_down} other page{'' if p_down == 1 else 's'} came down from the web host."
+        if p_noted:
+            out += (f" {p_noted} other page{' could' if p_noted == 1 else 's could'} not come down and "
+                    f"{'stays' if p_noted == 1 else 'stay'} on the web host." if not _reset_keeps() else
+                    f" {p_noted} other page{' could' if p_noted == 1 else 's could'} not come down yet; "
+                    f"{'it is' if p_noted == 1 else 'they are'} tried again at the next check.")
+        if p_left:
+            out += f" {p_left} other page{' stays' if p_left == 1 else 's stay'} on the web host."
+        if signatures_running() and _signing_made():
+            check_signing_links()
+        links_ = signing_links_left()
+        if links_:
+            job["go"] = (list_, SIGNING_LIST)
+            out += f" {links_} {'It stays' if signing_links().n == 1 else 'They stay'} listed here:"
         return out
+    list_ = url_for("signing_links_page")
     jobs.start(app, "reset", "Resetting the database (a sealed copy first)", work)
     return redirect(url_for("settings_view", tab="system"))
+
+def reset_pages_online():
+
+    n_ = 0
+    for h_ in hooks.reset_pages:
+        try:
+            n_ += int(h_["count"]() or 0)
+        except Exception:
+            app.logger.exception("reset_pages count")
+    return n_
+
+def _reset_keeps():
+
+    return {t_ for h_ in hooks.reset_pages for t_ in h_.get("keep") or ()}
+
+def _reset_pages_down(job):
+
+    down = noted = 0
+    for h_ in hooks.reset_pages:
+        try:
+            d_, n_ = h_["take_down"](job)
+            down, noted = down + int(d_ or 0), noted + int(n_ or 0)
+        except Exception:
+            app.logger.exception("reset_pages take_down")
+    return down, noted
 
 def _reset_work(job=None, take_down=False):
 
@@ -17623,6 +25763,11 @@ def _reset_work(job=None, take_down=False):
         down, noted = rtd_(job)
     elif callable(ron_):
         left = ron_()
+    pages = (0, 0, 0)
+    if take_down:
+        pages = _reset_pages_down(job) + (0,)
+    else:
+        pages = (0, 0, reset_pages_online())
 
     _c = connect()
     try:
@@ -17635,9 +25780,15 @@ def _reset_work(job=None, take_down=False):
         shutil.rmtree(FACES)
     import locks
     with locks.WRITES:
-        _wipe_after_backup("sealed")
+        _wipe_after_backup("sealed", _reset_keeps() if take_down else ())
+    _c = connect()
+    try:
+        clockcheck.begin(lambda k_, v_: _c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)", (k_, v_)), today())
+        _c.commit()
+    finally:
+        _c.close()
     sweep_photo_orphans()
-    return down, noted, left
+    return down, noted, left, pages
 
 def sweep_photo_orphans():
 
@@ -17648,13 +25799,17 @@ def sweep_photo_orphans():
     finally:
         con_.close()
 
-def _wipe_after_backup(saved):
+def _wipe_after_backup(saved, keep=()):
     con = connect()
     con.execute("PRAGMA foreign_keys=OFF")
     tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
     for t_ in tables:
         if t_ not in ("settings", "fee_schedules", "vault_objects", "vault_keys", "users",
-                      "gallery_leftovers"):
+                      "link_owners",
+                      "gallery_leftovers",
+                      "plugin_uses", "plugin_terms",
+
+                      *keep):
             con.execute("DELETE FROM " + dbmod.ident(t_))
     con.execute("DELETE FROM settings WHERE key IN ('upgraded_on', 'upgraded_sids')")
 
@@ -17678,7 +25833,7 @@ def _wipe_after_backup(saved):
     con.execute("VACUUM")
     return saved
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 15
 MIGRATIONS = {}
 
 def _migrate_2(con):
@@ -17873,17 +26028,259 @@ def _migrate_13(con):
 
 MIGRATIONS[13] = _migrate_13
 
+def _schema_14_documents(con, commit=True):
+
+    for col_, decl_ in (("fields", "TEXT DEFAULT '{}'"), ("signer_email", "TEXT DEFAULT ''"), ("studio_name", "TEXT DEFAULT ''"),
+                        ("studio_signed", "TEXT"), ("signed_source", "TEXT DEFAULT ''"), ("signed_copy", "TEXT"),
+                        ("old_copies", "TEXT DEFAULT '[]'"), ("created", "TEXT"), ("studio_print", "TEXT DEFAULT ''"),
+                        ("sent_print", "TEXT DEFAULT ''")):
+        if col_ not in dbmod.columns(con, "documents"):
+            dbmod.add_column(con, "documents", col_, decl_)
+    con.execute("CREATE INDEX IF NOT EXISTS documents_kind ON documents(kind)")
+    _studio_signed_to_utc(con)
+    if commit:
+        con.commit()
+
+def _documents_ids_never_reused(con):
+
+    r_ = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='documents'").fetchone()
+    if not r_ or re.search(r"\bAUTOINCREMENT\b", r_[0], re.I):
+        return
+    new_sql = re.sub(r"\bid\s+INTEGER\s+PRIMARY\s+KEY\b", "id INTEGER PRIMARY KEY AUTOINCREMENT", r_[0], count=1, flags=re.I)
+    new_sql = re.sub(r'^CREATE\s+TABLE\s+"?documents"?', "CREATE TABLE documents_rebuilt", new_sql, count=1, flags=re.I)
+    if "AUTOINCREMENT" not in new_sql or "documents_rebuilt" not in new_sql:
+        app.logger.warning("documents: its table reads unexpectedly, so its ids were left as they are")
+        return
+    top = con.execute("SELECT COALESCE(MAX(id), 0) FROM documents").fetchone()[0]
+    for sql_ in ("SELECT COALESCE(MAX(ref), 0) FROM doc_snapshots WHERE kind='release'",
+                 "SELECT COALESCE(MAX(ref), 0) FROM doc_snapshots_old WHERE kind='release'",
+                 "SELECT COALESCE(MAX(document_id), 0) FROM signed_copies"):
+        try:
+            top = max(top, int(con.execute(sql_).fetchone()[0] or 0))
+        except (sqlite3.Error, ValueError, TypeError):
+            pass
+    try:
+        for (route_,) in con.execute("SELECT route FROM audit WHERE route LIKE '/documents/%'").fetchall():
+            m_ = re.match(r"/documents/(\d+)(/|$)", route_ or "")
+            if m_ and int(m_.group(1)) < 10**9:
+                top = max(top, int(m_.group(1)))
+    except sqlite3.Error:
+        pass
+    try:
+        for (data_,) in con.execute("SELECT data FROM deleted_sessions").fetchall():
+            try:
+                t_ = json.loads(data_).get("documents") or {}
+                at_ = t_["cols"].index("id")
+                top = max([top] + [int(row_[at_]) for row_ in t_.get("rows", []) if str(row_[at_]).isdigit()
+                                   and int(row_[at_]) < 10**9])
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+                continue
+    except sqlite3.Error:
+        pass
+    keep = [r2_[0] for r2_ in con.execute("""SELECT sql FROM sqlite_master WHERE tbl_name='documents'
+                                             AND type IN ('index', 'trigger') AND sql IS NOT NULL""").fetchall()]
+    cols = ",".join(dbmod.ident(c_) for c_ in dbmod.columns(con, "documents"))
+    before = con.execute("PRAGMA foreign_key_check").fetchall()
+    con.commit()
+    con.execute("PRAGMA foreign_keys = OFF")
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            con.execute(new_sql)
+            con.execute(f"INSERT INTO documents_rebuilt ({cols}) SELECT {cols} FROM documents ORDER BY id")
+            con.execute("DROP TABLE documents")
+            con.execute("ALTER TABLE documents_rebuilt RENAME TO documents")
+            for sql_ in keep:
+                con.execute(sql_)
+            if con.execute("SELECT 1 FROM sqlite_sequence WHERE name='documents'").fetchone():
+                con.execute("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name='documents'", (top,))
+            else:
+                con.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('documents', ?)", (top,))
+            after = [tuple(b_) for b_ in con.execute("PRAGMA foreign_key_check").fetchall()]
+            if len(after) > len(before):
+                raise sqlite3.IntegrityError("documents: rebuilding it left a row pointing at something that is gone")
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+    except sqlite3.Error:
+        app.logger.exception("documents: its ids could not be made never reused")
+    finally:
+        con.execute("PRAGMA foreign_keys = ON")
+
+def _studio_signed_to_utc(con):
+
+    rows = con.execute("""SELECT id, studio_signed FROM documents
+                          WHERE studio_signed IS NOT NULL AND studio_signed != ''""").fetchall()
+    if not rows:
+        return
+    r_ = con.execute("SELECT value FROM settings WHERE key='timezone'").fetchone()
+    try:
+        zone = ZoneInfo((r_[0] if r_ else "") or HOST_TZ or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo("UTC")
+    for id_, v_ in rows:
+        try:
+            dt_ = datetime.fromisoformat(str(v_).strip())
+        except ValueError:
+            continue
+        if dt_.tzinfo is None:
+            con.execute("UPDATE documents SET studio_signed=? WHERE id=?",
+                        (dt_.replace(tzinfo=zone).astimezone(timezone.utc).isoformat(timespec="seconds"), id_))
+
+def _migrate_14(con):
+
+    _schema_14_documents(con, commit=False)
+    _keep_from_before_20(con)
+
+MIGRATIONS[14] = _migrate_14
+
+def _keep_from_before_20(con):
+
+    con.execute("""INSERT OR IGNORE INTO settings (key, value)
+                   SELECT 'sids_before_20', CAST(MAX(id) AS TEXT) FROM sessions HAVING MAX(id) IS NOT NULL""")
+    con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('from_19', '1')")
+
+    con.execute("""INSERT INTO settings (key, value) SELECT 'site_show_address', '1'
+                   WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key='site_show_address')
+                   AND EXISTS (SELECT 1 FROM settings WHERE key='site_state' AND value NOT IN ('', 'down'))
+                   AND EXISTS (SELECT 1 FROM settings WHERE key='business_address' AND TRIM(value) != '')""")
+
+def _migrate_15(con):
+
+    import wording
+    def get(key):
+        r_ = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return (r_[0] or "") if r_ else ""
+
+    def put(key, value):
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)", (key, value))
+
+    def kept(key):
+        try:
+            got = json.loads(get(key) or "{}")
+        except ValueError:
+            got = {}
+        return got if isinstance(got, dict) else {}
+    if get("wording_restored_2_0") == "1":
+        return
+    _keep_from_before_20(con)
+    out_ = "status!='signed' AND (sent IS NOT NULL OR COALESCE(studio_signed, '') != '')"
+    reviews, words, linked = kept("doc_reviews"), kept("words_kept"), _signing_links(con)[0]
+    for doc, text in wording.SAMPLES_EARLY_2_0.items():
+        if get(f"{doc}_text").strip():
+            continue
+        if f"{doc}:*" in reviews:
+            put(f"{doc}_text", text)
+            continue
+        ids = [r_[0] for r_ in con.execute(f"SELECT id, {out_} FROM documents WHERE kind=? AND status!='signed'", (doc,)).fetchall()
+               if r_[1] or r_[0] in linked]
+        if ids:
+            mark = hashlib.sha256(text.encode()).hexdigest()[:16]
+            words.setdefault("texts", {})[mark] = text
+            words["samples"] = sorted({*words.get("samples", []), mark})
+            words.setdefault("refs", {}).setdefault(doc, {}).update({str(i_): ["", mark] for i_ in ids})
+            put("words_kept", json.dumps(words))
+    vendors = [r_[0] for r_ in con.execute(f"SELECT id FROM documents WHERE kind='vendor' AND {out_}").fetchall()]
+    if vendors:
+        put("vendor_out_before_20", json.dumps(vendors))
+
+MIGRATIONS[15] = _migrate_15
+
 class SchemaTooNew(RuntimeError):
     pass
 
 class UpgradeBlocked(RuntimeError):
     pass
 
+def _data_disk_empty():
+
+    import shutil
+    try:
+        return shutil.disk_usage(DB_PATH.parent).free < 1 << 20
+    except OSError:
+        return False
+
+def disk_full(e):
+
+    import errno as _errno
+    seen = set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, OSError) and e.errno in (_errno.ENOSPC, getattr(_errno, "EDQUOT", -1)):
+            return True
+        if "disk is full" in str(e) or "No space left on device" in str(e):
+            return True
+        if str(e) in ("disk I/O error", "unable to open database file") and _data_disk_empty():
+            return True
+        e = e.__cause__ or e.__context__
+    return False
+
+def _same_disk(a, b):
+
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
+
+def full_disk(e):
+
+    import shutil
+    import tempfile
+    data, root, blocked, seen = str(DB_PATH.parent), None, False, set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        root = root or getattr(e, "full_folder", None)
+        blocked = blocked or isinstance(e, UpgradeBlocked)
+        e = e.__cause__ or e.__context__
+    if root:
+        from vault import web as vault_web
+        try:
+            cfg_ = vault_web.config()
+        except Exception:
+            cfg_ = {}
+        backups = blocked or any(os.path.abspath(str((cfg_.get(k_) or {}).get("path") or os.sep)) == root for k_ in ("primary", "secondary"))
+        what = f"your backups ({root})" if backups else f"the folder {root}"
+        if _same_disk(root, data):
+            return f"both the studio's data folder ({data}) and {what}", "The disk is full"
+        return what, "The backup disk is full" if backups else "The disk is full"
+    tmp = tempfile.gettempdir()
+    if not _same_disk(tmp, data):
+        try:
+            need = DB_PATH.stat().st_size
+            if shutil.disk_usage(tmp).free < need <= shutil.disk_usage(data).free:
+                return f"temporary files ({tmp})", "The disk for temporary files is full"
+        except OSError:
+            pass
+    return f"the studio's data folder ({data})", "The data disk is full"
+
+def disk_full_words(e, updating=False, so=""):
+
+    try:
+        mb = max(1, -(-DB_PATH.stat().st_size * 2 // 1048576))
+    except OSError:
+        mb = 0
+    room = f" Free at least {mb} MB there{' (room for a copy of your data while it updates)' if updating else ''}," \
+        if mb else " Free some space there,"
+    return (f"The disk that holds {full_disk(e)[0]} is full, so "
+            + ("this version could not update your data. Nothing was updated." if updating
+               else so if so else "nothing was saved." if has_request_context() and request.method == "POST"
+               else "this page can't be shown.")
+            + room + (" then sign in again." if updating or not datakey.is_unlocked() else " then try again."))
+
+def disk_full_said(e, so):
+
+    return disk_full_words(e, so=so) if disk_full(e) else ""
+
+app.config["disk_full_said"] = disk_full_said
+
 @app.errorhandler(UpgradeBlocked)
 def _upgrade_blocked(e):
-    return ("This version needs to update your database, and makes an encrypted backup first. That backup could not be "
-            f"made ({e.args[0]}), so nothing was changed. Check that the vault storage is reachable, then sign in again. "
-            "Or go back to the version you had.", 503, {"Content-Type": "text/plain; charset=utf-8"})
+    if disk_full(e):
+        return error_page(507, disk_full_words(e, updating=True), head=full_disk(e)[1])
+    return error_page(503, "This version needs to update your database, and makes an encrypted backup first. That "
+                      f"backup could not be made ({e.args[0]}), so nothing was updated. Check that the vault storage is "
+                      "reachable, then sign in again. Or go back to the version you had.", head="The update is waiting")
 
 def _schema_version(con):
     return con.execute("PRAGMA user_version").fetchone()[0]
@@ -17901,7 +26298,7 @@ def _upgrade_backup(con, was=""):
                 names_ = vault_backup.sealed_backup(str(DB_PATH), str(FACES) if FACES.exists() else None, kind="upgrade")
         except Exception as e:
             import errtext
-            raise UpgradeBlocked(errtext.named(e)) from e
+            raise UpgradeBlocked(errtext.plain(e)) from e
         if was and names_:
             try:
                 r_ = con.execute("SELECT value FROM settings WHERE key='upgrade_from'").fetchone()
@@ -18035,7 +26432,7 @@ def stage_rules_upgrade():
     if n_renamed:
         words.append(f"{n_renamed} renamed step{'' if n_renamed == 1 else 's'} kept as done.")
     if moved:
-        words.append("Moved on under the new stage rules: " + oxford(moved) + ". Each one's History says what changed.")
+        words.append("Moved on under the new stage rules: " + oxford(moved) + ". See what changed in each one's History.")
     out = dict(dated=n_dated, renamed=n_renamed, moved=moved, words=" ".join(words))
     upd_ = setting("update_notice")
     if words and not upd_:
@@ -18061,6 +26458,20 @@ def _last_app_version(con):
     except sqlite3.Error:
         return None
 
+LAYOUT_FROM = "layout_from"
+
+def _cut_off_update(con, have, was):
+
+    import about as _ab
+    try:
+        r_ = con.execute("SELECT value FROM settings WHERE key=?", (LAYOUT_FROM,)).fetchone()
+        v_ = json.loads(r_[0]) if r_ and r_[0] else {}
+        if have == SCHEMA_VERSION and v_.get("to") == _ab.version() and v_.get("from") == (was or ""):
+            return v_.get("backup") or ""
+    except (sqlite3.Error, ValueError, AttributeError):
+        pass
+    return None
+
 def _migrate(con, have, backed_up=False):
 
     todo = [n for n in sorted(MIGRATIONS) if have < n <= SCHEMA_VERSION]
@@ -18074,6 +26485,9 @@ def _migrate(con, have, backed_up=False):
         for n in todo:
             MIGRATIONS[n](con)
             dbmod.set_user_version(con, "main", n)
+        import about as _ab
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (LAYOUT_FROM, json.dumps(
+            {"from": _last_app_version(con) or "", "to": _ab.version(), "backup": _UPGRADE_BACKED[-1] if _UPGRADE_BACKED else ""})))
         con.execute("COMMIT")
     except BaseException:
         con.execute("ROLLBACK")
@@ -18162,7 +26576,13 @@ def init_db():
     was_ = _last_app_version(con)
 
     if had_docs and (was_ != _ab.version() or (have < SCHEMA_VERSION and any(n_ > have for n_ in MIGRATIONS))):
-        _upgrade_backup(con, was_ or "")
+        cut_ = _cut_off_update(con, have, was_)
+        if cut_ is None:
+            _upgrade_backup(con, was_ or "")
+        else:
+            _MIGRATED.append(True)
+            if cut_:
+                _UPGRADE_BACKED.append(cut_)
         backed_up = True
     if con.execute("SELECT 1 FROM sqlite_master WHERE name='write_offs'").fetchone() and \
             "id" not in dbmod.columns(con, "write_offs"):
@@ -18173,6 +26593,8 @@ CREATE TABLE write_offs (id INTEGER PRIMARY KEY, session_id INTEGER, amount REAL
 INSERT INTO write_offs (session_id, amount, at) SELECT session_id, amount, at FROM write_offs_one ORDER BY at;
 DROP TABLE write_offs_one;""")
     con.executescript(SCHEMA)
+    con.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                (KEPT_DEFAULTS, json.dumps(DEFAULTS_BEFORE_2 if had_docs else {})))
     from vault import sync as vault_sync
     con.executescript(vault_sync.SCHEMA)
     if had_docs and not had_snaps:
@@ -18216,7 +26638,7 @@ CREATE TABLE IF NOT EXISTS quotes (session_id INTEGER PRIMARY KEY REFERENCES ses
             dbmod.add_column(con, "lines", col, decl)
 
     for tbl, col, decl in (("payments", "voided", "TEXT"), ("expenses", "rate", "REAL"), ("sessions", "duration_min", "INTEGER"),
-                           ("sessions", "lost_reason", "TEXT DEFAULT ''"), ("quotes", "sent", "TEXT"), ("sessions", "hold_stage", "TEXT"), ("sessions", "portfolio_no", "INTEGER DEFAULT 0"), ("sessions", "delivery_method", "TEXT"), ("sessions", "gallery_codeword", "TEXT DEFAULT ''"),
+                           ("sessions", "lost_reason", "TEXT DEFAULT ''"), ("quotes", "sent", "TEXT"), ("quotes", "media_off", "INTEGER DEFAULT 0"), ("sessions", "hold_stage", "TEXT"), ("sessions", "portfolio_no", "INTEGER DEFAULT 0"), ("sessions", "delivery_method", "TEXT"), ("sessions", "gallery_codeword", "TEXT DEFAULT ''"),
                            ("lines", "taxable", "INTEGER DEFAULT 1"), ("sessions", "tax_exempt", "INTEGER DEFAULT 0"),
                            ("sessions", "tax_area", "TEXT"), ("sessions", "retouch_picks", "TEXT DEFAULT ''"),
                            ("sessions", "payer_event", "INTEGER"), ("events", "billing", "TEXT DEFAULT 'free'"),
@@ -18233,6 +26655,8 @@ CREATE TABLE IF NOT EXISTS quotes (session_id INTEGER PRIMARY KEY REFERENCES ses
                            ("sessions", "lic_exclusive", "INTEGER DEFAULT 0"), ("sessions", "trade_copies", "INTEGER DEFAULT 0"), ("payments", "ref", "TEXT DEFAULT ''"),
                            ("people", "age_approx", "INTEGER DEFAULT 0"), ("sessions", "priced_on", "TEXT"),
                            ("sessions", "tax_rate", "REAL"), ("photo_files", "key_trail", "TEXT DEFAULT '[]'"),
+
+                           ("photo_files", "content_hash", "TEXT"),
                            ("bill_snapshots", "html", "TEXT"), ("payments", "tax", "REAL"), ("payments", "taxable", "REAL"),
                            ("sessions", "tax_area_locked", "TEXT"), ("sessions", "deposit_booked", "REAL"),
 
@@ -18256,7 +26680,9 @@ CREATE TABLE IF NOT EXISTS quotes (session_id INTEGER PRIMARY KEY REFERENCES ses
 
                            ("sessions", "installments", "INTEGER"), ("sessions", "resched_settled", "INTEGER DEFAULT 0"),
 
-                           ("sessions", "plan_dates", "TEXT")):
+                           ("sessions", "plan_dates", "TEXT"),
+
+                           ("expenses", "old_cents", "INTEGER DEFAULT 0"), ("books", "other", "INTEGER DEFAULT 0")):
         if col not in dbmod.columns(con, tbl):
             dbmod.add_column(con, tbl, col, decl)
             if (tbl, col) == ("sessions", "tax_rate"):
@@ -18264,6 +26690,8 @@ CREATE TABLE IF NOT EXISTS quotes (session_id INTEGER PRIMARY KEY REFERENCES ses
                                                 FROM sessions s WHERE s.stage IN ('booked','shot','delivered','closed','lost')""").fetchall():
                     m_ = re.search(r"\(([0-9.]+)%\)", lab or "")
                     con.execute("UPDATE sessions SET tax_rate=? WHERE id=?", (float(m_.group(1)) if m_ else 0.0, sid_))
+            if (tbl, col) == ("expenses", "old_cents"):
+                con.execute("UPDATE expenses SET old_cents=1 WHERE miles != 0")
             if (tbl, col) == ("expenses", "rate"):
                 cur_rate = con.execute("SELECT value FROM settings WHERE key='mileage_rate'").fetchone()
                 con.execute("UPDATE expenses SET rate=? WHERE miles > 0", (float(cur_rate[0] or 0) if cur_rate else 0,))
@@ -18296,7 +26724,7 @@ CREATE TABLE IF NOT EXISTS invoice_sent (session_id INTEGER PRIMARY KEY REFERENC
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS quote_versions_number ON quote_versions(number)")
     if not con.execute("SELECT 1 FROM fee_schedules").fetchone():
         con.execute("INSERT INTO fee_schedules (created, items, note) VALUES (?,?,?)",
-                    (now_local(), json.dumps(C.DEFAULT_FEES), "Starting estimates"))
+                    (now_local(), json.dumps(C.DEFAULT_FEES), STARTER_NOTE))
     con.commit()
     con.executescript("""
 CREATE INDEX IF NOT EXISTS tasks_sid ON tasks(session_id);
@@ -18335,7 +26763,9 @@ CREATE INDEX IF NOT EXISTS audit_sid ON audit(session_id);""")
     _schema_11_passphrases(con)
     _schema_12_arca(con)
     _schema_13_private(con)
+    _schema_14_documents(con)
     con.commit()
+    _documents_ids_never_reused(con)
     _write_schema_mark(_schema_version(con))
     con.close()
 
@@ -18362,12 +26792,22 @@ def audit_local(row_id, at, action=""):
         return at
     return t_.astimezone(TZ).strftime("%Y-%m-%d %H:%M:%S")
 
+KEPT_DEFAULTS = "kept_defaults"
+DEFAULTS_BEFORE_2 = {"DELIVERY_DAYS": 14, "EVENT_DELIVERY_DAYS": 21}
+
+def kept_defaults(raw=None):
+    try:
+        v_ = json.loads((setting(KEPT_DEFAULTS) if raw is None else raw) or "{}")
+        return v_ if isinstance(v_, dict) else {}
+    except ValueError:
+        return {}
+
 def apply_settings():
 
     global TZ
     import time as _time
     from flask import has_app_context
-    sql = "SELECT key, value FROM settings WHERE key IN ('timezone','home_lat','home_lon','rules')"
+    sql = "SELECT key, value FROM settings WHERE key IN ('timezone','home_lat','home_lon','rules','kept_defaults')"
     if has_app_context():
         kv = dict((r[0], r[1]) for r in q(sql))
         if g.get("tx"):
@@ -18390,9 +26830,9 @@ def apply_settings():
     except (KeyError, ValueError):
         sun.HOME = None
     try:
-        C.apply(json.loads(kv.get("rules") or "{}"))
+        C.apply(json.loads(kv.get("rules") or "{}"), kept_defaults(kv.get(KEPT_DEFAULTS) or "{}"))
     except ValueError:
-        C.apply({})
+        C.apply({}, kept_defaults(kv.get(KEPT_DEFAULTS) or "{}"))
     cfg_ = locknotice.read_config()
     if cfg_ and cfg_.get("tz") != TZ.key:
         locknotice.write_config(cfg_["server"], cfg_["topic"], cfg_.get("token", ""), TZ.key)
@@ -18419,7 +26859,9 @@ def _unlock_work():
         app.logger.info("removed sealed photos no record points to (after a restore, or an interrupted write)")
     _vc.close()
     owner_auth.init_schema(connect)
+    _confirm_folder()
     _confirm_added()
+    _refresh_gates()
     for fn in UNLOCK_HOOKS:
         fn()
     n_faces = atrest.encrypt_faces(FACES, key)
@@ -18439,11 +26881,27 @@ def _unlock_work():
             _freeze_reviewed_wording()
             _freeze_bill_pages()
             _fill_all_payment_taxes()
+            try:
+                _keep_old_taxes()
+            except Exception:
+                app.logger.exception("keeping the taxes of what was issued before 2.0")
+            _keep_typed_before()
+            _carry_print_marks()
+            try:
+                _keep_due_terms()
+            except Exception:
+                app.logger.exception("keeping the due dates of what is settled")
+            try:
+                _date_retouching_once()
+            except Exception:
+                app.logger.exception("dating the retouching to-dos by the agreement")
             _seed_charges()
+            _restore_refunded_charges()
             _seed_plan_dates()
             _note_update()
             _seal_missing_photo_keys()
             g.db.commit()
+            scan_missing_photos()
     except Exception:
         app.logger.exception("seeding document number marks / freezing reviewed wording")
     try:
@@ -18460,6 +26918,15 @@ def _unlock_work():
             g.db.commit()
     except Exception:
         app.logger.exception("the 1.5 price approval for existing prices")
+    try:
+        with app.test_request_context():
+            db()
+            media_price_upgrade()
+            _mark_terms_before_2()
+            _note_terms(update=True)
+            g.db.commit()
+    except Exception:
+        app.logger.exception("Storage media on an existing price list")
     if n_faces:
         app.logger.info("encrypted %d face photos", n_faces)
     vault_web.PATHS.update(db=DB_PATH, faces=FACES)
@@ -18706,7 +27173,7 @@ def calendar_feed(token):
         return "Too many wrong tries from here. Try again later.\n", 429, dict(plain_, **{"Retry-After": "900"})
     if not datakey.is_unlocked():
 
-        return ("The studio is locked after a restart. The calendar fills in again once you sign in.\n", 503,
+        return ("Lumen Aureum is locked after a restart. The calendar fills in again once you sign in.\n", 503,
                 dict(plain_, **{"Retry-After": str(calfeed.RETRY_LOCKED)}))
     try:
         if not calfeed.token_matches(token, setting(calfeed.KEY_TOKEN)):
@@ -18779,7 +27246,7 @@ def _vault_half_moved():
         who_ = f"{r_['name']}, {r_['type']}" if r_ and r_["name"] else f"session {sid_}"
         out.append(dict(text=f"Sealed session {sid_} ({who_}) is only partly moved to its new vault key: an archive "
                              "the upgrade couldn't move (missing or damaged) keeps the earlier key. Repair it (put it back "
-                             "from a copy) or remove it (python -m vault.cli remove-archive), then carry on the move on "
+                             "from a copy) or remove it (python -m vault.cli remove-archive), then continue the move on "
                              "Settings, Security, Upgrading your master key.",
                         link=url_for("master_upgrade")))
     return out
@@ -18797,21 +27264,26 @@ def _end_all_sessions():
     owner_auth.LAST_SEEN.clear()
 
 import restore as _restore
+_restore.BEFORE_ASIDE.append(_note_numbers_first)
+_restore.DISK_FULL[:] = [disk_full, disk_full_words]
 _restore.register(app, connect, lambda what: audit(what, who="Owner"), schema_now=SCHEMA_VERSION,
                   soft_restart=_restart_after_restore, end_sessions=_end_all_sessions)
 
 ERROR_WORDS = {
     404: ("Not found", "There's nothing here. The page may have been removed, or the address may be mistyped."),
     405: ("That didn't work", "That page can't be used this way. Go back to the page you came from and try again."),
-    413: ("Too large", "That was larger than the studio takes at once (40 MB), so nothing was saved."),
-    414: ("Address too long", "That address is too long for the studio to read. A search of a few words works best."),
-    500: ("Something went wrong", "Something went wrong in the studio, and what you did may not have been saved. "
+    413: ("Too large", "That was over the 40 MB limit, so nothing was saved."),
+    414: ("Address too long", "That address is too long for Lumen Aureum to read. A search of a few words works best."),
+    500: ("Something went wrong", "Something went wrong in Lumen Aureum, and what you did may not have been saved. "
                                   "Go back and try again."),
 }
 
 def error_page(code, words="", head="", back=None):
 
     h_, w_ = ERROR_WORDS.get(code, ERROR_WORDS[500])
+    if has_request_context() and request.method == "POST":
+        for k_ in ("notice", "notice_refused", "refill"):
+            session.pop(k_, None)
     try:
         body = render_template("error.html", code=code, head=head or h_, words=words or w_, back=back, error_page=True)
     except Exception:
@@ -18835,6 +27307,12 @@ def _too_large(e):
 
 @app.errorhandler(500)
 def _server_error(e):
+    why_ = getattr(e, "original_exception", None)
+    if disk_full(why_):
+        back_ = _not_saved(why_)
+        if back_ is not None:
+            return back_
+        return error_page(507, disk_full_words(why_), head=full_disk(why_)[1])
     return error_page(500)
 
 @app.errorhandler(datakey.Locked)
@@ -18975,17 +27453,27 @@ def _added_plugin_off():
     for n_, a_ in ADDED.items():
         if ep_ in a_["endpoints"] and not plugin_on(n_):
             abort(404)
+    for n_, f_ in FOLDER_PLUGINS.items():
+        if not f_["dev"] and ep_ in f_["endpoints"] and not plugin_on(n_):
+            abort(404)
 
 ARCHIVED_POSTS = {"session_unarchive", "session_delete"}
 
 @app.before_request
 def _archived_read_only():
-    if request.method != "POST" or not request.view_args or request.endpoint in ARCHIVED_POSTS:
+
+    if request.method != "POST" or request.endpoint in ARCHIVED_POSTS or not datakey.is_unlocked():
         return None
-    sid_ = request.view_args.get("sid")
-    if not isinstance(sid_, int) or not datakey.is_unlocked():
-        return None
+    va_ = request.view_args or {}
+    sid_ = va_.get("sid")
     try:
+        if sid_ is None and isinstance(va_.get("did"), int):
+            d_ = q("SELECT session_id FROM documents WHERE id=?", (va_["did"],), one=True)
+            sid_ = d_["session_id"] if d_ else None
+        if sid_ is None and is_id(str(request.form.get("sid") or "")):
+            sid_ = int(request.form["sid"])
+        if not isinstance(sid_, int):
+            return None
         r_ = q("SELECT household_id, archived FROM sessions WHERE id=?", (sid_,), one=True)
     except sqlite3.Error:
         return None
@@ -19002,7 +27490,8 @@ if _plugin_install.after_restore not in _restore.AFTER_APPLY:
     _restore.AFTER_APPLY.append(_plugin_install.after_restore)
 if not os.environ.get("CRM_TESTING"):
     netsec.banner(unclaimed=not datakey.exists(),
-                  plugins=[(p_["name"], p_["built_in"], p_["folder"]) for p_ in PLUGINS_LOADED], plugin_errors=PLUGIN_ERRORS)
+                  plugins=[(p_["name"], p_["built_in"], p_["folder"]) + ((p_.get("label"),) if p_.get("added") else ())
+                           for p_ in PLUGINS_LOADED], plugin_errors=PLUGIN_ERRORS)
 if datakey.exists():
     locknotice.started_locked()
     if not os.environ.get("CRM_TESTING"):

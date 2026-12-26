@@ -35,8 +35,9 @@ def test_mark_shot_before_the_date_keeps_the_date_and_stays_shot(studio):
     A, c = studio
     sid = booked(A, c, when=5)
     items = {lab: (on, why) for lab, on, why in menu_items(page(c, sid), "session")}
-    assert items["Mark shot"][0] and not items["Shoot done"][0]
-    c.post(f"/session/{sid}/quick", data={"act": "mark_shot"}, environ_base=E)
+    assert items["Mark shot"][0] and "Shoot done" not in items
+
+    c.post(f"/session/{sid}/quick", data={"act": "mark_shot", "when": "planned"}, environ_base=E)
     assert stage(A, sid) == "shot" and one(A, "SELECT shoot_date FROM sessions WHERE id=?", (sid,))[0] == day(5)
     page(c, sid)
     run(A, lambda: A.advance(sid))
@@ -62,7 +63,7 @@ def test_a_skipped_agreement_is_not_to_sign(studio):
     c.post("/close", data={"sid": sid, "step": "agreement_signed", "outcome": "na", "from": "row"}, environ_base=E)
     p = page(c, sid)
     paper = p.split('id="paperwork"', 1)[1].split("</section>", 1)[0]
-    assert "to sign" not in paper and "not needed for this session" in paper and "Paperwork: all signed" in p
+    assert "to sign" not in paper and "not needed for this session" in paper and "Paperwork: none needed" in p
     assert "agreement still open" not in p
 
 def test_from_the_client_says_not_opened_yet_before_the_first_open(studio):
@@ -109,7 +110,7 @@ def test_a_usb_job_hands_over_in_one_tap_and_offers_no_gallery_ways(studio):
     sql(A, "UPDATE sessions SET shoot_date=? WHERE id=?", (day(-3), sid))
     c.post(f"/session/{sid}/quick", data={"act": "shot"}, environ_base=E)
     sql(A, "UPDATE tasks SET done=?, outcome='done' WHERE session_id=? AND done IS NULL", (day(-1), sid))
-    c.post(f"/session/{sid}/money", data={"what": "payment", "kind": "balance", "amount": "200", "method": "cash",
+    c.post(f"/session/{sid}/money", data={"what": "payment", "kind": "balance", "amount": "225", "method": "cash",
                                          "received": day(0), "once": "b1"}, environ_base=E)
     run(A, lambda: A.advance(sid))
     p = page(c, sid)

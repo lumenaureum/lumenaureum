@@ -49,9 +49,9 @@ def jpeg(i):
 
 PHOTOS = {f"DSC_{i:04d}.jpg": jpeg(i) for i in range(1, 4)}
 
-def drop(c, sid, name, data, kind="export"):
+def drop(c, sid, name, data, kind="export", fid=""):
 
-    st = c.get(f"/session/{sid}/photos/status?kind={kind}&size={len(data)}", headers={"X-File-Name": name}, environ_base=E)
+    st = c.get(f"/session/{sid}/photos/status?kind={kind}&size={len(data)}&id={fid}", headers={"X-File-Name": name}, environ_base=E)
     assert st.status_code == 200, st.get_data(as_text=True)
     at = st.get_json()["received"]
     while at < len(data):
@@ -191,7 +191,8 @@ def test_355_a_drop_cut_off_half_way_loses_nothing_and_finishes_on_the_next_drop
     by = {r["name"]: r["state"] for r in rows(A, sid)}
     assert by == {"DSC_0002 (sealed copy).jpg": "sealed", "DSC_0002.jpg": "partial"}
     assert sorted(p.name for p in store.rglob("*") if p.is_file()) == files_before
-    drop(c, sid, name, data)
+    fid = next(r["id"] for r in rows(A, sid) if r["name"] == name)
+    drop(c, sid, name, data, fid=fid)
     by = {r["name"]: r["state"] for r in rows(A, sid)}
     assert by == {"DSC_0002 (sealed copy).jpg": "sealed", "DSC_0002.jpg": "done"}
 
@@ -227,7 +228,7 @@ def test_353_sealed_only_gives_one_plain_notice_and_the_header_does_not_say_none
     word = new_passphrase(c, sid)
     c.post(f"/session/{sid}/gallery/new-passphrase", data={"word": word}, environ_base=E)
     n = notice(c, hid, sid)
-    assert n.startswith("Not changed.") and "sealed in the vault" in n and "Drop the photos back into the selection" in n
+    assert n.startswith("Nothing was changed.") and "sealed in the vault" in n and "Drop the photos back into the selection" in n
     assert "nothing is left here" not in n.lower() and "No edited photos" not in n
     p = page(c, hid, sid)
     assert "sealed in the vault" in p

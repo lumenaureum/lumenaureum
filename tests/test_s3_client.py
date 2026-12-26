@@ -273,7 +273,7 @@ def test_self_signed_is_untrusted_then_pinned_then_a_new_key_stops(tmp_path):
         p = e.value
         assert p.kind == "untrusted" and p.address == f"127.0.0.1:{f.port}" and p.seen["self_signed"]
         assert p.seen["name_ok"] and len(p.seen["spki"]) == 64 and not f.log
-        assert str(p) == "The S3 storage's certificate isn't trusted. Check it in Setup."
+        assert str(p) == "The S3 storage's certificate isn't trusted. Check it in Settings, Backups."
         assert notes[-1] == (p.address, "untrusted")
         pins = {p.address: webtls.stamp(p.seen)}
         c = client(f, pins_table=pins)
@@ -288,7 +288,7 @@ def test_self_signed_is_untrusted_then_pinned_then_a_new_key_stops(tmp_path):
         with pytest.raises(S.CertProblem) as e:
             client(g, pins_table={addr: pins[p.address]}).put("y", b"1")
         assert e.value.kind == "changed" and e.value.pinned and e.value.seen["spki"] != pins[p.address]["spki"]
-        assert str(e.value) == "The S3 storage's certificate changed. Check it in Setup."
+        assert str(e.value) == "The S3 storage's certificate changed. Check it in Settings, Backups."
         assert not g.log and S.check(addr, table={addr: pins[p.address]})[0] == "changed"
     finally:
         g.close()

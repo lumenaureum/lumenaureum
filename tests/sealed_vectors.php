@@ -1,5 +1,5 @@
 <?php
-require __DIR__ . '/../plugins/sealed_assets/sealed.php';
+require getenv('LATENS_ARCA_ASSETS') . '/sealed.php';
 
 $V = json_decode((string)file_get_contents($argv[1]), true);
 $K = $V['keys'];

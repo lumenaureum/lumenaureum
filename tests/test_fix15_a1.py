@@ -4,6 +4,7 @@ import sys
 from datetime import timedelta
 
 import pytest
+from latens_arca import passphrase
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from clockpin import freeze_clock
@@ -111,7 +112,7 @@ def test_contact_form_words_become_the_inquiry_message(env):
     r = c.post("/inquiry", data={"household_id": hid, "type": "family", "msg": msg}, environ_base=E)
     sid = _sql(A, "SELECT id FROM sessions WHERE household_id=?", (hid,))[0][0]
     page = c.get(f"/c/{hid}?s={sid}", environ_base=E).get_data(as_text=True)
-    assert "Can we do photos at the lake in June?" in page and "No message, only the inquiry" not in page
+    assert "Can we do photos at the lake in June?" in page and "No message yet." not in page
     logs = _sql(A, "SELECT summary, session_id FROM log WHERE household_id=?", (hid,))
     assert [tuple(r_) for r_ in logs] == [("Can we do photos at the lake in June?", sid)]
     today = c.get("/", environ_base=E).get_data(as_text=True)
@@ -309,8 +310,8 @@ def test_the_maker_is_never_a_short_list_and_new_passphrase_replaces_it(env):
 
     import math
     from plugins import gallery as G
-    assert len(set(G.CODEWORD_WORDS)) >= 1000 and G.CODEWORD_PICKS * math.log2(len(set(G.CODEWORD_WORDS))) >= 50
-    assert not {"grope", "panty", "arson", "trump", "polio", "xerox"} & set(G.CODEWORD_WORDS)
+    assert len(set(passphrase.WORDS)) >= 1000 and G.CODEWORD_PICKS * math.log2(len(set(passphrase.WORDS))) >= 50
+    assert not {"grope", "panty", "arson", "trump", "polio", "xerox"} & set(passphrase.WORDS)
     A, c = env
     _session(A, "family", "shot", days=-3, start="10:00", place="Park")
     c.post("/session/1/codeword", data={"back": "/c/1?s=1"}, environ_base=E)

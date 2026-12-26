@@ -8,7 +8,8 @@ FORMAT = 1
 SETTING_KEYS = ("business_name", "photographer_name", "studio_name", "business_email", "business_phone", "business_address", "timezone",
                 "home_zip", "home_lat", "home_lon", "mileage_rate", "quote_term_days", "tax_mode", "sales_tax_pct",
                 "local_tax_pct", "gallery_base_url", "backup_time", "governing_law", "credit_off", "deliver_originals", "deliver_originals_gps", "arca_words", "agreement_text", "release_text", "transfer_text", "license_text",
-                "home_base", "business_tax_id", "bank_details", "pay_details", "age_majority", "logo_png",
+                "addendum_text", "associate_text", "vendor_text", "consent_text", "waiver_text",
+                "home_base", "business_tax_id", "bank_details", "pay_details", "payment_link", "age_majority", "logo_png",
                 "logo_dark_png", "gallery_font", "gallery_bg", "proof_mark", "proof_mark_text", "proof_mark_strength",
                 "business_website", "brand_font_400", "brand_font_300", "brand_font_name", "taxes", "deposit_word")
 SECRET_FIELDS = ("secret_key", "password", "private_key")
@@ -388,6 +389,11 @@ def _rules(raw):
         if k == "DISCOUNTS":
             out[k] = _discounts(v)
             continue
+        if k in ("DELIVERY_UNIT", "EVENT_DELIVERY_UNIT"):
+            if v not in C.DAY_UNITS:
+                raise ImportProblem(f"rules.{k}: one of {', '.join(C.DAY_UNITS)}")
+            out[k] = v
+            continue
         if k == "OFFER_RETOUCH":
             if not isinstance(v, bool):
                 raise ImportProblem(f"rules.{k}: expected true or false")
@@ -402,6 +408,9 @@ def _rules(raw):
             if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0 or v > 100000:
                 raise ImportProblem(f"rules.{k}: expected a number")
         out[k] = v
+    for k in ("DELIVERY", "EVENT_DELIVERY"):
+        if k + "_DAYS" in out:
+            out.setdefault(k + "_UNIT", "calendar")
     return out
 
 def _types(raw):
@@ -531,6 +540,10 @@ def _policy(raw, where):
         elif k in ("keep_raw_days", "keep_originals_days", "keep_selection_days", "gallery_days", "delivery_days"):
             if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 3650:
                 raise ImportProblem(f"{where}.{k}: a whole number of days")
+            out[k] = v
+        elif k == "delivery_unit":
+            if v not in C.DAY_UNITS:
+                raise ImportProblem(f"{where}.{k}: one of {', '.join(C.DAY_UNITS)}")
             out[k] = v
         elif k in ("notice_hours", "late_minutes"):
             if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 2000:
@@ -691,7 +704,7 @@ LOGO_TEXT_MAX = 600_000
 
 FILE_MAX = 2 * FONT_TEXT_MAX + 2 * LOGO_TEXT_MAX + 4_000_000
 
-SKIPPED_S3_GALLERIES = "Skipped: galleries on S3 storage. Connect a web host that runs PHP in Setup, Online galleries."
+SKIPPED_S3_GALLERIES = "Skipped: galleries on S3 storage. Connect a web host in Settings, Online galleries."
 
 def parse(text, current_storage, notes=None):
 
@@ -718,6 +731,11 @@ def parse(text, current_storage, notes=None):
                 raise ImportProblem(f"settings.{k_}: out of range")
     if "arca_words" in settings and str(settings["arca_words"]).strip() not in ("", "10", "12", "14"):
         raise ImportProblem("settings.arca_words: a sealed file passphrase has 10, 12 or 14 words")
+    if (settings.get("payment_link") or "").strip():
+        v_ = settings["payment_link"].strip()
+        if not (v_.startswith("https://") and len(v_) <= 300 and not any(ch_.isspace() or ch_ in "<>\"'`\\" for ch_ in v_)):
+            raise ImportProblem("settings.payment_link: an https address only")
+        settings["payment_link"] = v_
     if "deposit_word" in settings:
         import config as _C
         settings["deposit_word"] = _C.clean_deposit_word(settings["deposit_word"])
@@ -755,6 +773,11 @@ def parse(text, current_storage, notes=None):
     settings.update({k: v for k, v in look.items() if k in settings})
     if settings.get("gallery_base_url") and not settings["gallery_base_url"].startswith("https://"):
         raise ImportProblem("gallery_base_url: must start with https://")
+    if settings.get("gallery_base_url"):
+        import hostcheck
+        why_ = hostcheck.address_problem(settings["gallery_base_url"])
+        if why_:
+            raise ImportProblem(f"gallery_base_url: {why_}")
     if "business_website" in settings:
         site = clean_site(settings["business_website"])
         if site is None:

@@ -137,14 +137,15 @@ def test_details_and_licenses_follow_the_type(studio):
     out = str(wording.render("# 1. A\nx\n\n# 2. Minors\n[MINORS]\n\n# 3. C\ny", {"MINORS": ""}))
     assert "<h2>2. C</h2>" in out and "3." not in out
 
-def test_new_install_shoot_step_starts_unticked(tmp_path, monkeypatch):
+def test_new_install_shoot_step_starts_with_its_types_ticked(tmp_path, monkeypatch):
+
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     monkeypatch.setenv("CRM_STORAGE_CFG", str(tmp_path / "storage.json"))
     fresh_modules()
     import app as A
     c = signed_in_client(A, setup_done=False)
     page = c.get("/setup/shoot", environ_base=E).get_data(as_text=True)
-    assert 'name="preset_portraits" value="1">' in page and "checked" not in page.split('class="checks"')[1].split("</div>")[0]
+    assert 'name="preset_portraits" value="1" checked' in page
 
 def test_letters_per_type(studio):
 

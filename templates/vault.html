@@ -4,8 +4,10 @@
 {{ sui.head('Backups') }}
 {% if master_mismatch %}<div class="err" style="max-width:760px;margin-top:12px">The master key recorded for backups and the one in the keyring don't match (a master key change was interrupted). Run the master key change again with the current key before relying on new backups.</div>{% endif %}
 {% if setting('backup_last_error') %}<div class="err" id="backup-error" style="max-width:760px;margin-top:12px">The last backup failed: {{ setting('backup_last_error') }}. It is tried again at the next backup time, or press Back up now.</div>{% endif %}
+{% if setting('backup_prune_error') %}<div class="err" id="backup-prune-error" style="max-width:760px;margin-top:12px">Your backups are made, but older ones could not be removed: {{ setting('backup_prune_error') }}. They take up more and more room, so let Lumen Aureum delete files in the backup location. It is tried again at the next backup.</div>{% endif %}
+{% if setting('backup_home_error') %}<div class="err" id="backup-home-error" style="max-width:760px;margin-top:12px">A session you keep out of off-site backups still has a copy on your second backup location. It could not be removed: {{ setting('backup_home_error') }}. Let Lumen Aureum delete files there. It is tried again at the next backup.</div>{% endif %}
 {% if setting('photo_mirror_error') %}<div class="err" style="max-width:760px;margin-top:12px">The last photo mirror copy failed: {{ setting('photo_mirror_error') }}. Your photos are still here; the copy is tried again every 15 minutes.</div>{% endif %}
-{% if second_err %}<div class="err" style="max-width:760px;margin-top:12px">Your second backup copy couldn't be checked, so it isn't counted yet. Your main backup is fine. The second copy is tried again at the next backup{% if btime %} ({{ btime }}){% endif %}, or press Back up now to try it now. What it said: {{ second_err }}</div>{% endif %}
+{% if second_err %}<div class="err" style="max-width:760px;margin-top:12px">Your second backup copy couldn't be checked, so it isn't counted yet. Your main backup is fine. The second copy is tried again at the next backup{% if next_at %} ({{ moment(next_at) }}){% endif %}, or press Back up now to try it now. The error: {{ second_err }}</div>{% endif %}
 <div class="card f" style="max-width:760px;margin-top:16px">
   {% if master %}
   
@@ -19,11 +21,11 @@
   
   {% call sui.status_fold('Backup destinations: ' ~ n_where_, 'where') %}{{ storage_form }}{% endcall %}
   <table class="data" style="margin-top:8px"><tbody>
-    <tr><td style="width:220px">Sessions in the key backup</td><td>{{ n_keys }}</td></tr>
-    <tr><td>Last database backup</td><td>{{ nice(last_db[:10]) if last_db else '-' }}{% if blast %}<span class="mute" style="font-size:12px"> &middot; the daily backup last ran {{ nice(blast[:10]) }}, {{ clock(blast[11:16]) }}{% if btime %}; next at {{ btime }}{% endif %}</span>{% endif %}</td></tr>
-    {% for o in objs %}<tr><td class="mute">{{ obj_words.get(o.kind, o.kind) }} on {{ o.backend }}</td><td>{{ o.n }} objects, {{ '%.1f'|format(o.b / 1048576) }} MB</td></tr>{% endfor %}
+    <tr><td style="width:40%">Last backup</td><td>{% if last_db %}{{ moment(last_db) }}{% else %}None yet{% endif %}</td></tr>
+    {% if next_at %}<tr><td>Next backup</td><td>{{ moment(next_at) }}</td></tr>{% endif %}
+    {% for o in objs %}<tr><td class="mute">{{ obj_words.get(o.kind, o.kind) }}</td><td>{{ o.n }} ({{ '%.1f'|format(o.b / 1048576) }} MB)</td></tr>{% endfor %}
   </tbody></table>
-  {% if result %}{% for where, ok, words in result %}<div class="{{ 'ok-msg' if ok else 'err' }}" style="color:{{ 'var(--gold)' if ok else 'var(--crit)' }}">{% if where %}{{ where }}: {% endif %}{{ words }}</div>{% endfor %}{% endif %}
+  {% if result %}{% for where, ok, words in result %}<div class="{{ 'ok-msg' if ok else 'err' }}" style="color:{{ 'var(--ok)' if ok else 'var(--crit)' }}">{% if where %}{{ where }}: {% endif %}{{ words }}</div>{% endfor %}{% endif %}
   {% if master %}<div class="ui-btnrow">
     <form method="post" action="{{ url_for('vault_backup_now') }}" class="ui-action"><button class="ui-btn ui-btn-primary">Back up now</button></form></div>
   <form method="post" action="{{ url_for('vault_check') }}" class="ui-form-row" autocomplete="off">
@@ -38,7 +40,7 @@
 {% macro mark(on, where) %}{% if on %}<span class="ms vault-ok" role="img" aria-label="In {{ where }}">check_circle</span>{% else %}<span class="ms vault-no" role="img" aria-label="Not in {{ where }} yet">radio_button_unchecked</span>{% endif %}{% endmacro %}
 <table class="data vault-list" style="max-width:760px"><thead><tr><th>When</th><th>Kind</th><th>Size</th>
   <th title="{{ primary }}">{{ primary_short or 'Primary' }}</th>{% if has2_ %}<th title="{{ offsite }}">{{ offsite_short or 'Second copy' }}{% if offsite_short == primary_short %} (2nd){% endif %}</th>{% endif %}</tr></thead><tbody>
-  {% for b in backups %}<tr><td>{{ nice(b.created[:10]) }} {{ clock(b.created[11:16]) }}</td><td>{% if b.kind == 'upgrade' %}<b>{{ b.what }}</b>{% if b.was %} from {{ b.was }}{% endif %}{% else %}{{ b.what }}{% endif %}</td><td>{{ '%.1f'|format(b.size / 1048576) }} MB</td>
+  {% for b in backups %}<tr><td>{{ moment(b.created) }}</td><td>{% if b.kind == 'upgrade' %}<b>{{ b.what }}</b>{% if b.was %} from {{ b.was }}{% endif %}{% else %}{{ b.what }}{% endif %}</td><td>{{ '%.1f'|format(b.size / 1048576) }} MB</td>
     <td>{{ mark(true, primary_short or 'the primary location') }}</td>{% if has2_ %}<td>{{ mark(b.second, offsite_short or 'the second copy') }}</td>{% endif %}</tr>{% endfor %}
 </tbody></table>{% endif %}
 {% endblock %}

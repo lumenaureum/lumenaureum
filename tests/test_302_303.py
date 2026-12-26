@@ -56,7 +56,7 @@ def test_a_closed_usb_session_with_no_photos_shares_a_gallery_in_three_taps(env)
     c.post(f"/session/{sid}/gallery/no-picks", data={"go": "1"}, environ_base=E)
     assert tuple(row(A, "SELECT stage, delivery_method FROM sessions WHERE id=?", (sid,))) == ("closed", "usb")
     p = page(c, sid)
-    assert "Add photos to the selection to share" in p and f'id="gal-drop-{sid}"' in p and 'data-kind="export"' in p
+    assert "Upload the edited photos to share" in p and f'id="gal-drop-{sid}"' in p and 'data-kind="export"' in p
     for i_ in range(3):
         upload(c, sid, f"family-{i_}.jpg", jpeg(), "export")
     p = page(c, sid)
@@ -123,7 +123,7 @@ def test_a_type_with_no_gallery_step_shares_one_from_a_drive_delivery(env):
     A, c, G, tmp, src, host = env
     sid = session(A, "realestate", delivery_method="sd", stage="delivered")
     p = page(c, sid)
-    assert "No gallery: the files go on an SD card." in p and ">Share a gallery</button>" in p
+    assert "No gallery: the files are delivered on an SD card." in p and ">Share a gallery</button>" in p
     c.post(f"/session/{sid}/gallery/no-picks", environ_base=E)
     assert "Build download gallery from folder" in page(c, sid)
     build(c, sid, src)
@@ -157,7 +157,7 @@ def test_offer_retouching_is_on_by_default_and_a_switch_on_prices(env):
         steps = {st[:2] for v in A.C.WORKFLOW[t_].values() for st in v}
         assert ("auto", "favorites") not in steps and ("do", "Send retouched photos") not in steps
     retouch(c, True)
-    assert A.C.OFFER_RETOUCH is True and ("do", "Send retouched photos", 28) in A.C.WORKFLOW["family"]["delivered"]
+    assert A.C.OFFER_RETOUCH is True and ("do", "Send retouched photos", None) in A.C.WORKFLOW["family"]["delivered"]
 
 def test_without_retouching_the_agreement_promises_none(env):
     A, c, G, tmp, src, host = env
@@ -216,12 +216,12 @@ def test_edit_details_sits_in_the_header_and_the_facts_near_the_top(env):
         assert f'<a class="ui-kick-edit ui-go" href="/session/{sid}/edit" id="edit-details">Edit details &rsaquo;</a>' in head, stage
         facts = p.split('id="session-facts"', 1)[1].split("</section>", 1)[0]
 
-        for k_ in ("Date", "Place", "Files go", "Quote" if stage == "inquiry" else "Booked"):
+        for k_ in ("Date", "Place", "Delivery", "Quote" if stage == "inquiry" else "Booked"):
             assert f'<span class="ui-fact-k">{k_}</span>' in facts, (stage, k_)
         assert "USB drive" in facts and "Riverside Park" in facts
         assert f'href="/session/{sid}/edit?from=details#f-shoot_date" aria-label="Change the date"' in facts
 
-        assert 'data-ui-open="files-go" aria-controls="files-go" aria-label="Change how the files go"' in facts, stage
+        assert 'data-ui-open="files-go" aria-controls="files-go" aria-label="Change how the files are delivered"' in facts, stage
         want = "#f-delivery_method" if stage in ("delivered", "closed") else "#f-delivery_method-early"
         edit = c.get(f"/session/{sid}/edit", environ_base=E).get_data(as_text=True)
         assert 'id="f-shoot_date"' in edit and f'id="{want[1:]}"' in edit and edit.count('id="f-delivery_method"') == (1 if stage in ("delivered", "closed") else 0)
@@ -308,12 +308,12 @@ def test_a_drive_delivery_has_no_gallery_chores_until_a_gallery_is_asked_for(env
     needs = p.split('id="needs"', 1)[1].split("</section>", 1)[0]
     for w_ in (">Build gallery<", "QR letter", "Gallery opened"):
         assert w_ not in needs, w_
-    assert "No gallery: the files go on a USB drive." in p and ">Share a gallery</button>" in p
+    assert "No gallery: the files are delivered on a USB drive." in p and ">Share a gallery</button>" in p
     c.post(f"/session/{sid}/quick", data={"act": "stage", "stage": "delivered", "back": "/c/1"}, environ_base=E)
     p = page(c, sid)
     fold = p.split('id="delivery"', 1)[1].split("</ul>", 1)[0]
     assert "Gallery not built yet" not in fold and "QR letter" not in fold and "opened the gallery" not in fold
-    assert "Final photos not delivered yet (USB drive)" in fold
+    assert "Edited photos not delivered yet (USB drive)" in fold
     assert "Gallery opened" not in p.split('id="needs"', 1)[1].split("</section>", 1)[0]
     c.post(f"/session/{sid}/gallery/no-picks", environ_base=E)
     assert "Gallery not built yet" in page(c, sid).split('id="delivery"', 1)[1].split("</ul>", 1)[0]
@@ -331,8 +331,13 @@ def test_the_new_inquiry_asks_how_files_are_delivered(env):
     p = c.get("/inquiry?hid=1&type=family", environ_base=E).get_data(as_text=True)
 
     assert 'How will files be delivered? <span class="sub">(optional, pick any that apply)</span>' in p
-    assert '<input type="radio" name="delivery_method" value="usb" checked>' in p
-    assert '<input type="checkbox" name="deliver_gallery" value="1">Online gallery (download link)' in p
+    assert '<input type="radio" name="delivery_method" value="" checked>No drive or disc' in p
+
+    with A.app.app_context():
+        import config as C_
+        promised = C_.delivery_default("family") == "link"
+    assert ('<input type="checkbox" name="deliver_gallery" value="1"' + (" checked" if promised else "")
+            + '>Online gallery (download link)') in p
     once = re.search(r'name="once" value="([^"]+)"', p).group(1)
     c.post("/inquiry", data={"household_id": "1", "type": "family", "once": once, "delivery_method": "link"}, environ_base=E)
     con = A.connect()
@@ -395,12 +400,12 @@ def test_retouching_off_means_no_picking_round_for_a_usb_family_made_from_an_inq
         c.post(f"/session/{sid}/quick", data={"act": "stage", "stage": stage, "back": "/c/1"}, environ_base=E)
         p = page(c, sid)
         needs = p.split('id="needs"', 1)[1].split("</section>", 1)[0]
-        for w_ in (">Build gallery<", "QR letter", "Gallery opened", "Mail QR"):
+        for w_ in (">Build gallery<", "QR letter", "Gallery opened", "Mail the QR"):
             assert w_ not in needs, (stage, w_)
         fold = p.split('id="delivery"', 1)[1].split("</ul>", 1)[0] if 'id="delivery"' in p else ""
         assert "Gallery not built yet" not in fold and "QR letter" not in fold and "opened the gallery" not in fold
         assert "No mailing address" not in p
-        assert "No gallery: the files go on a USB drive." in p
+        assert "No gallery: the files are delivered on a USB drive." in p
 
 def G_picking(A, s_):
     steps = A.flow_for(s_["id"])

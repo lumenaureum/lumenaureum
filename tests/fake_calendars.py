@@ -3,6 +3,7 @@ import http.server
 import json
 import socket
 import ssl
+import sys
 import threading
 import urllib.parse
 import uuid
@@ -23,6 +24,12 @@ def rsa_key_json(email="studio-sender@sample-project.iam.gserviceaccount.com"):
 def _b64d(s):
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
+class _Quiet(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+
+        if not isinstance(sys.exc_info()[1], OSError):
+            super().handle_error(request, client_address)
+
 class _Server:
 
     def __init__(self, tmp_path, fn):
@@ -33,6 +40,12 @@ class _Server:
 
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 30
+
+            def setup(self):
+
+                super().setup()
+                self.request.do_handshake()
 
             def log_message(self, *a):
                 pass
@@ -55,10 +68,10 @@ class _Server:
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _any
 
-        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd = _Quiet(("127.0.0.1", 0), H)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(cert, key)
-        self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
+        self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True, do_handshake_on_connect=False)
         self.port = self.httpd.server_address[1]
         self.url = f"https://127.0.0.1:{self.port}"
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)

@@ -67,9 +67,11 @@ def test_m5_an_issued_invoice_offers_no_approve_and_keeps_its_sample_banner(env)
 def test_m5_a_numbered_quote_offers_no_approve(env):
     A, c = env
     _booked(A)
-    c.post("/session/1/quote/send", environ_base=E)
     con = A.connect()
     try:
+        con.execute("UPDATE sessions SET stage='quoted' WHERE id=1")
+        con.commit()
+        c.post("/session/1/quote/send", environ_base=E)
         vid = con.execute("SELECT id FROM quote_versions WHERE session_id=1").fetchone()[0]
     finally:
         con.close()

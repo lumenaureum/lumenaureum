@@ -11,6 +11,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
+from latens_arca import perennis
 
 pytestmark = pytest.mark.real_clock("the earlier studio it builds has a shoot ten days before today; any day works")
 
@@ -71,7 +72,7 @@ def vault_contents(A, store, master_ids):
             for fk in [m["fkey"]] + ([pend["f1"]] if pend and pend["id"] == r["id"] else []):
                 h = _ShaW()
                 try:
-                    photostore.read_file_plain(store / name, r["id"], fk, h, size=r["size"])
+                    perennis.read_file_plain(store / name, r["id"], fk, h, size=r["size"])
                 except Exception:
                     continue
                 photos[r["id"]] = (fk, h.h.hexdigest())
@@ -117,7 +118,7 @@ def assert_vault_on_new(A, store, new, old):
         r = con.execute("SELECT * FROM photo_files WHERE id=?", (fid,)).fetchone()
         con.close()
         with pytest.raises(Exception):
-            photostore.read_file_plain(store / photostore.vault_name(r), fid, old_fk, io.BytesIO(), size=r["size"])
+            perennis.read_file_plain(store / photostore.vault_name(r), fid, old_fk, io.BytesIO(), size=r["size"])
     assert not [p for p in store.rglob("*") if p.name.endswith(".pq-new")]
     assert not pqvault.work_dir().exists()
 
@@ -263,7 +264,7 @@ def assert_every_photo_opens(A):
     assert len(unknown) <= 1, [r["name"] for r in unknown]
     for r in unknown:
         assert pend and pend["id"] == r["id"]
-        photostore.read_file_plain(photostore.path_of(r["id"]), r["id"], pend["fkey"], io.BytesIO(), size=r["size"])
+        perennis.read_file_plain(photostore.path_of(r["id"]), r["id"], pend["fkey"], io.BytesIO(), size=r["size"])
 
 def assert_every_record_opens(A, store, idents):
     import agecrypt as AC
@@ -604,7 +605,7 @@ print("NOT KILLED")
     assert_every_record_opens(A, store, [AC.parse_identity(old_secret), AC.parse_identity(new)])
     assert_every_photo_opens(A)
     p_ = page(c)
-    assert "stopped part way" in p_ and "Carry on" in p_
+    assert "stopped part way" in p_ and ">Continue</button>" in p_
     assert c.get("/", environ_base=E).location.endswith("/security/master-upgrade")
     c.post("/security/master-upgrade", data={"act": "resume", "new": new, "old": old_secret, "password": TEST_PASSWORD}, environ_base=E)
     import jobs
@@ -880,12 +881,12 @@ def test_the_bare_age_program_recovers_the_data_key_and_a_photo(old):
     con.close()
     m = json.loads(age_d(photostore.key_path(r["id"])))
     out = io.BytesIO()
-    photostore.read_file_plain(photostore.path_of(r["id"]), m["id"], m["fkey"], out, size=m["size"])
+    perennis.read_file_plain(photostore.path_of(r["id"]), m["id"], m["fkey"], out, size=m["size"])
     assert out.getvalue() == b"a" * 2000 or len(out.getvalue()) == 2000
     sealed = next(p for p in (store / "p").rglob("*.key"))
     m2 = json.loads(age_d(sealed))
     out2 = io.BytesIO()
-    photostore.read_file_plain(sealed.with_suffix(".lap"), m2["id"], m2["fkey"], out2, size=m2["size"])
+    perennis.read_file_plain(sealed.with_suffix(".lap"), m2["id"], m2["fkey"], out2, size=m2["size"])
     assert out2.getvalue() in (b"A" * 3000, b"B" * 3000)
 
 def test_a_studio_with_thousands_of_photos(tmp_path, monkeypatch):
@@ -1027,10 +1028,11 @@ def test_a_photo_that_doesnt_check_out_stops_it_and_the_rest_keep_their_keys(old
     A, c, tmp, store, old_secret, _ = old
     import agecrypt as AC
     import datakey
+    import photostore
     import pqdatakey
     import pqupgrade
     shas, old_dk = photo_shas(A), datakey.dk()
-    real = pqdatakey._rekey_to
+    real = photostore.rekey
     calls = [0]
 
     def spoiled(r, tmp_, new_hex):
@@ -1039,7 +1041,7 @@ def test_a_photo_that_doesnt_check_out_stops_it_and_the_rest_keep_their_keys(old
         if calls[0] == 2:
             b = bytearray(tmp_.read_bytes()); b[-3] ^= 1; tmp_.write_bytes(bytes(b))
         return out
-    monkeypatch.setattr(pqdatakey, "_rekey_to", spoiled)
+    monkeypatch.setattr(photostore, "rekey", spoiled)
     new, _ = AC.generate_pq()
     with pytest.raises(pqdatakey.Stopped, match="didn't open with its new key|came out different"):
         pqupgrade.run(A.connect, old_secret, new, password=TEST_PASSWORD)
@@ -1047,7 +1049,7 @@ def test_a_photo_that_doesnt_check_out_stops_it_and_the_rest_keep_their_keys(old
     assert_every_photo_opens(A)
     assert photo_shas(A) == shas
     assert not list(Path(tmp, "photos").rglob("*.rekey"))
-    monkeypatch.setattr(pqdatakey, "_rekey_to", real)
+    monkeypatch.setattr(photostore, "rekey", real)
     pqupgrade.run(A.connect, old_secret, new, password=TEST_PASSWORD)
     assert_all_on_new(A, store, AC.parse_identity(new), AC.parse_identity(old_secret))
     assert photo_shas(A) == shas and datakey.dk() != old_dk

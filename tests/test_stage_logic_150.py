@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from datetime import datetime, timedelta
 
@@ -107,14 +108,14 @@ def test_quote_marked_sent_moves_inquiry_to_quoted(env):
     assert _stage(A) == "quoted"
     h = _history(A)
     assert h[-2] == "Marked the quote sent" and h[-1].startswith("Moved to Quoted: the quote was marked sent.")
-    assert "Intake answered" in h[-1]
+    assert "Still open: Intake answers" in h[-1]
     acts = _acts(A)
 
     intake = [a for a in acts if a["what"].startswith("Send the intake questions")]
 
     assert intake and intake[0]["note"] == "From Inquiry" and not intake[0]["theirs"] and not intake[0]["when"]
     c.post("/session/1/intake/send", data={"back": "/c/1?s=1"}, environ_base=E)
-    intake = [a for a in _acts(A) if a["what"].startswith("Intake answers")]
+    intake = [a for a in _acts(A) if a["what"].startswith("Get the intake answers")]
     assert intake and intake[0]["note"] == "From Inquiry" and intake[0]["theirs"] and not intake[0]["when"]
 
 def test_quote_marked_sent_through_the_checkbox(env):
@@ -219,7 +220,7 @@ def test_shoot_done_from_the_shoot_dates_morning(env, monkeypatch):
     assert page.count(">Shoot done</button>") == 1 and 'name="act" value="shot"' in page
     r = c.post("/session/1/quick", data={"act": "shot", "back": "/c/1?s=1"}, environ_base=E)
     assert r.status_code == 302 and _stage(A) == "shot"
-    assert _history(A)[-1].startswith("Moved to Shot: shoot done.")
+    assert _history(A)[-1].startswith("Moved to Shot.")
 
 def test_shoot_done_offered_from_the_shoot_day_without_a_time_and_never_tentative(env):
     A, c = env
@@ -247,7 +248,7 @@ def test_forward_move_carries_open_steps_and_lists_them_in_history(env):
     _session(A, "booked", days=-1)
     c.post("/session/1/quick", data={"act": "shot"}, environ_base=E)
     line = _history(A)[-1]
-    assert line.startswith("Moved to Shot: shoot done.") and "Still open: " in line and "Agreement signed" in line
+    assert line.startswith("Moved to Shot. Still open: ") and "Agreement" in line and "signed" not in line
     acts = _acts(A)
     carried = [a for a in acts if a.get("carried") == "booked"]
     assert carried and all(a["note"] == "From Booked" and "(from" not in a["what"] for a in carried)
@@ -267,7 +268,7 @@ def test_shot_entry_closes_preshoot_steps_as_not_needed(env):
     for title in ("Send session details", "Confirm time and place"):
         t = _task(A, title)
         assert t[1] and t[2] == "na", title
-    assert "Not needed: Send the session sheet, Confirm time and place." in _history(A)[-1]
+    assert "Not needed: Session sheet, Confirm time and place." in _history(A)[-1]
 
 def test_new_stage_steps_are_never_late_on_entry(env):
     A, c = env
@@ -508,7 +509,7 @@ def test_every_stage_change_writes_history(env):
     stages = [r[0] for r in _sql(A, "SELECT stage FROM stage_log WHERE session_id=1 ORDER BY id")]
     h = [x for x in _history(A) if x.startswith("Moved to")]
     assert stages == ["inquiry", "booked", "shot", "delivered", "closed", "delivered"]
-    assert [x.split(":")[0].split(" ")[2] if ":" in x else x.split(" ")[2] for x in h] == ["Booked", "Shot", "Delivered", "Closed", "Delivered"]
+    assert [re.match(r"Moved to (\w+)", x)[1] for x in h] == ["Booked", "Shot", "Delivered", "Closed", "Delivered"]
     assert h[2].startswith("Moved to Delivered: moved by hand.") and h[3].startswith("Moved to Closed: moved by hand.")
 
 def test_in_place_answers_without_reload(env):

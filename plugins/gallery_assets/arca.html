@@ -13,17 +13,19 @@
 #part[hidden] { display: none; }
 #safari { margin: 8px 0 0; color: var(--mute); font-size: 13px; }
 #safari[hidden] { display: none; }
+#savesay { margin: 8px 0 0; font-size: 13px; }
+#savesay[hidden] { display: none; }
 #lb #pickbar #dl { display: inline-block; }
 @FONTFACE@</style>
 </head>
 <body>
 <header hidden><hr class="rule"><h1 id="title">Your photos</h1><p id="meta"></p><p id="part" hidden></p><div id="dlall" hidden><button id="dlallb" type="button">Save all</button><p id="safari" hidden>If Safari asks whether to allow downloads, choose Allow.</p></div></header>
 <main id="grid"></main>
-<div id="msg"><div><div id="msgsay" role="status" aria-live="polite" aria-atomic="true">Opening your sealed file...</div><div id="msgerr" role="alert" aria-atomic="true"></div><div id="msgact"></div></div></div>
+<div id="msg"><div><div id="msgsay" role="status" aria-live="polite" aria-atomic="true"><b>This file is sealed</b><div>Save this file to your computer first, then open it. It may not open on a phone.</div></div><div id="msgerr" role="alert" aria-atomic="true"></div><div id="msgact"></div></div></div>
 <div id="lb" role="dialog" aria-modal="true" aria-label="Photo">
   <img id="big" alt="">
   <div id="lbload" role="status" aria-live="polite" hidden>Opening photo...</div>
-  <div id="lberr" role="alert" hidden><div id="lbsay">This photo can't be opened. The file may be damaged.</div><button id="lbagain" type="button">Try again</button></div>
+  <div id="lberr" role="alert" hidden><div id="lbsay">This photo can't be opened. The file may be damaged: ask your photographer for a new file.</div><button id="lbagain" type="button">Try again</button></div>
   <button id="prev" type="button" aria-label="Previous">&lsaquo;</button>
   <button id="next" type="button" aria-label="Next">&rsaquo;</button>
   <button id="close" type="button" aria-label="Close">&times;</button>

@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 
 import pytest
+from latens_arca import signata
 
 from helpers_tools import need_tool
 from helpers import hosted, host_write
@@ -40,7 +41,7 @@ def host(tmp_path, monkeypatch):
     fresh_modules()
     from PIL import Image
     from plugins import gallery as G
-    import sealed
+    from latens_arca import signata
     src = tmp_path / "src"
     src.mkdir()
     Image.new("RGB", (40, 30), "red").save(src / "a.jpg", "JPEG")
@@ -48,7 +49,7 @@ def host(tmp_path, monkeypatch):
     d = G.build(GID, src, key, picks=dict(post=True), download=True).out_dir
     host_write(d, "limits.txt", 'days=30\nunopened_until=2099-01-01\nproof=1\ncontact="studio@example.com"\n')
     priv, spk = studio_key()
-    (d / "offer-kid.php").write_text("<?php exit; ?>\n" + sealed.kid_of(spk).hex() + "\n")
+    (d / "offer-kid.php").write_text("<?php exit; ?>\n" + signata.kid_of(spk).hex() + "\n")
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
     p = subprocess.Popen([php, "-d", "display_errors=1", "-d", "error_reporting=E_ALL", "-S", f"127.0.0.1:{port}", "-t", str(d)],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -109,7 +110,7 @@ def test_every_step_in_order(host):
     assert call(u, body(env, extra="&x=1"), proof)[0] == 400
     assert call(u + "?x=1", good, proof)[0] == 400
     assert call(u, b"d=AAAA&w=0000000000000000", proof)[0] == 400
-    other = __import__("sealed").seal_studio("print-order", spk, b'{"v":1}', gid="g-galOtherOneAAAAAAAAAAAA", link_key=G.key_bytes(key))
+    other = signata.seal_studio("print-order", spk, b'{"v":1}', gid="g-galOtherOneAAAAAAAAAAAA", link_key=G.key_bytes(key))
     assert call(u, body(other), proof)[0] == 400
     _priv, spk2 = studio_key()
     assert call(u, body(order(G, key, spk2, "2" * 32)), proof)[0] == 400

@@ -135,7 +135,7 @@ def test_the_panel_shows_held_after_refund_and_releases_in_one_click(env):
     post(c, "/session/1/after-refund", choice="release", back="/c/1?s=1")
     assert stored(A) == "release" and blocked(A) == 0
     p = panel(c)
-    assert "After the refund, the gallery releases once nothing is owed." in p and "Hold again" in p
+    assert "After the refund, the gallery is released once nothing is owed." in p and "Hold again" in p
     assert "Held after refund" not in p
     post(c, "/session/1/after-refund", choice="hold", back="/c/1?s=1")
     assert stored(A) == "hold" and blocked(A) == 350

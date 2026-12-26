@@ -71,9 +71,9 @@ def test_the_owner_is_told_on_the_alert_bell_and_not_on_today(studio):
     assert "photos folder" not in c.get("/alerts", environ_base=E).get_data(as_text=True)
     (tmp / "photos").write_text("not a folder")
     bell = c.get("/alerts", environ_base=E).get_data(as_text=True)
-    assert "The photos folder does not take new files" in bell and str(tmp) not in bell
+    assert "New files can&#39;t be saved in the photos folder" in bell and str(tmp) not in bell
     today = c.get("/", environ_base=E).get_data(as_text=True)
-    assert "does not take new files" not in today
+    assert "New files can&#39;t be saved" not in today
 
 def test_a_locked_studio_with_a_broken_folder_says_so_but_still_says_locked(studio):
     A, tmp = studio

@@ -5,6 +5,8 @@ import os
 import secrets
 import time
 
+from latens_arca import perennis
+
 import agecrypt as AC
 import datakey
 
@@ -69,9 +71,8 @@ def _fsync_dir(d):
     datakey._fsync_dir(d)
 
 def _opens(path, fid, fkey, size):
-    import photostore
     try:
-        photostore.read_file_plain(path, fid, fkey, _Sha(), size=size)
+        perennis.read_file_plain(path, fid, fkey, _Sha(), size=size)
         return True
     except Exception:
         return False
@@ -104,7 +105,7 @@ def settle_pending(con, master_pub=None):
     con.commit()
     if r is not None and master_pub:
         r2 = con.execute("SELECT * FROM photo_files WHERE id=?", (r["id"],)).fetchone()
-        if r2 is not None and r2["fkey"]:
+        if r2 is not None and r2["fkey"] and r2["state"] != "aside":
             photostore.write_key(r2, master_pub, photostore.label_of(con, r2))
     return out
 
@@ -130,6 +131,15 @@ def _reset_partial(con, r, new_hex, cursor=None):
     try:
         now = con.execute("SELECT * FROM photo_files WHERE id=?", (r["id"],)).fetchone()
         if now is None or now["state"] != "partial":
+            con.execute("DELETE FROM settings WHERE key=?", (PENDING,))
+            con.commit()
+            return False
+        try:
+            kept = photostore.keep_whole(con, now) is not now
+        except OSError as e:
+            raise Stopped(f"{r['name']} could not be read, because the disk of your photos folder didn't answer. Nothing is lost. "
+                          "Check that it is connected, then try again.") from e
+        if kept:
             con.execute("DELETE FROM settings WHERE key=?", (PENDING,))
             con.commit()
             return False
@@ -246,8 +256,11 @@ def _rekey_one(con, rowid, master_pub, out, mirror, ack=False):
             con.commit()
             return
     src = photostore.path_of(r["id"])
-    if not src.exists() and r["mirrored"] and mirror is not None:
-        photostore.fetch_back(r, mirror)
+    if not src.exists() and r["mirrored"] and mirror is not None and photostore.folder_state(con) != "lost":
+        try:
+            photostore.fetch_back(r, mirror)
+        except photostore.CopyUnreadable:
+            pass
     if not src.exists():
         out["missing"].append(r["name"])
         _put(con, CURSOR, str(rowid))
@@ -264,10 +277,10 @@ def _rekey_one(con, rowid, master_pub, out, mirror, ack=False):
         return
     tmp = src.with_name(src.name + ".rekey")
     fresh = dict(dict(r), fkey=new_hex)
-    got_hex, ct_len = _rekey_to(r, tmp, new_hex)
+    got_hex, ct_len = photostore.rekey(r, tmp, new_hex)
     after = _Sha()
     try:
-        photostore.read_file_plain(tmp, r["id"], got_hex, after, size=r["size"])
+        perennis.read_file_plain(tmp, r["id"], got_hex, after, size=r["size"])
     except Exception as e:
         tmp.unlink(missing_ok=True)
         if _skip(con, r, rowid, out, ack):
@@ -280,6 +293,14 @@ def _rekey_one(con, rowid, master_pub, out, mirror, ack=False):
             return
         raise PhotoProblem(f"{r['name']} came out different under its new key, so it was left as it was and nothing "
                            "more was changed. Try again.", [(r["id"], r["name"])], "rekey")
+    import locks
+    with locks.photo(r["id"]):
+        _swap(con, r, fresh, new_hex, ct_len, rowid, tmp, src, master_pub, label)
+    out["rekeyed"] += 1
+    out["bytes"] += r["size"]
+
+def _swap(con, r, fresh, new_hex, ct_len, rowid, tmp, src, master_pub, label):
+    import photostore
     _put(con, PENDING, json.dumps(dict(id=r["id"], fkey=new_hex, ct_len=ct_len, rowid=rowid)))
     con.commit()
     _at("rekey:pending")
@@ -293,8 +314,6 @@ def _rekey_one(con, rowid, master_pub, out, mirror, ack=False):
     _at("rekey:swapped")
     _record(con, r, new_hex, ct_len, rowid)
     _at("rekey:recorded")
-    out["rekeyed"] += 1
-    out["bytes"] += r["size"]
 
 def _skip(con, r, rowid, out, ack):
 
@@ -304,32 +323,6 @@ def _skip(con, r, rowid, out, ack):
     _put(con, CURSOR, str(rowid))
     con.commit()
     return True
-
-def _rekey_to(r, tmp, new_hex):
-
-    import photostore
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    old, new = AESGCM(bytes.fromhex(r["fkey"])), AESGCM(bytes.fromhex(new_hex))
-    n = 0
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with open(photostore.path_of(r["id"]), "rb") as f:
-            if f.read(4) != photostore.MAGIC:
-                raise Stopped(f"{r['name']} is not a sealed photo file")
-            photostore._write_all(fd, photostore.MAGIC)
-            n = 4
-            for index in range(r["records"]):
-                size = photostore._rec_len(f.read(4))
-                last = index == r["records"] - 1
-                pt = old.decrypt(photostore._nonce(index), f.read(size), photostore._aad(r["id"], index, last))
-                ct = new.encrypt(photostore._nonce(index), pt, photostore._aad(r["id"], index, last))
-                del pt
-                photostore._write_all(fd, len(ct).to_bytes(4, "big") + ct)
-                n += 4 + len(ct)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    return new_hex, n
 
 def open_every_photo(connect, progress, skip=()):
 
@@ -387,7 +380,7 @@ def swap_data_key(connect, j, password):
         raise Stopped("A backup kept running for half an hour; the data key wasn't changed yet. Try again.")
     try:
         if not locks.WRITES.acquire(timeout=300):
-            raise Stopped("The studio kept saving for five minutes; the data key wasn't changed yet. Try again.")
+            raise Stopped("Lumen Aureum kept saving for five minutes; the data key wasn't changed yet. Try again.")
         try:
             old, new = datakey.dk(), secrets.token_bytes(32)
             j["dk_new_fp"] = fp(new)

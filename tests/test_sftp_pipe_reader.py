@@ -33,7 +33,10 @@ class _FakeSFTP:
         self.files[b] = self.files.pop(a)
 
     def stat(self, path):
-        raise IOError(2, "no")
+        if path not in self.files:
+            raise IOError(2, "no")
+        from types import SimpleNamespace
+        return SimpleNamespace(st_size=len(self.files[path]))
 
     def mkdir(self, path):
         pass

@@ -50,6 +50,12 @@ def test_the_quote_button_says_send_the_quote(env):
     page = _page(c)
     assert ">Send the quote<" in page and "Open quote" not in page
 
+    vid = _sql(A, "SELECT id FROM quote_versions ORDER BY id DESC LIMIT 1")[0][0]
+    c.post(f"/quote/{vid}/sent", data={}, environ_base=E)
+    page = _page(c)
+    assert '>Send the quote</a>' not in page and f'href="/quote/{vid}"' in page
+    assert "Send the quote again" in page
+
 def test_recording_money_has_one_name_and_the_gate_is_only_a_title(env):
     A, c = env
     _session(A, "delivered", days=-20)
@@ -92,11 +98,11 @@ def test_mark_delivered_updates_the_delivery_block_in_place(browser, env):
     try:
         p.goto(BASE + "/c/1?s=1")
         p.evaluate("window.__stay = 1")
-        assert "Final photos not delivered yet" in p.locator("#delivery").inner_text()
+        assert "Edited photos not delivered yet" in p.locator("#delivery").inner_text()
 
         p.locator(".ui-todo", has_text="Get the USB drive to Alex").get_by_role("button", name="Record the handover").click()
         p.wait_for_function("!document.querySelector('#delivery').innerText.includes('not delivered yet')", timeout=5000)
-        assert "Final photos delivered (USB drive)" in p.locator("#delivery").inner_text()
+        assert "Edited photos delivered (USB drive)" in p.locator("#delivery").inner_text()
         assert p.evaluate("window.__stay") == 1
     finally:
         ctx.close()
@@ -120,18 +126,20 @@ def test_today_never_says_nothing_waits_above_a_list_and_handled_picks_leave_it(
     _usb_delivered(A, c)
     today = _today(c)
     assert "Retouch 1 photo" in today and "Sent their picks: Retouch" not in today
+    page = c.get("/c/1?s=1", environ_base=E).get_data(as_text=True).replace("&#39;", "'")
+    assert f"The agreement's delivery time is {A.C.delivery_words('family')}, counted from the client's picks." in page
     c.get("/c/1?s=1", environ_base=E)
     _sql(A, "UPDATE tasks SET done=date('now') WHERE session_id=1 AND title='Send retouched photos'")
     today = _today(c)
     head = today.split("</header>", 1)[0]
     assert "Sent their picks" not in today
-    assert "Nothing waits on you today." not in head
+    assert "Nothing needs you today." not in head
 
 def test_an_empty_today_says_so_once_and_has_no_setting_up(env):
 
     A, c = env
     today = _today(c)
-    assert today.count("Nothing waits on you today.") == 1
+    assert today.count("Nothing needs you today.") == 1
     assert 'id="setup"' not in today and "Setting up" not in today and "Finish setting up" not in today
 
 def test_the_sessions_list_names_the_same_next_action_as_today(env):

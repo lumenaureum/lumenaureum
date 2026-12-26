@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from latens_arca import absoluta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -14,7 +15,7 @@ sys.path.insert(0, ROOT)
 import arca
 
 sync_api = pytest.importorskip("playwright.sync_api")
-WORDS = "blue heron river stone maple quiet lantern"
+WORDS = "bunny cadet river canal cameo quiet cedar aloe cable cargo"
 
 def jpeg(w, h, c):
     from PIL import Image
@@ -66,11 +67,11 @@ def test_open_view_save_offline(browser, photos, tmp_path):
         assert page.locator("#fp, #fpline, #fphex").count() == 0
         assert a.fingerprint not in page.content() and "ingerprint" not in page.inner_text("body")
         assert page.is_hidden("#part")
-        unlock(page, "Blue Heron river  stone maple quiet lanterns")
+        unlock(page, "Bunny Cadet river  canal cameo quiet cedars aloe cable cargo")
         page.wait_for_function("() => document.getElementById('msgerr').textContent.includes(\"That passphrase doesn't open this file\")")
         assert "Type the passphrase from your letter." in page.text_content("#msgerr")
         assert page.locator(".cell").count() == 0
-        unlock(page, "  BLUE heron river  stone maple quiet lantern ")
+        unlock(page, "  BUNNY cadet river  canal cameo quiet cedar aloe cable cargo ")
         page.wait_for_function("() => document.querySelectorAll('.cell').length === 3", timeout=30000)
         assert page.text_content("#title") == "Sample title"
         assert "3 photos" in page.text_content("#meta")
@@ -93,7 +94,7 @@ def test_open_view_save_offline(browser, photos, tmp_path):
             assert [z.read(n) for n, _ in photos] == [b for _, b in photos]
         assert network(log, path) == []
         csp = page.evaluate("document.querySelector('meta[http-equiv=\"Content-Security-Policy\"]').content")
-        assert csp == arca.CSP
+        assert csp == absoluta.CSP
     finally:
         ctx.close()
 
@@ -197,7 +198,7 @@ def test_the_vectors_open_in_the_browser(browser, tmp_path):
           for (let i = 0; i < raw.length; i++) u[i] = raw.charCodeAt(i);
           return [...new Uint8Array(await crypto.subtle.digest('SHA-384', u))].map(b => b.toString(16).padStart(2, '0')).join(''); }""",
                            base64.b64encode(data).decode())
-        assert hx == arca.fingerprint(data) and len(hx) == 96
+        assert hx == absoluta.fingerprint(data) and len(hx) == 96
         unlock(page, F["passphrase"].upper())
         page.wait_for_function("() => document.querySelectorAll('.cell').length === 2", timeout=30000)
         assert page.text_content("#title") == F["manifest"]["title"]
@@ -287,7 +288,7 @@ def test_safari_is_told_to_allow_downloads(browser, photos, tmp_path):
 
 def test_a_fourteen_word_passphrase_opens_it(browser, photos, tmp_path):
 
-    w = arca.new_passphrase(14)
+    w = absoluta.new_passphrase(14)
     a = arca.build_arca(photos[:1], w)
     path = tmp_path / "Sealed photos.html"
     path.write_bytes(a.data)

@@ -15,8 +15,8 @@
     <a class="ui-btn ui-btn-quiet" href="{{ url_for('gallery_new_word', sid=s.id) }}">New passphrase</a>
     <a class="ui-btn ui-btn-quiet" href="{{ back }}">Cancel, change nothing</a></form>
   <p class="ui-mute" style="margin:10px 0 0">Use this passphrase builds the gallery again with it{{ ' and updates the copy online' if online }}.
-    The link stays the same. {% if online %}Once it is up{% else %}Once you put it back online from its Gallery block{% endif %},
-    the client page has the email to {{ who }} with the new passphrase ready to send from your mail app.</p>
+    The link stays the same. {% if online %}Once it's online{% else %}Once you put it back online from its Gallery block{% endif %},
+    you'll find an email to {{ who }} on the client page, with the new passphrase, ready to send from your mail app.</p>
 </section>
 {% endblock %}
 

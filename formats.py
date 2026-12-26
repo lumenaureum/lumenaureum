@@ -13,6 +13,16 @@ def clock(t):
             return ""
     return f"{h % 12 or 12}:{m:02d} {'am' if h < 12 else 'pm'}"
 
+def moment(at):
+
+    text = at.isoformat() if isinstance(at, (date, datetime)) else str(at or "")
+    try:
+        d_ = date.fromisoformat(text[:10])
+    except ValueError:
+        return at or ""
+    return (d_.strftime("%a %b %-d") + ("" if d_.year == date.today().year else d_.strftime(", %Y"))
+            + (f" at {c_}" if (c_ := clock(text[11:16])) else ""))
+
 def month_label(ym):
 
     if isinstance(ym, date):
@@ -22,6 +32,21 @@ def month_label(ym):
         return date(y, m, 1).strftime("%b %Y")
     except (ValueError, TypeError):
         return ym or ""
+
+def phone_look(p):
+
+    import re
+    s_ = (p or "").strip()
+    if not s_ or not re.fullmatch(r"[\d\s()+.\-]+", s_):
+        return s_
+    d_ = re.sub(r"\D", "", s_)
+    if len(d_) == 11 and d_[0] == "1":
+        d_ = d_[1:]
+    elif len(d_) != 10 or s_.startswith("+"):
+        return s_
+    if d_[0] in "01":
+        return s_
+    return f"({d_[:3]}) {d_[3:6]}-{d_[6:]}"
 
 def money(v):
 

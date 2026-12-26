@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from latens_arca import perennis
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -85,7 +86,7 @@ def test_the_vault_is_recoverable_with_the_new_key_alone_and_standard_age(old):
         assert m["pq_rekeyed"] == 1 and m["fkey"] != VAULT_BEFORE["photos"][r["id"]][0]
         assert photostore.trail_tag(VAULT_BEFORE["photos"][r["id"]][0], r["id"]) in m["trail"]
         out = io.BytesIO()
-        photostore.read_file_plain(store / name, r["id"], m["fkey"], out, size=r["size"])
+        perennis.read_file_plain(store / name, r["id"], m["fkey"], out, size=r["size"])
         assert out.getvalue() in (b"A" * 3000, b"B" * 3000)
     import jobs
     msg = jobs.JOBS["pq-upgrade"]["message"]
@@ -134,7 +135,7 @@ def test_the_second_location_takes_the_new_copies(old, monkeypatch, tmp_path, ki
         con = A.connect()
         for r in con.execute("SELECT * FROM photo_files WHERE state='sealed'").fetchall():
             with pytest.raises(Exception):
-                photostore.read_file_plain(_tmpfile(tmp, there(photostore.vault_name(r))), r["id"],
+                perennis.read_file_plain(_tmpfile(tmp, there(photostore.vault_name(r))), r["id"],
                                            VAULT_BEFORE["photos"][r["id"]][0], io.BytesIO(), size=r["size"])
         con.close()
         assert not [n for n in second.list("") if n.endswith(".pq-new")]
@@ -375,16 +376,16 @@ def test_a_photo_that_doesnt_open_at_the_end_is_named_and_the_owner_can_finish(o
 def test_a_photo_that_keeps_failing_its_new_key_can_stay_on_its_key(old, monkeypatch):
     A, c, tmp, store, old_secret, _ = old
     import jobs
-    import pqdatakey
+    import photostore
     import pqupgrade
-    real = pqdatakey._rekey_to
+    real = photostore.rekey
 
     def spoiled(r, tmp_, new_hex):
         out = real(r, tmp_, new_hex)
         if r["name"] == "p0.jpg":
             _spoil(tmp_)
         return out
-    monkeypatch.setattr(pqdatakey, "_rekey_to", spoiled)
+    monkeypatch.setattr(photostore, "rekey", spoiled)
     shas = photo_shas(A)
     new = upgrade_via_page(c, old_secret)
     assert jobs.JOBS["pq-upgrade"]["state"] == "error"

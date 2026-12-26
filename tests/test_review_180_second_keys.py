@@ -10,6 +10,7 @@ import sys
 import time
 
 import pytest
+from latens_arca import perennis
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -125,7 +126,7 @@ def test_repairing_the_archive_lets_the_move_finish(old):
     names, blob = _damage_second(A, store)
     new = upgrade_via_page(c, old_secret)
     p_ = _text(c.get("/security/master-upgrade", environ_base=E).get_data(as_text=True))
-    assert "Session 3 is only partly moved" in p_ and "Carry on" in p_
+    assert "Session 3 is only partly moved" in p_ and " Continue " in p_
     (store / names[1]).write_bytes(blob)
     c.post("/security/master-upgrade", data={"act": "resume", "new": new, "password": TEST_PASSWORD}, environ_base=E)
     assert jobs.JOBS["pq-upgrade"]["state"] == "done", jobs.JOBS["pq-upgrade"]
@@ -313,7 +314,7 @@ def _photo_on(store, r, master):
     name = photostore.vault_name(r)
     m = json.loads(AC.decrypt((store / (name[:-4] + ".key")).read_bytes(), [AC.parse_identity(master)]))
     try:
-        photostore.read_file_plain(store / name, r["id"], m["fkey"], io.BytesIO(), size=r["size"])
+        perennis.read_file_plain(store / name, r["id"], m["fkey"], io.BytesIO(), size=r["size"])
         return m["fkey"], True
     except Exception:
         return m["fkey"], False
@@ -346,7 +347,7 @@ def test_a_kill_between_the_two_locations_swaps_is_finished_on_both(old):
         for st in (store, s2):
             import photostore
             with pytest.raises(Exception):
-                photostore.read_file_plain(st / photostore.vault_name(r), r["id"], before[r["id"]], io.BytesIO(),
+                perennis.read_file_plain(st / photostore.vault_name(r), r["id"], before[r["id"]], io.BytesIO(),
                                            size=r["size"])
     assert not list(store.rglob("*.pq-new")) and not list(s2.rglob("*.pq-new"))
 
@@ -418,7 +419,7 @@ def test_older_exports_every_earlier_key_and_the_decoder_opens_old_messages(inst
 
     A, cli, datakey, secret, store = install
     import importlib.util
-    import sealed
+    from latens_arca import signata
     import studiokey
     from cryptography.hazmat.primitives.asymmetric import ec
     v1 = json.load(open(os.path.join(ROOT, "tests", "vectors", "sealed-v1.json")))
@@ -449,13 +450,13 @@ def test_older_exports_every_earlier_key_and_the_decoder_opens_old_messages(inst
     f1.write_bytes(bytes.fromhex(vec["envelope_hex"]))
     work = tmp_path / "work"; work.mkdir()
     monkeypatch.chdir(work)
-    assert la.main(["sigillum", "decode", str(f1), "--purpose", "inquiry", "--studio-key", str(out_file),
+    assert la.main(["signata", "decode", str(f1), "--purpose", "inquiry", "--studio-key", str(out_file),
                     "--out", "o1.json"]) == 0
     assert (work / "o1.json").read_bytes() == bytes.fromhex(vec["plaintext_hex"])
-    env = sealed.seal_studio("inquiry", studiokey.public_raw(p384_old), b'{"v":1,"id":"' + b"cd" * 16 + b'"}')
+    env = signata.seal_studio("inquiry", studiokey.public_raw(p384_old), b'{"v":1,"id":"' + b"cd" * 16 + b'"}')
     f2 = tmp_path / "kept.las"
     f2.write_bytes(env)
-    assert la.main(["sigillum", "decode", str(f2), "--purpose", "inquiry", "--studio-key", str(out_file),
+    assert la.main(["signata", "decode", str(f2), "--purpose", "inquiry", "--studio-key", str(out_file),
                     "--out", "o2.json"]) == 0
     assert (work / "o2.json").read_bytes() == b'{"v":1,"id":"' + b"cd" * 16 + b'"}'
 

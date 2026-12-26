@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 
@@ -62,6 +63,56 @@ def test_an_interrupted_rotation_is_finished_at_start(install):
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
         con.close()
+
+@pytest.mark.parametrize("how", ["one record more", "cut short"])
+def test_a_partial_upload_that_differs_from_its_record_starts_over_in_a_rotation(install, monkeypatch, how):
+
+    import io
+    A, secret = install
+    import datakey
+    import photostore
+    import rotate
+    con = A.connect()
+    sid = con.execute("INSERT INTO sessions (household_id, type, stage) VALUES (1, 'portrait', 'shot')").lastrowid
+    con.commit()
+    rec = photostore.REC
+    part, full = b"P" * (3 * rec + 3), b"F" * (rec + 9)
+    r = photostore.start(con, sid, "raw", "part.NEF", len(part), master_pub=datakey.master_pub())
+    photostore.append(con, r, 0, io.BytesIO(part[:rec]), rec)
+    was = con.execute("SELECT received, ct_len, records FROM photo_files WHERE id=?", (r["id"],)).fetchone()
+    r = con.execute("SELECT * FROM photo_files WHERE id=?", (r["id"],)).fetchone()
+    photostore.append(con, r, rec, io.BytesIO(part[rec:2 * rec]), rec)
+    path = photostore.path_of(r["id"])
+    if how == "cut short":
+        os.truncate(path, path.stat().st_size - 100)
+    else:
+        con.execute("UPDATE photo_files SET received=?, ct_len=?, records=? WHERE id=?", (*was, r["id"]))
+        con.commit()
+    done = photostore.start(con, sid, "raw", "full.NEF", len(full))
+    photostore.append(con, done, 0, io.BytesIO(full), len(full))
+    old, on_disk = con.execute("SELECT * FROM photo_files WHERE id=?", (r["id"],)).fetchone(), path.read_bytes()
+    con.close()
+    monkeypatch.setattr(rotate, "app_running", lambda: False)
+    monkeypatch.setattr(rotate, "hold_exclusive", __import__("contextlib").nullcontext)
+    new = os.urandom(32)
+    rotate.stage(datakey.dk(), new, TEST_PASSWORD)
+    assert path.read_bytes() == on_disk
+    rotate.finish()
+    fresh_modules()
+    import datakey as K2
+    import db
+    import photostore as P2
+    con = db.connect(key=K2.unwrap_password(TEST_PASSWORD))
+    n = con.execute("SELECT * FROM photo_files WHERE id=?", (r["id"],)).fetchone()
+    assert (n["state"], n["received"], n["ct_len"], n["records"]) == ("partial", 0, 0, 0) and n["fkey"] != old["fkey"]
+    assert path.stat().st_size == 0
+    import agecrypt
+    rec_ = json.loads(agecrypt.decrypt(P2.key_path(r["id"]).read_bytes(), [agecrypt.parse_identity(secret)]))
+    assert rec_["fkey"] == n["fkey"]
+    assert P2.append(con, n, 0, io.BytesIO(part), len(part)) == len(part)
+    assert P2.plain_bytes(con.execute("SELECT * FROM photo_files WHERE id=?", (r["id"],)).fetchone()) == part
+    assert P2.plain_bytes(con.execute("SELECT * FROM photo_files WHERE name='full.NEF'").fetchone()) == full
+    con.close()
 
 def test_rotation_rekeys_uploaded_photos(install, monkeypatch):
 

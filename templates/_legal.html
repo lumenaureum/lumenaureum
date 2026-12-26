@@ -1,0 +1,12 @@
+
+{% macro legal(text, id='') -%}
+{%- set parts = legal_reading(text) -%}
+<div class="legal{% if not parts %} legal-as-written{% endif %}"{% if id %} id="{{ id }}"{% endif %}>
+{%- if not parts %}{{ text }}
+{%- else %}{% for p in parts %}
+{%- if p.kind == 'lines' %}<p{% if loop.first %} class="legal-top"{% endif %}>{% for l in p.lines %}{% if loop.first and loop.length > 1 %}<b>{{ l }}</b>{% else %}{{ l }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+{%- elif p.kind == 'list' %}<ul>{% for i in p['items'] %}<li><span class="legal-mark">{{ i.mark }}</span> {{ i.text }}</li>{% endfor %}</ul>
+{%- else %}<p>{% if p.num %}<b>{{ p.num }}{% if p.name %} {{ p.name }}{% endif %}</b> {% endif %}{{ p.text }}</p>{% endif %}
+{%- endfor %}{% endif %}</div>
+{%- endmacro %}
+

@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% from "_macros.html" import avatar, seg, help with context %}
 {% block title %}New inquiry - Lumen Aureum{% endblock %}
 {% block body %}
-<div class="row"><h1 class="grow">New inquiry{% if h %} for {{ h.name }}{% endif %}</h1>{% if 'event' in C.TYPE_KIND.values() %}<a class="go" href="{{ url_for('events', contact=h.id if h else None) }}">A team, school, or group day &rsaquo;</a>{% else %}<a class="go" href="{{ url_for('setup_step', step='shoot') }}" title="Turn on Group events in What you shoot">A team, school, or group day? &rsaquo;</a>{% endif %}</div>
+<div class="row" style="flex-wrap:wrap"><h1 class="grow" style="flex:1 1 260px">New inquiry{% if h %} for {{ h.name }}{% endif %}</h1>{% if 'event' in C.TYPE_KIND.values() %}<a class="go" href="{{ url_for('events', contact=h.id if h else None) }}">A team, school, or group day &rsaquo;</a>{% endif %}</div>
+
 
 {% if not h %}
 <div class="card f" style="max-width:820px;margin-top:16px">
@@ -26,11 +27,13 @@
     <div><label class="l" for="f-shoot_date">Shoot date</label><input type="date" id="f-shoot_date" name="shoot_date" data-avail="0" data-type="{{ type_ }}"></div></div>
   
   
-  {% set dm_ = C.delivery_method(type_) %}
+  {% set dm_ = C.delivery_default(type_) %}
+  
+  {% set gal_ = dm_ == 'link' or C.delivery_text(type_, dm_) != C.delivery_text(type_, dm_, gallery=false) %}
   <span class="ui-label" id="f-deliver-l">How will files be delivered? <span class="sub">(optional, pick any that apply)</span>{{ help("Picked: the usual way for " ~ C.SESSION_TYPES[type_] ~ ", from its page under What you shoot. Change it here or later. A gallery can always be shared as well.") }}</span>
   <input type="hidden" name="deliver_shown" value="1">
   <div class="row" style="flex-wrap:wrap;gap:6px 14px" role="group" aria-labelledby="f-deliver-l">
-    <label class="ui-check"><input type="checkbox" name="deliver_gallery" value="1"{{ ' checked' if dm_ == 'link' }}>Online gallery (download link)</label>
+    <label class="ui-check"><input type="checkbox" name="deliver_gallery" value="1"{{ ' checked' if gal_ }}>{{ 'Online gallery (download link)' if C.galleries_on() else 'Download link' }}</label>
     <span class="row" style="flex-wrap:wrap;gap:6px 14px" role="radiogroup" aria-label="On a drive, card or disc">
     {%- for k_, v_ in C.DELIVERY_METHODS.items() if k_ != 'link' %}<label class="ui-check"><input type="radio" name="delivery_method" value="{{ k_ }}"{{ ' checked' if k_ == dm_ }}>{{ v_[0] }}</label>{% endfor %}
     <label class="ui-check"><input type="radio" name="delivery_method" value=""{{ ' checked' if dm_ == 'link' }}>No drive or disc</label></span>
@@ -38,22 +41,34 @@
   {% if type_ in C.SUBJECT_TYPES %}
   <label class="l" id="who-l">Who is being photographed</label>
   {% if people %}<div class="row" style="flex-wrap:wrap;gap:10px" role="group" aria-labelledby="who-l">
-  {%- set kids_ = people|selectattr('role', 'equalto', 'child')|list %}{% set lead_ = (people|selectattr('role', 'in', ['parent', 'adult'])|first) if not kids_ and type_ not in C.ANIMAL_TYPES else none -%}
+  {%- set kids_ = people|selectattr('role', 'equalto', 'child')|list %}{% set lead_ = (people|selectattr('role', 'in', ['parent', 'adult'])|first) if not kids_ and not C.booked_for_another(type_) else none -%}
+  
   {% for m in people %}<label class="ui-check"><input type="checkbox" name="subjects" value="{{ m.id }}" {{ 'checked' if m.role == 'child' or (lead_ and m.id == lead_.id) }}>{{ m.name }}{% set al_ = age_label(m) if m.role != 'pet' else '' %}{% if al_ %} <span class="sub">({{ al_ }}{{ ', minor' if minor_on(m) }})</span>{% elif m.role != 'pet' and minor_on(m) %} <span class="sub">(minor)</span>{% endif %}</label>{% endfor %}</div>{% endif %}
   <datalist id="rels">{% for r in relations_in_use() %}<option value="{{ r }}">{% endfor %}</datalist>
-  {%- set age_ %}<div><label class="l" for="f-subject_age">Age</label><span class="agebox"><input type="number" id="f-subject_age" name="subject_age" min="0" max="120" data-age data-minor="subject_minor" data-approx="subject_age_approx" data-majority="{{ majority_age() }}"><label><input type="checkbox" name="subject_age_approx" value="1">approximate</label></span></div>{% endset %}
+  
+  {%- macro age_(n='') %}<div><label class="l" for="f-subject_age{{ n }}">Age</label><span class="agebox"><input type="number" id="f-subject_age{{ n }}" name="subject_age{{ n }}" min="0" max="120" data-age data-minor="subject_minor{{ n }}" data-approx="subject_age_approx{{ n }}" data-majority="{{ majority_age() }}"><label><input type="checkbox" name="subject_age_approx{{ n }}" value="1">approximate</label></span></div>{% endmacro %}
+  {%- macro relation_(n='') %}<div><label class="l" for="f-subject_relation{{ n }}">Relationship</label><input id="f-subject_relation{{ n }}" name="subject_relation{{ n }}" list="rels" autocomplete="off" data-keep placeholder="daughter, son"{% if type_ in C.ANIMAL_TYPES %} value="pet" title="An animal is never a minor; change it for a person in the photos"{% endif %}></div>{% endmacro %}
+  {%- macro grad_(n='') %}<div><label class="l" for="f-grad_year{{ n }}">Grad year</label><input type="number" id="f-grad_year{{ n }}" name="grad_year{{ n }}"></div>{% endmacro %}
+  {%- macro minor_(n='') %}<label class="ui-check"><input type="checkbox" name="subject_minor{{ n }}" value="1">Minor (under {{ majority_age() }})</label>{% endmacro %}
   <div class="f3 f3-age"><div><label class="l" for="f-subject_name">{{ 'Someone new' if people else 'Name' }}{{ help("Add several at once: Ava, Ben, and Cole.") }}</label><input id="f-subject_name" name="subject_name" maxlength="1000"></div>
-    <div><label class="l" for="f-subject_relation">Relationship</label><input id="f-subject_relation" name="subject_relation" list="rels" autocomplete="off" placeholder="daughter, son"{% if type_ in C.ANIMAL_TYPES %} value="pet" title="An animal is never a minor; change it for a person in the photos"{% endif %}></div>
-    {% if type_ in C.GRAD_TYPES %}<div><label class="l" for="f-grad_year">Grad year</label><input type="number" id="f-grad_year" name="grad_year"></div>{% else %}{{ age_ }}{% endif %}</div>
+    {{ relation_() }}
+    {% if type_ in C.GRAD_TYPES %}{{ grad_() }}{% else %}{{ age_() }}{% endif %}</div>
   <div class="f3 f3-age"><div><span class="ui-label" id="f-subject_gender-l">Gender</span>{{ seg('subject_gender', ['F','M'], by='f-subject_gender-l') }}</div>
-    {% if type_ in C.GRAD_TYPES %}{{ age_ }}{% endif %}
-    <div><span class="ui-label">&nbsp;</span><input type="hidden" name="minor_shown" value="1"><label class="ui-check"><input type="checkbox" name="subject_minor" value="1">Minor (under {{ majority_age() }})</label></div></div>
+    {% if type_ in C.GRAD_TYPES %}{{ age_() }}{% endif %}
+    <div><span class="ui-label">&nbsp;</span><input type="hidden" name="minor_shown" value="1">{{ minor_() }}</div></div>
+  
+  <template id="person-row"><div role="group" aria-label="Another person" data-person>
+    <div class="f3 f3-age"><div><label class="l" for="f-subject_name_N">Name</label><input id="f-subject_name_N" name="subject_name_N" maxlength="1000"></div>
+      {{ relation_('_N') }}
+      {% if type_ in C.GRAD_TYPES %}{{ grad_('_N') }}{% else %}{{ age_('_N') }}{% endif %}</div>
+    <div class="row" style="flex-wrap:wrap;gap:6px 14px;margin:8px 0 4px">{% if type_ in C.GRAD_TYPES %}{{ age_('_N') }}{% endif %}{{ minor_('_N') }}<button type="button" class="ui-btn ui-btn-quiet" data-person-off>Remove this person</button></div></div></template>
+  <div class="ui-btnrow"><button type="button" class="ui-btn ui-btn-quiet" data-person-add="{{ PEOPLE_ROWS }}" hidden>Add another person</button></div>
   {% endif %}
   {% if plans and type_ in C.NEEDS_AGREEMENT %}<label class="l" for="f-plan_of">One agreement with another session of theirs?</label>
   <select id="f-plan_of" name="plan_of"><option value="">No, its own agreement</option>{% for p_ in plans %}<option value="{{ p_.id }}">Yes, with {{ p_.title or C.SESSION_TYPES.get(p_.type, p_.type) }}{% if p_.shoot_date %}, {{ nice(p_.shoot_date) }}{% endif %}</option>{% endfor %}</select>{% endif %}
   {% if C.INTAKE.get(type_) %}<h3 class="ui-sub-title">What they want</h3>
   <div class="f2">{% for k, label in C.INTAKE[type_] %}<div><label class="l" for="f-i_{{ k }}">{{ label }}</label><input id="f-i_{{ k }}" name="i_{{ k }}"></div>{% endfor %}</div>{% endif %}
-  {% if msg %}<span class="ui-label">Their message</span><p class="ui-message" data-msg>{{ msg.summary }}</p>{% else %}
+  {% if msg %}<span class="ui-label">{{ 'Your note' if msg.channel == 'note' else 'Their message' }}</span><p class="ui-message" data-msg>{{ msg.summary }}</p>{% else %}
   <div class="f2"><div><span class="ui-label" id="f-channel-l">How they got in touch</span>{{ seg('channel', ['email','text','call','in person'], by='f-channel-l') }}</div>
     <div><label class="l" for="f-note">Notes</label><input id="f-note" name="note"></div></div>{% endif %}
   <div><button class="primary">Create inquiry</button></div>

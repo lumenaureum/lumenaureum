@@ -114,7 +114,7 @@ def test_a_static_web_host_cannot_carry_a_set(tmp_path, monkeypatch):
         arcacollect.upload_set(parts(tmp_path, 1), time.time() + 60, PUBLIC)
     monkeypatch.setattr(G, "has_host", lambda: True)
     ok, why = arcacollect.host_supports_arca()
-    assert not ok and "runs PHP" in why
+    assert not ok and "can't carry sealed files (see Settings, Online galleries)" in why and "PHP" not in why
 
 def test_each_state_line_reads_as_it_stands_now():
     import arcacollect as A
@@ -270,9 +270,9 @@ def test_the_check_needs_https_and_the_verdict_says_why():
     assert hostcheck.collect_check(None, "http://www.example.com/g/") == dict(ok=False, https=False,
                                                                               detail="its web address doesn't start with https")
     v = hostcheck.arca_verdict
-    assert v({}) == (False, "The web host hasn't been checked yet. Run the check in Setup, Online galleries.")
-    assert v(dict(kind="none"))[1] == "Sealed files need a web host that runs PHP."
-    assert "PHP 7.4 or later" in v(dict(kind="old", version="7.2"))[1]
+    assert v({}) == (False, "The web host hasn't been checked yet. Run the check in Settings, Online galleries.")
+    assert v(dict(kind="none"))[1] == "Your web host can't carry sealed files (see Settings, Online galleries)."
+    assert v(dict(kind="old", version="7.2"))[1] == v(dict(kind="none"))[1]
     assert "https" in v(dict(kind="ok", arca=dict(ok=False, https=False)))[1]
     assert "hasn't been checked for sealed files" in v(dict(kind="ok"))[1]
 

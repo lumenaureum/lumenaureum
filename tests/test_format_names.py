@@ -2,30 +2,40 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FORMAT_DOCS = {"docs/sealed-format.md", "docs/photo-format.md"}
+EARLIER = re.compile(r"Perpetuum|Sigillum|Aureum Arca")
+NAMES = re.compile(r"Latens Arca|Perennis|Signata|Absoluta")
+PAGES = ("templates/", "static/", "plugins/gallery_assets/viewer.html", "plugins/gallery_assets/arca.html",
+         "plugins/gallery_assets/arca_files.html")
 
-FORMAT_DIRS = ("reference/",)
-LATIN = re.compile(r"Perpetuum|Sigillum|Aureum Arca")
-
-def test_the_latin_names_are_in_the_format_docs_once_each():
-    sealed_doc = (ROOT / "docs" / "sealed-format.md").read_text()
-    photo_doc = (ROOT / "docs" / "photo-format.md").read_text()
-    assert "LAP = Lumen Aureum Perpetuum" in sealed_doc and "LAS = Lumen Aureum Sigillum" in sealed_doc
-    assert "Link files have no formal name" in sealed_doc
-    assert "LAA = Lumen Aureum Arca" in sealed_doc
-    assert "LAP = Lumen Aureum Perpetuum" in photo_doc
-
-    assert sealed_doc.index("## The four formats, in plain words") < sealed_doc.index("Lumen Aureum Perpetuum")
-
-def test_never_in_the_app_or_the_photographers_docs():
-    bad = []
+def _texts():
     for p in ROOT.rglob("*"):
         rel = p.relative_to(ROOT).as_posix()
-        if not p.is_file() or rel.startswith(("tests/",) + FORMAT_DIRS) or (rel.startswith(".") and not rel.startswith(".github/")) or rel in FORMAT_DOCS:
+        if not p.is_file() or rel.startswith("tests/") or (rel.startswith(".") and not rel.startswith(".github/")):
             continue
-        if p.suffix not in (".py", ".html", ".js", ".php", ".md", ".css", ".txt", ".json", ".svg"):
-            continue
-        if LATIN.search(p.read_text(errors="replace")):
-            bad.append(rel)
+        if p.suffix in (".py", ".html", ".js", ".php", ".md", ".css", ".txt", ".json", ".svg"):
+            yield rel, p.read_text(errors="replace")
+
+def test_the_names_are_in_the_format_docs_once_each():
+    sealed_doc = (ROOT / "docs" / "sealed-format.md").read_text()
+    photo_doc = (ROOT / "docs" / "photo-format.md").read_text()
+    for line in ("- LAP = Perennis: ", "- LAS = Signata: ", "- LAA = Absoluta: "):
+        assert sealed_doc.count(line) == 1, line
+    assert "Link files have no name of their own" in sealed_doc
+    assert "**Perennis**\n(LAP1)" in photo_doc
+
+    assert sealed_doc.index("## The four formats\n") < sealed_doc.index("- LAP = Perennis")
+
+def test_the_earlier_names_are_nowhere():
+    assert [rel for rel, t in _texts() if EARLIER.search(t)] == []
+
+def test_the_names_are_never_in_the_pages():
+    seen = [rel for rel, t in _texts() if rel.startswith(PAGES)]
+    assert len(seen) > 20
+    bad = []
+    for rel, t in _texts():
+        if rel.startswith(PAGES):
+            shown = re.sub(r"(?s)<!--.*?-->|\{#.*?#\}|^\s*//[^\n]*$", "", t, flags=re.M)
+            if NAMES.search(shown):
+                bad.append(rel)
     assert bad == []
 

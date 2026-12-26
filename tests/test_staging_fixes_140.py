@@ -208,8 +208,7 @@ def test_a_print_order_payment_over_the_balance_asks_and_says_so(tmp_path, monke
     r = pay(e, oid, f"{(total + 500) / 100:.2f}")
     assert r.status_code == 302 and orders(e)[0]["state"] == "paid"
     page = e.c.get(f"/prints/order/{oid}", environ_base=E).get_data(as_text=True)
-    assert "Recorded. That&#39;s $5.00 more than the balance, so the order now shows a $5.00 credit to give back." in page \
-        or "Recorded. That's $5.00 more than the balance, so the order now shows a $5.00 credit to give back." in page
+    assert "Recorded. That is $5.00 more than the balance, so the order shows a $5.00 credit. Once you refund it, record the refund here." in page
     pay(e, oid, "1.00")
     page = e.c.get(f"/prints/order/{oid}", environ_base=E).get_data(as_text=True)
     assert "$6.00 credit" in page

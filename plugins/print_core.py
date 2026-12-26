@@ -17,6 +17,7 @@ if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 import printorders as P
 
+NETWORK = ["studio web host"]
 ORDER_NAME = re.compile(r"^(?:.*/)?([0-9a-f]{32})\.las$")
 ORDERS_KEEP = "orders/index.html"
 ORDERS_KEEP_OLD = "orders/keep.txt"
@@ -100,7 +101,8 @@ CREATE TABLE IF NOT EXISTS print_order_oids (oid TEXT PRIMARY KEY, gid TEXT, fir
 CREATE TABLE IF NOT EXISTS print_payments (id INTEGER PRIMARY KEY,
   order_id INTEGER NOT NULL REFERENCES print_orders(id) ON DELETE CASCADE, kind TEXT NOT NULL, amount_cents INTEGER NOT NULL,
   received TEXT NOT NULL, method TEXT DEFAULT '', ref TEXT DEFAULT '', voided TEXT);
-CREATE TABLE IF NOT EXISTS print_books (id INTEGER PRIMARY KEY, day TEXT NOT NULL, what TEXT NOT NULL, amount_cents INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS print_books (id INTEGER PRIMARY KEY, day TEXT NOT NULL, what TEXT NOT NULL, amount_cents INTEGER NOT NULL,
+  sales_cents INTEGER, ship_cents INTEGER, tax_cents INTEGER);
 CREATE TABLE IF NOT EXISTS print_lab_secrets (name TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS print_lab_costs (id INTEGER PRIMARY KEY,
   order_id INTEGER NOT NULL REFERENCES print_orders(id) ON DELETE CASCADE, day TEXT NOT NULL, kind TEXT NOT NULL,
@@ -137,7 +139,11 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
                                         ("print_payments", "corrects", "INTEGER"),
                                         ("print_payments", "note", "TEXT DEFAULT ''"),
 
-                                        ("print_galleries", "proofs", "INTEGER DEFAULT 0")):
+                                        ("print_galleries", "proofs", "INTEGER DEFAULT 0"),
+
+                                        ("print_books", "sales_cents", "INTEGER"),
+                                        ("print_books", "ship_cents", "INTEGER"),
+                                        ("print_books", "tax_cents", "INTEGER")):
                 if col_ not in [r_[1] for r_ in con.execute(f"PRAGMA table_info({table_})")]:
                     ctx.add_column(con, table_, col_, decl_)
                     con.commit()
@@ -358,7 +364,7 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
             kmap = key_map() if r_ else None
         if not r_:
             return 0
-        import sealed
+        from latens_arca import signata
         folder, gid = gid, r_["gallery_id"]
         if folder != gid or not G.is_link(folder):
             import upgrade_140
@@ -367,11 +373,11 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
                 try:
                     return upgrade_140.open_order_before_links(kmap, env_, folder, _gkey(r_))
                 except ValueError:
-                    raise sealed.SealedError("E_AUTH") from None
+                    raise signata.SealedError("E_AUTH") from None
         else:
             def open_(env_):
-                return sealed.open_studio("print-order", kmap, env_, gid=gid, link_key=_gkey(r_))
-        new, aside, dropped = 0, 0, 0
+                return signata.open_studio("print-order", kmap, env_, gid=gid, link_key=_gkey(r_))
+        new, aside, dropped, big = 0, 0, 0, 0
         names = [n_ for n_ in host.list(f"{folder}/orders/") if ORDER_NAME.match(n_) and n_.startswith(f"{folder}/orders/")]
         try:
             for name in names:
@@ -383,10 +389,16 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
                     if size <= 65536:
                         host.get_stream(name, buf)
                     env = buf.getvalue()
+                    if size <= 65536 and len(env) < size:
+                        raise OSError(f"the web host sent {len(env)} of {size} bytes of a print order")
                     mt = host_mtime(host, name)
                     try:
                         plain = open_(env)
-                    except sealed.SealedError:
+                    except signata.SealedError:
+                        if size > 65536:
+                            big += 1
+                            host.delete(name)
+                            continue
                         d_ = unopened_dir(gid)
                         d_.mkdir(parents=True, exist_ok=True)
                         kept_ = [f_ for f_ in d_.iterdir() if f_.is_file()]
@@ -416,14 +428,14 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
                     if strict:
                         raise
         finally:
-            unopened_line(r_["sid"], aside, dropped)
+            unopened_line(r_["sid"], aside, dropped, big)
         return new
 
-    def unopened_line(sid, aside, dropped):
+    def unopened_line(sid, aside, dropped, big=0):
 
-        if not (aside or dropped):
+        if not (aside or dropped or big):
             return
-        n_ = aside + dropped
+        n_ = aside + dropped + big
         words = (f"{n_} file{'' if n_ == 1 else 's'} in the gallery's orders folder could not be opened and "
                  f"{'was' if n_ == 1 else 'were'} removed from the host")
         if aside:
@@ -431,12 +443,14 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
         if dropped:
             words += f"; {dropped} not kept (over the {UNOPENED_MAX_FILES} files or "\
                      f"{UNOPENED_MAX_BYTES // (1024 * 1024)} MB set aside per gallery)"
+        if big:
+            words += f"; {big} not kept (larger than any order)"
         with appctx():
             ctx.audit(words, sid=sid, who="Lumen Aureum")
 
     G.BEFORE_DELETE.append(lambda gid, host: collect_from(gid, host, strict=True))
 
-    def collect_all(sids=None, failed=None):
+    def collect_all(sids=None, failed=None, read=None):
 
         if not G.has_host():
             return 0
@@ -454,6 +468,8 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
             try:
                 with host.session():
                     n += collect_from(r_["gallery_id"], host, strict=False)
+                if read is not None:
+                    read.append(r_["gallery_id"])
             except Exception:
                 app.logger.exception("prints: collecting from %s", r_["gallery_id"])
                 if failed is not None:
@@ -462,15 +478,17 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
 
     def client_check(sids):
 
-        bad = []
+        bad, good = [], []
         with appctx():
-            n = collect_all(set(sids or ()), failed=bad)
-        return dict(got=[f"{n} new print order{'' if n == 1 else 's'}"] if n else [], failed=bool(bad))
+            n = collect_all(set(sids or ()), failed=bad, read=good)
+        return dict(got=[f"{n} new print order{'' if n == 1 else 's'}"] if n else [], failed=bool(bad), read=bool(good))
 
     ctx.hooks.client_checks.append(client_check)
 
     def trim_ship():
 
+        if not app.config["clock_ok"]():
+            return
         cut = (date.today() - timedelta(days=P.REDUCE_AFTER_DAYS)).isoformat()
         for r_ in q("""SELECT id, payload, contact_id, session_id FROM print_orders WHERE reduced_at IS NULL
                        AND state IN ('closed', 'canceled', 'expired') AND closed_at IS NOT NULL AND substr(closed_at,1,10) <= ?""", (cut,)):
@@ -506,10 +524,13 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
     def keep_books(sids):
 
         for sid in sids:
-            for r_ in q("""SELECT p.kind, p.amount_cents, p.received FROM print_payments p JOIN print_orders o ON o.id=p.order_id
-                           WHERE o.session_id=? AND p.voided IS NULL""", (sid,)):
-                x("INSERT INTO print_books (day, what, amount_cents) VALUES (?,?,?)",
-                  (r_["received"], r_["kind"], r_["amount_cents"] if r_["kind"] == "payment" else -r_["amount_cents"]))
+            paid = q("""SELECT p.*, o.invoice_data, o.invoice_number, o.flags FROM print_payments p JOIN print_orders o ON o.id=p.order_id
+                        WHERE o.session_id=? AND p.voided IS NULL ORDER BY p.order_id, p.received, p.id""", (sid,))
+            parts = split(paid)
+            for r_ in paid:
+                x("INSERT INTO print_books (day, what, amount_cents, sales_cents, ship_cents, tax_cents) VALUES (?,?,?,?,?,?)",
+                  (r_["received"], r_["kind"], r_["amount_cents"] if r_["kind"] == "payment" else -r_["amount_cents"],
+                   *parts[r_["id"]]))
             for r_ in q("""SELECT c.* FROM print_lab_costs c JOIN print_orders o ON o.id=c.order_id WHERE o.session_id=?""",
                         (sid,)):
                 c_, t_ = r_["products"] + r_["shipping"] + r_["other"], r_["tax"]
@@ -542,27 +563,37 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
             return voided[-1], voided[-1].get("number") or ""
         return now_, r_["invoice_number"] or ""
 
+    def share_before(cents, paid, total):
+
+        return round(cents * paid / total)
+
+    def split(rows):
+
+        parts, runs = {}, {}
+        before = app.config.get("prints_split_before") or (lambda order_id: False)
+        for r_ in rows:
+            inv = invoice_at(r_)[0]
+            tot = inv.get("total") or 0
+            run = runs.setdefault(r_["order_id"], dict(cum=0, sh=0, t=0))
+            amt = r_["amount_cents"] if r_["kind"] == "payment" else -r_["amount_cents"]
+            run["cum"] += amt
+            part = share_before if before(r_["order_id"]) else P.share
+            sh_cum = part(inv.get("ship_cents", 0), run["cum"], tot) if tot else 0
+            t_cum = part(inv.get("tax_cents", 0), run["cum"], tot) if tot else 0
+            sh, t = sh_cum - run["sh"], t_cum - run["t"]
+            parts[r_["id"]] = (amt - sh - t if tot else 0, sh, t)
+            run["sh"], run["t"] = sh_cum, t_cum
+        return parts
+
     def year(y):
 
         y = str(y)
         sales = ship = tax = refunds = received = 0
         rows = []
-
-        parts, runs = {}, {}
-        for r_ in q("""SELECT p.*, o.invoice_data, o.invoice_number, o.flags FROM print_payments p
-                       JOIN print_orders o ON o.id=p.order_id
-                       WHERE p.voided IS NULL AND p.order_id IN (SELECT order_id FROM print_payments WHERE voided IS NULL
-                       AND substr(received,1,4)=?) ORDER BY p.order_id, p.received, p.id""", (y,)):
-            inv = invoice_at(r_)[0]
-            tot = inv.get("total") or 0
-            run = runs.setdefault(r_["order_id"], dict(cum=0, sh=0, t=0))
-            run["cum"] += r_["amount_cents"] if r_["kind"] == "payment" else -r_["amount_cents"]
-            sh_cum = round(inv.get("ship_cents", 0) * run["cum"] / tot) if tot else 0
-            t_cum = round(inv.get("tax_cents", 0) * run["cum"] / tot) if tot else 0
-            amt_ = r_["amount_cents"] if r_["kind"] == "payment" else -r_["amount_cents"]
-            parts[r_["id"]] = ((amt_ - (sh_cum - run["sh"]) - (t_cum - run["t"])) if tot else 0, sh_cum - run["sh"],
-                               t_cum - run["t"])
-            run["sh"], run["t"] = sh_cum, t_cum
+        parts = split(q("""SELECT p.*, o.invoice_data, o.invoice_number, o.flags FROM print_payments p
+                           JOIN print_orders o ON o.id=p.order_id
+                           WHERE p.voided IS NULL AND p.order_id IN (SELECT order_id FROM print_payments WHERE voided IS NULL
+                           AND substr(received,1,4)=?) ORDER BY p.order_id, p.received, p.id""", (y,)))
         for r_ in q("""SELECT p.*, o.invoice_data, o.invoice_number, o.flags, o.bill_name, o.id AS oid FROM print_payments p
                        JOIN print_orders o ON o.id=p.order_id WHERE p.voided IS NULL AND substr(p.received,1,4)=?
                        ORDER BY p.received, p.id""", (y,)):
@@ -579,8 +610,14 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
                              fix=ctx.correction_words("print_payments", r_) if "corrects" in r_.keys() else ""))
         for b_ in q("SELECT * FROM print_books WHERE substr(day,1,4)=? AND what IN ('payment', 'refund')", (y,)):
             received += b_["amount_cents"]
+            if b_["what"] == "refund":
+                refunds -= b_["amount_cents"]
+            s_, sh_, t_ = b_["sales_cents"] or 0, b_["ship_cents"] or 0, b_["tax_cents"] or 0
+            sales += s_
+            ship += sh_
+            tax += t_
             rows.append(dict(day=b_["day"], invoice="", who="Deleted client", kind=b_["what"], amount=b_["amount_cents"],
-                             sales=0, ship=0, tax=0, method="", fix=""))
+                             sales=s_, ship=sh_, tax=t_, method="", fix=""))
         cost = lab_tax = 0
         costs = []
         for r_ in q("""SELECT c.*, o.invoice_number, o.bill_name FROM print_lab_costs c JOIN print_orders o ON o.id=c.order_id
@@ -603,6 +640,25 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
 
     app.config["prints_year"] = year
 
+    def months(y):
+
+        out = {}
+
+        def add(day, **parts):
+            m_ = out.setdefault((day or "")[:7], dict(received=0, refunds=0, tax=0, cost=0))
+            for k_, v_ in parts.items():
+                m_[k_] += v_
+        ym = year(y)
+        for r_ in ym["rows"]:
+            add(r_["day"], received=r_["amount"], tax=r_["tax"], refunds=r_["amount"] if r_["kind"] == "refund" else 0)
+        for r_ in ym["costs"]:
+            add(r_["day"], cost=r_["products"] + r_["shipping"] + r_["other"] + r_["tax"])
+        for b_ in q("SELECT * FROM print_books WHERE substr(day,1,4)=? AND what IN ('lab_cost', 'lab_tax')", (str(y),)):
+            add(b_["day"], cost=b_["amount_cents"])
+        return out
+
+    app.config["prints_months"] = months
+
     def accounts(y):
 
         ym = year(y)
@@ -613,6 +669,11 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
                 m(r_["tax"]), r_["fix"]] for r_ in ym["rows"]]
         cst = [[r_["day"], r_["invoice"], r_["who"], r_["lab"], r_["what"], r_["number"], m(r_["products"]),
                 m(r_["shipping"]), m(r_["other"]), m(r_["tax"])] for r_ in ym["costs"]]
+
+        cst += [[b_["day"], "", "Deleted client", "", "lab cost" if b_["what"] == "lab_cost" else "the lab's sales tax", "", m(0), m(0),
+                 *((m(b_["amount_cents"]), m(0)) if b_["what"] == "lab_cost" else (m(0), m(b_["amount_cents"])))]
+                for b_ in q("SELECT * FROM print_books WHERE substr(day,1,4)=? AND what IN ('lab_cost', 'lab_tax') ORDER BY day, id",
+                            (str(y),))]
         return [("prints.csv", ["date received", "invoice", "billed to", "kind", "method", "amount", "print sales",
                                 "shipping charged", "sales tax collected", "correction of"], pay),
                 ("print-lab-costs.csv", ["date paid", "invoice", "billed to", "lab", "what", "lab order", "products",
@@ -637,10 +698,15 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
             if o["invoice_number"] and o["invoice_data"]:
                 invs.append(dict(sid=o["session_id"], number=o["invoice_number"], issued=o["invoice_issued"],
                                  amount=json.loads(o["invoice_data"]).get("total", 0) / 100, kind="Print order"))
-            for p_ in q("SELECT * FROM print_payments WHERE order_id=? AND voided IS NULL", (o["id"],)):
+            rows = [dict(p_) for p_ in q("SELECT * FROM print_payments WHERE order_id=? AND voided IS NULL ORDER BY received, id", (o["id"],))]
+            total = json.loads(o["invoice_data"]).get("total", 0) if o["invoice_number"] and o["invoice_data"] else 0
+            for p_, credit in zip(rows, P.refund_credits(rows, total)):
                 pays.append(dict(sid=o["session_id"], received=p_["received"], method=p_["method"] or "",
                                  kind="print refund" if p_["kind"] == "refund" else "print order",
                                  amount=(p_["amount_cents"] if p_["kind"] == "payment" else -p_["amount_cents"]) / 100))
+                if credit:
+                    pays.append(dict(sid=o["session_id"], received=p_["received"], method="", kind="credit (refund, not owed)",
+                                     amount=credit / 100))
         return invs, pays
 
     app.config["prints_statement"] = statement
@@ -698,7 +764,17 @@ CREATE INDEX IF NOT EXISTS print_lab_costs_order ON print_lab_costs(order_id);
     def today_items():
 
         if prints_on_now():
-            return []
+            out = []
+            for r_ in q("""SELECT o.session_id AS sid, COUNT(*) AS n, s.gallery_id, s.household_id, h.name FROM print_orders o
+                           JOIN sessions s ON s.id=o.session_id JOIN households h ON h.id=s.household_id
+                           WHERE o.state='needs_files' AND s.delivery IS NULL GROUP BY o.session_id ORDER BY o.session_id"""):
+                if G.GID_OK.match(r_["gallery_id"] or "") and not (G.OUT_ROOT / r_["gallery_id"] / "manifest.bin").is_file():
+                    link = url_for("client_stage", hid=r_["household_id"]) + f"?s={r_['sid']}#gallery"
+                    out.append(dict(text=f"{'A print order needs' if r_['n'] == 1 else str(r_['n']) + ' print orders need'} the "
+                                         "gallery's files, which aren't on this machine. Build the gallery again, then press "
+                                         "The files are here again on the order.", link=link, verb="Build the gallery",
+                                    who=dict(name=r_["name"], link=link, hid=r_["household_id"])))
+            return out
         out = []
         spell = int(setting("plugin_off_n_prints") or 0)
         n = (q("""SELECT COUNT(*) n FROM print_orders WHERE state IN ('new', 'unmatched', 'unreadable')

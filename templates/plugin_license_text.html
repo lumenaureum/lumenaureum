@@ -1,0 +1,9 @@
+
+{% extends "base.html" %}{% import "_settings_ui.html" as sui with context %}{% import "_ui.html" as ui with context %}{% from "_legal.html" import legal with context %}
+{% block title %}The license for {{ title }} - Lumen Aureum{% endblock %}{% block body %}
+{{ ui.crumbs([('Settings', url_for('settings_view', tab='profile')), ('Plugins', url_for('plugins_settings', tab='installed')), ('The license for ' ~ title, '')]) }}
+{{ sui.head('The license for ' ~ title, what=('Accepted ' ~ accepted ~ '.') if accepted else '') }}
+{{ legal(text, 'terms-text') }}
+<p>{{ ui.button_link(url_for('plugin_terms_text', name=name, original=1), 'Open the original text file') }}</p>
+{% endblock %}
+

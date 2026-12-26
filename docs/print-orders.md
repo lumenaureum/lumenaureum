@@ -21,18 +21,21 @@ Turning print orders **off** again (Settings, Plugins, Turn off):
 
 - If any order is still open, it asks first: "N print orders are still open. Finish them first, or turn off anyway
   (they're kept and come back when print orders are on again)."
-- The print pages, the review list, the print lines on Today and on each session, and the print choices on Settings, Taxes are
+- The print pages, the review list, the print lines on your Today page and on each session, and the print choices on
+  Settings, Taxes are
   hidden. Nothing is deleted: every order, line, payment, invoice, and lab cost stays exactly as it was, and comes back
   when you turn print orders on again (after a fresh check of your galleries, each gallery offers prints again as
   before).
 - At the next gallery check, every gallery stops offering prints: its offer comes off your web host (`offer.bin`,
   `offer-kid.php`, and the empty `orders/index.html`), so the page no longer shows Order prints and the host takes no
-  new order. If the host can't be reached, Today says so and it is tried again at each check. `orders.php` stays with
+  new order. If the host can't be reached, you'll see that on your Today page and it is tried again at each check.
+  `orders.php` stays with
   the gallery's other scripts; with no offer it takes nothing. An old copy of a gallery on an earlier web host keeps
   its offer until that copy comes down (Take the old copies down); orders sent there are still collected.
 - A client whose page was already open can still send an order until the offer comes down. Nothing a client sends is
   ever lost: orders are still collected at each gallery check and before any gallery folder is removed (the same core
-  rule as picks and drafts), kept, and Today says "N print orders arrived while print orders are off". Turn print
+  rule as picks and drafts), kept, and you'll see "N print orders arrived while print orders are off" on your Today
+  page. Turn print
   orders on to review them.
 - Print money always stays in Finances, client statements, and the accountant export, on or off.
 - The ship-to rule below (reducing an address a year after its order closed) keeps running.
@@ -47,7 +50,7 @@ Turning print orders **off** again (Settings, Plugins, Turn off):
      or your own. **Fill prices from costs (3x)** sets each price that has a cost to the cost times your markup (3 by
      default, from 1 to 20; the button shows yours), rounded up to the whole dollar, only when you press it: it first
      lists every price it will change, and History records them. Where a cost exists the list shows your margin; a
-     price below 1.5 times its cost is marked and named on Today.
+     price below 1.5 times its cost is marked and named on your Today page.
    - **Hide below** and **Mark below** (pixels per inch, 150 and 200 by default): a size the photo has too few pixels
      for is not offered for that photo; one just above is offered with "May look soft at this size".
    - **Shipping**, per destination: US (48 states and DC), Alaska and Hawaii, Canada (off until you write what the page
@@ -97,8 +100,9 @@ then is always collected, however late the app checks. Extending the gallery ope
 ## Reviewing an order
 
 Orders arrive at the regular gallery check (every 30 minutes) and before any gallery folder is removed from a host.
-The orderer is matched to a client by email. Someone not on file lands on **Print orders from people not on file**
-(Today): bill them as a guest, add them to the gallery's client, make a new client, or delete it as not a real order.
+The orderer is matched to a client by email. Someone not on file lands on **Print orders from people not on file** (on
+your Today page): bill them as a guest, add them to the gallery's client, make a new client, or delete it as not a real
+order.
 The app never makes a client by itself. **Make a new client** makes the orderer a client in their own right: their own
 client record (the address they shipped to themselves becomes theirs on file), with this order and its payments on
 their own statement, and a note on their record naming the family whose gallery they ordered from. An orderer who is
@@ -150,7 +154,7 @@ Each order's page shows:
   day it was paid (or refunded), and stays in that year: a later remake or refund never changes a past year.
 - **Order before payment** (a danger action, per order): lets you prepare and order before the invoice is paid. You
   carry the risk; History records it. Nothing automatic ever uses it.
-- **Unpaid**: Today reminds you after 7 days. At 30 days the order becomes **Expired unpaid**: its invoice is voided
+- **Unpaid**: you'll get a reminder after 7 days. At 30 days the order becomes **Expired unpaid**: its invoice is voided
   (the number is never reused), the photo files stop being held for it, and a mail draft to the client is offered.
   **Reopen** it if they pay later, while the gallery's files still exist. An order whose ship-to was already reduced
   to city, state, and ZIP (a year after it closed) reopens normally with a **Shipping address incomplete** box: type
@@ -159,7 +163,8 @@ Each order's page shows:
 ## What is kept, and for how long
 
 - While a download gallery offers prints, or any order from it is open, the gallery's copy at home is kept: the usual
-  deletion of the shoot's files waits, and Today says "Kept for print orders". When the hold ends, the deletion runs on
+  deletion of the shoot's files waits, and you'll see "Kept for print orders" on your Today page. When the hold ends,
+  the deletion runs on
   its date, or after a fresh week's notice if that date has passed.
 - Orders are financial records and stay with the session (they go when the session or client is deleted; their money
   stays in the year's figures). A session that still holds print payments can't be deleted until they are refunded or

@@ -70,7 +70,7 @@ def _legacy_inquiry(pem, fields):
 
 def _check_galleries(A, G, tmp_path, hosts):
 
-    import sealed
+    from latens_arca import signata
     rows = _q(A, """SELECT s.gallery_id, g.key, g.ekey, g.host_fp, g.sealed_gen, g.upload_state, g.removed_at
                     FROM galleries g JOIN sessions s ON s.id=g.session_id""")
     online = [r for r in rows if r[5] == "up" and not r[6]]
@@ -89,11 +89,11 @@ def _check_galleries(A, G, tmp_path, hosts):
         page = (host / "index.html").read_text()
         assert G._script_hashes(page) == G.VIEWER_SCRIPT_HASHES, gid
         if (host / "picks.php").is_file():
-            for n, src in G.HOST_SCRIPTS.items():
-                assert (host / n).read_bytes() == (G.ASSETS / src).read_bytes(), (gid, n)
+            for n in G.HOST_SCRIPTS:
+                assert (host / n).read_bytes() == G.host_script(n), (gid, n)
         for name in ("picks.las", "draft.las"):
             if (host / name).is_file():
-                sealed.open_link(name[:-4], gid, G.key_bytes(ekey or key), (host / name).read_bytes())
+                signata.open_link(name[:-4], gid, G.key_bytes(ekey or key), (host / name).read_bytes())
     for p in hosts[0].rglob("*.bin"):
         assert p.name not in ("picks.bin", "draft.bin"), p
 
@@ -161,7 +161,7 @@ def test_the_upgrade_finishes_on_a_release_fixture(tmp_path, monkeypatch, versio
         _check_galleries(A, G, tmp_path, hosts)
 
         import legacy_130
-        import sealed
+        from latens_arca import signata
 
         keys = {r[3]: (r[0], r[2] or r[1]) for r in _q(A, """SELECT s.gallery_id, g.key, g.ekey, g.link_was FROM galleries g
                                                            JOIN sessions s ON s.id=g.session_id""")}
@@ -175,7 +175,7 @@ def test_the_upgrade_finishes_on_a_release_fixture(tmp_path, monkeypatch, versio
                 except ValueError:
                     continue
                 las = (tmp_path / "galleries-kept" / new / (p.name[:-4] + ".las")).read_bytes()
-                got = json.loads(sealed.open_link(p.name[:-4], new, G.key_bytes(key), las))
+                got = json.loads(signata.open_link(p.name[:-4], new, G.key_bytes(key), las))
                 assert got.pop("id") and (got == want or got.get("at", "") >= want.get("at", "")), p
                 checked += 1
         assert checked or not [p for p in before if p.name in ("picks.bin", "draft.bin")]

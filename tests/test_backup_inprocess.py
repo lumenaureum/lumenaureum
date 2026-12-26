@@ -90,7 +90,11 @@ def test_vault_page_back_up_now_list_and_check(tmp_path, monkeypatch):
     page = c.get("/vault", environ_base=E).get_data(as_text=True)
     assert "Backed up." in page and "<h2" in page and "MB" in page
     c.post("/vault/check", data={"secret": secret}, environ_base=E)
-    assert "intact" in c.get("/vault", environ_base=E).get_data(as_text=True)
+    page = c.get("/vault", environ_base=E).get_data(as_text=True)
+
+    import re
+    assert re.search(r"Opened the backup from \w{3} \w{3} \d{1,2} at \d{1,2}:\d\d [ap]m: (1 client|\d+ clients), all intact\.", page)
+    assert "color:var(--ok)" in page and "1 clients" not in page
     c.post("/vault/check", data={"secret": "AGE-SECRET-KEY-1" + "Q" * 58}, environ_base=E)
     page = c.get("/vault", environ_base=E).get_data(as_text=True)
     assert "intact" not in page and "isn&#39;t the master key this install uses" in page

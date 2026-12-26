@@ -95,7 +95,7 @@ print('left', host.list('gtest1/'), host.stat('gtest1/.htaccess'))
         assert "seen before None" in out and "seen after 2026-11-11T12:00:00Z" in out, out
         assert "left [] None" in out, out
 
-        assert re.search(r"limits \['days=5', 'unopened_until=2027-11-11', 'unopened_ts=\d+', 'warn_days=2', 'proof=1'\]", out), out
+        assert re.search(r"limits \['days=5', 'unopened_until=2027-11-11', 'unopened_ts=\d+', 'warn_days=2', ('tz=\"[\w/+-]+\"', )?'proof=1'\]", out), out
         assert "gate True" in out, out
 
 def test_daily_backup_schedule(tmp_path):

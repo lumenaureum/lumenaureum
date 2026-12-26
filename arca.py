@@ -1,57 +1,20 @@
 import base64
-import hashlib
 import io
-import json
-import re
 import secrets
 from pathlib import Path
-from typing import NamedTuple
+
+from latens_arca import absoluta, asset
 
 ASSETS = Path(__file__).resolve().parent / "plugins" / "gallery_assets"
-FORMAT = 1
-KDF = "pbkdf2-sha512"
-ARCA_ROUNDS = 600_000
 ARCA_DELIVERY_EDGE = 3000
 
 ARCA_PART_BYTES = 300 * 1024 * 1024
-ARCA_WORDS = 10
-ARCA_WORD_CHOICES = (10, 12, 14)
-CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; font-src data:; "
-       "base-uri 'none'; form-action 'none'")
-CSP_TAG = '<meta http-equiv="Content-Security-Policy" content="%s">' % CSP
+READER_HERE = "// @READER@\n"
 FONTS = ("elegant", "script")
-
-NAME_MAX = 255
-_NAME_BAD = re.compile("[\x00-\x1f\x7f/\\\\​-‏‪-‮⁦-⁩]")
-
-_PASS_BEGIN, _PASS_END = "// passphrase.js begin\n", "// passphrase.js end\n"
-_BLOCK_OPEN = '<script id="%s" type="application/octet-stream">'
 
 def _G():
     from plugins import gallery
     return gallery
-
-class Arca(NamedTuple):
-
-    data: bytes
-    fingerprint: str
-    id: str
-    set_id: str
-    part: int
-    parts: int
-    count: int
-
-    @property
-    def short(self):
-
-        return fp_short(self.fingerprint)
-
-def _region(text, begin, end):
-    i = text.find(begin)
-    j = text.find(end, i + 1)
-    if i < 0 or j < 0 or text.count(begin) != 1 or text.count(end) != 1:
-        raise RuntimeError("expected exactly one %r block" % begin.strip())
-    return text[i:j + len(end)]
 
 def viewer_css():
 
@@ -59,11 +22,17 @@ def viewer_css():
     i, j = v.index("<style>\n") + len("<style>\n"), v.index("</style>")
     return v[i:j]
 
+def _with_reader(name):
+
+    s = (ASSETS / name).read_text()
+    block = (asset("passphrase.js") + asset("absoluta-reader.js")).decode("utf-8")
+    if s.count(READER_HERE) != 1:
+        raise RuntimeError("expected exactly one place for the reader in " + name)
+    return s.replace(READER_HERE, block)
+
 def viewer_script():
 
-    v = (ASSETS / "viewer.html").read_text()
-    s = (ASSETS / "arca.js").read_text()
-    return s.replace(_region(s, _PASS_BEGIN, _PASS_END), _region(v, _PASS_BEGIN, _PASS_END), 1)
+    return _with_reader("arca.js")
 
 def page_prefix(font=None):
 
@@ -80,50 +49,13 @@ def page_prefix(font=None):
     page = (ASSETS / "arca.html").read_text()
     page = (page.replace("@HTMLCLASS@", cls, 1).replace("@FONTFACE@", face, 1).replace("@VIEWERCSS@", css, 1)
             .replace("@VIEWERJS@", js, 1))
-    if "\r" in page or re.search(r"</script|<!--", js, re.I):
-        raise RuntimeError("the page script must have LF endings and nothing that needs HTML escaping")
-    if CSP_TAG not in page or page.count("Content-Security-Policy") != 1 or "connect-src" in page:
-        raise RuntimeError("the page's policy is not the sealed file's")
-    if '<script id="laa-' in page:
-        raise RuntimeError("the page must not contain a block's opening tag")
-    return page.encode("utf-8")
-
-def _b64url(b):
-    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-
-def arca_key(passphrase, salt, arca_id, rounds=ARCA_ROUNDS):
-
-    G = _G()
-    w = G.norm_codeword(passphrase)
-    if not w:
-        raise ValueError("a sealed file needs a passphrase")
-    return hashlib.pbkdf2_hmac("sha512", w.encode("utf-8"), G.key_bytes(salt) + arca_id.encode("ascii"), rounds, 32)
-
-def new_passphrase(words=ARCA_WORDS):
-
-    if type(words) is not int or words not in ARCA_WORD_CHOICES:
-        raise ValueError("a sealed file passphrase has 10, 12 or 14 words")
-    return _G().suggest_codeword(picks=words)
+    absoluta.check_script(js)
+    return absoluta.check_page(page, absoluta.PHOTOS_TITLE)
 
 def words_setting(value):
 
     v = str(value or "").strip()
-    return int(v) if v in {str(n) for n in ARCA_WORD_CHOICES} else ARCA_WORDS
-
-def fingerprint(data):
-
-    return hashlib.sha384(data).hexdigest()
-
-def fp_groups(hexdigest):
-
-    h = hexdigest.lower()
-    if not re.fullmatch(r"[0-9a-f]{96}", h):
-        raise ValueError("not a SHA-384 fingerprint")
-    return [h[i:i + 8] for i in range(0, 96, 8)]
-
-def fp_short(hexdigest):
-
-    return " ".join(fp_groups(hexdigest)[:2])
+    return int(v) if v in {str(n) for n in absoluta.WORD_CHOICES} else absoluta.WORDS
 
 def _jpeg_size(b):
     from PIL import Image
@@ -348,53 +280,10 @@ def delivery_photo(raw, full=False, keep_gps=False):
     web = _G().clean_jpeg(io.BytesIO(raw), edge=ARCA_DELIVERY_EDGE)[0]
     return web
 
-def name_ok(n):
-
-    return isinstance(n, str) and 0 < len(n) <= NAME_MAX and not _NAME_BAD.search(n) and not n.startswith(".")
-
-def item_name(name, i):
-
-    import os
-    n = _NAME_BAD.sub("", str(name).replace("\\", "/").rsplit("/", 1)[-1])
-    n = re.sub(r"^[.\s]+", "", n).rstrip()
-    if len(n) > 200:
-        stem, ext = os.path.splitext(n)
-        ext = ext if len(ext) <= 10 else ""
-        n = (stem if ext else n)[:200 - len(ext)].rstrip() + ext
-    return n if name_ok(n) else "photo-%d.jpg" % (i + 1)
-
-def _block(name, sealed):
-    return (_BLOCK_OPEN % name).encode() + base64.b64encode(sealed) + b"</script>\n"
-
 def build_arca(photos, passphrase, part=1, parts=1, set_id=None, title="", font=None):
 
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    G = _G()
-    if not photos:
-        raise ValueError("no photos")
-    if not all(name_ok(n) for n, _ in photos):
-        raise ValueError("a photo name a sealed file can't carry (make it with item_name)")
-    if not (isinstance(part, int) and isinstance(parts, int) and 1 <= part <= parts):
-        raise ValueError("bad part")
-    salt, arca_id = _b64url(secrets.token_bytes(32)), _b64url(secrets.token_bytes(16))
-    set_id = set_id or _b64url(secrets.token_bytes(16))
-    aes = AESGCM(arca_key(passphrase, salt, arca_id))
-    head = dict(laa=FORMAT, part=part, parts=parts, id=arca_id, salt=salt, kdf=KDF, rounds=ARCA_ROUNDS,
-                count=len(photos))
-    out = [page_prefix(font),
-           b'<script id="laa-head" type="application/json">' + json.dumps(head, separators=(",", ":")).encode()
-           + b"</script>\n"]
-    items, blocks = [], []
-    for i, (name, b) in enumerate(photos):
-        w, h = _jpeg_size(b)
-        items.append(dict(n=str(name), s=len(b), w=w, h=h, sha=hashlib.sha384(b).hexdigest()))
-        blocks.append(_block("laa-%d" % i, G.seal(aes, b, "laa-%d" % i)))
-    manifest = dict(v=1, part=part, parts=parts, set=set_id, title=str(title or ""), items=items)
-    out.append(_block("laa-m", G.seal(aes, json.dumps(manifest, separators=(",", ":")).encode(), "laa-m")))
-    out.extend(blocks)
-    data = b"".join(out)
-    check_static(data, font)
-    return Arca(data, fingerprint(data), arca_id, set_id, part, parts, len(photos))
+    return absoluta.build([(n, b, *_jpeg_size(b)) for n, b in photos], passphrase, page_prefix(font), part=part,
+                          parts=parts, set_id=set_id, title=title)
 
 _PAGE_LEN = {}
 
@@ -433,67 +322,25 @@ def split_parts(photos, ceiling=None, font=None):
 def build_set(photos, passphrase, ceiling=None, title="", font=None):
 
     groups = split_parts(photos, ceiling, font)
-    set_id = _b64url(secrets.token_bytes(16))
+    set_id = secrets.token_urlsafe(16)
     return [build_arca([photos[i] for i in g], passphrase, part=k + 1, parts=len(groups), set_id=set_id, title=title,
                        font=font) for k, g in enumerate(groups)]
 
-_HEAD = re.compile(rb'<script id="laa-head" type="application/json">(\{"laa":1,"part":[1-9]\d{0,3},"parts":[1-9]\d{0,3},'
-                   rb'"id":"[A-Za-z0-9_-]{22}","salt":"[A-Za-z0-9_-]{43}","kdf":"pbkdf2-sha512","rounds":600000,'
-                   rb'"count":[1-9]\d{0,6}\})</script>\n')
-_BLOCK = re.compile(rb'<script id="(laa-(?:m|0|[1-9]\d{0,6}))" type="application/octet-stream">([A-Za-z0-9+/]*={0,2})'
-                    rb'</script>\n')
+def files_script():
 
-def parse_arca(data):
+    return _with_reader("arca_files.js")
 
-    data = data.replace(b"\r\n", b"\n") if b"\r\n" in data[:4096] else data
-    at = data.find(b'<script id="laa-head"')
-    if at < 0:
-        raise ValueError("no header")
-    m = _HEAD.match(data, at)
-    if not m:
-        raise ValueError("bad header")
-    head = json.loads(m.group(1))
-    if head["part"] > head["parts"]:
-        raise ValueError("bad header")
-    pos, blocks = m.end(), {}
-    while True:
-        b = _BLOCK.match(data, pos)
-        if not b:
-            break
-        name = b.group(1).decode()
-        if name in blocks:
-            raise ValueError("block twice")
-        blocks[name] = base64.b64decode(b.group(2), validate=True)
-        if len(blocks[name]) < 12 + 16 + 1:
-            raise ValueError("a block too short")
-        pos = b.end()
-    if pos != len(data):
-        raise ValueError("bad ending")
-    if list(blocks) != ["laa-m"] + ["laa-%d" % i for i in range(head["count"])]:
-        raise ValueError("blocks out of order, missing or extra")
-    return head, blocks, at
+def files_page():
 
-def check_static(data, font=None):
+    css, js = viewer_css(), files_script()
+    page = (ASSETS / "arca_files.html").read_text()
+    page = page.replace("@VIEWERCSS@", css, 1).replace("@VIEWERJS@", js, 1)
+    if "@VIEWERCSS@" in page or "@VIEWERJS@" in page:
+        raise RuntimeError("the page is not the sealed file's")
+    absoluta.check_script(js)
+    return absoluta.check_page(page, absoluta.FILES_TITLE)
 
-    head, blocks, at = parse_arca(data)
-    if data[:at] != page_prefix(font):
-        raise ValueError("the page differs from the fixed one")
+def build_files(files, passphrase, title=""):
 
-def open_arca(data, passphrase):
-
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    head, blocks, _at = parse_arca(data)
-    aes = AESGCM(arca_key(passphrase, head["salt"], head["id"], head["rounds"]))
-    op = lambda name: aes.decrypt(blocks[name][:12], blocks[name][12:], ("lumen-aureum-gallery:" + name).encode())
-    man = json.loads(op("laa-m"))
-    if man.get("v") != 1 or (man.get("part"), man.get("parts"), len(man.get("items", []))) != \
-            (head["part"], head["parts"], head["count"]):
-        raise ValueError("manifest does not match the header")
-    photos = []
-    for i, it in enumerate(man["items"]):
-        b = op("laa-%d" % i)
-        if len(b) != it["s"] or hashlib.sha384(b).hexdigest() != it["sha"]:
-            raise ValueError("photo %d does not match the manifest" % i)
-        photos.append(b)
-    return man, photos
+    return absoluta.build_files(files, passphrase, files_page(), title=title)
 

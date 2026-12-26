@@ -117,10 +117,10 @@ def test_an_event_move_says_what_it_did_or_why_not(env):
     _event(A, c, (date.today() + timedelta(days=20)).isoformat())
 
     r = c.post("/event/1/stage", data={"stage": "shot"}, environ_base=E, follow_redirects=True)
-    assert "Not yet: the event is" in html.unescape(r.get_data(as_text=True))
+    assert "The event is " in html.unescape(r.get_data(as_text=True))
     r = c.post("/event/1/stage", data={"stage": "shot"}, environ_base=E, headers={"X-Fetch": "1"})
-    assert r.status_code == 409 and "Not yet: the event is" in r.get_data(as_text=True)
-    assert "Not yet" not in _page(c, "/event/1")
+    assert r.status_code == 409 and "The event is " in r.get_data(as_text=True)
+    assert "from that day on" not in _page(c, "/event/1")
     sql(A, "UPDATE events SET date=?", ((date.today() - timedelta(days=1)).isoformat(),))
     r = c.post("/event/1/stage", data={"stage": "shot"}, environ_base=E, follow_redirects=True)
     assert "Moved 2 families to Shot." in html.unescape(r.get_data(as_text=True))

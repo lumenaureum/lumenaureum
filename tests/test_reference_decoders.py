@@ -114,23 +114,23 @@ def test_lap_cli_modes(tmp_path, monkeypatch, capsys):
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
-    assert la.main(["perpetuum", "verify", str(f), "--key-record", str(rec)]) == 0
-    assert la.main(["perpetuum", "check", str(f)]) == 0
+    assert la.main(["perennis", "verify", str(f), "--key-record", str(rec)]) == 0
+    assert la.main(["perennis", "check", str(f)]) == 0
     assert "cannot prove authenticity" in capsys.readouterr().out
     assert list(work.iterdir()) == []
-    assert la.main(["perpetuum", "decode", str(f), "--key", v["key_hex"], "--file-id", v["file_id"],
+    assert la.main(["perennis", "decode", str(f), "--key", v["key_hex"], "--file-id", v["file_id"],
                     "--out", "p.bin"]) == 0
     assert (work / "p.bin").read_bytes() == lap_plain(v)
     flip = bytearray(f.read_bytes())
     flip[-1] ^= 1
     f.write_bytes(bytes(flip))
-    assert la.main(["perpetuum", "verify", str(f), "--key-record", str(rec)]) == 1
-    assert la.main(["perpetuum", "decode", str(f), "--key-record", str(rec), "--out", "q.bin"]) == 1
+    assert la.main(["perennis", "verify", str(f), "--key-record", str(rec)]) == 1
+    assert la.main(["perennis", "decode", str(f), "--key-record", str(rec), "--out", "q.bin"]) == 1
     assert not (work / "q.bin").exists()
 
 LAS_FILES = {"sealed-v1.json": "sealed-v1.json", "sealed-v2.json": "sealed-v2.json",
              "sealed-v1-plugin.json": "sealed-v1.json", "sealed-v2-plugin.json": "sealed-v2.json",
-             "sealed-v2-reply.json": "sealed-v2.json"}
+             "sealed-v2-reply.json": "sealed-v2.json", "sealed-v2-order.json": "sealed-v2.json"}
 
 def las_cases(kind):
     for name, keys_from in LAS_FILES.items():
@@ -218,15 +218,15 @@ def test_las_cli_modes(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(work)
     args = [str(f), "--purpose", "print-order", "--link-id", v["gid"], "--link-key", d["keys"]["link_key_hex"],
             "--studio-key", str(key)]
-    assert la.main(["sigillum", "check", str(f)]) == 0
-    assert la.main(["sigillum", "verify"] + args) == 0
+    assert la.main(["signata", "check", str(f)]) == 0
+    assert la.main(["signata", "verify"] + args) == 0
     assert list(work.iterdir()) == []
-    assert la.main(["sigillum", "decode"] + args + ["--out", "o.json"]) == 0
+    assert la.main(["signata", "decode"] + args + ["--out", "o.json"]) == 0
     assert (work / "o.json").read_bytes() == bytes.fromhex(v["plaintext_hex"])
-    assert la.main(["sigillum", "verify"] + args[:-4] + ["--link-key", d["keys"]["other_link_key_hex"],
+    assert la.main(["signata", "verify"] + args[:-4] + ["--link-key", d["keys"]["other_link_key_hex"],
                                                          "--studio-key", str(key)]) == 1
-    assert la.main(["sigillum", "check", str(f), "--purpose", "picks"]) == 1
-    assert la.main(["sigillum", "verify", v["envelope_b64u"], "--transport"] + args[1:]) == 0
+    assert la.main(["signata", "check", str(f), "--purpose", "picks"]) == 1
+    assert la.main(["signata", "verify", v["envelope_b64u"], "--transport"] + args[1:]) == 0
 
 LAA = vectors("arca-v1.json")
 PAGE = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" '
@@ -268,7 +268,8 @@ def _lines():
 def _reseal(manifest):
 
     lines, nonce = _lines(), bytes(12)
-    sealed = nonce + AESGCM(laa_key()).encrypt(nonce, json.dumps(manifest).encode(), b"lumen-aureum-gallery:laa-m")
+    sealed = nonce + AESGCM(laa_key()).encrypt(nonce, json.dumps(manifest, separators=(",", ":")).encode(),
+                                               b"lumen-aureum-gallery:laa-m")
     lines[1] = f'<script id="laa-m" type="application/octet-stream">{base64.b64encode(sealed).decode()}</script>'
     return "\n".join(lines) + "\n"
 
@@ -315,7 +316,7 @@ def test_laa_invalid(case):
     assert all(ok for _, ok, _ in la.laa_check(data)) is not structural
 
 def test_laa_wrong_passphrase_and_fingerprint():
-    raises("E_AUTH", la.laa_open, laa_file(), "aloe bamboo cactus daisy fern grove harbor iris juniper kelq")
+    raises("E_AUTH", la.laa_open, laa_file(), LAA["file"]["passphrase"][:-1] + "q")
     res = la.laa_check(laa_file(), "0" * 96)
     assert not res[0][1] and all(ok for _, ok, _ in res[1:])
     page = PAGE.replace("form-action 'none'", "form-action *")
@@ -330,29 +331,45 @@ def test_laa_cli_modes(tmp_path, monkeypatch, capsys):
     work.mkdir()
     monkeypatch.chdir(work)
     spaced = " ".join(fp[i:i + 8] for i in range(0, 96, 8))
-    assert la.main(["arca", "check", str(f), "--fingerprint", spaced]) == 0
+    assert la.main(["absoluta", "check", str(f), "--fingerprint", spaced]) == 0
     assert "cannot prove authenticity" in capsys.readouterr().out
-    assert la.main(["arca", "check", str(f), "--fingerprint", "1" * 96]) == 1
-    assert la.main(["arca", "verify", str(f), "--passphrase-file", str(pw), "--fingerprint", fp]) == 0
+    assert la.main(["absoluta", "check", str(f), "--fingerprint", "1" * 96]) == 1
+    assert la.main(["absoluta", "verify", str(f), "--passphrase-file", str(pw), "--fingerprint", fp]) == 0
     assert list(work.iterdir()) == []
 
-    assert la.main(["arca", "decode", str(f), "--passphrase-file", str(pw), "--fingerprint", "2" * 96]) == 1
+    assert la.main(["absoluta", "decode", str(f), "--passphrase-file", str(pw), "--fingerprint", "2" * 96]) == 1
     assert list(work.iterdir()) == []
-    assert la.main(["arca", "decode", str(f), "--passphrase-file", str(pw), "--out", "photos"]) == 0
+    assert la.main(["absoluta", "decode", str(f), "--passphrase-file", str(pw), "--out", "photos"]) == 0
     got = {p.name: p.read_bytes() for p in (work / "photos").iterdir()}
     assert got == {i["n"]: base64.b64decode(b) for i, b in zip(LAA["file"]["manifest"]["items"],
                                                                LAA["file"]["photos_b64"])}
 
-def test_laa_names_never_leave_the_output_folder(tmp_path, monkeypatch):
+def test_laa_names_that_break_the_rules_are_refused(tmp_path, monkeypatch):
+
     man = json.loads(json.dumps(LAA["file"]["manifest"]))
     man["items"][0]["n"], man["items"][1]["n"] = "../evil.jpg", "/etc/evil.jpg"
     f, pw = tmp_path / "x.html", tmp_path / "pw.txt"
     f.write_bytes(laa_file(_reseal(man)))
     pw.write_text(LAA["file"]["passphrase"])
     monkeypatch.chdir(tmp_path)
-    assert la.main(["arca", "decode", str(f), "--passphrase-file", str(pw), "--out", "out"]) == 0
-    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["0000 photo.jpg", "0001 photo.jpg"]
-    assert not (tmp_path / "evil.jpg").exists()
+    assert la.main(["absoluta", "decode", str(f), "--passphrase-file", str(pw), "--out", "out"]) == 1
+    assert not (tmp_path / "evil.jpg").exists() and not any((tmp_path / "out").glob("*"))
+
+def test_laa_names_are_made_safe_on_every_system(tmp_path, monkeypatch):
+
+    man = json.loads(json.dumps(LAA["file"]["manifest"]))
+    man["items"][0]["n"], man["items"][1]["n"] = "C:evil.jpg", "CON.jpg:ads"
+    f, pw = tmp_path / "x.html", tmp_path / "pw.txt"
+    f.write_bytes(laa_file(_reseal(man)))
+    pw.write_text(LAA["file"]["passphrase"])
+    monkeypatch.chdir(tmp_path)
+    assert la.main(["absoluta", "decode", str(f), "--passphrase-file", str(pw), "--out", "out"]) == 0
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["Cevil.jpg", "_CON.jpgads.jpg"]
+    u = set()
+    for n in ("C:evil.csv", "x.csv:ads", "CON.csv", "a*b?.csv", "nul.tar.csv", "COM1.csv", "  .. x .csv"):
+        got = la.laa_save_name(n, 0, ".csv", u)
+        assert not set(got) & set('\\/:*?"<>|') and got.endswith(".csv") and not got.startswith((".", " "))
+        assert got.split(".")[0].upper() not in ("CON", "NUL", "COM1")
 
 LAPX = vectors("photo-format-extra.json")
 LAAX = vectors("arca-v1-extra.json")
@@ -401,7 +418,7 @@ def test_lap_extra_key_record(tmp_path, monkeypatch):
     (tmp_path / "x.key").write_bytes(base64.b64decode(k["record_b64"]))
     (tmp_path / "master.txt").write_text(k["master_secret"] + "\n")
     monkeypatch.chdir(tmp_path)
-    assert la.main(["perpetuum", "decode", "x.lap", "--key-record", "x.key", "--identity", "master.txt",
+    assert la.main(["perennis", "decode", "x.lap", "--key-record", "x.key", "--identity", "master.txt",
                     "--age", age, "--out", "photo.bin"]) == 0
     assert (tmp_path / "photo.bin").read_bytes() == lap_plain(v)
 
@@ -433,7 +450,83 @@ def test_laa_extra_invalid(v):
     else:
         assert e.value.code in ("E_PHOTO", "E_MANIFEST") and structural_ok, e.value
 
-def test_the_decoder_imports_nothing_from_the_app():
+LAAF = vectors("arca-v2-files.json")
+
+def laaf_file(tail=None):
+    F = LAAF["file"]
+    return (F["page"] + (F["tail"] if tail is None else tail)).encode("utf-8")
+
+def test_laa2_complete_file():
+    F = LAAF["file"]
+    data = laaf_file()
+    assert len(data) == F["file_len"] and la.laa_fingerprint(data) == F["fingerprint"]
+    page, head, blocks = la.laa_parse(data)
+    assert head == F["head"] and la.laa_key(F["passphrase"], head).hex() == F["key_hex"]
+    assert [(n, base64.b64encode(raw).decode()) for n, raw in blocks] == [(b["name"], b["sealed_b64"]) for b in F["blocks"]]
+    res = la.laa_check(data, " ".join(F["groups"]))
+    assert all(ok for _, ok, _ in res) and ("title is 'Sealed file'", True, "") in res
+    out = list(la.laa_open(data, F["passphrase"]))
+    assert out[0] == F["manifest"]
+    assert [b for _, b in out[1:]] == [base64.b64decode(x) for x in F["files_b64"]]
+
+@pytest.mark.parametrize("v", LAAF["invalid"], ids=lambda v: v["name"])
+def test_laa2_invalid(v):
+
+    data = laaf_file(v["tail"])
+    with pytest.raises(la.FormatError) as e:
+        list(la.laa_open(data, LAAF["file"]["passphrase"]))
+    assert e.value.code == v["code"], (v["name"], e.value)
+    structural_ok = all(ok for _, ok, _ in la.laa_check(data))
+    assert structural_ok is (v["refused"] != "layout"), v["name"]
+
+def test_laa2_cli_decode_saves_the_files(tmp_path, monkeypatch):
+    F = LAAF["file"]
+    f, pw = tmp_path / "x.html", tmp_path / "pw.txt"
+    f.write_bytes(laaf_file())
+    pw.write_text(F["passphrase"])
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    assert la.main(["absoluta", "check", str(f), "--fingerprint", F["fingerprint"]]) == 0
+    assert la.main(["absoluta", "verify", str(f), "--passphrase-file", str(pw)]) == 0
+    assert list(work.iterdir()) == []
+    assert la.main(["absoluta", "decode", str(f), "--passphrase-file", str(pw)]) == 0
+    got = {p.name: p.read_bytes() for p in (work / "absoluta-files").iterdir()}
+    assert got == {it["n"]: base64.b64decode(b) for it, b in zip(F["manifest"]["items"], F["files_b64"])}
+
+def test_laa2_names_that_break_the_rules_are_refused(tmp_path, monkeypatch):
+
+    F = LAAF["file"]
+    for bad in ("../evil.csv", "bad\x01name.csv", ".hidden.csv", "\u202evsc.exe.csv", "noending"):
+        man = json.loads(json.dumps(F["manifest"]))
+        man["items"][0]["n"] = bad
+        nonce = bytes(12)
+        sealed = nonce + AESGCM(bytes.fromhex(F["key_hex"])).encrypt(
+            nonce, json.dumps(man, separators=(",", ":")).encode(), b"lumen-aureum-files:laa-m")
+        lines = F["tail"].split("\n")[:-1]
+        lines[1] = f'<script id="laa-m" type="application/octet-stream">{base64.b64encode(sealed).decode()}</script>'
+        f, pw = tmp_path / "x.html", tmp_path / "pw.txt"
+        f.write_bytes(laaf_file("\n".join(lines) + "\n"))
+        pw.write_text(F["passphrase"])
+        monkeypatch.chdir(tmp_path)
+        out = tmp_path / ("out-%d" % len(bad))
+        assert la.main(["absoluta", "decode", str(f), "--passphrase-file", str(pw), "--out", str(out)]) == 1, bad
+        assert not any(out.glob("*")) and not (tmp_path / "evil.csv").exists()
+
+def test_laa_a_forged_count_sizes_nothing():
+
+    import time
+    tail = LAA["file"]["tail"].replace('"count":2}', '"count":9999999}', 1)
+    t = time.monotonic()
+    raises("E_FORMAT", la.laa_parse, laa_file(tail))
+    assert time.monotonic() - t < 1.0
+
+def test_laa2_photo_file_is_still_read_as_photos():
+
+    out = list(la.laa_open(laa_file(), LAA["file"]["passphrase"]))
+    assert out[0] == LAA["file"]["manifest"]
+
+def test_the_decoder_imports_nothing_from_the_library():
 
     import ast
     tree = ast.parse((ROOT / "reference" / "la_decode.py").read_text(encoding="utf-8"))

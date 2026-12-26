@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_client_page_141 import BASE, E, _tab, browser, env
 
-ITEMS = ["Today", "Clients", "Sessions", "Calendar", "Finances", "Search", "Settings", "+ Contact", "+ Inquiry", "Sign out"]
+ITEMS = ["Today", "Clients", "Sessions", "Documents", "Calendar", "Finances", "Search", "Settings", "+ Contact", "+ Inquiry", "Sign out"]
 ALWAYS = ["Today", "Clients", "Sessions", "Search", "+ Contact"]
 PAGES = ["/", "/clients", "/sessions", "/money"]
 

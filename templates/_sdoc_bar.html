@@ -1,0 +1,8 @@
+{% from "_doc_bar.html" import doc_bar with context %}{% import "_ui.html" as ui with context %}
+
+{% macro sdoc_bar(v, send, waiting, edit_url) -%}
+{% set bar_ %}{% if v.unsigned %}{% if waiting %}<span class="ui-note">{{ waiting }}</span> {{ ui.button_link(edit_url, 'Fill it in' if not v.studio.signs or v.studio.at else 'Sign for the studio') }}
+  {%- else %}{% if not send and not v.status == 'sent' %}{{ ui.action(url_for('sdoc_sent', did=v.did), 'Mark sent', {}, request.path, inplace=false) }} {% endif %}{{ ui.action(url_for('sdoc_signed', did=v.did), 'Mark signed', {}, request.path, inplace=false, confirm='Mark this ' ~ v.title|lower ~ ' signed? Do this once you have the signed copy back.' ~ online_link_note(v.did)) }}{% endif %}
+  {%- else %}<span class="ui-chip">Signed</span>{% endif %}{% endset %}{{ doc_bar(v.pdf_url, edit_url, send, v.review if not v.reviewed, approve=v.approve, after=bar_) }}
+{%- endmacro %}
+

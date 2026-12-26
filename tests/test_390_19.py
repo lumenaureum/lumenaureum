@@ -19,7 +19,7 @@ E = K.E
 def listing(core=None, serial=1):
     import plugin_catalog as PC
     at = datetime.now(timezone.utc).replace(microsecond=0)
-    c = dict(format=PC.FORMAT, serial=serial, issued=K.iso(at), expires=K.iso(at + timedelta(days=365)), plugins=[])
+    c = dict(format=PC.FORMAT, list=PC.LIST, serial=serial, issued=K.iso(at), expires=K.iso(at + timedelta(days=365)), plugins=[])
     if core is not None:
         c["core"] = core
     return PC.sign(c, K.KEY)
@@ -58,11 +58,11 @@ def test_the_core_part_is_checked_for_shape_and_an_old_list_without_it_still_rea
                 dict(good, extra=1), dict(good, withdrawn=[dict(version="1.9.1")]), dict(good, whatsnew="a\nb"),
                 dict(good, notes='https://github.com/lumenaureum/"x'), "1.9.2"):
         assert not U.core_ok(bad), bad
-    old = PC.parse(json.dumps(dict(format=PC.FORMAT, serial=1, issued="2026-01-01T00:00:00Z",
+    old = PC.parse(json.dumps(dict(format=PC.FORMAT, list=PC.LIST, serial=1, issued="2026-01-01T00:00:00Z",
                                    expires="2027-01-01T00:00:00Z", plugins=[], signature_mldsa87="x")).encode())
     assert "core" not in old
     with pytest.raises(PC.Refused):
-        PC.parse(json.dumps(dict(format=PC.FORMAT, serial=1, issued="2026-01-01T00:00:00Z", expires="2027-01-01T00:00:00Z",
+        PC.parse(json.dumps(dict(format=PC.FORMAT, list=PC.LIST, serial=1, issued="2026-01-01T00:00:00Z", expires="2027-01-01T00:00:00Z",
                                  plugins=[], core=dict(version="x"), signature_mldsa87="x")).encode())
 
 def test_status_newer_withdrawn_and_the_age_line():
@@ -91,7 +91,10 @@ def test_the_weekly_check_is_due_only_when_the_owner_said_yes():
 
 def test_today_asks_once_and_the_answer_sticks(tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)
-    q = "Check for new versions once a week? This asks GitHub and nothing else."
+    import updates as U
+    q = U.QUESTION
+    assert q == ("Check for new versions once a week? This asks Lumen Aureum's public list (on GitHub, or lumenaureum.org"
+                 " if GitHub is down) and nothing else.")
     assert q in page(c)
     c.post("/settings/updates/auto", data=dict(weekly="0", back="/"), environ_base=E)
     assert q not in page(c)

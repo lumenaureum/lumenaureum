@@ -74,7 +74,7 @@ def test_310b_edit_details_shows_the_fixed_passphrase_instead_of_a_box_that_drop
            environ_base=E)
     assert one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0] == word
     r = c.post(f"/session/{sid}/codeword", data={"back": page_of(sid)}, environ_base=E)
-    assert "Not changed: the gallery is already online" in words(c, r.headers["Location"])
+    assert "Nothing was changed: the gallery is already online" in words(c, r.headers["Location"])
     assert one(A, "SELECT gallery_codeword FROM sessions WHERE id=?", (sid,))[0] == word
 
 def test_310b_a_gallery_not_online_shows_its_passphrase_and_no_box(studio):
@@ -97,7 +97,7 @@ def test_310e_share_a_gallery_chosen_on_a_closed_session_never_says_after_the_sh
     sid2 = new_session(A, "family", "booked", delivery_method="link", shoot_date=day(10))
     p = c.get(page_of(sid2), environ_base=E).get_data(as_text=True)
     if "ui-gal-more" in p:
-        assert "Not yet: the gallery comes after the shoot" in more_item(p, "Share a gallery")[1]
+        assert "The gallery comes after the shoot" in more_item(p, "Share a gallery")[1]
 
 def replace_forms(p):
     return [f for f in parse(p).iter() if f.tag == "form" and "/gallery/replace-link" in (f.get("action") or "")]

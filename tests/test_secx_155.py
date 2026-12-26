@@ -202,7 +202,7 @@ def test_the_app_reads_no_more_device_files_than_the_host_takes(gal, monkeypatch
 
 def test_the_gallery_page_tells_a_refused_device_why():
     page = open(os.path.join(ROOT, "plugins", "gallery_assets", "viewer.html")).read()
-    words = "This gallery has reached the most devices it can save picks from. Please ask your photographer."
+    words = "This gallery can't save picks from any more devices. Please ask your photographer."
     assert page.count(words) == 1 and "—" not in words
     assert page.count("r.status === 507") == 2
 

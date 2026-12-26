@@ -134,9 +134,9 @@ def test_moving_a_date_says_the_new_date(tmp_path, monkeypatch):
     c.post(f"/session/{sid}/quick", data={"act": "date", "shoot_date": "2031-06-12", "start_time": "14:00",
                                           "back": f"/session/{sid}/edit"}, environ_base=E)
     page = _page(c, f"/session/{sid}/edit")
-    assert "Set: Thu Jun 12, 2031, 2:00 pm." in page
+    assert "Set: Thu Jun 12, 2031 at 2:00 pm." in page
     c.post(f"/session/{sid}/quick", data={"act": "date", "shoot_date": "2031-06-19", "start_time": "14:00",
                                           "back": f"/session/{sid}/edit"}, environ_base=E)
     page = _page(c, f"/session/{sid}/edit")
-    assert "Moved to Thu Jun 19, 2031, 2:00 pm." in page
+    assert "Moved to Thu Jun 19, 2031 at 2:00 pm." in page
 

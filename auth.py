@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -17,8 +18,10 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from pathlib import Path
 
+import clockcheck
 import codestate
 import datakey
+import restoreswap
 import keyconfirm
 import db as dbmod
 import knownbrowser
@@ -81,6 +84,15 @@ def totp_ok(secret, code, at=None, window=1, after=None):
         if (after is None or step > after) and hmac.compare_digest(totp(secret, now + d * 30), code):
             return step
     return None
+
+def totp_just_used(secret, code, last, at=None, window=1):
+
+    code = "".join(ch for ch in (code or "") if ch.isdigit())
+    if not last or len(code) != 6 or not secret:
+        return False
+    now = at if at is not None else time.time()
+    return any(int((now + d * 30) // 30) == last and hmac.compare_digest(totp(secret, now + d * 30), code)
+               for d in range(-window, window + 1))
 
 def second_factor_ok(con, code):
 
@@ -148,7 +160,7 @@ def idle_left(sid, limit, now=None):
 
     return limit - ((now or time.time()) - LAST_SEEN.get(sid, now or time.time()))
 
-IDLE_QUIET = {"idle_left", "static"}
+IDLE_QUIET = {"idle_left", "static", "plugin_buy_look"}
 
 def is_activity(req):
 
@@ -209,6 +221,8 @@ class Throttle:
         self.near = {}
         self.until = {}
         self.log = deque(maxlen=500)
+        self.now_checking = defaultdict(int)
+        self.guard = threading.RLock()
 
     MAX_TRACKED = 10000
 
@@ -247,7 +261,31 @@ class Throttle:
         mins = max(1, -(-int(max(ends) - now) // 60))
         return "in a minute" if mins == 1 else f"in {mins} minutes"
 
+    @contextlib.contextmanager
+    def one_try(self, ip, known=False):
+
+        one, many = exact(ip), ("/64", sender(ip))
+        with self.guard:
+            near = [t for t in self.near.get(one, ()) if time.time() - t < LOCK_MIN * 60]
+            said = ("slow" if self.ip_blocked(ip, known) else
+                    "busy" if len(near) + self.now_checking[one] >= MAX_FAILS or (not known and len(self._trim(sender(ip)))
+                                                              + self.now_checking[many] >= IP_FAILS_PER_HOUR) else "")
+            for k in (one, many):
+                self.now_checking[k] += not said
+        try:
+            yield said
+        finally:
+            with self.guard:
+                for k in (one, many):
+                    self.now_checking[k] -= not said
+                    if not self.now_checking[k]:
+                        del self.now_checking[k]
+
     def fail(self, ip, what="sign-in"):
+        with self.guard:
+            self._fail(ip, what)
+
+    def _fail(self, ip, what):
         now = time.time()
         self._sweep()
         self.log.append((now, ip, what))
@@ -264,9 +302,10 @@ class Throttle:
 
     def ok(self, ip=None):
         if ip:
-            self.ip.pop(sender(ip), None)
-            self.near.pop(exact(ip), None)
-            self.until.pop(exact(ip), None)
+            with self.guard:
+                self.ip.pop(sender(ip), None)
+                self.near.pop(exact(ip), None)
+                self.until.pop(exact(ip), None)
 
     def take_report(self):
         items = list(self.log)
@@ -378,7 +417,8 @@ def _day(v):
 
 def when_text(dt):
 
-    return f"{dt:%A, %B} {dt.day} at {dt.strftime('%I:%M %p').lstrip('0')}"
+    import formats
+    return formats.moment(dt)
 
 def _setting(con, k):
     r = con.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
@@ -433,10 +473,38 @@ def master_key_opens(secret):
     except ValueError:
         return False
 
-SCRYPT_SLOTS = __import__("threading").BoundedSemaphore(2)
-
 class Busy(Exception):
     pass
+
+OWNER_WAIT = 20
+
+class Checks:
+
+    def __init__(self, most=1):
+        self.most, self.running, self.waiting = most, 0, 0
+        self.free = threading.Condition()
+
+    def acquire(self, wait=0):
+        with self.free:
+            if not wait:
+                if self.running + self.waiting >= self.most:
+                    return False
+            else:
+                self.waiting += 1
+                try:
+                    if not self.free.wait_for(lambda: self.running < self.most, timeout=wait):
+                        return False
+                finally:
+                    self.waiting -= 1
+            self.running += 1
+            return True
+
+    def release(self):
+        with self.free:
+            self.running -= 1
+            self.free.notify_all()
+
+SCRYPT_SLOTS = Checks(1)
 
 _COMMON = []
 
@@ -489,9 +557,9 @@ WEAK_SENTENCE = ("Your password no longer meets this studio's rules (at least 16
 CODES_SENTENCE = ("Many wrong two-factor codes were typed for your studio after the right password, so your password has "
                   "likely been compromised. Please set a new one to continue.")
 
-def unwrap_password_limited(pw):
+def unwrap_password_limited(pw, wait=0):
 
-    if not SCRYPT_SLOTS.acquire(blocking=False):
+    if not SCRYPT_SLOTS.acquire(wait):
         raise Busy()
     try:
         return datakey.unwrap_password(pw)
@@ -534,7 +602,7 @@ def register(app, connect, allowed, audit, on_unlock):
         said = []
         if report:
             last = report[-1]
-            when = datetime.fromtimestamp(last[0]).strftime("%b %-d, %-I:%M %p")
+            when = when_text(datetime.fromtimestamp(last[0]))
             text = (f"{len(report)} failed attempt{'s' if len(report) != 1 else ''} since the last sign-in "
                     f"(the last: {last[2]} from {last[1]}, {when}).")
             said.append(text)
@@ -576,7 +644,7 @@ def register(app, connect, allowed, audit, on_unlock):
             con = connect()
             try:
                 p = master_pending(con)
-                if not p or p["due_at"] > now:
+                if not p or p["due_at"] > now or not clockcheck.steady(con):
                     return False
                 if now - p["due_at"] > MASTER_STALE:
 
@@ -773,7 +841,8 @@ def register(app, connect, allowed, audit, on_unlock):
         keep = {k: request.form.get(k, "")[:200] for k in ("claim", "name", "email")} if request.method == "POST" else {}
         return _no_store(app, render_template(
             "auth_setup_owner.html", err=err, min_pw=MIN_PASSWORD, blocked=th.ip_blocked(request.remote_addr), keep=keep,
-            pw_err=pw_err, suggestion=suggest_password(keep.get("email", "")) if request.args.get("suggest") else ""))
+            pw_err=pw_err, suggestion=suggest_password(keep.get("email", "")) if request.args.get("suggest") else "",
+            suggest_words=suggest_password(keep.get("email", ""))))
 
     @app.post("/demo/start", endpoint="demo_start")
     def demo_start():
@@ -931,31 +1000,32 @@ def register(app, connect, allowed, audit, on_unlock):
             datakey.drop_pending(session.get("pending_tok"))
             email = request.form.get("email", "").strip().lower()
             pw = request.form.get("password", "")
-            if th.ip_blocked(ip, known()):
-                err = "slow"
-            else:
-                try:
-                    key = unwrap_password_limited(pw)
-                except Busy:
-                    key, err = None, "busy"
-
-                except datakey.TooSlow:
-                    key, err = None, "tooslow"
-                except ValueError:
-                    key, err = None, "tamper"
-                if key and not _owner_email_ok(key, email):
-                    key = None
-                if key:
-
-                    weak_ = password_problem(pw, email) is not None
-                    return _to_2fa(datakey.hold_pending(key, dict(email=email, weak=weak_,
-                                                                  letters=None if weak_ else _letters(pw))))
+            known_ = known()
+            with th.one_try(ip, known_) as err:
                 if not err:
-                    fail(ip, "password")
-                    err = "bad"
+                    try:
+                        key = unwrap_password_limited(pw, wait=OWNER_WAIT if known_ else 0)
+                    except Busy:
+                        key, err = None, "busy"
+
+                    except datakey.TooSlow:
+                        key, err = None, "tooslow"
+                    except ValueError:
+                        key, err = None, "tamper"
+                    if key and not _owner_email_ok(key, email):
+                        key = None
+                    if key:
+
+                        weak_ = password_problem(pw, email) is not None
+                        return _to_2fa(datakey.hold_pending(key, dict(email=email, weak=weak_,
+                                                                      letters=None if weak_ else _letters(pw))))
+                    if not err:
+                        fail(ip, "password")
+                        err = "bad"
         return render_template("auth_login.html", err=err, next=request.args.get("next", ""), idle=bool(request.args.get("idle")),
                                locked=not datakey.is_unlocked(),
-                               auto_removed=not datakey.is_unlocked() and datakey.legacy_auto_notice())
+                               auto_removed=not datakey.is_unlocked() and datakey.legacy_auto_notice(),
+                               restore_said=restoreswap.SAID.get(restoreswap.LAST["did"], "") if not datakey.is_unlocked() else "")
 
     def _owner_email():
 
@@ -1056,6 +1126,14 @@ def register(app, connect, allowed, audit, on_unlock):
         if not held:
             session.clear()
             return redirect(url_for("login"))
+        if request.method == "POST":
+
+            if not app.config["take_turn"]():
+                return app.config["busy_saving"], 503
+            held = datakey.take_pending(tok)
+            if not held:
+                session.clear()
+                return redirect(url_for("login"))
         key, ctx = held
         err = False
         if request.method == "POST":
@@ -1082,6 +1160,7 @@ def register(app, connect, allowed, audit, on_unlock):
                         con.execute("UPDATE users SET totp_last=? WHERE id=?", (st, u[0]))
                         con.commit()
                 ok = bool(u) and _check_code(u, code, set_rec, u[3] or 0, set_last)
+                used_ = bool(u) and not ok and totp_just_used(u[1], code, u[3] or 0)
             finally:
                 con.close()
             if ok:
@@ -1113,7 +1192,7 @@ def register(app, connect, allowed, audit, on_unlock):
             fail(ip, "two-factor code")
             if cth.fail():
                 _code_notice(len(cth.fails))
-            err = True
+            err = "used" if used_ else True
         return render_template("auth_2fa.html", err=err)
 
     def _code_notice(n):
@@ -1147,12 +1226,19 @@ def register(app, connect, allowed, audit, on_unlock):
             pw = f.get("password", "")
 
             key = None
-            if th.ip_blocked(request.remote_addr, known()):
+            known_ = known()
+            with th.one_try(request.remote_addr, known_) as err:
+                if err:
+                    err = "slow"
+                elif not netsec.recovery_ok(f.get("code", "")):
+                    fail(request.remote_addr, "recovery code")
+                    err = "slow" if th.ip_blocked(request.remote_addr, known_) else "code"
+
+            if not err and not app.config["take_turn"]():
+                return app.config["busy_saving"], 503
+            if not err and th.ip_blocked(request.remote_addr, known()):
                 err = "slow"
-            elif not netsec.recovery_ok(f.get("code", "")):
-                fail(request.remote_addr, "recovery code")
-                err = "slow" if th.ip_blocked(request.remote_addr, known()) else "code"
-            else:
+            if not err:
                 try:
                     key = datakey.unwrap_master(f.get("secret", ""))
                 except ValueError as e:
@@ -1185,7 +1271,8 @@ def register(app, connect, allowed, audit, on_unlock):
                     _cred_changed()
                     return r
         return _no_store(app, render_template("auth_master_unlock.html", err=err, min_pw=MIN_PASSWORD,
-                                              suggestion=suggest_password() if request.args.get("suggest") else ""))
+                                              suggestion=suggest_password() if request.args.get("suggest") else "",
+                                              suggest_words=suggest_password()))
 
     def _put(con, k, v):
         con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
@@ -1273,6 +1360,22 @@ def register(app, connect, allowed, audit, on_unlock):
             con.close()
 
     app.config["second_factor_ok"] = _second_factor_ok
+
+    def _second_factor_just_used(uid, code):
+
+        con = connect()
+        try:
+            cols = dbmod.columns(con, "users")
+            if "totp_last" not in cols:
+                return False
+            u = con.execute("SELECT totp_secret, totp_last FROM users WHERE id=?", (uid,)).fetchone()
+            return bool(u) and totp_just_used(u[0], code, u[1] or 0)
+        except Exception:
+            return False
+        finally:
+            con.close()
+
+    app.config["second_factor_just_used"] = _second_factor_just_used
     app.config["second_factor_wait"] = lambda: code_wait_words(cth)
 
     @app.route("/security/new-master-key", methods=["GET", "POST"], endpoint="new_master_key")
@@ -1390,7 +1493,7 @@ def register(app, connect, allowed, audit, on_unlock):
             else:
                 blocked_ = False
                 try:
-                    ok = hmac.compare_digest(unwrap_password_limited(cur) or b"", datakey.dk() or b"")
+                    ok = hmac.compare_digest(unwrap_password_limited(cur, wait=OWNER_WAIT) or b"", datakey.dk() or b"")
                 except Busy:
                     ok, busy = False, True
                 except ValueError:
@@ -1399,7 +1502,8 @@ def register(app, connect, allowed, audit, on_unlock):
                     fail(ip_, "current password on Security")
             if not ok:
                 err = ("Too many wrong passwords. Try again later." if blocked_ else
-                       "Busy checking other sign-ins. Try again in a moment." if busy else "Your current password, please.")
+                       "Busy checking other sign-ins. Try again in a moment." if busy else
+                       "That password isn't right." if cur.strip() else "Your current password, please.")
             elif act == "password":
                 pw = f.get("password", "")
                 problem_ = password_problem(pw, _owner_email(), _studio_name())
@@ -1476,6 +1580,7 @@ def register(app, connect, allowed, audit, on_unlock):
             left = len(json.loads(con.execute("SELECT recovery FROM users WHERE id=?", (session["uid"],)).fetchone()[0] or "[]"))
             ntfy = dict(con.execute("SELECT key, value FROM settings WHERE key IN ('ntfy_server','ntfy_topic','ntfy_token')").fetchall())
             rotate_due = (con.execute("SELECT value FROM settings WHERE key=?", (ROTATE_DUE,)).fetchone() or [""])[0]
+            rotate_why = (con.execute("SELECT value FROM settings WHERE key='rotate_why'").fetchone() or [""])[0]
             pending_ = master_pending(con)
         finally:
             con.close()
@@ -1483,14 +1588,14 @@ def register(app, connect, allowed, audit, on_unlock):
 
         upgrade_link = not session.get("pw_change") and pqupgrade.link_wanted(connect)
         r = _no_store(app, render_template("auth_security.html", msg=msg, err=err, codes=codes, left=left,
-                                           rotate_due=rotate_due, upgrade_link=upgrade_link, master_pending=pending_,
+                                           rotate_due=rotate_due, rotate_why=rotate_why, upgrade_link=upgrade_link, master_pending=pending_,
                                            ntfy=ntfy if ntfy.get("ntfy_server") and ntfy.get("ntfy_topic") else None,
-                                           min_pw=MIN_PASSWORD, pw_work=datakey.password_work(),
+                                           min_pw=MIN_PASSWORD,
                                            must_change=(CODES_SENTENCE if session.get("pw_change") == "code" else
                                                         WEAK_SENTENCE if session.get("pw_change") else ""),
                                            suggestion=suggest_password(_owner_email(), _studio_name())
                                            if request.args.get("suggest") else "",
-                                           std_work=datakey.STANDARD_WORK))
+                                           suggest_words=suggest_password(_owner_email(), _studio_name())))
         if fresh_:
 
             try:

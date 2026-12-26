@@ -29,11 +29,11 @@ SLUGS = [s for s, _, _ in STEPS]
 
 WALK = ["business"]
 FINISH = [
-    ("profile", "contact details and home location", None),
+    ("profile", "profile", None),
     ("shoot", "what you shoot", "shoot"),
     ("money", "payments and terms", "money"),
     ("tax", "taxes", "tax"),
-    ("documents", "documents", "documents"),
+    ("documents", "ownership and law", "documents"),
     ("galleries", "online galleries", "galleries"),
 ]
 SAFER_WORDS = "Your backups are on the same disk as your studio. Move them somewhere safer."
@@ -107,6 +107,8 @@ def backups_share_disk(cfg=None):
 def write_storage(cfg):
     VW.write_config(cfg)
 
+ALLOW_DOC = "https://github.com/lumenaureum/lumenaureum/blob/main/docs/where-it-runs.md#which-addresses-may-connect"
+FOLDERS_DOC = "https://github.com/lumenaureum/lumenaureum/blob/main/docs/where-it-runs.md#folders-outside-the-container"
 PROVIDERS = {
     "sftp.dreamhost": dict(name="DreamHost", root="{d}/g", keymode="password", where=(
         "In your DreamHost panel, the SFTP Users & Files page: Login info shows the user name and the server's name,"
@@ -123,8 +125,11 @@ PROVIDERS = {
         "Turn on SSH access in your Bluehost account first: it is off on shared plans.",
         "The user name and password are your cPanel ones, and Host is your website's name.")),
     "local.drive": dict(name="A drive you plug in", where=(
+        "On a Mac or Windows PC with Docker Desktop, the app can't see a drive you plug in until the drive is mounted"
+        " into the app's container. Do that first, then come back here.",
         "Plug the drive into the computer this app runs on, and type the folder on it where backups go.",
-        "Leave it plugged in: backups go there every day.")),
+        "Leave it plugged in: backups go there every day."),
+        doc=("How to mount a drive: Folders outside the container", FOLDERS_DOC)),
     "sftp.nas": dict(name="Your NAS", where=(
         "Turn on your NAS's SFTP service in its control panel's file services settings, and make a user with a"
         " shared folder for backups.",
@@ -158,6 +163,8 @@ def provider_of(c):
         return next((k for k in CLOUDS if PROVIDERS[k]["name"] == name), "")
     if c.get("type") == "sftp" and str(c.get("host") or "").lower().rstrip(".").endswith(".dreamhost.com"):
         return "sftp.dreamhost"
+    if c.get("type") == "local" and c.get("drive"):
+        return "local.drive"
     return ""
 
 def cloud_name(c):
@@ -191,12 +198,12 @@ def sealed_left_words(was, now):
         return ""
     return (f"{n} sealed file{'s are' if n != 1 else ' is'} still on your previous web host {host_label(was)}. "
             f"{'Their collect links keep' if n != 1 else 'Its collect link keeps'} working there, and Lumen Aureum "
-            "can't check or remove them from the new host. Remove them there once their collect ends, or switch back "
+            "can't check or remove them from the new host. Remove them there once their collect links end, or switch back "
             "to that host to have Lumen Aureum remove them. " + SEALED_UNCONFIRMED)
 
 SEALED_UNCONFIRMED = ("If you can't confirm they are gone from the earlier host, replace the delivery (make a new "
                       "sealed file and send its new letter) or tell the client not to use the old link.")
-SEALED_FIRST_HISTORY = "Sealed file taken off the previous web host {host} before the switch, as you chose in Setup"
+SEALED_FIRST_HISTORY = "Sealed file taken off the previous web host {host} before the switch, as you chose in Settings, Online galleries"
 
 def sealed_on(cfg):
 
@@ -278,7 +285,10 @@ def backend_from_form(f, prefix, old=None):
     t, _, preset = f.get(prefix + "type", "").partition(".")
     pv = PROVIDERS.get(f"{t}.{preset}", {}) if preset else {}
     if t == "local":
-        return {"type": "local", "path": f.get(prefix + "path", "").strip()}
+        c = {"type": "local", "path": f.get(prefix + "path", "").strip()}
+        if preset == "drive":
+            c["drive"] = True
+        return c
     if t == "sftp":
         c = {"type": "sftp", "host": f.get(prefix + "host", "").strip(), "user": f.get(prefix + "user", "").strip(),
              "key_file": f.get(prefix + "key_file", "").strip(), "root": f.get(prefix + "root", "").strip()}
@@ -321,7 +331,8 @@ def conn_rows(c, gallery=False):
     c = c or {}
     t = c.get("type")
     if t == "local":
-        return [("Kind", "A web server at home" if gallery else "A folder on this machine or a mounted share"),
+        return [("Kind", "A web server at home" if gallery else PROVIDERS["local.drive"]["name"] if c.get("drive")
+                 else "A folder on this machine or a mounted share"),
                 ("Folder", c.get("path", ""))]
     if t == "sftp":
         port = f":{c['port']}" if c.get("port") else ""
@@ -371,11 +382,11 @@ def _put(**kv):
     finally:
         con.close()
 
-def test_backend(cfg, init_local=False, keep=True, seen=None):
+def test_backend(cfg, init_local=False, keep=True, seen=None, web=False):
 
     made = []
     try:
-        return _test_backend(cfg, init_local, made, seen)
+        return _test_backend(cfg, init_local, made, seen, web)
     finally:
         if not keep:
             for path in reversed(made):
@@ -384,7 +395,7 @@ def test_backend(cfg, init_local=False, keep=True, seen=None):
                 except OSError:
                     pass
 
-def _test_backend(cfg, init_local, made, seen=None):
+def _test_backend(cfg, init_local, made, seen=None, web=False):
 
     if not cfg:
         return "Nothing chosen."
@@ -406,13 +417,21 @@ def _test_backend(cfg, init_local, made, seen=None):
             if not p or not os.path.isabs(p):
                 return "Give the full path of a folder, starting with /."
             if init_local and not os.path.exists(p) and os.path.isdir(os.path.dirname(p.rstrip("/"))):
-                os.mkdir(p, 0o700)
+
+                try:
+                    os.mkdir(p, 0o700)
+                except OSError:
+                    return f"Lumen Aureum can't make the folder {p}. Check the folder name."
+                if web:
+                    os.chmod(p, 0o711)
                 made.append(p)
             if init_local and os.path.isdir(p) and not os.path.isfile(os.path.join(p, B.LocalBackend.MARKER)):
                 if any(os.scandir(p)):
                     return "That folder already has files in it. Pick an empty folder, or one used by Lumen Aureum before."
                 B.LocalBackend.init_root(p)
                 made.append(os.path.join(p, B.LocalBackend.MARKER))
+                if web:
+                    os.chmod(os.path.join(p, B.LocalBackend.MARKER), 0o600)
             elif not os.path.isdir(p):
                 if os.path.exists("/.dockerenv") or os.environ.get("LUMENAUREUM_BUILD"):
                     return ("That folder doesn't exist inside the app's container. A folder on your machine must be mounted"
@@ -502,7 +521,7 @@ def plain_error(e, cfg):
     if isinstance(e, (TimeoutError, ConnectionRefusedError)) or type(e).__name__ in ("NoValidConnectionsError", "gaierror"):
         return "Can't reach that server."
     import errtext
-    return errtext.named(e)
+    return errtext.plain(e)
 
 def unknown_host(c):
 
@@ -527,8 +546,11 @@ def first_contact(c):
     return None, dict(host_key=line, fp=fp)
 
 def first_contact_message(c):
+
     return (f"First connection to {c['host']}. Check that the key fingerprint shown below matches the one your host"
-            " gives, tick Trust this server, and test again.")
+            " gives, tick Trust this server, and test again. Hosts usually list it in their help pages about SSH or"
+            " SFTP, or on the server's page in their panel. If yours doesn't show one, ask their support for the"
+            " server's SSH key fingerprint before you tick Trust this server.")
 
 SECRET_FIELDS = ("primary_secret_key", "secondary_secret_key", "gallery_secret_key", "gallery_password")
 STEP_PREFIXES = {"storage": ("primary_", "secondary_"), "galleries": ("gallery_",)}
@@ -771,9 +793,14 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
         try:
             res = hostcheck.capabilities(open_host(gh), base, live())
         except Exception as e:
-            res = dict(at=time.strftime("%Y-%m-%d %H:%M"), kind="unreachable", version="", detail=errtext.words(e),
-                       htaccess=None, features=[(k_, l_, False, "the host couldn't be checked") for k_, l_ in hostcheck.FEATURES])
+            res = hostcheck.not_checked(errtext.words(e))
         put(gallery_host_caps=json.dumps(dict(fp=fingerprint_of(gh), setup=res, now=res, checked=time.time())))
+        plugin_checks = app.config.get("plugin_host_checks")
+        if plugin_checks:
+            try:
+                plugin_checks()
+            except Exception:
+                app.logger.exception("web host check: plugins")
         return res
 
     @app.post("/setup/galleries/app-key", endpoint="setup_gallery_app_key")
@@ -1289,7 +1316,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 return {"ok": False, "message": why}
             return {"ok": False, "host_key": got["host_key"], "fingerprint": got["fp"], "message": first_contact_message(c)}
         msg = test_backend(c, init_local=which in ("primary", "secondary", "gallery") and request.form.get(which + "_init") == "1",
-                           keep=False)
+                           keep=False, web=which == "gallery")
         if not msg and which == "primary" and c.get("type") == "local" and same_disk(c.get("path", ""), str(VW.CFG_PATH.parent)):
             return {"ok": False, "message": "Works, but it's on the same disk as your data: one failure loses both."}
         return {"ok": not msg, "message": msg or "Connected: a test file was written, read back, and removed."}
@@ -1354,17 +1381,18 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             settled_ = (step_ in d_) if step_ else bool(get("business_email"))
             if settled_ or key_ in l_:
                 continue
-            out.append(dict(key=key_, text=f"Finish your studio: {words_}", link=FINISH_LINKS[key_](),
-                            verb=f"Set up {words_}", skip=url_for("setup_later", key=key_)))
+
+            out.append(dict(key=key_, text=words_[:1].upper() + words_[1:], link=FINISH_LINKS[key_](),
+                            verb="Set up", skip=url_for("setup_later", key=key_)))
         cfg = VW.config()
         st_ = conn_status().get("primary")
         if not (st_ and st_.get("ok")):
-            out.append(dict(key="backups", text="Your backups have no place yet. Choose where they go.",
+            out.append(dict(key="backups", text="Your backups aren't set up yet. Choose where they go.",
                             link=url_for("setup_step", step="storage"), verb="Choose where backups go", skip=None))
         elif backups_share_disk(cfg):
             out.append(dict(key="backups", text=SAFER_WORDS, link=url_for("setup_step", step="storage"),
                             verb="Move your backups", skip=None,
-                            sub="Photos are copied there once it is somewhere safer." if cfg.get("fast_default") else ""))
+                            sub="Until you do, your photos are not backed up." if cfg.get("fast_default") else ""))
         return out
 
     app.config["studio_todo"] = studio_todo
@@ -1376,7 +1404,7 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
         words_ = dict((k_, w_) for k_, w_, _ in FINISH).get(key) or abort(404)
         put(finish_skipped=json.dumps(sorted(later() | {key})))
         audit(f"Skipped Finish your studio: {words_}")
-        fs["notice"] = f"Skipped. The defaults stay; change {words_} any time in Settings."
+        fs["notice"] = f"Skipped. The defaults stay. Change them any time in Settings, {words_[:1].upper() + words_[1:]}."
         return redirect(url_for("home"))
 
     app.config.setdefault("ep_words", {})["setup_later"] = "Skipped a Finish your studio item"
@@ -1538,18 +1566,26 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             if not methods:
                 return "Pick at least one way clients can pay."
             kv["PAYMENT_METHODS"] = methods
+            for k_, unit_ in (("DELIVERY_UNIT", f.get("delivery_unit")), ("EVENT_DELIVERY_UNIT", f.get("event_delivery_unit"))):
+                kv[k_] = unit_ if unit_ in C.DAY_UNITS else getattr(C, k_)
             kv["NET_TERMS_TYPES"] = [t for t in C.SESSION_TYPES if f.get("bal_" + t) == "after" or f.get("net_" + t)]
             kv["BEFORE_TYPES"] = [t for t in C.SESSION_TYPES if f.get("bal_" + t) == "before"]
             if "deposit_word" in f:
                 w_ = f.get("deposit_word", "")
                 if " ".join(w_.split()) and not C.clean_deposit_word(w_) and " ".join(w_.split()).lower() != "deposit":
-                    return "Call the deposit: letters, spaces, and hyphens only, up to 30."
+                    return "Your word for the deposit can have only letters, spaces, and hyphens, up to 30."
                 put(deposit_word=C.clean_deposit_word(w_))
             save_rules(**kv)
             put(mileage_rate=rate, quote_term_days=term)
             for k_ in ("pay_details", "bank_details"):
                 if k_ in f:
                     put(**{k_: f.get(k_, "")})
+            if "payment_link" in f:
+                v_ = f.get("payment_link", "").strip()
+                if v_ and not _app().clean_payment_link(v_):
+                    return ("Payment link: type the whole address of your payment page, starting with https://"
+                            " (for example https://square.link/u/yourpage).")
+                put(payment_link=v_)
             return None
         if step == "tax":
             err_ = save_taxes_form(f, get, put)
@@ -1598,19 +1634,28 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 save_rules(**kv)
                 return None
             if f.get("gallery_type"):
-                gh = backend_from_form(f, "gallery_", cfg.get("gallery_host") or cfg.get("gallery_host_off"))
+                old_ = cfg.get("gallery_host") or cfg.get("gallery_host_off") or {}
+                if request.args.get("replace"):
+                    old_ = {k: v for k, v in old_.items() if k != "password"}
+                gh = backend_from_form(f, "gallery_", old_)
                 if (gh or {}).get("type") not in ("sftp", "local"):
                     return NO_S3_GALLERIES
+                if gh["type"] == "sftp" and not gh["host"]:
+                    return "Type the Host first. Your web host lists it with your login."
                 from plugins.gallery import folder_names, studio_page_clash
                 clash = studio_page_clash(gh, f.get("gallery_base_url", ""), in_use=folder_names(
                     cfg.get("gallery_host") or cfg.get("gallery_host_off"), get("gallery_base_url", "")))
                 if clash:
                     return clash
+                from plugins.gallery import folder_address_mismatch
+                odd_ = folder_address_mismatch(gh, f.get("gallery_base_url", ""))
+                if odd_:
+                    return odd_
                 msg = offer_trust([("Web host: ", "gallery_", gh)])
                 if msg:
                     return msg
                 seen = []
-                msg = test_backend(gh, init_local=f.get("gallery_init") == "1", seen=seen)
+                msg = test_backend(gh, init_local=f.get("gallery_init") == "1", seen=seen, web=True)
                 if msg:
                     offer_changed_key("gallery_", seen)
                     return "Web host: " + msg
@@ -1618,6 +1663,11 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 if not base.startswith("https://"):
                     return ("The web address of the gallery folder must start with https://. Clients' browsers open the"
                             " encrypted photos only over https, so the folder's web server needs a certificate.")
+                import hostcheck
+                why_ = hostcheck.address_problem(base)
+                if why_:
+                    return (f"The gallery address wasn't saved: {why_}. Use the address clients open, such as"
+                            " https://example.com/g/.")
 
                 from plugins.gallery import copy_of, copy_words, name_local_host, setup_host
                 con_ = connect()
@@ -1639,8 +1689,8 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 import netsec
                 first_words_ = ""
                 if first_ and first_[0]:
-                    first_words_ = (f"{first_[0]} sealed file{'s were' if first_[0] != 1 else ' was'} taken off the "
-                                    "previous web host first (History says so).")
+                    first_words_ = (f"{first_[0]} sealed file{'s were' if first_[0] != 1 else ' was'} removed from the "
+                                    "previous web host first (see History).")
                 warn_ = " ".join(w_ for w_ in (netsec.only_here_words(base), copy_words(twin), first_words_,
                                                sealed_left_words(was_host, cfg.get("gallery_host"))) if w_)
                 if warn_:
@@ -1682,15 +1732,15 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
         if step == "shoot":
             preset_keys = {t["key"] for pr in C.PRESETS.values() for t in pr["types"]}
             have = {t["key"] for t in C.TYPES}
-            chosen = [k for k, pr in C.PRESETS.items() if all(t["key"] in have for t in pr["types"])] \
-                if "shoot" in done() or rules().get("TYPES") else []
+
+            chosen = [k for k, pr in C.PRESETS.items() if all(t["key"] in have for t in pr["types"])]
             return dict(get=get, rules=C.current_rules(), types=C.SESSION_TYPES, presets=C.PRESETS, chosen=chosen, fv=form_value, fc=form_ticked,
                         custom=[t for t in C.TYPES if t["key"] not in preset_keys])
         if step == "tax":
             return dict(get=get, rules=C.current_rules(), types=C.SESSION_TYPES, taxes=_app().taxes_list(),
                         fv=form_value, fc=form_ticked)
         r = dict(C.current_rules())
-        base = dict(get=get, rules=r, types=C.SESSION_TYPES, fv=form_value, fc=form_ticked, owner_name="", **extra_)
+        base = dict(get=get, rules=r, types=C.SESSION_TYPES, fv=form_value, fc=form_ticked, owner_name="", allow_doc=ALLOW_DOC, **extra_)
 
         base.update(primary_saved=cfg.get("primary"), secondary_saved=cfg.get("secondary"), gallery_saved=cfg.get("gallery_host"))
         if step in STEP_PREFIXES:
@@ -1736,7 +1786,8 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
             base.update(site_top=dict(
                 words=SITE_TOP_WORDS, help=SITE_TOP_HELP, names=sorted(WEB_TOP_NAMES),
                 saved=at_site_top(cfg.get("gallery_host"), get("gallery_base_url", "")),
-                typed=request.method == "POST" and bool(request.form.get("gallery_type")) and at_site_top(
+                typed=request.method == "POST" and bool(request.form.get("gallery_type")) and (
+                    gal.get("type") != "sftp" or bool(gal.get("host"))) and at_site_top(
                     gal, request.form.get("gallery_base_url", ""))))
             go_on =(url_for("setup_step", step=SLUGS[SLUGS.index("galleries") + 1])
                      if request.args.get("go") and not complete() and "galleries" in done() else "")

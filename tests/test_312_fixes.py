@@ -36,10 +36,10 @@ def test_312a_a_sent_agreement_that_changed_says_so_and_is_sent_again(studio):
     doc = c.get(f"/session/{sid}/agreement", environ_base=E).get_data(as_text=True)
     line = by_id(doc, "doc-changed")
     assert line is not None and "Changed since you sent it" in line.words(), parse(doc).words()[:400]
-    assert "the date" in line.words() and "how the files go" in line.words()
+    assert "the date" in line.words() and "how the files are delivered" in line.words()
     page = c.get(page_of(sid), environ_base=E).get_data(as_text=True)
     hint = by_id(page, "agreement-changed")
-    assert hint is not None and "the date and how the files go" in hint.words() and "Send it again" in hint.words()
+    assert hint is not None and "the date and how the files are delivered" in hint.words() and "Send it again" in hint.words()
 
     form = next(f for f in parse(doc).iter() if f.tag == "form" and "marksent" in f.cls())
     c.post(form.get("action").replace("&amp;", "&"), data={"back": f"/session/{sid}/agreement"}, environ_base=E)

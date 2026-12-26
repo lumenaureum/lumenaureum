@@ -97,7 +97,7 @@ def test_edit_save_stays_on_the_same_document_with_send_available(browser, env):
         p.locator("#wording-here-text").fill(NEW)
         p.evaluate("window.scrollTo({top: 120, behavior: 'instant'})")
         y0 = p.evaluate("scrollY")
-        p.get_by_role("button", name="Save this wording").click()
+        p.locator("form[data-doc-wording]").get_by_role("button", name="Save", exact=True).click()
         p.locator(".doc-saved").wait_for()
         assert p.evaluate("window.__stay") == 1
         assert p.url == BASE + "/session/1/agreement"

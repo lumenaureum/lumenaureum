@@ -5,10 +5,11 @@ import sys
 from datetime import date, timedelta
 
 import pytest
+from latens_arca import absoluta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from clockpin import freeze_clock
-from helpers import fresh_modules, signed_in_client
+from helpers import client_export_data, fresh_modules, signed_in_client
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 E = {"REMOTE_ADDR": "127.0.0.1"}
@@ -89,18 +90,18 @@ def test_setting_it_asks_once_then_sets_it_with_a_ten_word_passphrase_and_a_hist
         assert bad.lower() not in block.lower(), bad
 
 def test_the_passphrase_is_ten_words_for_a_sealed_file_and_five_for_a_gallery(env):
-    import arca
     from plugins import gallery as G
-    ten = {arca.new_passphrase() for _ in range(20)}
+    ten = {absoluta.new_passphrase() for _ in range(20)}
     five = {G.suggest_codeword() for _ in range(20)}
     assert len(ten) == 20 and len(five) == 20
     assert all(len(w.split(" ")) == 10 and set(w.split(" ")) <= G.CODEWORD_SET for w in ten)
     assert all(len(w.split(" ")) == 5 and G.codeword_made(w) for w in five)
-    assert arca.ARCA_WORDS == 10 and G.CODEWORD_PICKS == 5
+    assert absoluta.WORDS == 10 and G.CODEWORD_PICKS == 5
     assert not any(G.codeword_made(w) for w in ten)
-    src = open(os.path.join(ROOT, "plugins", "gallery.py"), encoding="utf-8").read()
-    body = src.split("def suggest_codeword(", 1)[1].split("\ndef ", 1)[0]
-    assert "secrets.choice(CODEWORD_WORDS)" in body and "random." not in body
+    import inspect
+    from latens_arca import passphrase
+    body = inspect.getsource(passphrase.new_passphrase)
+    assert "secrets.choice(WORDS)" in body and "random." not in body
 
 def _gallery(A, sid):
     run(A, "INSERT INTO galleries (session_id, key) VALUES (?, 'k')", (sid,))
@@ -231,9 +232,9 @@ def test_the_client_export_never_carries_the_passphrase(env):
     hid, sid = new_session(A)
     set_arca(c, sid)
     word = one(A, "SELECT arca_word_ref FROM sessions WHERE id=?", (sid,))[0]
-    body = c.get(f"/client/{hid}/export.json", environ_base=E).get_data(as_text=True)
+    data = client_export_data(c, hid, environ_base=E)
+    body = json.dumps(data)
     assert word not in body and "arca_word_ref" not in body
-    data = json.loads(body)
     assert data["sessions"] and all("arca_word_ref" not in s_ for s_ in data["sessions"])
 
 def test_a_recently_deleted_sessions_kept_rows_in_the_export_carry_no_passphrase(env):
@@ -244,8 +245,7 @@ def test_a_recently_deleted_sessions_kept_rows_in_the_export_carry_no_passphrase
     c.post(f"/session/{sid}/delete", environ_base=E)
     assert not one(A, "SELECT 1 FROM sessions WHERE id=?", (sid,))
     assert word in one(A, "SELECT data FROM deleted_sessions WHERE session_id=?", (sid,))[0]
-    body = c.get(f"/client/{hid}/export.json", environ_base=E).get_data(as_text=True)
-    assert word not in body
+    assert word not in json.dumps(client_export_data(c, hid, environ_base=E))
 
 def test_purge_removes_the_passphrase_at_once(env, monkeypatch):
     A, c, _ = env

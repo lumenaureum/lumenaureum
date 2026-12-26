@@ -25,15 +25,19 @@
   .bar .ui-note { font-size: 13.5px; color: var(--mute); }
   .bar .ui-note[role=status] { color: #4f6b42; font-weight: 600; }
   .bar .noemail { flex-wrap: wrap; }
+  .bar #quote-left { flex: 1 1 100%; text-align: center; }   
   .bar .noemail input { max-width: 100%; }
   .bar .marksent.asking .ui-btn { background: #4f6b42; border-color: #4f6b42; color: #fff; }
   .bar > [data-close] { margin-left: 4px; }
   @media (max-width: 640px) { body > .bar { padding: 8px 10px; gap: 6px; justify-content: flex-start; position: relative; }
+    .bar #quote-left { text-align: left; }
     
     .bar .ui-btn, .bar a.ui-btn { padding: 8px 9px; font-size: 14px; } .bar .ui-chip { padding: 2px 8px; font-size: 12px; white-space: nowrap; } .bar > [data-close] { margin-left: 0; }
     .bar .ui-docbar > .ui-note, .bar .ui-docbar > .since { flex: 1 1 100%; }
     
-    body > .bar > .ui-note { flex: 1 1 100%; order: -1; }
+    body > .bar > .ui-note, .bar #doc-attach { flex: 1 1 100%; order: -1; }
+    
+    body > .bar .sent { order: -2; } body > .bar:has(.sent) #doc-attach { flex: 1 1 215px; }
     .bar .ui-more { position: static; } .bar .ui-more-pop { left: 10px; right: 10px; top: 100%; width: auto; max-width: none; } }
   }
 </style>
@@ -52,7 +56,7 @@
 {%- set dl_ %}<a class="ui-btn ui-btn-{{ 'primary' if not send else 'quiet' }}" href="{{ pdf_url }}" download data-did-output>Download PDF</a>{% endset -%}
 {%- set primary_ -%}
   {{ before }}
-  {%- if send and send.to %}<a class="ui-btn ui-btn-primary" href="{{ send.mailto }}" data-did-output data-sends title="Opens a draft to {{ send.to }} in your mail app with the document's key facts.">Email it</a>
+  {%- if send and send.to %}<a class="ui-btn ui-btn-primary" href="{{ send.mailto }}" data-did-output data-sends title="Opens a draft to {{ send.to }} in your mail app with the document's key facts.">Email it</a> {{ dl_ }} <span class="ui-note" id="doc-attach">The email has no attachment. Download the PDF and attach it.</span>
   {%- elif send %}<form method="post" action="{{ url_for('contact_email', sid=send.sid) }}" class="ui-action noemail"><input type="hidden" name="back" value="{{ send.back }}"><span>No email on file:</span> <input type="email" name="email" placeholder="add one" required maxlength="200" aria-label="Their email"><button class="ui-btn ui-btn-primary">Save email</button></form>
   {%- else %}{{ dl_ }}{% endif -%}
   {%- if send and (send.task or send.mark_url) %}<form method="post" action="{{ send.mark_url or url_for('task_toggle', tid=send.task) }}" class="ui-action marksent"><input type="hidden" name="back" value="{{ send.back }}"><input type="hidden" name="set" value="1">{% if send.changed %}<span class="ui-note" id="doc-changed">{{ send.changed }}</span> {% elif send.mark_url %}<span class="ui-note">Not marked sent yet.</span> {% endif %}<span class="ask">Did you send it?</span> <button class="ui-btn ui-btn-quiet">Mark sent</button></form>
@@ -60,7 +64,8 @@
   {{ after }}
 {%- endset -%}
 {%- set items_ = [] -%}
-{%- if send %}{% set _ = items_.append(dl_) %}{% endif -%}
+
+{%- if send and not send.to %}{% set _ = items_.append(dl_) %}{% endif -%}
 {%- set print_ %}<a class="ui-btn ui-btn-quiet" href="#" data-print data-did-output>Print</a>{% endset %}{% set _ = items_.append(print_) -%}
 {%- if send and send.sms %}{% set sms_ %}<a class="ui-btn ui-btn-quiet" href="{{ send.sms }}" data-did-output data-sends title="Opens a text to {{ send.phone }} with the document's key facts">Text it</a>{% endset %}{% set _ = items_.append(sms_) %}{% endif -%}
 
@@ -77,23 +82,26 @@
 
 {%- set bind_ = 'These terms also go on your quotes and agreements.' if what == 'price list' else 'Once signed, this may be binding on you and your client.' -%}
 {%- set bind_read_ = 'these terms also go on your quotes and agreements.' if what == 'price list' else 'once signed, it may bind you and your client.' -%}
-<div class="draft"><b>SAMPLE wording, not yet reviewed by you.</b> {{ bind_ }} Read every line and make it fit your business and where you work before you use it.{% set wh_ = wording_here(approve.doc, approve.type) if approve and not pdf else none %}{% if review and not wh_ %} <a href="{{ review }}" target="_blank">Edit and review this {{ what }} &rsaquo;</a>{% endif %}
+<div class="draft"><b>SAMPLE wording, not yet reviewed by you.</b> {{ bind_ }} Read every line and make it fit your business and where you work before you use it.{% set wh_ = wording_here(approve.doc, approve.type) if approve and not pdf else none %}{% if review and not wh_ and not printable %} <a href="{{ review }}" target="_blank">Edit and review this {{ what }} &rsaquo;</a>{% endif %}
 {%- if approve and not pdf %} <form method="post" action="{{ url_for('doc_review', doc=approve.doc) }}" class="approve" data-confirm="Approve this wording as it is? Approving counts as your review: the document is final, stops printing SAMPLE, and is yours on every document that uses it. Read it first: {{ bind_read_ }}"><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">{% if approve.type %}<input type="hidden" name="type" value="{{ approve.type }}">{% endif %}<button class="ui-btn ui-btn-primary">Approve this wording</button></form>{% endif %}
 {%- if wh_ %}
 {% call ui.fold('Edit the wording', id='wording-here', cls='wording-here', always=true) %}
 <form method="post" action="{{ url_for('wording_edit_here', doc=wh_.doc) }}" data-doc-wording data-confirm="Save this wording? Saving counts as your review: the document is final, stops printing SAMPLE, and is yours on every document that uses it. {{ bind_read_[0]|upper ~ bind_read_[1:] }}"><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">{% if wh_.type %}<input type="hidden" name="type" value="{{ wh_.type }}">{% endif %}
 <label for="wording-here-text" class="scope">{{ wh_.scope }}</label>
 <textarea id="wording-here-text" name="text" rows="18" maxlength="20000" spellcheck="true" required>{{ wh_.text }}</textarea>
-<div class="row"><button class="ui-btn ui-btn-primary">Save this wording</button></div></form>{% endcall %}
+<div class="row"><button class="ui-btn ui-btn-primary">Save</button></div></form>{% endcall %}
 {%- endif %}</div>
 {%- endmacro %}
 
 
-{% macro sample_prices(sched_id, pdf=False) -%}
-{%- if sched_id and not prices_approved(sched_id) -%}
-{%- set why_ = "These are the starter prices that came with the app. Approving them makes them your prices: every quote prints them as yours from now on." -%}
-<div class="draft"><b>SAMPLE prices, not yet approved by you.</b>{% if pdf %} {{ why_ }}{% else %}{{ help(why_) }}{% endif %}
-{%- if not pdf %} <form method="post" action="{{ url_for('fees_approve', sched_id=sched_id) }}" class="approve" data-confirm="Approve these prices as they are? Approving counts as your review: they are final, stop printing SAMPLE, and print as your prices on every quote from now on."><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}"><button class="ui-btn ui-btn-primary">Approve these prices</button></form>{% endif %}</div>
+{% macro sample_prices(sched_id, pdf=False, sample=none, terms=False) -%}
+
+
+{%- if sched_id and (not prices_approved(sched_id) if sample is none else sample) -%}
+{%- set why_ = "These are the starter prices that came with the app. Approving them makes them your prices: every quote prints them as yours from now on." if prices_starter(sched_id) else "These are your prices, not yet approved. Approving them makes them final: every quote prints them as yours, without SAMPLE, from now on." -%}
+{%- set ap_ = price_approval(sched_id) if not pdf else none -%}
+<div class="draft"><b>SAMPLE prices{{ ' and terms' if terms }}, not yet approved by you.</b>{% if pdf %} {{ why_ }}{% else %}{{ help(why_) }}{% endif %}
+{%- if ap_ %}{% if ap_.terms and not terms and not printable %} <a href="{{ url_for('fees_view', sched_id=sched_id) }}#terms" target="_blank">See the prices and the terms on your price list &rsaquo;</a>{% endif %} <form method="post" action="{{ url_for('fees_approve', sched_id=sched_id) }}" class="approve" data-confirm="{{ ap_.ask }}"><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">{% for k_, v_ in ap_.fields.items() %}<input type="hidden" name="{{ k_ }}" value="{{ v_ }}">{% endfor %}<button class="ui-btn ui-btn-primary">{{ ap_.label }}</button></form>{% endif %}</div>
 {%- endif -%}
 {%- endmacro %}
 

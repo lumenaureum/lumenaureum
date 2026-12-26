@@ -5,7 +5,7 @@
 {% macro today_do(do, back, kind='quiet') -%}
 {%- set a = do.a -%}
 {%- if a.mail and a.post and not a.preview -%}{{ uim.mail_action(a.post, a.mail, a.verb, back, kind, fields=a.fields) }}
-{%- elif a.confirm and a.post -%}{{ ui.action(a.post, a.verb, a.fields or {}, back, kind, confirm=a.confirm) }}
+{%- elif a.confirm and a.post and not a.form -%}{{ ui.action(a.post, a.verb, a.fields or {}, back, kind, confirm=a.confirm) }}
 {%- else -%}{{ ui.step_action(a, back, kind, menu=false) }}{%- endif -%}
 
 {%- if a.also %}{{ ui.action(a.also.post, a.also.verb, a.also.fields or {}, back, 'quiet') }}{% endif -%}
@@ -53,7 +53,7 @@
   <span class="ui-tline-face" aria-hidden="true"><span class="ms s-next">mail</span></span>
   <span class="ui-tline-main">
     <span class="ui-tline-who"><b class="ui-tline-name">{{ i_.name }}</b> {{ ui.chip('New', 'attention') }} <span class="ui-tline-stage">Website inquiry, {{ i_.received }}, to add or mark spam</span></span>
-    <small class="ui-todo-line">{% if i_.email %}{{ i_.email }}{% endif %}{% if i_.phone %}{{ ' &middot; '|safe if i_.email }}{{ i_.phone }}{% endif %}</small>
+    <small class="ui-todo-line">{% if i_.email %}{{ i_.email }}{% endif %}{% if i_.phone %}{{ ' &middot; '|safe if i_.email }}{{ i_.phone|phone }}{% endif %}</small>
     <small class="ui-todo-line">Kind of session: {{ i_.type_label or 'Not sure yet' }}{% if i_.date %}, preferred date {{ nice(i_.date) or i_.date }}{% endif %}</small>
     {% if i_.message %}<small class="ui-todo-line ui-todo-detail">{{ i_.message }}</small>{% endif %}
     {% if i_.cut %}<small class="ui-todo-line">The message was longer than {{ cut }} characters; only the first {{ cut }} were kept.</small>{% endif %}

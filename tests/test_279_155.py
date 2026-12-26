@@ -27,7 +27,7 @@ def test_busy_is_not_counted(owner, monkeypatch):
     A, c = owner
     import auth
 
-    def busy(pw):
+    def busy(pw, **kw):
         raise auth.Busy()
     monkeypatch.setattr(auth, "unwrap_password_limited", busy)
     th = A.app.config["auth_throttle"]
@@ -40,7 +40,7 @@ def test_busy_is_not_counted(owner, monkeypatch):
 def test_wrong_passwords_still_lock(owner, monkeypatch):
     A, c = owner
     import auth
-    monkeypatch.setattr(auth, "unwrap_password_limited", lambda pw: None)
+    monkeypatch.setattr(auth, "unwrap_password_limited", lambda pw, **kw: None)
     th = A.app.config["auth_throttle"]
     for _ in range(auth.MAX_FAILS):
         post(c)
@@ -50,11 +50,11 @@ def test_busy_between_wrong_passwords_adds_nothing(owner, monkeypatch):
     A, c = owner
     import auth
     th = A.app.config["auth_throttle"]
-    monkeypatch.setattr(auth, "unwrap_password_limited", lambda pw: None)
+    monkeypatch.setattr(auth, "unwrap_password_limited", lambda pw, **kw: None)
     for _ in range(auth.MAX_FAILS - 1):
         post(c)
 
-    def busy(pw):
+    def busy(pw, **kw):
         raise auth.Busy()
     monkeypatch.setattr(auth, "unwrap_password_limited", busy)
     for _ in range(3):

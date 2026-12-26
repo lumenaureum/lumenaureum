@@ -2,7 +2,6 @@ import base64
 import hashlib
 import io
 import os
-import shutil
 import socket
 import subprocess
 import time
@@ -11,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from latens_arca import asset
 
 from helpers_tools import need_tool
 
@@ -206,8 +206,7 @@ def php_site(tmp_path):
     (site / "inquiries").mkdir(parents=True)
     from plugins import studio_page as S
     (site / "inquiry.php").write_text(S.inquiry_php_source("cd" * 16, WORK, S.kid_hex(FIXED_KEY[1])))
-    shutil.copyfile(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins", "sealed_assets",
-                                 "sealed.php"), site / "sealed.php")
+    (site / "sealed.php").write_bytes(asset("sealed.php"))
     (site / "_t.php").write_text("<?php $_SERVER['REMOTE_ADDR'] = $_SERVER['HTTP_X_T_ADDR'] ?? $_SERVER['REMOTE_ADDR'];"
                                  " include __DIR__ . '/inquiry.php';\n")
     port = _free_port()

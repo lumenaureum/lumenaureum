@@ -17,13 +17,15 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import NamedTuple
 
+from latens_arca import asset
+
+NETWORK = ["studio web host", "previous web hosts"]
 _HERE = Path(__file__).resolve().parent
 _REPO = _HERE.parent
 _DATA = Path(os.environ.get("CRM_DB", _REPO / "data" / "crm.db")).parent
 SITE_ROOT = Path(os.environ.get("CRM_SITE_ROOT", _DATA / "site"))
 FONTS = _HERE / "gallery_assets" / "fonts"
 ASSETS = _HERE / "studio_assets"
-SEALED_ASSETS = _HERE / "sealed_assets"
 THEME_FONTS = {"elegant": "cormorant-garamond.woff2", "script": "great-vibes.woff2"}
 
 DISPLAY_EDGE = 1100
@@ -51,8 +53,8 @@ CREDIT_HTML = ('<a id="la" href="https://lumenaureum.org" rel="noopener">'
 class SiteProblem(ValueError):
     pass
 
-NO_S3_WORDS = ("The studio page needs a web host that runs PHP. Cloud storage (S3) no longer hosts galleries or the "
-               "studio page: connect a web host in Setup, Online galleries.")
+NO_S3_WORDS = ("Cloud storage (S3) no longer hosts galleries or the studio page: connect a web host in Settings, Online "
+               "galleries.")
 
 class Conflict(SiteProblem):
 
@@ -424,12 +426,12 @@ INQ_FORM = """{% if form_off %}<p class="note">Preview: sending is off. The form
   data-thanks="Thanks. Your inquiry is on its way to {{ owner }}." data-fail="It couldn't be sent just now.{% if email %} Please write to {{ email }} instead.{% endif %}">
   <div class="two"><p><label for="inq-name">Your name</label><input id="inq-name" name="name" maxlength="200" autocomplete="name" required></p>
   <p><label for="inq-email">Email</label><input id="inq-email" name="email" type="email" maxlength="254" autocomplete="email"></p></div>
-  <div class="two"><p><label for="inq-phone">Phone <span>(optional)</span></label><input id="inq-phone" name="phone" type="tel" maxlength="40" autocomplete="tel"></p>
+  <div class="two"><p><label for="inq-phone">Phone</label><input id="inq-phone" name="phone" type="tel" maxlength="40" autocomplete="tel"></p>
   <p><label for="inq-date">Preferred date <span>(optional)</span></label><input id="inq-date" name="date" type="date" min="{{ year }}-01-01" max="2100-12-31"></p></div>
   <p><label for="inq-type">What kind of session</label><select id="inq-type" name="type"><option value="">Not sure yet</option>{% for k, l in form.types %}<option value="{{ k }}">{{ l }}</option>{% endfor %}<option value="other">Other (explain below)</option></select></p>
   <p><label for="inq-message">Message</label><textarea id="inq-message" name="message" rows="6" maxlength="3000"></textarea></p>
   <p class="hp" aria-hidden="true"><label for="inq-website">Leave this empty</label><input id="inq-website" name="website" tabindex="-1" autocomplete="off"></p>
-  <p class="send"><button type="submit">Send</button> <span class="sub">Name, and an email or a phone number, please.</span></p>
+  <p class="send"><button type="submit">Send</button> <span class="sub">Please give your name, and an email or a phone number.</span></p>
   <p class="sub">What you send is used only to answer your inquiry. It is not sold or added to a mailing list.</p>
 </form>
 <p id="inq-msg" role="status" hidden></p>
@@ -627,7 +629,7 @@ PAGE = """<!doctype html>
 <footer>
   <div id="contact"><span>{{ owner }}</span>{% if email %}<span><a href="mailto:{{ email }}">{{ email }}</a></span>{% endif %}{% if phone %}<span><a href="tel:{{ phone_link }}">{{ phone }}</a></span>{% endif %}</div>
 {% if address %}  <div id="addr">{{ address }}</div>
-{% endif %}  <div id="rights">&copy; {{ year }} {{ owner }}. All rights reserved.</div>
+{% endif %}  <div id="rights">&copy; {{ year }} {{ owner.rstrip('.') }}. All rights reserved.</div>
 {% if credit %}  {{ credit | safe }}
 {% endif %}</footer>
 {% endif %}</body>
@@ -780,7 +782,7 @@ def build_site(out_dir, conf, photos):
         if form:
             put("assets/inquiry.js", inq_js)
             if not form_off:
-                put("sealed.php", (SEALED_ASSETS / "sealed.php").read_text())
+                put("sealed.php", asset("sealed.php").decode())
                 put("inquiry.php", inquiry_php_source(inq.get("salt") or secrets.token_hex(16), form["work"],
                                                       inq.get("kid") or kid_hex(inq["key"]), bool(inq.get("shared"))))
                 put(f"{INQ_DIR}/.htaccess", (ASSETS / "inquiries.htaccess").read_text())
@@ -866,6 +868,8 @@ INQ_RATE = ".rate.php"
 INQ_HOUSE = (".rate", INQ_RATE, "index.html")
 INQ_MIN_MS = 3000
 INQ_WORK = 17
+INQ_SETS = ("1.8.0", "1.9.0")
+PAGE_OLD = "Your studio page online was made by an earlier version of Lumen Aureum."
 INQ_FORGET = "sender=NULL, contact_id=NULL, log_id=NULL"
 INQ_KEPT_DETAIL = "(sender IS NOT NULL OR contact_id IS NOT NULL OR log_id IS NOT NULL)"
 INQ_SHOW = 50
@@ -911,15 +915,15 @@ def inquiry_php_source(salt, work=INQ_WORK, kid="", shared=False):
 
 def kid_hex(public_b64):
 
-    import sealed
-    return sealed.kid_of(base64.urlsafe_b64decode(public_b64 + "=" * (-len(public_b64) % 4))).hex()
+    from latens_arca import signata
+    return signata.kid_of(base64.urlsafe_b64decode(public_b64 + "=" * (-len(public_b64) % 4))).hex()
 
 def inquiry_keys(pem):
 
-    import sealed
+    from latens_arca import signata
     import studiokey
     k = studiokey.load(pem)
-    return {sealed.kid_of(studiokey.public_raw(k)): k}
+    return {signata.kid_of(studiokey.public_raw(k)): k}
 
 def new_inquiry_key():
 
@@ -934,23 +938,23 @@ def inquiry_public(pem):
 
 def seal_inquiry(public_b64, fields):
 
-    import sealed
+    from latens_arca import signata
     site_raw = base64.urlsafe_b64decode(public_b64 + "=" * (-len(public_b64) % 4))
     fields = dict(fields)
     if "id" not in fields:
         fields["id"] = secrets.token_hex(16)
     elif fields["id"] is None:
         del fields["id"]
-    return sealed.seal_studio("inquiry", site_raw, json.dumps(fields).encode())
+    return signata.seal_studio("inquiry", site_raw, json.dumps(fields).encode())
 
 def open_inquiry(keys, blob):
 
-    import sealed
+    from latens_arca import signata
     if not isinstance(blob, (bytes, bytearray)) or len(blob) > INQ_MAX:
         raise ValueError("not an inquiry")
     try:
         km = inquiry_keys(keys) if isinstance(keys, str) else keys
-        data = json.loads(sealed.open_studio("inquiry", km, bytes(blob)))
+        data = json.loads(signata.open_studio("inquiry", km, bytes(blob)))
     except Exception as e:
         raise ValueError("not an inquiry") from e
     if not isinstance(data, dict) or data.get("v") != 1:
@@ -1061,7 +1065,7 @@ def site_target(gallery_cfg, gallery_base):
         parent, _, last = pre.rpartition("/")
         cfg["prefix"] = parent
     else:
-        raise SiteProblem("The web host isn't one the studio page knows.")
+        raise SiteProblem("The studio page can't use this web host.")
     if not last:
         raise SiteProblem("Your galleries are at the top of your web host, so there is no room for the studio page "
                           "above them. Galleries need their own folder, such as g/.")
@@ -1241,43 +1245,43 @@ SETTINGS_PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with cont
     moves to Today. -#}
 {{ ui.page_head('Studio page') }}
 {% if request.args.get('saved') %}<p class="ok-msg" style="color:var(--gold)">Saved.</p>{% endif %}
-{#- the switches and ticks save on their own, with Undo; the typed words save on Save the
-    words; Upload, while there are unsaved words or descriptions, says Save and put online and saves them first, so what
+{#- the switches and ticks save on their own, with Undo; the typed words save on
+    Save; Upload, while there are unsaved words or descriptions, says Save and put online and saves them first, so what
     goes online is what is on the screen. Every other action here saves them first too, so none is lost. -#}
 <div data-ui-save-first="#words, #photos form[data-sp-desc], #sp-widget-sites">
 <form method="post" action="{{ url_for('studio_page_switch') }}" class="ui-sec f" style="max-width:720px" data-ui-autosave data-ui-autosave-reload>
-  <p style="font-size:13px;margin:0">A small public website in the look of your galleries: photos you pick, an About page, and an inquiry form. It goes up only when you press Upload.{{ help("It goes to your web host, in the folder above your galleries, which stay as they are. No tracking, and nothing loaded from anywhere else.") }}</p>
+  <p style="font-size:13px;margin:0">A small public website in the look of your galleries: photos you pick, an About page, and an inquiry form. It goes online only when you press Upload.{{ help("It goes to your web host, in the folder above your galleries, which stay as they are. No tracking, and nothing loaded from anywhere else.") }}</p>
   <label class="row" style="gap:6px"><input type="checkbox" id="sp-use" name="use" value="1" data-no-keep {{ 'checked' if on }}>Use the studio page</label>
   <noscript><div><button class="ui-btn ui-btn-quiet">Save</button></div></noscript>
 </form>
 {% if on %}
 <form method="post" action="{{ url_for('studio_page_save') }}" class="ui-sec f" style="max-width:720px" id="words"><input type="hidden" name="shows_apart" value="1">
-  <h2 class="ui-sec-title">Words</h2>
+  <h2 class="ui-sec-title">Text</h2>
   <div class="f2"><div><label class="l" for="sp-name">Name at the top</label><input id="sp-name" name="site_name" maxlength="120" value="{{ v.site_name }}" placeholder="{{ d.name }}"></div>
     <div><label class="l" for="sp-tag">Line under the name</label><input id="sp-tag" name="site_tagline" maxlength="{{ L.tag }}" value="{{ v.site_tagline }}" placeholder="Photographer · Your town"></div></div>
   <div><label class="l" for="sp-intro">One line about your work, under your name on the home page</label><input id="sp-intro" name="site_intro" maxlength="{{ L.intro }}" value="{{ v.site_intro }}" placeholder="Portraits · Families · Weddings"></div>
   <div><label class="l" for="sp-desc">Short description, for search results and link previews</label><input id="sp-desc" name="site_description" maxlength="{{ L.desc }}" value="{{ v.site_description }}"></div>
   <div><label class="l" for="sp-about">About</label><textarea id="sp-about" name="site_about" rows="12" maxlength="{{ L.about }}">{{ v.site_about }}</textarea>
-    <div class="sub" style="font-size:12.5px;margin-top:4px">A blank line starts a new paragraph; the first one is shown larger. A line starting with ## is a small heading. A link: [words](https://example.com). Leave it empty for no About page.</div></div>
+    <div class="sub" style="font-size:12.5px;margin-top:4px">A blank line starts a new paragraph; the first one is shown larger. A line starting with ## is a small heading. A link: [text](https://example.com). Leave it empty for no About page.</div></div>
   <div class="sub" style="font-size:13px">Contact: {% if contact %}{{ contact | join(' · ') }}{% else %}<span class="mute">none yet</span>{% endif %}. These come from {{ ui.go(url_for('settings_view', tab='profile'), 'Settings, Profile') }}</div>
   {#- ticks: each saves on its own (the sp-show form below), never with the words -#}
   <div class="row" style="gap:18px;flex-wrap:wrap">
     <label class="row" style="gap:6px"><input type="checkbox" id="sp-phone" form="sp-show" data-no-keep name="site_show_phone" value="1" {{ 'checked' if v.site_show_phone != '0' }}>Show the phone number</label>
-    <label class="row" style="gap:6px"><input type="checkbox" id="sp-address" form="sp-show" data-no-keep name="site_show_address" value="1" {{ 'checked' if v.site_show_address != '0' }}>Show the mailing address</label>
+    <label class="row" style="gap:6px"><input type="checkbox" id="sp-address" form="sp-show" data-no-keep name="site_show_address" value="1" {{ 'checked' if v.site_show_address == '1' }}>Show the mailing address</label>
     <label class="row" style="gap:6px"><input type="checkbox" id="sp-inq" form="sp-show" data-no-keep name="site_inquiries" value="1" {{ 'checked' if v.site_inquiries != '0' }}>An inquiry form</label>
-    <label class="row" style="gap:6px" id="sp-llms"><input type="checkbox" id="sp-llms-on" form="sp-show" data-no-keep name="site_llms" value="1" {{ 'checked' if v.site_llms != '0' }}>A summary for modern search tools (llms.txt){{ help("A short text file that modern search tools read: your studio name, the line under it, the start of About, where you work, and the site's pages with how to send an inquiry. Only what the site already shows; never a gallery.") }}</label></div>
-  <div class="sub" style="font-size:12.5px">The inquiry form is sealed in the visitor's browser so only this app can read it; your web host keeps it until the app collects it and adds it as a new inquiry. It needs a host that runs PHP (SFTP web hosting); elsewhere the Contact page shows your email instead.</div>
+    <label class="row" style="gap:6px" id="sp-llms"><input type="checkbox" id="sp-llms-on" form="sp-show" data-no-keep name="site_llms" value="1" {{ 'checked' if v.site_llms != '0' }}>A summary for AI assistants (llms.txt){{ help("A short text file that AI assistants read: your studio name, the line under it, the start of About, where you work, and the site's pages with how to send an inquiry. Only what the site already shows; never a gallery.") }}</label></div>
+  <div class="sub" style="font-size:12.5px">The inquiry form is sealed in the visitor's browser so only this app can read it; your web host keeps it until the app collects it and adds it as a new inquiry. If your web host can't take it, the Contact page shows your email instead.</div>
   <div><label class="l" for="sp-bg">Background</label><select id="sp-bg" name="site_bg">{% for c_, l_ in backgrounds %}<option value="{{ c_ }}"{{ ' selected' if v.site_bg == c_ }}>{{ l_ }}</option>{% endfor %}</select>
     <div class="sub" style="font-size:12.5px;margin-top:4px">The font and colors follow your {{ ui.go(url_for('settings_view', tab='branding') ~ '#gallery-look', "client galleries' look") }}</div></div>
   {%- set own_accent_ = v.site_accent|length == 7 %}
-  <div><span class="l" id="sp-accent-l">Accent color{{ help("The thin lines and underlines on your studio page, and the Book a session button you can paste on another website. The button's words are white or dark, whichever reads clearly on it.") }}</span>
+  <div><span class="l" id="sp-accent-l">Accent color{{ help("The thin lines and underlines on your studio page, and the Book a session button you can paste on another website. The button's text is white or dark, whichever reads clearly on it.") }}</span>
     {{ seg('site_accent_own', [('0', 'Gold'), ('1', 'Your own')], '1' if own_accent_ else '0', by='sp-accent-l') }}
     <input type="color" name="site_accent" value="{{ v.site_accent if own_accent_ else '#b8862f' }}" aria-label="Your own accent color" data-show-if="site_accent_own=1"></div>
   <div class="row" style="gap:10px;flex-wrap:wrap"><label class="row" style="gap:6px"><input type="checkbox" id="sp-mark" form="sp-show" data-no-keep name="site_mark" value="1" {{ 'checked' if v.site_mark != '0' }}>Copyright mark on each photo</label>
     <label class="l" for="sp-markname" style="margin:0">Name in the mark</label><input id="sp-markname" name="site_mark_name" maxlength="80" value="{{ v.site_mark_name }}" placeholder="{{ d.owner }}" style="width:220px"></div>
   <div class="sub" style="font-size:12.5px">Small, in the bottom-left corner: &copy; {{ d.year }} {{ v.site_mark_name or d.owner }}, the year each photo first goes online.</div>
-  <noscript><div><button class="ui-btn ui-btn-quiet" form="sp-show">Save the ticks</button></div></noscript>
-  <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save the words</button>{{ sui.unsaved() }}</div>
+  <noscript><div><button class="ui-btn ui-btn-quiet" form="sp-show">Save</button></div></noscript>
+  <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save</button>{{ sui.unsaved() }}</div>
 </form>
 <form method="post" action="{{ url_for('studio_page_show') }}" id="sp-show" data-ui-autosave hidden></form>
 
@@ -1290,7 +1294,7 @@ SETTINGS_PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with cont
     <div class="ui-photo-body">
       <form method="post" action="{{ url_for('studio_page_photo', pid=p.id) }}" class="ui-form-row" data-sp-desc>
         <input name="alt" maxlength="{{ L.alt }}" value="{{ p.alt }}" aria-label="What the photo shows (for people who can't see it)" placeholder="What it shows" class="ui-grow">
-        <button class="ui-btn ui-btn-quiet" name="do" value="alt">Save the description</button></form>
+        <button class="ui-btn ui-btn-quiet" name="do" value="alt">Save description</button></form>
       <div class="ui-mute" style="font-size:12.5px">{% if p.source == 'session' %}{{ p.who }}: {{ p.name }}{% if p.problem %} <span class="ui-late">{{ p.problem }}</span>{% endif %}{% else %}Your upload: {{ p.name }}{% endif %}{% if not p.alt %} {{ ui.chip("No description yet: people who can't see the photo get nothing", 'attention') }}{% endif %}</div>
       <form method="post" action="{{ url_for('studio_page_photo', pid=p.id) }}" class="ui-form-row">
         <button class="ui-btn ui-btn-quiet" name="do" value="up" aria-label="Move {{ p.name }} up"{{ ' disabled' if loop.first }}>&uarr; Up</button><button class="ui-btn ui-btn-quiet" name="do" value="down" aria-label="Move {{ p.name }} down"{{ ' disabled' if loop.last }}>&darr; Down</button>
@@ -1325,14 +1329,14 @@ SETTINGS_PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with cont
 </div>
 
 {#- the inquiry form in a frame on a website made elsewhere. Off to start with. -#}
-<div style="max-width:720px">{% call sui.section('Use the inquiry form on another website', id='widget', help_text="For a website you made elsewhere (Squarespace, WordPress, Showit, and the like). Paste the code into a page there and it shows this inquiry form. The form itself comes from your web host, and what a visitor types is sealed in their browser before it leaves, so the other website can't read it. Inquiries arrive here just as they do from the Contact page.") %}
+<div style="max-width:720px">{% call sui.section('Inquiry form on another website', id='widget', help_text="For a website you made elsewhere (Squarespace, WordPress, Showit, and the like). Paste the code into a page there and it shows this inquiry form. The form itself comes from your web host, and what a visitor types is sealed in their browser before it leaves, so the other website can't read it. Inquiries arrive here just as they do from the Contact page.") %}
   <form method="post" action="{{ url_for('studio_page_widget') }}" id="sp-widget-on" data-ui-autosave data-ui-autosave-reload><input type="hidden" name="what" value="switch">
     {{ sui.switch('site_widget', 'Show the inquiry form on another website', widget.on, 'Gives you a short piece of code to paste into a page of that website.', id='sp-widget', autosave=true) }}
     <noscript>{{ sui.save_bar('sp-widget-on', 'Save', sticky=false) }}</noscript>
   </form>
   {% if widget.on %}
   <form method="post" action="{{ url_for('studio_page_widget') }}" id="sp-widget-how" data-ui-autosave data-ui-autosave-reload><input type="hidden" name="what" value="button">
-    <label class="row" style="gap:6px"><input type="checkbox" id="sp-widget-button" name="site_widget_button" value="1" data-no-keep {{ 'checked' if widget.button }}>Show a {{ widget.words }} button instead of the whole form</label>
+    <label class="row" style="gap:6px"><input type="checkbox" id="sp-widget-button" name="site_widget_button" value="1" data-no-keep {{ 'checked' if widget.button }}>Show a &quot;{{ widget.words }}&quot; button instead of the whole form</label>
     <p class="sui-hint">{% if widget.button %}The button opens the form in a tab of its own, on your web host.{% else %}The whole form shows inside the page of your other website.{% endif %}</p>
     <noscript>{{ sui.save_bar('sp-widget-how', 'Save', sticky=false) }}</noscript>
   </form>
@@ -1341,7 +1345,7 @@ SETTINGS_PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with cont
     {{ sui.field('site_widget_sites', 'Your other website', widget.sites, type='textarea', rows=2, placeholder='example.com',
                  help="Only the websites listed here can show the form; anywhere else, browsers refuse it. The www. version of each is allowed too. https:// only.",
                  hint='One address per line, up to ' ~ widget.max ~ '.') }}
-    {{ sui.save_bar('sp-widget-sites', 'Save the addresses', sticky=false, unsaved=true) }}
+    {{ sui.save_bar('sp-widget-sites', 'Save addresses', sticky=false, unsaved=true) }}
   </form>
   {% endif %}
   {% if widget.need %}<p class="sui-hint">{{ widget.need }}</p>
@@ -1354,43 +1358,43 @@ SETTINGS_PAGE = """{% extends "base.html" %}{% import "_ui.html" as ui with cont
 {% endif %}
 
 {% if review %}<div class="card f" style="max-width:720px" id="inquiries-on-today">
-  <p style="font-size:13px;margin:0">{{ review|length }} website inquir{{ 'y waits' if review|length == 1 else 'ies wait' }} for you on <a href="{{ url_for('home') }}#inquiries">Today</a>, where you add each one or mark it as spam.</p>
+  <p style="font-size:13px;margin:0">{{ review|length }} website inquir{{ 'y waits' if review|length == 1 else 'ies wait' }} for you on <a href="{{ url_for('home') }}#inquiries">your Today page</a>, where you add each one or mark it as spam.</p>
 </div>
 {% endif %}
-{% if on or n_files or earlier %}<div class="ui-sec f" style="max-width:720px" id="publish">
+{% if on or n_files or earlier %}<div class="ui-sec f" style="max-width:720px" id="publish" data-refresh>
   {% if on %}<h2 class="ui-sec-title">Preview and upload</h2>
   {% if no_alt %}<p style="font-size:13px;margin:0;color:var(--amber, #b07a12)">{{ no_alt }} photo{{ '' if no_alt == 1 else 's' }} on the page {{ 'has' if no_alt == 1 else 'have' }} no description. Add a few words saying what each shows ({{ ui.go('#photos', 'Photos') }}), for people who can't see them.</p>{% endif %}
   {% if problem %}<p style="font-size:13px;margin:0;color:var(--amber, #b07a12)">{{ problem }}</p>
   {% else %}<p style="font-size:13px;margin:0">Your site: <b>{{ site_url }}</b>, with your galleries at {{ site_url }}{{ folder }}/.</p>{% endif %}
-  {% if inq_old %}<p id="inq-old" style="font-size:13px;color:var(--amber, #b07a12)">The inquiry form on your web host is from an earlier version of Lumen Aureum and seals with the studio's older key. Press Upload to put up the current form, which uses the newer key. What the earlier form already sent still opens.</p>{% endif %}
+  {% if inq_old %}<p id="inq-old" style="font-size:13px;color:var(--amber, #b07a12)">{{ page_old_words }} Press Upload to bring it up to date.</p>{% endif %}
   <div class="ui-btnrow">
     <form method="post" action="{{ url_for('studio_page_preview_build') }}" target="_blank" class="ui-action" data-ui-save-first="#words, #photos form[data-sp-desc], #sp-widget-sites" data-ui-save-first-ask><button class="ui-btn ui-btn-quiet">Preview the site</button></form>
-    {% if not problem %}<form method="post" action="{{ url_for('studio_page_upload') }}" class="ui-action" data-confirm="Put the studio page online at {{ site_url }}? It is built fresh first. Your galleries aren't touched."><button class="ui-btn ui-btn-primary"{{ ' disabled' if busy }} data-ui-dirty-label="Save and put online">Upload</button></form>{% endif %}
+    {% if not problem %}<form method="post" action="{{ url_for('studio_page_upload') }}" class="ui-action" data-confirm="Put the studio page online at {{ site_url }}? It is built fresh first. Your galleries aren't touched." data-busy-says="Uploading..."><button class="ui-btn ui-btn-primary"{{ ' disabled' if busy }} data-ui-dirty-label="Save and put online">Upload</button></form>{% endif %}
   </div>
   {% else %}<h2 class="ui-sec-title">Your site is still online</h2>
   <p style="font-size:13px;margin:0">The studio page is switched off, but the files it put on your web host{% if site_url %} ({{ site_url }}){% endif %} are still there{% if inq_live %}, and so is its inquiry form: what visitors send is still collected{% endif %}. {{ 'Take them down below.' if problem else 'Take the site down to remove them.' }}</p>
   {% if problem %}<p style="font-size:13px;margin:0;color:var(--amber, #b07a12)">{{ problem }} Until then, each web host the studio page put files on is listed here.</p>{% endif %}
   {% endif %}
-  <div class="sub" style="font-size:13px" role="status">{% if busy %}{{ job.label or 'Working' }}{% if job.total %}: {{ job.done }} of {{ job.total }}{% endif %}
+  <div class="sub" style="font-size:13px" role="status">{% if busy %}<b id="sp-job">{{ job_label }}</b><span hidden data-poll-up="{{ url_for('studio_page_status') }}" data-label="sp-job"></span>
     {% elif state == 'awaiting' %}On hold. Press {{ 'Upload' if on else 'Take the site down' }} again to try again.
     {% elif state == 'awaiting_back' %}On hold. Press Put the old files back again to try again.
     {% elif state == 'error' %}<span style="color:var(--red)">{{ error }}</span>
     {% elif state == 'up' %}Online since {{ nice(up_at) }}{% if n_files %} ({{ n_files }} files){% endif %}.
     {% elif state == 'down' %}Taken down {{ nice(up_at) }}.
     {% else %}Not online yet.{% endif %}{% if note %} {{ note }}{% endif %}</div>
-  {% if on and state == 'error' and theirs and not busy and not problem %}<form method="post" action="{{ url_for('studio_page_replace') }}" class="ui-btnrow" id="replace-theirs" data-confirm="Replace these {{ theirs|length }} file{{ '' if theirs|length == 1 else 's' }} on your web host with the studio page's own? Lumen Aureum keeps a copy of each old file first, so you can put them back.">{% for n_ in theirs %}<input type="hidden" name="name" value="{{ n_ }}">{% endfor %}<button class="ui-btn ui-btn-quiet">Replace these files</button></form>{% endif %}
+  {% if on and state == 'error' and theirs and not busy and not problem %}<form method="post" action="{{ url_for('studio_page_replace') }}" class="ui-btnrow" id="replace-theirs" data-confirm="{% if theirs|length == 1 %}Replace this file on your web host with the studio page's own? Lumen Aureum keeps a copy of the old file first, so you can put it back.{% else %}Replace these {{ theirs|length }} files on your web host with the studio page's own? Lumen Aureum keeps a copy of each old file first, so you can put them back.{% endif %}">{% for n_ in theirs %}<input type="hidden" name="name" value="{{ n_ }}">{% endfor %}<button class="ui-btn ui-btn-quiet">{{ 'Replace this file' if theirs|length == 1 else 'Replace these files' }}</button></form>{% endif %}
   {% for k_ in kept %}<div class="row" style="gap:8px;flex-wrap:wrap" id="kept-{{ k_.id }}"><span class="grow" style="font-size:13px">Replaced {{ nice(k_.at) }}: {{ k_.n }} file{{ '' if k_.n == 1 else 's' }} your web host had before ({{ k_.names }}). Lumen Aureum keeps a copy of {{ 'it' if k_.n == 1 else 'each' }}.</span>
     {% if not busy %}<form method="post" action="{{ url_for('studio_page_put_back') }}" class="inline" data-confirm="Put the {{ k_.n }} old file{{ '' if k_.n == 1 else 's' }} back on your web host? {{ 'It replaces' if k_.n == 1 else 'They replace' }} the studio page's own file{{ '' if k_.n == 1 else 's' }} of the same name{{ '' if k_.n == 1 else 's' }}, and Lumen Aureum stops counting {{ 'it' if k_.n == 1 else 'them' }} as its own."><input type="hidden" name="kept" value="{{ k_.id }}"><button class="ui-btn ui-btn-quiet">Put the old files back</button></form>{% endif %}</div>{% endfor %}
   {% for s_ in stale %}<div class="row" style="gap:8px;flex-wrap:wrap"><span class="grow" style="font-size:13px;color:var(--amber, #b07a12)">{{ s_.name }} is a photo its client no longer allows{% if s_.edited %}. It was changed on your web host since it went up, so an upload or a take-down leaves it there: delete it on your host, or remove it here{% else %}{{ ': press Upload to take it off' if on else ': take the site down to remove it' }}{% endif %}.</span>
     {% if s_.edited and not busy %}<form method="post" action="{{ url_for('studio_page_remove_file') }}" class="inline" data-confirm="Remove {{ s_.name }} from your web host, whatever was changed in it there?"><input type="hidden" name="name" value="{{ s_.name }}"><button class="ui-btn ui-btn-quiet">Remove it anyway</button></form>{% endif %}</div>{% endfor %}
   {% for h_ in earlier %}<div class="row" style="gap:8px;flex-wrap:wrap"><span class="grow" style="font-size:13px;color:var(--amber, #b07a12)">{% if problem %}On {{ h_.label }}: {{ h_.n }} file{{ '' if h_.n == 1 else 's' }} the studio page put there{% else %}Left on an earlier web host, {{ h_.label }}: {{ h_.n }} file{{ '' if h_.n == 1 else 's' }} the studio page put there before your web host settings changed to another place{% endif %}{% if h_.stale %}, among them {{ h_.stale|map(attribute='name')|join(', ') }}: {{ 'client photos their clients no longer allow' if h_.stale|length > 1 else 'a client photo its client no longer allows' }}{% endif %}.{% if not h_.known %} Its settings aren't known here: delete the files on that host yourself.{% endif %}</span>
     {% if not busy %}{% if h_.known %}<form method="post" action="{{ url_for('studio_page_take_down_earlier') }}" class="inline" data-confirm="Remove the studio page's files from {{ h_.label }}? Only the files Lumen Aureum put there are removed, and only while they are as it put them."><input type="hidden" name="host" value="{{ h_.fp }}"><button class="ui-btn ui-btn-quiet">Take down there</button></form>{% endif %}
-    {% if not problem %}<form method="post" action="{{ url_for('studio_page_forget_host') }}" class="inline" data-confirm="Forget {{ h_.label }} and its list of files? Do this only when that host is gone for good: nothing is removed from it, and Today stops reminding about it."><input type="hidden" name="host" value="{{ h_.fp }}"><button class="ui-btn ui-btn-quiet">Gone for good</button></form>{% endif %}{% endif %}</div>
+    {% if not problem %}<form method="post" action="{{ url_for('studio_page_forget_host') }}" class="inline" data-confirm="Forget {{ h_.label }} and its list of files? Do this only when that host is gone for good: nothing is removed from it, and you won't be reminded about it again."><input type="hidden" name="host" value="{{ h_.fp }}"><button class="ui-btn ui-btn-quiet">Gone for good</button></form>{% endif %}{% endif %}</div>
     {% for s_ in h_.stale if s_.edited and h_.known and not busy %}<div class="row" style="gap:8px"><span class="grow" style="font-size:13px">{{ s_.name }} on {{ h_.label }} was changed there since it went up, so taking down leaves it.</span><form method="post" action="{{ url_for('studio_page_remove_file') }}" class="inline" data-confirm="Remove {{ s_.name }} from {{ h_.label }}, whatever was changed in it there?"><input type="hidden" name="name" value="{{ s_.name }}"><input type="hidden" name="host" value="{{ h_.fp }}"><button class="ui-btn ui-btn-quiet">Remove it anyway</button></form></div>{% endfor %}{% endfor %}
   {% if inq_live or (on and inq_on and n_files) %}<form method="post" action="{{ url_for('studio_page_inquiries') }}" class="row" style="gap:8px">
-    <span class="grow sub" style="font-size:13px">{% if inq_at %}Inquiries last collected {{ inq_at }}{% if inq_note %}: {{ inq_note }}{% endif %}.{% else %}Inquiries from the form are collected every {{ inq_min }} minutes.{% endif %}</span>
+    <span class="grow sub" style="font-size:13px">{% if inq_at %}Inquiries last collected {{ moment(inq_at) }}{% if inq_note %}: {{ inq_note }}{% endif %}.{% else %}Inquiries from the form are collected every {{ inq_min }} minutes.{% endif %}</span>
     <button class="ui-btn ui-btn-quiet">Check for inquiries</button></form>{% endif %}
-  {% if n_files and not busy %}<form method="post" action="{{ url_for('studio_page_take_down') }}" data-confirm="Remove the studio page from your web host? Only the files Lumen Aureum put there are removed; your galleries and anything else stay."><button class="ui-btn ui-btn-quiet">Take the site down</button></form>{% endif %}
+  {% if n_files and not busy %}<form method="post" action="{{ url_for('studio_page_take_down') }}" data-confirm="Remove the studio page from your web host? Only the files Lumen Aureum put there are removed; your galleries and anything else stay." data-busy-says="Taking it down..."><button class="ui-btn ui-btn-quiet">Take the site down</button></form>{% endif %}
 </div>
 {% endif %}
 </div>
@@ -1662,7 +1666,8 @@ def register(ctx):
                         t for t in (setting("site_tagline").strip(), setting("site_intro").strip()) if t),
                     about=setting("site_about"), email=email if re.fullmatch(r"[^\s\"'<>\\=;&?#%]{1,64}@[^\s\"'<>\\=;&?#%@]+\.[^\s\"'<>\\=;&?#%@]+", email) else "",
                     phone=setting("business_phone").strip() if setting("site_show_phone") != "0" else "",
-                    address=addr if setting("site_show_address") != "0" else "",
+
+                    address=addr if setting("site_show_address") == "1" else "",
                     site_url=site_url, site_path=urlsplit(site_url).path if site_url else "/",
                     logo=base64.b64decode(logo) if logo else None, palette=settings_io.palette(bg),
                     dark=settings_io.is_dark(bg), font=look["gallery_font"], credit=setting("credit_off") != "1",
@@ -1711,11 +1716,11 @@ def register(ctx):
         button = setting("site_widget_button") == "1"
         need = ""
         if setting("site_inquiries") == "0":
-            need = "It shows the studio page's inquiry form, which is off: tick An inquiry form under Words."
+            need = "It shows the studio page's inquiry form, which is off: tick An inquiry form under Text."
         elif problem:
             need = "It goes online with the studio page, which can't go to your web host yet (see Preview and upload)."
         elif not site_cfg:
-            need = "It needs a web host that runs PHP, as the inquiry form does."
+            need = "It needs a web host first: connect one in Settings, Online galleries."
         elif not sites and not button:
             need = "Add the address of your other website: only the websites listed here can show the form."
         owner = (setting("studio_name") or setting("business_name") or setting("photographer_name") or "").strip()
@@ -1732,7 +1737,7 @@ def register(ctx):
             sites, bad = widget_sites(clip(f.get("site_widget_sites", ""), 2000))
             put_setting("site_widget_sites", "\n".join(sites))
             if bad:
-                _fs.setdefault("field_errors", {})["site_widget_sites"] = "Not added: " + " ".join(
+                _fs.setdefault("field_errors", {})["site_widget_sites"] = "These were left out: " + " ".join(
                     b_ if b_.endswith(".") else b_ + "." for b_ in bad[:4])
                 _fs.modified = True
             return redirect(url_for("studio_page", saved="sp-widget-sites") + "#widget")
@@ -1802,12 +1807,12 @@ def register(ctx):
                                       favicon=bool(setting("site_favicon")), problem=problem, site_url=site_url, folder=folder,
                                       review=review_rows(),
                                       no_alt=sum(1 for p_ in photos if p_["id"] in ok_ids and not (p_["alt"] or "").strip()),
-                                      busy=JOB.get("state") == "running", job=JOB, state=setting("site_state"),
+                                      busy=busy(), job_label=job_label(), state=setting("site_state"),
                                       error=setting("site_error"), up_at=setting("site_at"), n_files=n_files, stale=stale,
                                       earlier=earlier, theirs=theirs_shown(fp) if fp else [],
                                       kept=kept_rows(fp) if fp else [],
                                       note=setting("site_note"), inq_on=setting("site_inquiries") != "0",
-                                      inq_live=form_online(), inq_old=form_outdated(), inq_cut=INQ_CUT, types=form_types(),
+                                      inq_live=form_online(), inq_old=page_outdated(), page_old_words=PAGE_OLD, inq_cut=INQ_CUT, types=form_types(),
                                       inq_at=setting("site_inq_at"), inq_note=inq_note_now(), inq_min=INQ_CHECK_MIN)
 
     back = lambda anchor="": url_for("studio_page") + anchor
@@ -1875,7 +1880,8 @@ def register(ctx):
               (secrets.token_hex(8), "own", nm, data, next_sort(), datetime.now().isoformat(timespec="seconds")))
             added += 1
         if bad:
-            _fs["notice"] = "Not added (a JPEG or PNG photo is needed): " + ", ".join(bad[:6])
+            _fs["notice"] = "These need a JPEG or PNG photo, so they weren't added: " + ", ".join(bad[:6]) + (
+                f" and {len(bad) - 6} more" if len(bad) > 6 else "")
         if not added:
             _g.refused = True
         return redirect(back("#photos"))
@@ -1904,7 +1910,7 @@ def register(ctx):
               (secrets.token_hex(8), "session", sid, fid, f["name"], next_sort(), datetime.now().isoformat(timespec="seconds")))
             used += 1
         if refused:
-            _fs["notice"] = "Not added: " + "; ".join(refused[:6])
+            _fs["notice"] = "These weren't added: " + "; ".join(refused[:6])
             _fs["notice_refused"] = True
             _g.refused = not (len(ids) > len(refused))
         return redirect(url_for("studio_page", **({"from": sid} if s else {})) + "#photos")
@@ -2362,6 +2368,27 @@ def register(ctx):
     def left_out_note(skipped):
         return ("Left out: " + "; ".join(f"{r['name']} ({why})" for r, why in skipped[:5]) + ".") if skipped else ""
 
+    def busy():
+        return JOB.get("state") in ("starting", "running")
+
+    def job_label():
+        j_ = dict(JOB)
+        return (j_.get("label") or "Working") + (f": {j_.get('done', 0)} of {j_['total']}" if j_.get("total") else "")
+
+    def launch(work, args, name, label):
+
+        with LOCK:
+            if busy():
+                return
+            JOB.clear()
+            JOB.update(state="starting", done=0, total=0, label=label, error="")
+        threading.Thread(target=work, args=args, name=name, daemon=True).start()
+
+    @app.get("/settings/studio-page/status", endpoint="studio_page_status")
+    def studio_page_status():
+
+        return {"upload": "uploading" if busy() else "idle", "up_label": job_label()}
+
     def do_upload(stamp):
 
         import logging
@@ -2375,6 +2402,7 @@ def register(ctx):
         try:
             with app.app_context():
                 if READY.get("stamp") != stamp:
+                    JOB.update(state="done")
                     return
                 if not (SITE_ROOT / "ready" / "index.html").is_file():
                     raise SiteProblem("The site built for this upload is gone (the app was locked). Press Upload again.")
@@ -2496,7 +2524,7 @@ def register(ctx):
         from flask import g as _g
         if not on():
             abort(404)
-        if JOB.get("state") == "running":
+        if busy():
             _g.refused = True
             return redirect(back("#publish"))
         try:
@@ -2543,7 +2571,7 @@ def register(ctx):
                            summary=f"Publish the studio page ({len(built.files)} public files) to {site_url}"[:200]):
             put_setting("site_state", "awaiting")
             return redirect(back("#publish"))
-        threading.Thread(target=do_upload, args=(stamp,), name="studio-page-upload", daemon=True).start()
+        launch(do_upload, (stamp,), "studio-page-upload", "Uploading the studio page")
         return redirect(back("#publish"))
 
     def do_take_down():
@@ -2591,7 +2619,7 @@ def register(ctx):
     @app.post("/settings/studio-page/take-down", endpoint="studio_page_take_down")
     def studio_page_take_down():
         from flask import g as _g
-        if JOB.get("state") == "running":
+        if busy():
             _g.refused = True
             return redirect(back("#publish"))
         try:
@@ -2606,7 +2634,7 @@ def register(ctx):
                            summary=f"Take the studio page down from its web host ({n_down} files)"):
             put_setting("site_state", "awaiting")
             return redirect(back("#publish"))
-        threading.Thread(target=do_take_down, name="studio-page-down", daemon=True).start()
+        launch(do_take_down, (), "studio-page-down", "Taking the studio page down")
         return redirect(back("#publish"))
 
     def do_put_back(kid):
@@ -2679,7 +2707,7 @@ def register(ctx):
         from flask import g as _g
         kid = request.form.get("kept", "")
         rec = q("SELECT * FROM studio_kept WHERE id=? AND put_back IS NULL", (kid,), one=True) if kid.isdigit() else None
-        if not rec or JOB.get("state") == "running":
+        if not rec or busy():
             _g.refused = True
             return redirect(back("#publish"))
         try:
@@ -2694,7 +2722,7 @@ def register(ctx):
                            summary=f"Put an earlier studio page back online ({n} public files) at {site_url}"[:200]):
             put_setting("site_state", "awaiting_back")
             return redirect(back("#publish"))
-        threading.Thread(target=do_put_back, args=(rec["id"],), name="studio-page-put-back", daemon=True).start()
+        launch(do_put_back, (rec["id"],), "studio-page-put-back", "Putting the old files back")
         return redirect(back("#publish"))
 
     def place_of(fp):
@@ -2778,8 +2806,7 @@ def register(ctx):
     def studio_page_remove_file():
         from flask import g as _g
         name, at = request.form.get("name", ""), asked_host()
-        if JOB.get("state") == "running" or not any(r_["name"] == name and (at is None or r_["host_fp"] == at)
-                                                    for r_ in stale_photos()):
+        if busy() or not any(r_["name"] == name and (at is None or r_["host_fp"] == at) for r_ in stale_photos()):
             _g.refused = True
             return redirect(back("#publish"))
         try:
@@ -2794,7 +2821,7 @@ def register(ctx):
                            summary="Remove one photo from the studio page's web host" + (" (an earlier host)" if at else "")):
             put_setting("site_note", f"Removing {name} is on hold.")
             return redirect(back("#publish"))
-        threading.Thread(target=do_remove_file, args=(name, at), name="studio-page-remove", daemon=True).start()
+        launch(do_remove_file, (name, at), "studio-page-remove", "Removing a photo from the studio page")
         return redirect(back("#publish"))
 
     def do_take_down_earlier(fp):
@@ -2885,7 +2912,7 @@ def register(ctx):
             cur = host_fingerprint(target()[0])
         except SiteProblem:
             pass
-        if JOB.get("state") == "running" or not at or at == cur:
+        if busy() or not at or at == cur:
             _g.refused = True
             return redirect(back("#publish"))
         try:
@@ -2900,7 +2927,7 @@ def register(ctx):
                            summary=f"Take the studio page down from an earlier web host ({n_down} files)"):
             put_setting("site_note", f"Taking the studio page down from {host_name(at)} is on hold.")
             return redirect(back("#publish"))
-        threading.Thread(target=do_take_down_earlier, args=(at,), name="studio-page-down-earlier", daemon=True).start()
+        launch(do_take_down_earlier, (at,), "studio-page-down-earlier", "Taking the studio page down from an earlier host")
         return redirect(back("#publish"))
 
     @app.post("/settings/studio-page/forget-host", endpoint="studio_page_forget_host")
@@ -2912,7 +2939,7 @@ def register(ctx):
             cur = host_fingerprint(target()[0])
         except SiteProblem:
             cur = None
-        if JOB.get("state") == "running" or not at or cur is None or at == cur:
+        if busy() or not at or cur is None or at == cur:
             _g.refused = True
             return redirect(back("#publish"))
         label, n = host_name(at), len(owned(at))
@@ -2967,7 +2994,7 @@ def register(ctx):
                     (ctx.next_id("households"), f["name"], "Website", ctx.now_utc()))
             pid = x("INSERT INTO people (household_id, name, role, email, phone) VALUES (?,?,?,?,?)",
                     (hid, f["name"], "adult", f["email"], f["phone"]))
-        sid = ctx.create_session(hid, type_, "inquiry", "", f.get("date") or None, subject_ids=[pid] if pid else [])
+        sid = ctx.create_session(hid, type_, "inquiry", "", f.get("date") or None, subject_ids=[pid] if pid and not C.booked_for_another(type_) else [])
         if f.get("date"):
             x("UPDATE sessions SET date_tentative=1 WHERE id=?", (sid,))
         summary = "Inquiry from your website" + (" (something else: see their message)" if f.get("type") == "other"
@@ -2998,17 +3025,38 @@ def register(ctx):
             return False
         return bool(q("SELECT 1 FROM studio_files WHERE host_fp=? AND name='inquiry.php'", (fp,), one=True))
 
-    def form_outdated():
+    def page_outdated():
 
+        if not on():
+            return False
         try:
             fp = host_fingerprint(target()[0])
         except SiteProblem:
             return False
-        r_ = q("SELECT sha256 FROM studio_files WHERE host_fp=? AND name='inquiry.php'", (fp,), one=True)
-        if not r_ or not on() or setting("site_inquiries") == "0":
+        have = {r_["name"]: r_["sha256"] for r_ in q(
+            "SELECT name, sha256 FROM studio_files WHERE host_fp=? AND name IN ('assets/site.js', 'assets/inquiry.js', 'inquiry.php')", (fp,))}
+        for name in left_marks().get(fp) or {}:
+            have.pop(name, None)
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        if have.get("assets/site.js", sha(SCRIPT.encode())) != sha(SCRIPT.encode()):
+            return True
+        if setting("site_inquiries") == "0":
+            return False
+        js = sha((ASSETS / "inquiry.js").read_bytes())
+        if have.get("assets/inquiry.js", js) != js:
+            return True
+        if "inquiry.php" not in have:
             return False
         want = inquiry_php_source(inquiry_salt(), INQ_WORK, kid_hex(inquiry_public(inquiry_key())), host_shared())
-        return r_["sha256"] != hashlib.sha256(want.encode()).hexdigest()
+        forms = [want] + [re.sub(r"(?m)^(header\('X-Host-Scripts: )[0-9.]+", rf"\g<1>{n}", want, count=1) for n in INQ_SETS]
+        return have["inquiry.php"] not in {sha(f.encode()) for f in forms}
+
+    def page_alerts():
+
+        return [dict(text=PAGE_OLD + " Upload it again to bring it up to date.", link=url_for("studio_page") + "#publish")
+                ] if page_outdated() else []
+
+    ctx.hooks.alerts.append(page_alerts)
 
     def collect_inquiries(limit=None, force=False):
 
@@ -3042,6 +3090,11 @@ def register(ctx):
                         blob = hostfiles.read_capped(host, n, INQ_MAX) or b""
                     except hostfiles.TooBig:
                         blob = b""
+                    else:
+                        if len(blob) < size:
+                            app.logger.warning("the web host sent %d of %d bytes of an inquiry", len(blob), size)
+                            more = True
+                            continue
                 sha = hashlib.sha256(blob).hexdigest()
                 with app.app_context():
                     had = q("SELECT 1 FROM studio_inquiries WHERE sha256=?", (sha,), one=True)
@@ -3073,7 +3126,7 @@ def register(ctx):
         with app.app_context():
             put_setting("site_inq_at", datetime.now().strftime("%Y-%m-%d %H:%M"))
             put_setting("site_inq_note", ", ".join(t for t in (
-                (f"more wait on the host, collected once fewer than {INQ_WAITING_MAX} wait on Today" if not room
+                (f"more wait on the host, collected once fewer than {INQ_WAITING_MAX} wait on your Today page" if not room
                  else "more waiting for the next check") if more else "",
                 f"{res['dropped']} dropped as spam or incomplete" if res["dropped"] else "",
                 f"{res['bad']} unreadable file{'' if res['bad'] == 1 else 's'} removed" if res["bad"] else "") if t))
@@ -3096,10 +3149,12 @@ def register(ctx):
         except Exception:
             app.logger.exception("Check now: website inquiries")
             return dict(failed=True)
-        if not res or not res["added"]:
+        if not res:
             return {}
+        if not res["added"]:
+            return dict(read=True)
         n = sum(1 for x_ in review_rows() if x_["id"] not in had and any(m_["hid"] in hids for m_ in x_["matches"]))
-        return dict(got=[f"{'a new website inquiry' if n == 1 else f'{n} new website inquiries'} from them, on Today"] if n else [])
+        return dict(got=[f"{'a new website inquiry' if n == 1 else f'{n} new website inquiries'} from them, on your Today page"] if n else [], read=True)
 
     ctx.hooks.client_checks.append(client_check)
 
@@ -3152,7 +3207,7 @@ def register(ctx):
         fp = host_fingerprint(site_cfg)
         src = inquiry_php_source(inquiry_salt(), INQ_WORK, kid_hex(inquiry_public(inquiry_key())), host_shared())
         with host.session():
-            for name, data in (("sealed.php", (SEALED_ASSETS / "sealed.php").read_bytes()), ("inquiry.php", src.encode()),
+            for name, data in (("sealed.php", asset("sealed.php")), ("inquiry.php", src.encode()),
                                (f"{INQ_DIR}/.htaccess", (ASSETS / "inquiries.htaccess").read_bytes()),
                                (f"{INQ_DIR}/index.html", b"")):
                 size, sha = host.put_stream(name, io.BytesIO(data), content_type=MIME.get(Path(name).suffix or Path(name).name),
@@ -3276,7 +3331,7 @@ def register(ctx):
         except Exception as e:
             app.logger.exception("studio page inquiries")
             with app.app_context():
-                put_setting("site_inq_note", f"the check stopped: {errtext.words(e, 270)}")
+                put_setting("site_inq_note", f"the check stopped: {errtext.reach(e, limit=270)}")
 
     def _digits(phone):
         d = re.sub(r"\D", "", phone or "")
@@ -3478,7 +3533,7 @@ def register(ctx):
         x("UPDATE audit SET household_id=? WHERE session_id=?", (to_hid, sid))
         x("DELETE FROM session_people WHERE session_id=? AND person_id NOT IN (SELECT id FROM people WHERE household_id=?)",
           (sid, to_hid))
-        if pid:
+        if pid and not C.booked_for_another(q("SELECT type FROM sessions WHERE id=?", (sid,), one=True)["type"]):
             x("INSERT OR IGNORE INTO session_people (session_id, person_id) VALUES (?,?)", (sid, pid))
         x("UPDATE studio_inquiries SET household_id=?, contact_id=?, filed=? WHERE sha256=?",
           (to_hid, contact_, filed_, r_["sha256"]))
@@ -3633,7 +3688,7 @@ def register(ctx):
 
     ctx.hooks.today.append(today_items)
     app.config.setdefault("ep_words", {}).update({
-        "studio_page_switch": "Switched the studio page on or off", "studio_page_save": "Saved the studio page's words",
+        "studio_page_switch": "Switched the studio page on or off", "studio_page_save": "Saved the studio page's text",
         "studio_page_add_own": "Added photos to the studio page", "studio_page_add_session": "Added a client's photos to the studio page",
         "studio_page_photo": "Changed a photo on the studio page", "studio_page_favicon": "Changed the studio page's icon",
         "studio_page_preview_build": "Built a preview of the studio page", "studio_page_upload": "Asked to upload the studio page",

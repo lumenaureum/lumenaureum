@@ -399,7 +399,7 @@ def test_setup_offers_to_remove_sealed_files_from_the_current_host_first(env, tm
     new_dir.mkdir()
     notice = _move_host(c, new_dir, first=True)
     assert not (host / folder).exists()
-    assert "1 sealed file was taken off the previous web host first (History says so)." in notice
+    assert "1 sealed file was removed from the previous web host first (see History)." in notice
     assert "still on your previous web host" not in notice
     import arcacollect as AC
     con = A.connect()
@@ -410,7 +410,7 @@ def test_setup_offers_to_remove_sealed_files_from_the_current_host_first(env, tm
     finally:
         con.close()
     assert ("Sealed file taken off the previous web host a folder on this computer (host) before the switch, as you "
-            "chose in Setup") in lines
+            "chose in Settings, Online galleries") in lines
 
 def test_without_the_tick_the_set_stays_and_the_warning_says_what_to_do(env, tmp_path):
     import setup
@@ -436,7 +436,7 @@ def test_a_set_that_will_not_come_off_first_is_still_warned_about(env, tmp_path,
     new_dir.mkdir()
     notice = _move_host(c, new_dir, first=True)
     assert (host / folder / "collect.php").is_file()
-    assert "taken off the previous web host first" not in notice
+    assert "removed from the previous web host first" not in notice
     assert "1 sealed file is still on your previous web host" in notice and setup.SEALED_UNCONFIRMED in notice
     con = A.connect()
     try:

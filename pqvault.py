@@ -7,6 +7,8 @@ import secrets
 import shutil
 import time
 
+from latens_arca import perennis
+
 import agecrypt as AC
 import datakey
 
@@ -276,8 +278,8 @@ def remove_damaged(con, name, backends):
                     return len(b_)
             bk.get_stream(name, _W())
             if sha and h.hexdigest() == sha:
-                raise ValueError(f"{name} on {where} is whole (it matches what was sealed), so it isn't removed: carry "
-                                 "on the move on Settings, Security instead. Nothing was removed.")
+                raise ValueError(f"{name} on {where} is whole (it matches what was sealed), so it isn't removed: "
+                                 "continue the move on Settings, Security instead. Nothing was removed.")
         plan.append((oid, where, bk))
     now = datetime.now().isoformat(timespec="seconds")
     for oid, where, bk in plan:
@@ -554,14 +556,14 @@ def _one_photo(connect, r, bks, new_id, out, ack):
                 raise _Named("damaged")
             before = DK._Sha()
             try:
-                photostore.read_file_plain(src, r["id"], f0, before, size=r["size"])
+                perennis.read_file_plain(src, r["id"], f0, before, size=r["size"])
             except Exception:
                 raise _Named("unopened") from None
             f1 = secrets.token_bytes(32).hex()
-            ct_len = _rekey_file(src, dst, r, f0, f1)
+            ct_len = photostore.rekey_file(src, dst, dict(dict(r), state="done"), f0, f1)
             after = DK._Sha()
             try:
-                photostore.read_file_plain(dst, r["id"], f1, after, size=r["size"])
+                perennis.read_file_plain(dst, r["id"], f1, after, size=r["size"])
                 ok = after.hexdigest() == before.hexdigest() and after.n == r["size"]
             except Exception:
                 ok = False
@@ -650,32 +652,6 @@ def _record(con, name, kname, bks, ct_len, lap_sha, kct, pending=True):
         con.execute("DELETE FROM settings WHERE key=?", (PV_PENDING,))
     con.commit()
 
-def _rekey_file(src, dst, r, f0, f1):
-
-    import photostore
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    old, new = AESGCM(bytes.fromhex(f0)), AESGCM(bytes.fromhex(f1))
-    n = 0
-    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with open(src, "rb") as f:
-            if f.read(4) != photostore.MAGIC:
-                raise _Named("damaged")
-            photostore._write_all(fd, photostore.MAGIC)
-            n = 4
-            for index in range(r["records"]):
-                size = photostore._rec_len(f.read(4))
-                last = index == r["records"] - 1
-                pt = old.decrypt(photostore._nonce(index), f.read(size), photostore._aad(r["id"], index, last))
-                ct = new.encrypt(photostore._nonce(index), pt, photostore._aad(r["id"], index, last))
-                del pt
-                photostore._write_all(fd, len(ct).to_bytes(4, "big") + ct)
-                n += 4 + len(ct)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    return n
-
 def _same_key(bk, kname, fkey, new_id):
 
     blob = _remote(bk, kname)
@@ -688,7 +664,6 @@ def _same_key(bk, kname, fkey, new_id):
 
 def _opens_with(bk, pid, name, fkey, size):
 
-    import photostore
     import pqdatakey as DK
     wd = work_dir()
     wd.mkdir(parents=True, exist_ok=True)
@@ -700,7 +675,7 @@ def _opens_with(bk, pid, name, fkey, size):
         except Exception:
             return False, None, None
         try:
-            photostore.read_file_plain(probe, pid, fkey, DK._Sha(), size=size)
+            perennis.read_file_plain(probe, pid, fkey, DK._Sha(), size=size)
             ok = True
         except Exception:
             ok = False

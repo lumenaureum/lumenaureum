@@ -68,7 +68,10 @@ def host_ready(A, tmp):
 
 def gallery_block(c):
     page = c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
-    return page[page.index('id="gallery"'):][:6000]
+
+    start = page.index('id="gallery"')
+    end = page.find("</section>", start)
+    return page[start:end if end > 0 else None]
 
 def test_rebuild_of_an_online_gallery_goes_online(env):
     A, c, G, tmp, src = env

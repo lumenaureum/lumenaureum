@@ -140,10 +140,10 @@ def test_mileage_rate_lives_on_payments_and_terms_only(env):
 def test_gallery_look_has_its_own_page_and_profile_one_save(env):
     A, c = env
     general = c.get("/settings?tab=profile", environ_base=E).get_data(as_text=True).split('class="setmain', 1)[1]
-    assert 'id="gallery-look"' not in general and "Save the gallery look" not in general
+    assert 'id="gallery-look"' not in general and "Save gallery look" not in general
     assert "Business name on agreements" in general
     look = c.get("/settings?tab=branding", environ_base=E).get_data(as_text=True)
-    assert 'id="gallery-look"' in look and "Save the gallery look" in look
+    assert 'id="gallery-look"' in look and "Save gallery look" in look
     nav = look.split('class="settabs', 1)[1].split("</nav>", 1)[0]
     assert "Branding" in nav and "logo, gallery font, proof mark" in nav
     assert "database, connections, reset" in nav and "plugins, reset" not in nav

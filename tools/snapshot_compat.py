@@ -3,6 +3,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from latens_arca import asset
+
 REPO = Path(__file__).resolve().parent.parent
 COMPAT = REPO / "tests" / "compat"
 PAGES = {"viewer.html": "plugins/gallery_assets/viewer.html", "inquiry.js": "plugins/studio_assets/inquiry.js"}
@@ -12,6 +14,8 @@ SCRIPTS = {"gate.php": "plugins/gallery_assets/gate.php", "picks.php": "plugins/
 
 def _read(path, rev):
     if not rev:
+        if path.endswith("/sealed.php"):
+            return asset("sealed.php")
         p = REPO / path
         return p.read_bytes() if p.is_file() else None
     r = subprocess.run(["git", "-C", str(REPO), "show", f"{rev}:{path}"], capture_output=True)

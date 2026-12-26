@@ -1,4 +1,4 @@
-{% extends "_bare.html" if embed else ("base.html" if complete else "auth_base.html") %}{% from "_macros.html" import help with context %}{% import "_settings_ui.html" as sui with context %}{% import "_ui.html" as ui with context %}{% block title %}Setup - Lumen Aureum{% endblock %}{% block body %}
+{% extends "_bare.html" if embed else ("base.html" if complete else "auth_base.html") %}{% from "_macros.html" import help, day_unit, unsigned_note with context %}{% import "_settings_ui.html" as sui with context %}{% import "_ui.html" as ui with context %}{% block title %}{% if complete %}{% set here_t_ = settings_here() %}{{ here_t_.label if here_t_ else 'Settings' }}{% else %}Setup{% endif %} - Lumen Aureum{% endblock %}{% block body %}
 <style>.auth { max-width: 720px; } .steps { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 4px; font-size: 12px; }
 .stepper { list-style: none; display: flex; padding: 6px 0 0; margin: 14px 0 18px; counter-reset: st; }
 .stepper li { flex: 1; position: relative; text-align: center; font-size: 11px; color: var(--mute); padding: 0 3px; min-width: 0; }
@@ -28,10 +28,11 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
 .auth input::placeholder, .auth textarea::placeholder { font-style: italic; opacity: .55; }
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; } .tbtn { width: auto; display: inline-block; margin-top: 4px; } .ok-msg { color: var(--gold); font-size: 13px; }</style>
 {% if complete %}<div class="auth">{% else %}<ol class="stepper" aria-label="Setup steps">
-  <li class="done"><span class="dot">&#10003;</span><span class="lab">Owner and master key</span></li>
-  {% for s, t, req in walk %}<li class="{{ 'cur' if s == step else ('done' if s in done else 'ahead') }}"><a href="{{ url_for('setup_step', step=s) }}"{% if s == step %} aria-current="step"{% endif %}><span class="dot">{{ '&#10003;'|safe if s in done and s != step else loop.index + 1 }}</span><span class="lab">{{ t }}</span></a></li>{% endfor %}
+  
+  {% for l_ in ('You', 'Phone code', 'Master key') %}<li class="done"><span class="dot">&#10003;</span><span class="lab">{{ l_ }}</span></li>{% endfor %}
+  {% for s, t, req in walk %}<li class="{{ 'cur' if s == step else ('done' if s in done else 'ahead') }}"><a href="{{ url_for('setup_step', step=s) }}"{% if s == step %} aria-current="step"{% endif %}><span class="dot">{{ '&#10003;'|safe if s in done and s != step else loop.index + 3 }}</span><span class="lab">{{ t }}</span></a></li>{% endfor %}
 </ol>{% endif %}
-{% for s, t, req in steps %}{% if s == step and not embed %}{% if not complete %}{% for w_ in walk %}{% if w_[0] == s %}<p class="stepper-cap">Step {{ loop.index + 1 }} of {{ walk|length + 1 }}</p>{% endif %}{% endfor %}<h1>{{ t }}</h1>
+{% for s, t, req in steps %}{% if s == step and not embed %}{% if not complete %}{% for w_ in walk %}{% if w_[0] == s %}<p class="stepper-cap">Step {{ loop.index + 3 }} of {{ walk|length + 3 }}</p>{% endif %}{% endfor %}<h1>{{ t }}</h1>
   {%- else %}{% set here_ = settings_here() %}<h1>{{ here_.label if here_ else t }}</h1>{% if here_ and here_.what %}<p class="sui-what">{{ here_.what }}</p>{% endif %}{% endif %}{% endif %}{% endfor %}
 {% if err and not (complete and not embed and step in ('money', 'tax')) %}<div class="err">{{ err.replace('SAME-DISK: ', '').replace('ONE-DISK: ', '') }}</div>{% endif %}{% if saved %}<div class="ok-msg">Saved.</div>{% endif %}
 {% include "_import_msg.html" %}
@@ -52,6 +53,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
   {% if err %}<div class="err" role="alert">{{ err.replace('SAME-DISK: ', '').replace('ONE-DISK: ', '') }}</div>{% endif %}{% endif %}
 <form method="post" action="{{ url_for('setup_step', step=step, replace=replace_ or None) }}" class="{{ 'f' if embed else 'card f' }}" id="f" data-test-url="{{ url_for('setup_test', which='W') }}">
 {% if embed %}<input type="hidden" name="back" value="{{ embed }}">{% endif %}
+{% if step == 'galleries' and gallery_saved and replace_ == 'gallery' %}{% for w_ in host_changing_words() %}<p class="ui-warn" id="host-changing">{{ w_ }}</p>{% endfor %}{% endif %}
 <button class="vh" tabindex="-1" aria-hidden="true" data-enter-default>Next</button>
 
 {% if err and err.startswith('ONE-DISK') %}<div class="errgo"><button name="one_disk_ok" value="1">Continue anyway: this computer has one disk for now</button></div>
@@ -65,7 +67,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     <label class="choice trustbox" data-trust="{{ p[:-1] }}"{% if not tr_ %} hidden{% endif %}><input type="checkbox" name="{{ p }}trust" value="1"{{ ' checked' if tr_ and tr_.ticked }}><span>Trust this server: its key fingerprint is <b class="fp">{{ tr_.fp if tr_ else '' }}</b></span></label>
     {% if cur.type == 'sftp' and cur.host_key and not tr_ %}<div class="hint">Server key trusted: {{ host_fp(cur.host_key) }}</div>{% endif %}{% endmacro %}
 
-{% macro where_lines(p, keys) %}{% for k_ in keys %}<div class="be hint" data-be="{{ p }}{{ k_ }}">{% for l_ in providers[k_].where %}{{ '<br>'|safe if not loop.first }}{{ l_ }}{% endfor %}</div>{% endfor %}{% endmacro %}
+{% macro where_lines(p, keys) %}{% for k_ in keys %}<div class="be hint" data-be="{{ p }}{{ k_ }}">{% for l_ in providers[k_].where %}{{ '<br>'|safe if not loop.first }}{{ l_ }}{% endfor %}{% if providers[k_].doc %}<br><a href="{{ providers[k_].doc[1] }}" target="_blank" rel="noopener noreferrer">{{ providers[k_].doc[0] }}</a>{% endif %}</div>{% endfor %}{% endmacro %}
 {% macro opt(v, lab, t_) %}{% set pv_ = providers.get(v, {}) %}<option value="{{ v }}"{{ ' selected' if t_ == v }}{% if pv_.port %} data-port="{{ pv_.port }}"{% endif %}{% if pv_.root is defined %} data-root="{{ pv_.root }}"{% endif %}{% if pv_.root_ph %} data-root-ph="{{ pv_.root_ph }}"{% endif %}{% if pv_.keymode %} data-keymode="{{ pv_.keymode }}"{% endif %}{% if pv_.endpoint_ph %} data-endpoint-ph="{{ pv_.endpoint_ph }}"{% endif %}>{{ lab }}</option>{% endmacro %}
 {% macro cloud_opts(t_) %}<optgroup label="Cloud storage (Backblaze, Wasabi, AWS...)">{% for k_ in clouds %}{{ opt(k_, providers[k_].name, t_) }}{% endfor %}{{ opt('s3', 'Another cloud storage service', t_) }}</optgroup>{% endmacro %}
 
@@ -89,7 +91,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     <label class="l">The S3 storage's certificate{{ help("The app connects to S3 storage over https://. A certificate from a public authority is trusted as it is. A self-signed certificate, or one from your own authority (a NAS on your home network, say), is trusted once you confirm it here, and from then on only that certificate's key is accepted at that address, in a certificate that names it.") }}</label>
     {% if msg == 'trusted' %}<div class="hint">Saved. The app tests the storage again now.</div>{% endif %}
     {% macro s3_lines(c) %}<div class="mono" style="font-size:11px;margin:4px 0;word-break:break-all">SHA-256 fingerprint: {{ c.fp }}{% if c.spki_fp %}<br>Its key (SHA-256): {{ c.spki_fp }}{% endif %}</div>
-      <div class="hint">Issued to: {{ c.subject or 'no name' }}{% if c.names %} ({{ c.names|join(', ') }}){% endif %}. Issued by: {{ 'itself (self-signed)' if c.self_signed else (c.issuer or 'no name') }}. Valid until: {{ c.not_after or 'not given' }}.</div>{% endmacro %}
+      <div class="hint">Issued to: {{ c.subject or 'no name' }}{% if c.names %} ({{ c.names|join(', ') }}){% endif %}. Issued by: {{ 'itself (self-signed)' if c.self_signed else (c.issuer or 'no name') }}. Valid until: {{ nice(c.not_after) or 'not given' }}.</div>{% endmacro %}
     {% macro s3_wrong_name(c, host) %}<div class="hint" style="color:var(--amber, #b07a12)">This certificate is for {{ (c.names if c.san else [c.cn])|select|join(', ') or 'no name' }}, not for {{ host }}, the address you set for the storage. It can't be trusted for this address: make a certificate on the storage server that names {{ host }}, then press Check the certificate.</div>{% endmacro %}
     {% for r_ in rows %}<div style="margin:6px 0 10px">
       <div><b>{{ r_.addr }}</b></div>
@@ -110,7 +112,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
           {% if s_.cert.name_ok is sameas false %}{{ s3_wrong_name(s_.cert, r_.host) }}{% else %}<button type="submit" class="quiet tbtn" formnovalidate name="s3cert_trust" value="{{ r_.addr }} {{ s_.cert.sha256 }}">Trust this certificate</button>{% endif %}
         {% else %}<div class="hint">Its certificate couldn't be read just now.</div>{% endif %}
       {% elif r_.pinned %}
-        <div>The one you confirmed on {{ r_.pinned.at }}. Only its key is accepted at this address, in a certificate that names it.</div>{{ s3_lines(r_.pinned) }}
+        <div>The one you confirmed on {{ moment(r_.pinned.at) }}. Only its key is accepted at this address, in a certificate that names it.</div>{{ s3_lines(r_.pinned) }}
       {% endif %}
       <button type="submit" class="quiet tbtn" formnovalidate name="s3cert_check" value="{{ r_.addr }}">Check the certificate</button>
     </div>{% endfor %}
@@ -189,7 +191,10 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
   <h2 class="ui-sec-title sui-step-sec" id="deposits">Deposits and due dates</h2>
   <table class="r rs"><tbody>
     <tr><td><label for="f-deposit">Deposit to hold a date</label>{{ help("Asked for when the client books. A session type can have its own deposit, on its page under What you shoot.") }}</td><td><span class="pre">$</span><input type="number" id="f-deposit" name="deposit" min="0" value="{{ fv('deposit', rules.DEPOSIT_AMOUNT) }}"></td></tr>
-    <tr><td><label for="f-event_pct">Deposit for {{ (C.setup_pct_types() + ['events'])|join(' and ')|lower if C.setup_pct_types() else 'events' }}</label></td><td><span class="pre"></span><input type="number" id="f-event_pct" name="event_pct" min="0" max="100" value="{{ fv('event_pct', rules.EVENT_DEPOSIT_PCT) }}">% of the price</td></tr>
+    
+    {%- set ev_on_ = 'event' in C.TYPE_KIND.values() %}{% set pct_t_ = C.setup_pct_types() + (['events'] if ev_on_ else []) %}
+    {% if pct_t_ %}<tr><td><label for="f-event_pct">Deposit for {{ pct_t_|join(' and ')|lower }}</label></td><td><span class="pre"></span><input type="number" id="f-event_pct" name="event_pct" min="0" max="100" value="{{ fv('event_pct', rules.EVENT_DEPOSIT_PCT) }}">% of the price</td></tr>
+    {% else %}<input type="hidden" name="event_pct" value="{{ fv('event_pct', rules.EVENT_DEPOSIT_PCT) }}">{% endif %}
     {% if complete %}<tr><td><label for="f-deposit_word">Call the deposit</label>{{ help("The word your quotes, agreements, invoices, and pages use for the deposit, such as retainer or booking fee. Leave it empty for deposit.") }}</td><td><span class="pre"></span><input id="f-deposit_word" name="deposit_word" maxlength="30" value="{{ fv('deposit_word', get('deposit_word')) }}" placeholder="deposit"></td></tr>{% endif %}
   </tbody></table>
   <label class="l" id="bal-l">Balance due{{ help("Before the session: due a set number of days ahead. On delivery: photos are released on payment. After (invoice): due a set number of days after the invoice.") }}</label>
@@ -203,9 +208,11 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
   </tbody></table>
   <table class="r rs"><tbody>
     <tr><td><label for="f-quote_term_days">Quotes good for</label>{{ help("How long the prices on a sent quote hold. After that the quote shows as expired and you can requote at current prices.") }}</td><td><span class="pre"></span><input type="number" id="f-quote_term_days" name="quote_term_days" min="1" max="365" value="{{ fv('quote_term_days', quote_term()) }}"> days</td></tr>
-    <tr><td><label for="f-delivery_days">Photos ready within</label></td><td><span class="pre"></span><input type="number" id="f-delivery_days" name="delivery_days" min="1" value="{{ fv('delivery_days', rules.DELIVERY_DAYS) }}"> days
-      {%- set own_dd = C.own_delivery_types() %}{% if own_dd %}<br><small class="ui-mute">Not for {% for l_, d_ in own_dd %}{{ l_ }} ({{ d_ }} days){{ ', ' if not loop.last }}{% endfor %}: {{ 'that type has' if own_dd|length == 1 else 'those types have' }} its own number, set on its page under What you shoot.</small>{% endif %}</td></tr>
-    <tr><td><label for="f-event_delivery_days">Event photos ready within</label></td><td><span class="pre"></span><input type="number" id="f-event_delivery_days" name="event_delivery_days" min="1" value="{{ fv('event_delivery_days', rules.EVENT_DELIVERY_DAYS) }}"> days</td></tr>
+    <tr><td><label for="f-delivery_days">Photos ready within</label></td><td><span class="pre"></span><input type="number" id="f-delivery_days" name="delivery_days" min="1" value="{{ fv('delivery_days', rules.DELIVERY_DAYS) }}">{{ day_unit('delivery_unit', fv('delivery_unit', rules.DELIVERY_UNIT), 'Photos ready within') }}
+      {%- set own_dd = C.own_delivery_types() %}{% if own_dd %}<br><small class="ui-mute">{% for l_, d_ in own_dd %}{{ l_ }} ({{ d_ }}){{ ', ' if not loop.last }}{% endfor %}: {{ 'this type has' if own_dd|length == 1 else 'each of these types has' }} its own number, set on its page under What you shoot.</small>{% endif %}
+      {%- set out_ = unsigned_note() %}{% if out_ %}<br>{{ out_ }}{% endif %}</td></tr>
+    {% if ev_on_ %}<tr><td><label for="f-event_delivery_days">Event photos ready within</label></td><td><span class="pre"></span><input type="number" id="f-event_delivery_days" name="event_delivery_days" min="1" value="{{ fv('event_delivery_days', rules.EVENT_DELIVERY_DAYS) }}">{{ day_unit('event_delivery_unit', fv('event_delivery_unit', rules.EVENT_DELIVERY_UNIT), 'Event photos ready within') }}</td></tr>
+    {% else %}<input type="hidden" name="event_delivery_days" value="{{ fv('event_delivery_days', rules.EVENT_DELIVERY_DAYS) }}"><input type="hidden" name="event_delivery_unit" value="{{ fv('event_delivery_unit', rules.EVENT_DELIVERY_UNIT) }}">{% endif %}
     <tr><td><label for="f-reschedule_fee">Reschedule fee</label>{{ help("Charged after the free one. Printed in your terms. Whether a type gets a free reschedule, and how much notice, is set per session type.") }}</td><td><span class="pre">$</span><input type="number" id="f-reschedule_fee" name="reschedule_fee" min="0" value="{{ fv('reschedule_fee', rules.RESCHEDULE_FEE) }}"></td></tr>
   </tbody></table>
   <h2 class="ui-sec-title sui-step-sec" id="ways-to-pay">Ways to pay</h2>
@@ -213,6 +220,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
   <div class="checks">{% for m in pay_choices %}<label class="choice"><input type="checkbox" name="pay_{{ m }}" value="1"{{ ' checked' if fc('pay_' ~ m, m in rules.PAYMENT_METHODS) }}><span>{{ m|capitalize }}</span></label>{% endfor %}</div>
   <label class="l" for="f-pay_other">Other ways, separated by commas (optional)</label><input id="f-pay_other" name="pay_other" placeholder="e.g. Venmo, gift card" value="{{ fv('pay_other', rules.PAYMENT_METHODS|reject('in', pay_choices)|join(', ')) }}">
   {% if complete %}<label class="l" for="f-pay_details">Where clients pay you{{ help("Printed after the ways to pay on quotes, agreements, and invoices. For example: Venmo @yourname. Card: your payment link. Check your state's rules before adding a card fee.") }}</label><input id="f-pay_details" name="pay_details" maxlength="200" value="{{ fv('pay_details', get('pay_details')) }}" placeholder="Venmo @yourname. Card: your payment link">
+  <label class="l" for="f-payment_link">Payment link (optional){{ help("Your own payment page at Square, Stripe, PayPal, or another service, printed as a link on invoices and quotes. Clients pay there; Lumen Aureum never handles a payment. Record the payment here when it comes in. The address must start with https://.") }}</label><input id="f-payment_link" name="payment_link" type="url" maxlength="300" inputmode="url" value="{{ fv('payment_link', get('payment_link')) }}" placeholder="https://">
   <label class="l" for="f-bank_details">Bank details for transfers, printed on invoices</label><textarea id="f-bank_details" name="bank_details" rows="2" maxlength="300">{{ fv('bank_details', get('bank_details')) }}</textarea>{% endif %}
   <h2 class="ui-sec-title sui-step-sec" id="travel">Travel</h2>
   <table class="r rs"><tbody>
@@ -229,7 +237,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     <label class="l" for="f-tax_how_{{ i_ }}">Charged</label><select id="f-tax_how_{{ i_ }}" name="tax_how_{{ i_ }}">{% set how_ = fv('tax_how_' ~ i_, 'in' if t_.included else 'top') %}<option value="top"{{ ' selected' if how_ != 'in' }}>Added on top of the price</option><option value="in"{{ ' selected' if how_ == 'in' }}>Included in the price</option></select>
     <div class="checks"><label class="choice"><input type="checkbox" name="tax_default_{{ i_ }}" value="1"{{ ' checked' if fc('tax_default_' ~ i_, t_.default) }}><span>Applies to every session</span></label>{{ help("Off: it applies only to the sessions you switch it on for, on their quote (Discount, portfolio, tax).") }}
       <label class="choice"><input type="checkbox" name="tax_del_{{ i_ }}" value="1"><span>Remove this tax</span></label></div></div>
-  {% else %}<p class="sub">No taxes: quotes and invoices carry none.</p>{% endfor %}</div>
+  {% else %}<p class="sub">No taxes: quotes and invoices won't show any.</p>{% endfor %}</div>
   <h2 class="ui-sec-title sui-step-sec" id="add-tax">{{ 'Add a tax' if taxes else 'Add your tax' }}</h2>
   <div class="two"><div><label class="l" for="f-new_tax_name">Name (optional){{ help("As your invoices should show it: Sales tax, VAT, GST.") }}</label><input id="f-new_tax_name" name="new_tax_name" maxlength="40" placeholder="{{ 'Sales tax' if not taxes else '' }}" value="{{ fv('new_tax_name', '') }}"></div>
     <div><label class="l" for="f-new_tax_rate">Rate %</label><input type="number" step="0.001" min="0" max="25" id="f-new_tax_rate" name="new_tax_rate" value="{{ fv('new_tax_rate', '') }}"></div></div>
@@ -261,18 +269,20 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
       <label><input type="radio" name="rights_{{ t }}" value="transfer"{{ ' checked' if fv('rights_' ~ t, 'license' if t in rules.LICENSE_TYPES else 'transfer') == 'transfer' }}><span>Client</span></label>
       <label><input type="radio" name="rights_{{ t }}" value="license"{{ ' checked' if fv('rights_' ~ t, 'license' if t in rules.LICENSE_TYPES else 'transfer') == 'license' }}><span>Me (license)</span></label></span></td></tr>{% endfor %}
   </tbody></table>
-  <label class="l" for="f-governing_law">Which law applies to your agreements{{ help("Fills the 'which law applies' line in your agreement: \"The law of ___ applies.\" For example: Oregon. Left blank, it reads \"the place where I do business\".") }}</label><input id="f-governing_law" name="governing_law" maxlength="200" placeholder="State or country, e.g. Oregon" value="{{ fv('governing_law', get('governing_law')) }}">
+  <label class="l" for="f-governing_law">Law that applies to your agreements{{ help("Fills the 'which law applies' line in your agreement: \"The law of ___ applies.\" For example: Oregon. Left blank, it reads \"the place where I do business\".") }}</label><input id="f-governing_law" name="governing_law" maxlength="200" placeholder="State or country, e.g. Oregon" value="{{ fv('governing_law', get('governing_law')) }}">
   <div class="hint" style="margin-top:14px">Your documents print as SAMPLE until you approve them. Approve each one right where you use it: a quote, agreement, or release still marked SAMPLE offers Approve, and says what approving means.</div>
   <p style="font-size:13px;border-left:3px solid var(--gold);padding:4px 10px;margin-top:6px">{{ DOC_DISCLAIMER }}</p>
 
 {% elif step == 'galleries' %}{% import "_ui.html" as ui with context %}
   
+  
+  {% set cert_first_ = host_caps and not replace_ and host_caps.cert in ('untrusted', 'changed') and web_certs|selectattr('seen')|list %}
   {% if gcard_ %}<input type="hidden" name="keep_host" value="1">
   {{ sui.connection_card('Web host', 'f-gallery_type', conn_rows(gallery_saved, true) + [('Where your galleries live online', get('gallery_base_url'))], conn_status().get('gallery'),
-                         test_url=url_for('setup_conn_test', which='gallery'), replace_href=replace_url('gallery'), plain_http=conn_plain_http(gallery_saved), in_form=true,
+                         test_url='' if cert_first_ else url_for('setup_conn_test', which='gallery'), said=not cert_first_, replace_href=replace_url('gallery'), plain_http=conn_plain_http(gallery_saved), in_form=true,
                          warn=gallery_only_here(get('gallery_base_url'))) }}
   
-  {% if gallery_saved.get('type') == 's3' %}<p class="notice" id="s3-galleries" style="font-size:13px">Cloud storage (S3) no longer hosts galleries. Yours stay online as they are, but nothing new goes up there. Press Replace and connect a web host that runs PHP: Move galleries then puts them up there, and Take the old copies down empties the bucket. Backups can stay on this storage.</p>{% endif %}
+  {% if gallery_saved.get('type') == 's3' %}<p class="notice" id="s3-galleries" style="font-size:13px">Cloud storage (S3) no longer hosts galleries. Yours stay online as they are, but nothing new goes up there. Press Replace and connect a web host that runs PHP. Then press Move galleries to put them there, and Take the old copies down to remove them from your cloud storage. Backups can stay on this storage.</p>{% endif %}
   
   {% if gallery_saved.get('type') == 'sftp' and gallery_saved.get('auth') == 'password' %}<div id="app-key-offer" class="sui-cw">
   <p class="sui-hint">Signs in with a password. The app's own key is safer.{{ help("The app's own key is kept encrypted with your data and never leaves this computer; only its public line goes on the web host. If your web host's panel has no page for keys, the public line goes as one line in .ssh/authorized_keys in your home folder on the server.") }}</p>
@@ -285,7 +295,8 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
   with the client's link can open it, and copied to your web host. Enter the details your web host gave you{{ '.' if replace_ else ', or choose No online galleries for now.' }}</p>
   {% if replace_ %}<div class="sui-replace-head"><b>Replace the web host</b><a class="ui-go" href="{{ url_for('setup_step', step=step) }}">Cancel</a></div>
   <p class="hint">The web host in use now stays in use until the new one passes its test.</p>{% endif %}
-  {% set p = 'gallery_' %}{% set cur = {'type': gallery.get('type', '')} if replace_ and request.method != 'POST' else gallery %}
+  {% set p = 'gallery_' %}
+  {% set cur = dict(gallery|dictsort|rejectattr('0', 'in', ['password', 'private_key', 'key_file'])) if replace_ and request.method != 'POST' else gallery %}
   
   {% set gt_ = fv('gallery_type', (provider_of(cur) or cur.type) if cur.get('type') else '') %}
   <label class="l" for="f-gallery_type">Where are your galleries hosted?{{ help("Your web host is where your galleries, client links, and studio page are published.") }}</label>
@@ -302,7 +313,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     {% set km_ = fv(p ~ 'keymode', 'password' if cur.type == 'sftp' and cur.auth == 'password' else ('file' if cur.type == 'sftp' and cur.key_file else 'app')) %}
     <span class="seg" role="radiogroup" aria-labelledby="f-{{ p }}keymode"><label><input type="radio" name="{{ p }}keymode" value="app"{{ ' checked' if km_ == 'app' }}><span>The app's own key</span></label><label><input type="radio" name="{{ p }}keymode" value="password"{{ ' checked' if km_ == 'password' }}><span>A password</span></label></span>
     {{ app_key(p, "Add the app's key in your web host's control panel (often under SSH Access or SSH Keys):") }}
-    <div data-show-if="{{ p }}keymode=password">{% set pw_tried_, pw_saved_ = pending and pending.get(p ~ 'password'), cur.type == 'sftp' and cur.auth == 'password' and cur.password %}{{ lf(p ~ 'password', 'Password · kept from your last try' if pw_tried_ else ('Password · saved' if pw_saved_ else 'Password'), '', 'Leave blank to keep the password from your last try' if pw_tried_ else ('Leave blank to keep the saved password' if pw_saved_ else ''), type='password', extra=' autocomplete="off" maxlength="1000"') }}</div>
+    <div data-show-if="{{ p }}keymode=password">{% set pw_tried_, pw_saved_ = pending and pending.get(p ~ 'password'), cur.type == 'sftp' and cur.auth == 'password' and cur.password and not replace_ %}{{ lf(p ~ 'password', 'Password · kept from your last try' if pw_tried_ else ('Password · saved' if pw_saved_ else 'Password'), '', 'Leave blank to keep the password from your last try' if pw_tried_ else ('Leave blank to keep the saved password' if pw_saved_ else ''), type='password', extra=' autocomplete="off" maxlength="1000"') }}{% if replace_ and not pw_tried_ %}<div class="hint" id="replace-pw">Type the password again. Replacing the web host never reuses the saved one.</div>{% endif %}</div>
     {% set pt_ = fv('gallery_port', cur.port if cur.type == 'sftp' and cur.port) %}
     {% call advanced('adv-gallery_sftp', 'port, key file', pt_ or km_ == 'file') %}
     {{ lf('gallery_port', 'Port (blank for 22)', pt_, '', extra=' inputmode="numeric"') }}
@@ -311,20 +322,23 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     {% endcall %}
     {{ trustbox(p, cur) }}</div>
   <div class="be" data-be="gallery_any">
-    <label class="l" for="f-gallery_base_url">Where your galleries live online <b class="hardtag">hard to change later</b>{{ help("The web address of that folder. It must start with https://, so the web server needs a certificate. It is printed in every QR letter you mail. Letters already sent keep pointing at the old address.") }}</label><input id="f-gallery_base_url" name="gallery_base_url" placeholder="e.g. https://example.com/g/" value="{{ fv('gallery_base_url', '' if replace_ and request.method != 'POST' else get('gallery_base_url')) }}">
+    <label class="l" for="f-gallery_base_url">Where your galleries live online <b class="hardtag">hard to change later</b>{{ help("The web address of that folder. It must start with https://, so the web server needs a certificate. It is printed in every QR letter you mail. Letters already sent keep pointing at the old address.") }}</label><input id="f-gallery_base_url" name="gallery_base_url" placeholder="e.g. https://example.com/g/" value="{{ fv('gallery_base_url', get('gallery_base_url')) }}">
+    
+    {% if replace_ and get('gallery_base_url') %}<div class="hint" id="replace-url">Filled in with the address you use now. Keep it if your galleries stay at that address. Change it if the new web host has another one.</div>{% endif %}
     
     <div class="hint" id="site-top" style="color:var(--amber, #b07a12)" data-names="{{ site_top.names|join(' ') }}"{{ '' if site_top.typed else ' hidden' }}>{{ site_top.words }}{{ help(site_top.help) }}</div></div>
   
   {% if sealed_here %}<div id="sealed-first" class="be" data-be="gallery_any" style="margin-top:10px">
     <label class="choice"><input type="checkbox" name="sealed_remove_first" value="1"{{ ' checked' if fc('sealed_remove_first', false) }}><span>Remove sealed files from the current host first</span></label>
-    <div class="hint">{{ sealed_here }} sealed file{{ 's are' if sealed_here != 1 else ' is' }} on the web host in use now. Ticked, Lumen Aureum removes {{ 'them' if sealed_here != 1 else 'it' }} there before the new host's settings replace it, so {{ 'their collect links stop' if sealed_here != 1 else 'its collect link stops' }} working: make a new sealed file for a client who hasn't collected theirs yet. Nothing is removed if the new host doesn't pass its test.</div></div>{% endif %}
+    <div class="hint">{{ sealed_here }} sealed file{{ 's are' if sealed_here != 1 else ' is' }} on the web host in use now. If you tick this, Lumen Aureum removes {{ 'them' if sealed_here != 1 else 'it' }} there before switching to the new host, so {{ 'their collect links stop' if sealed_here != 1 else 'its collect link stops' }} working: make a new sealed file for a client who hasn't collected theirs yet. Nothing is removed if the new host doesn't pass its test.</div></div>{% endif %}
   {% endif %}
   {% if gcard_ and site_top.saved %}<div class="hint" id="site-top-saved" style="color:var(--amber, #b07a12)">{{ site_top.words }}{{ help(site_top.help) }}</div>{% endif %}
   {{ s3cert_panel(s3_certs, s3cert_msg) }}
-  {% if host_caps and not replace_ %}<div id="hostcaps" class="{{ '' if gcard_ else 'be' }}" data-be="gallery_any" style="margin-top:10px">
+  {% if host_caps and not replace_ and not cert_first_ %}<div id="hostcaps" class="{{ '' if gcard_ else 'be' }}" data-be="gallery_any" style="margin-top:10px">
     
     {%- set works_n_ = host_caps.features|selectattr('2')|list|length -%}
-    {%- set all_ok_ = host_caps.kind == 'ok' and works_n_ == host_caps.features|length and host_caps.cert not in ('untrusted', 'changed') -%}
+    {%- set plugin_lines_ = plugin_host_lines() -%}
+    {%- set all_ok_ = host_caps.kind == 'ok' and works_n_ == host_caps.features|length and host_caps.cert not in ('untrusted', 'changed') and host_caps.listing is not sameas true and not plugin_lines_|rejectattr('ok')|list -%}
     {% call ui.fold('What this host can do', id='hostcaps-detail', open=not all_ok_, always=true, note=(works_n_ ~ ' of ' ~ host_caps.features|length ~ ' work') if host_caps.features else '') %}
     {%- set notes_ = host_caps.features|map(attribute='3')|unique|list -%}
     {%- if host_caps.kind not in ('ok', 'old', 'none') and host_caps.features and not host_caps.features|selectattr('2')|list and notes_|length == 1 and notes_[0] %}
@@ -337,11 +351,16 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     
     {%- set arca_ = arca_host_verdict(host_caps) %}
     <p id="hostcaps-sealed" style="margin:6px 0 0">Sealed file delivery by collect link: {% if arca_[0] %}Works.{% else %}<span style="color:var(--amber, #b07a12)">Doesn't work</span>: {{ arca_[1] }}{% endif %} Delivering a sealed file on a USB drive works with any web host, or none.</p>
-    <div class="hint">{% if host_caps.kind == 'ok' %}PHP {{ host_caps.version }} runs there.{% elif host_caps.kind == 'old' %}{{ host_caps.detail }}.{% elif host_caps.kind == 'none' %}PHP does not run there, so galleries stay up a year instead of their window, and clients send their picks by email.{% elif host_caps.cert in ('untrusted', 'changed') %}{% else %}The host couldn't be checked at its web address{% if host_caps.detail %} ({{ host_caps.detail }}){% endif %}.{% endif %}
+    
+    
+    {% if host_caps.listing is sameas true %}<p id="hostcaps-listing" style="margin:6px 0 0"><span style="color:var(--amber, #b07a12)">Anyone can see the names of your galleries and sealed files: your web host shows a list of the folders at your galleries' address.</span><span class="hint" style="display:block">Contact your web host to turn off folder listings (directory indexes) for that folder.{{ help("A web server lists a folder's contents when the folder has no page of its own and listings are turned on. Lumen Aureum puts an empty page and an .htaccess file that turns listings off in that folder, but this web server still lists it. Each gallery, sealed file, and link you send has its own folder there, and its hard-to-guess name is what keeps it private.") }}</span></p>
+    {% endif %}{% for l_ in plugin_lines_ %}<p class="hostcaps-plugin" style="margin:6px 0 0">{% if l_.ok %}{{ l_.text }}{% else %}<span style="color:var(--amber, #b07a12)">{{ l_.text }}</span>{% if l_.tell %}<span class="hint" style="display:block">{{ l_.tell }}{% if l_.why %}{{ help(l_.why) }}{% endif %}</span>{% elif l_.why %}{{ help(l_.why) }}{% endif %}{% endif %}</p>
+    {% endfor %}
+    <div class="hint">{% if host_caps.kind == 'ok' %}PHP {{ host_caps.version }} runs there.{% elif host_caps.kind == 'old' %}{{ host_caps.detail }}.{% elif host_caps.kind == 'none' %}PHP does not run there, so galleries stay up a year instead of their window, and clients send their picks by email.{% elif host_caps.cert in ('untrusted', 'changed') %}{% elif host_caps.redirect %}<span id="hostcaps-redirect">{% if host_caps.redirect.bad %}Your web host sends this address on, but not to a web address that can be used, so it couldn't be checked. Use the address of the galleries folder itself.{% elif host_caps.redirect.same %}Your web host sends this address to {{ host_caps.redirect.to }}. Use that address instead.{% else %}Your web host sends this address to another site, {{ host_caps.redirect.to }}, so it couldn't be checked. Use the address of the galleries folder itself.{% endif %}{{ help("Lumen Aureum checks the exact address you set and never follows a redirect: that address goes into every gallery link and QR letter, so it must be the one the web host serves.") }}</span>{% else %}The host couldn't be checked at its web address{% if host_caps.detail %} ({{ host_caps.detail }}){% endif %}.{% endif %}
       {% if host_caps.cert == 'public' %}Its certificate is publicly trusted.{% elif host_caps.cert == 'pinned' %}Its certificate is the one you confirmed below.{% elif host_caps.cert == 'untrusted' %}Its certificate isn't trusted yet: check it below.{% elif host_caps.cert == 'changed' %}Its certificate changed since you confirmed it: check it below.{% endif %}
       {% if host_caps.gate is sameas false %}It hands out gallery files without asking for the key, so galleries there don't close on their last day by themselves (Lumen Aureum takes each one down on its last day instead), and nothing there limits guesses at a gallery's passphrase: its five words are what protect it. Every gallery's files stay sealed and hidden by names only its key finds.{% elif host_caps.gate is none and host_caps.htaccess is sameas false %}It ignores .htaccess files. Gallery files are kept under names only each gallery's key finds, and its state behind a PHP exit line, so nothing depends on them.{% endif %}
       {% if host_caps.proxy %}It sits behind a proxy or CDN ({{ host_caps.proxy }}), so every visitor seems to come from the same few addresses: the inquiry form and print orders use limits for everyone instead of limits per visitor, and nobody is turned away because of someone else.{% endif %}
-      Checked {{ host_caps.at }}.</div>
+      Checked {{ moment(host_caps.at) }}.</div>
     {% endcall %}
     <button type="submit" class="quiet tbtn" formaction="{{ url_for('setup_host_check') }}" formnovalidate data-ui-save-first="#f" data-ui-save-first-ask>Check again</button>
   </div>{% endif %}
@@ -350,7 +369,7 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     <label class="l">The web host's certificate{{ help("The app checks your web host over its https:// address, the way a client's browser does. A certificate from a public authority is trusted as it is. A self-signed certificate, or one from your own authority (a web server on your home network, say), is trusted once you confirm it here, and from then on only that certificate's key is accepted at that address, in a certificate that names it.") }}</label>
     {% if cert_msg == 'trusted' %}<div class="hint">Saved. The app checks the web host again now.</div>{% elif cert_msg == 'stale' %}<div class="hint" style="color:var(--amber, #b07a12)">The certificate changed again since it was shown. Check the one shown now.</div>{% elif cert_msg == 'name' %}<div class="hint" style="color:var(--amber, #b07a12)">Not trusted: that certificate doesn't name the web host's address.</div>{% endif %}
     {% macro cert_lines(c) %}<div class="mono" style="font-size:11px;margin:4px 0;word-break:break-all">SHA-256 fingerprint: {{ c.fp }}{% if c.spki_fp %}<br>Its key (SHA-256): {{ c.spki_fp }}{% endif %}</div>
-      <div class="hint">Issued to: {{ c.subject or 'no name' }}{% if c.names %} ({{ c.names|join(', ') }}){% endif %}. Issued by: {{ 'itself (self-signed)' if c.self_signed else (c.issuer or 'no name') }}. Valid until: {{ c.not_after or 'not given' }}.</div>{% endmacro %}
+      <div class="hint">Issued to: {{ c.subject or 'no name' }}{% if c.names %} ({{ c.names|join(', ') }}){% endif %}. Issued by: {{ 'itself (self-signed)' if c.self_signed else (c.issuer or 'no name') }}. Valid until: {{ nice(c.not_after) or 'not given' }}.</div>{% endmacro %}
     {% macro wrong_name(c, host) %}<div class="hint" style="color:var(--amber, #b07a12)">This certificate is for {{ (c.names if c.san else [c.cn])|select|join(', ') or 'no name' }}, not for {{ host }}, the address you set for the web host. It can't be trusted for this address: make a certificate on the web server that names {{ host }}, then press Check the certificate.</div>{% endmacro %}
     {% for r_ in web_certs %}<div style="margin:6px 0 10px">
       <div><b>{{ r_.addr }}</b></div>
@@ -371,9 +390,9 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
           {% if s_.cert.name_ok is sameas false %}{{ wrong_name(s_.cert, r_.host) }}{% else %}<button type="submit" class="quiet tbtn" formaction="{{ url_for('setup_web_cert_trust') }}" formnovalidate data-ui-save-first="#f" data-ui-save-first-ask name="cert" value="{{ r_.addr }} {{ s_.cert.sha256 }}">Trust this certificate</button>{% endif %}
         {% else %}<div class="hint">Its certificate couldn't be read just now.</div>{% endif %}
       {% elif r_.pinned %}
-        <div>The one you confirmed on {{ r_.pinned.at }}. Only its key is accepted at this address, in a certificate that names it.</div>{{ cert_lines(r_.pinned) }}
-        {% if r_.renewed %}<div class="hint">Renewed since, with the same key (seen {{ r_.renewed.at }}):</div>{{ cert_lines(r_.renewed) }}{% endif %}
-        {% if r_.expired %}<div class="hint" style="color:var(--amber, #b07a12)">It expired on {{ (r_.renewed or r_.pinned).not_after }}. The app still accepts it, since it is the one you confirmed, but clients' browsers may warn about it: renew it on the web server. A renewal with the same key needs nothing here; a new key asks you to confirm it.</div>{% endif %}
+        <div>The one you confirmed on {{ moment(r_.pinned.at) }}. Only its key is accepted at this address, in a certificate that names it.</div>{{ cert_lines(r_.pinned) }}
+        {% if r_.renewed %}<div class="hint">Renewed since, with the same key (seen {{ moment(r_.renewed.at) }}):</div>{{ cert_lines(r_.renewed) }}{% endif %}
+        {% if r_.expired %}<div class="hint" style="color:var(--amber, #b07a12)">It expired on {{ nice((r_.renewed or r_.pinned).not_after) }}. The app still accepts it, since it is the one you confirmed, but clients' browsers may warn about it: renew it on the web server. A renewal with the same key needs nothing here; a new key asks you to confirm it.</div>{% endif %}
       {% else %}
         <div class="hint">{% if host_caps and host_caps.cert == 'public' %}Publicly trusted: nothing to confirm.{% else %}Not checked yet.{% endif %}</div>
       {% endif %}
@@ -381,9 +400,10 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
     </div>{% endfor %}
   </div>{% endif %}
   {% if complete and has_endpoint('galleries_move') %}<p class="hint" id="move">Moved to a new web host? <a class="ui-go" href="{{ url_for('galleries_move') }}">Move galleries &rsaquo;</a></p>{% endif %}
+  {% if complete and signing_links_made() %}<p class="hint" id="signing-links">Documents shared to be signed: <a class="ui-go" href="{{ url_for('signing_links_page') }}">Signing links still online &rsaquo;</a></p>{% endif %}
   <table class="r rs"><tbody>
     <tr><td><label for="f-gallery_days">A gallery stays up for</label>{{ help("Counted from the day the client first opens it. One extension can be given from the session page.") }}</td><td><input type="number" id="f-gallery_days" name="gallery_days" min="1" value="{{ fv('gallery_days', rules.GALLERY_DAYS) }}"> days after it is opened</td></tr>
-    <tr><td><label for="f-unopened_days">A gallery nobody opens comes down after</label></td><td><input type="number" id="f-unopened_days" name="unopened_days" min="1" value="{{ fv('unopened_days', rules.GALLERY_UNOPENED_DAYS) }}"> days</td></tr>
+    <tr><td><label for="f-unopened_days">If nobody opens a gallery, take it down after</label></td><td><input type="number" id="f-unopened_days" name="unopened_days" min="1" value="{{ fv('unopened_days', rules.GALLERY_UNOPENED_DAYS) }}"> days</td></tr>
   </tbody></table>
 
 {% elif step == 'network' %}{% import "_ui.html" as ui with context %}
@@ -393,12 +413,12 @@ table.r td .pre { display: inline-block; width: 14px; color: var(--mute); text-a
   {% call ui.fold('Addresses that can connect', id='net-detail', count=nets|length) %}
     <div class="mono">{{ nets|join(', ') }}</div>
     <div class="hint">This request came from {{ me }}. Devices behind a router or VPN can share one address, so it may be the router's, not this device's.</div>
-    <div class="hint">To narrow the list, set CRM_ALLOW_ONLY to the addresses that may connect, then restart the app: {% if container %}with compose.yaml, a line under environment:; on a TrueNAS app, its Edit screen, under Additional Environment Variables.{% else %}in the environment the app starts with.{% endif %}</div>
+    <div class="hint">To allow fewer addresses, see the <a class="ui-go" href="{{ allow_doc }}" target="_blank" rel="noopener">installation guide</a>.</div>
   {% endcall %}
 {% endif %}
 
   {% if scard_ %}
-  <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save the backup time</button></div>
+  <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save backup time</button></div>
   {% elif not (step == 'network' and complete) %}<div class="sbar">
     {% if not required and not complete %}<button name="skip" value="1" class="quiet" formnovalidate>Use the defaults</button>{% endif %}
     <span class="fill"></span>

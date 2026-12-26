@@ -1,0 +1,5 @@
+
+  <h2>Acceptance</h2>
+  <p>By signing, {{ 'I accept' if accept.signers|length < 2 else 'we accept' }} quote {{ accept.no }} as it is written above: the session, the price, the payments, and the terms.{% if accept.company %} {{ 'I sign' if accept.signers|length < 2 else 'We sign' }} for {{ accept.company }}.{% endif %}</p>
+  <div class="sig">{% for s_ in accept.signers or [dict(name='Signature')] %}<div>{{ s_.name }}<br><br>{{ ('Signed copy received ' ~ accept.signed_on) if accept.signed_on else 'Date' }}</div>{% endfor %}</div>
+

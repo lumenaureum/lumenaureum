@@ -1,3 +1,4 @@
+import contextlib
 import os
 import secrets
 import tarfile
@@ -6,7 +7,7 @@ from datetime import datetime
 
 import agecrypt as AC
 
-from . import keys
+from . import keys, unpack
 
 def new_name(prefix):
     return f"{prefix}/{secrets.token_hex(16)}.age"
@@ -194,16 +195,41 @@ def open_orphan(archive, master_secret, backend, dest_dir):
     os.makedirs(dest_dir, exist_ok=True)
     enc, t1, b1 = _pipe_thread(lambda wf: backend.get_stream(archive, wf))
     dec, t2, b2 = _pipe_thread(lambda wf: AC.decrypt_io(enc, wf, [sess]))
+    _unpack(enc, t1, b1, dec, t2, b2, dest_dir)
+    return meta
+
+def _unpack(enc, t1, b1, dec, t2, b2, dest_dir):
+
+    def ended():
+        dec.close(); enc.close()
+        t1.join(timeout=60); t2.join(timeout=60)
+        for b in (b1, b2):
+            if "err" in b:
+                raise b["err"]
     try:
-        with tarfile.open(fileobj=dec, mode="r|") as tf:
-            tf.extractall(dest_dir, filter="data")
+        with unpack.tree(dec, dest_dir):
+            while dec.read(1 << 20):
+                pass
+            ended()
+    except tarfile.TarError:
+        ended()
+        raise
     finally:
         dec.close(); enc.close()
-    t1.join(timeout=60); t2.join(timeout=60)
-    for b in (b1, b2):
-        if "err" in b:
-            raise b["err"]
-    return meta
+
+def seal_tar(con, write, backends, kind="db", prefix="db"):
+
+    mp = keys.master_pub(con)
+    if not mp:
+        raise RuntimeError("No master key yet")
+
+    def make(wf):
+        with tarfile.open(fileobj=wf, mode="w|") as tf:
+            write(tf)
+    name = new_name(prefix)
+    copies = put_sealed(backends, name, lambda: _pipe_thread(make), [keys.recipient(mp)])
+    record(con, None, kind, name, copies)
+    return name
 
 def seal_file(con, path, backends, kind="db", prefix="db"):
 
@@ -242,27 +268,18 @@ def open_session(con, sid, master_secret, backend, dest_dir):
     for (name,) in rows:
         enc, t1, b1 = _pipe_thread(lambda wf, n=name: backend.get_stream(n, wf))
         dec, t2, b2 = _pipe_thread(lambda wf: AC.decrypt_io(enc, wf, idents))
-        try:
-            with tarfile.open(fileobj=dec, mode="r|") as tf:
-                tf.extractall(dest_dir, filter="data")
-        finally:
-            dec.close(); enc.close()
-        t1.join(timeout=60); t2.join(timeout=60)
-        for b in (b1, b2):
-            if "err" in b:
-                raise b["err"]
+        _unpack(enc, t1, b1, dec, t2, b2, dest_dir)
     return dest_dir
 
 class Mismatch(ValueError):
     pass
 
-def open_file(name, master_secret, backend, dest_path, expected_sha=None):
+@contextlib.contextmanager
+def fetched(name, backend, sealed, expected_sha=None):
 
     import hashlib
-    ident = keys.parse_secret(master_secret)
-    sealed = dest_path + ".sealed"
+    h = hashlib.sha256()
     try:
-        h = hashlib.sha256()
         with open(sealed, "wb") as raw:
             class _Tee:
                 def write(self, b):
@@ -271,15 +288,22 @@ def open_file(name, master_secret, backend, dest_path, expected_sha=None):
             backend.get_stream(name, _Tee())
         if expected_sha and h.hexdigest() != expected_sha:
             raise Mismatch("this backup is not the one that was made (its fingerprint differs); it was not opened")
-        with open(sealed, "rb") as src, open(dest_path, "wb") as out:
-            AC.decrypt_io(src, out, [ident])
-    except BaseException:
-        if os.path.exists(dest_path):
-            os.remove(dest_path)
-        raise
+        yield sealed
     finally:
         if os.path.exists(sealed):
             os.remove(sealed)
+
+def open_file(name, master_secret, backend, dest_path, expected_sha=None):
+
+    ident = keys.parse_secret(master_secret)
+    with fetched(name, backend, dest_path + ".sealed", expected_sha) as sealed:
+        try:
+            with open(sealed, "rb") as src, open(dest_path, "wb") as out:
+                AC.decrypt_io(src, out, [ident])
+        except BaseException:
+            if os.path.exists(dest_path):
+                os.remove(dest_path)
+            raise
     return dest_path
 
 def destroy_session(con, sid, backends):
@@ -345,6 +369,7 @@ def rewrap_key_files(con, old_secret, new_pub, backends):
             con.commit()
             moved += 1
         except Exception:
+            con.rollback()
             left += 1
     return moved, left
 

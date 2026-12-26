@@ -20,6 +20,8 @@ FIELDS = [
     ("minor", "Minor"),
     ("person_notes", "Person notes"),
     ("client_number", "Client number"),
+    ("labels", "Labels"),
+    ("source", "Source"),
 ]
 FIELD_LABELS = dict(FIELDS)
 LEAVE_OUT = ""
@@ -40,9 +42,12 @@ NAMES = {
     "minor": {"minor", "isminor", "under18"},
     "person_notes": {"personnotes"},
     "client_number": {"clientnumber", "clientid", "clientno"},
+    "labels": {"labels", "label", "tags", "tag"},
+    "source": {"source", "leadsource", "referralsource", "howdidyouhearaboutus", "howtheyfoundyou"},
 }
-JOIN = {"person": " ", "address": ", ", "client_notes": "\n", "person_notes": "\n", "client": " ", "company": " "}
-CAP = {"client_notes": 4000, "person_notes": 2000, "address": 500}
+JOIN = {"person": " ", "address": ", ", "client_notes": "\n", "person_notes": "\n", "client": " ", "company": " ",
+        "labels": ";", "source": ", "}
+CAP = {"client_notes": 4000, "person_notes": 2000, "address": 500, "labels": 1000}
 
 FULL_NAME = {"name", "fullname", "contactname", "personname"}
 NAME_PARTS = {"firstname", "first", "givenname", "middlename", "additionalname", "lastname", "last", "surname",
@@ -54,6 +59,9 @@ NOT_VALUE = ("label", "type", "phonetic", "nickname", "prefix", "suffix", "title
 PLACE_WORDS = {"city", "town", "state", "province", "country"}
 
 OTHER_ADDRESS = ("business", "work", "other")
+
+PERSON_NAME_WORDS = {"name", "full", "first", "last", "given", "middle", "family", "sur", "contact", "person",
+                     "primary", "client", "customer", "main", "s", "your"}
 YES = {"yes", "y", "true", "1", "x", "minor"}
 NO = {"no", "n", "false", "0", "adult"}
 
@@ -74,10 +82,15 @@ def guess(header):
             for words, key in ((("email", "mail"), "email"), (("phone", "mobile", "cell"), "phone"),
                                (("birth",), "birth_date"), (("address", "street", "zip", "postal"), "address"),
                                (("company", "business"), "company"), (("relation",), "relationship"),
-                               (("note", "comment"), "client_notes"), (("name",), "person")):
+                               (("note", "comment"), "client_notes")):
                 if any(w in n_ for w in words) or key == "address" and PLACE_WORDS & words_:
                     k_ = key
                     break
+
+            if k_ is None and words_ & {"tag", "tags"}:
+                k_ = "labels"
+            if k_ is None and "name" in words_ and words_ <= PERSON_NAME_WORDS:
+                k_ = "person"
         out.append(k_ or LEAVE_OUT)
     norms = [norm_header(h) for h in header]
     if any(n_ in FULL_NAME for n_ in norms):
@@ -202,7 +215,7 @@ def birth_date(v):
         return None
     return out.isoformat()
 
-def records(header, rows, mapping):
+def records(header, rows, mapping, majority=18, today=None):
 
     out = []
     for i, r in enumerate(rows):
@@ -216,7 +229,7 @@ def records(header, rows, mapping):
         for key, cols in parts.items():
             many = [clean(c_, 10_000, lines=key in ("client_notes", "person_notes", "address")) for c_ in cols]
             many = [c_ for c_ in many if c_]
-            if key in ("email", "phone", "birth_date", "minor", "client_number", "relationship"):
+            if key in ("email", "phone", "birth_date", "minor", "client_number", "relationship", "source"):
                 vals[key] = many[0] if many else ""
             else:
                 vals[key] = JOIN.get(key, " ").join(many)
@@ -234,6 +247,16 @@ def records(header, rows, mapping):
             vals["minor"] = 1 if m_ in YES else 0 if m_ in NO else None
             if vals["minor"] is None and m_:
                 notes.append(f"Minor \"{m_[:20]}\" is not yes or no: left to the birth date")
+            elif vals["minor"] is not None and vals.get("birth_date"):
+
+                t_, b_ = today or date.today(), date.fromisoformat(vals["birth_date"])
+                kid_ = (t_.year - b_.year - ((t_.month, t_.day) < (b_.month, b_.day))) < majority
+                if kid_ and not vals["minor"]:
+                    notes.append(f"Minor says no, but the birth date makes them under {majority}: imported as an adult, "
+                                 "who signs for themselves. Change Minor in the file if that is wrong")
+                elif vals["minor"] and not kid_:
+                    notes.append(f"Minor says yes, but the birth date makes them {majority} or older: imported as a "
+                                 "minor, so a parent or guardian signs for them")
         vals["relationship"] = vals.get("relationship", "").lower()
         vals["client_number"] = vals.get("client_number", "") if vals.get("client_number", "").isdigit() else ""
         out.append((i + 2, vals, notes))
@@ -260,13 +283,18 @@ def groups(recs):
         if gr is None:
             gr = by_key[key] = dict(key=key, rows=[], people=[], notes=[],
                                     client=dict(name=name, company=v.get("company", ""), address=v.get("address", ""),
-                                                notes=v.get("client_notes", ""), number=v.get("client_number", "")))
+                                                notes=v.get("client_notes", ""), number=v.get("client_number", ""),
+                                                source=v.get("source", ""), labels=[]))
             order.append(key)
         else:
             c_ = gr["client"]
-            for k_, f_ in (("company", "company"), ("address", "address"), ("notes", "client_notes")):
+            for k_, f_ in (("company", "company"), ("address", "address"), ("notes", "client_notes"),
+                           ("source", "source")):
                 if not c_[k_] and v.get(f_):
                     c_[k_] = v[f_]
+        for lab_ in labels(v.get("labels", "")):
+            if lab_.lower() not in {x_.lower() for x_ in gr["client"]["labels"]}:
+                gr["client"]["labels"].append(lab_)
         gr["rows"].append(row)
         gr["notes"] += [(row, n_) for n_ in notes]
 
@@ -282,6 +310,15 @@ def groups(recs):
             else:
                 gr["people"].append(dict(p_, row=row))
     return [by_key[k] for k in order], problems
+
+def labels(v):
+
+    out = []
+    for part in re.split(r"[;,]", v or ""):
+        t_ = " ".join(part.split())[:40].strip()
+        if t_ and t_.lower() not in {x_.lower() for x_ in out}:
+            out.append(t_)
+    return out
 
 def same_text(a, b):
 

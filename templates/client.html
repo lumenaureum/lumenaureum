@@ -17,7 +17,7 @@
 {% set sessions_more_ = ui.topic_more('sessions', 'Sessions', [
     dict(label='New inquiry for ' ~ h.name, href=url_for('inquiry', hid=h.id)),
     dict(label='Delete all Lost sessions (' ~ lost_go_|length ~ ')', open='delete-lost') if lost_go_ else
-      dict(label='Delete all Lost sessions', why=('The Lost sessions have something official on them: archive them one by one' if lost_kept_ else 'No Lost sessions')),
+      dict(label='Delete all Lost sessions', why=('The Lost sessions have records to keep, such as invoices or payments: archive them one by one' if lost_kept_ else 'No Lost sessions')),
     dict(label='Reset client', open='reset-client') if sessions or archived or orphans else
       dict(label='Reset client', why='No sessions and no History of deleted sessions'),
     dict(label='Archived sessions (' ~ archived|length ~ ')', href='#archived') if archived else none,
@@ -32,18 +32,18 @@
   <div class="ui-btnrow">{{ ui.button_link(url_for('inquiry', hid=h.id), '+ New inquiry for ' ~ h.name, 'quiet' if sessions else 'primary') }}</div>
   {% if lost_go_ %}{% call ui.inline_form('delete-lost', 'Delete all Lost sessions') %}
     <form method="post" action="{{ url_for('client_delete_lost', hid=h.id) }}" data-confirm="Delete {{ lost_go_|length }} Lost session{{ 's' if lost_go_|length != 1 }}? They can be brought back for {{ recent_days }} days.">
-      <p>These go, with their quotes, steps, notes, History lines, galleries and photos. For {{ recent_days }} days they can be brought back from Recently deleted below; then their photos are destroyed.</p>
+      <p>These will be deleted, with their quotes, steps, notes, History entries, galleries, and photos. For {{ recent_days }} days they can be brought back from Recently deleted below; then their photos are destroyed.</p>
       <ul id="lost-go">{% for s in lost_go_ %}<li>{{ s.title or type_label[s.type] }}{{ ', ' ~ nice(s.shoot_date) if s.shoot_date }}</li>{% endfor %}</ul>
-      {% if lost_kept_ %}<p class="ui-mute" id="lost-kept">Kept (something official on {{ 'them' if lost_kept_|length > 1 else 'it' }}; archive from the session instead): {% for s in lost_kept_ %}{{ s.title or type_label[s.type] }}{{ ', ' ~ nice(s.shoot_date) if s.shoot_date }} ({{ official(s.id)|join(', ') }}){{ '; ' if not loop.last }}{% endfor %}.</p>{% endif %}
+      {% if lost_kept_ %}<p class="ui-mute" id="lost-kept">Kept ({{ 'they have' if lost_kept_|length > 1 else 'it has' }} records to keep, such as an invoice, a signature, or a payment; archive from the session instead): {% for s in lost_kept_ %}{{ s.title or type_label[s.type] }}{{ ', ' ~ nice(s.shoot_date) if s.shoot_date }} ({{ official(s.id)|join(', ') }}){{ '; ' if not loop.last }}{% endfor %}.</p>{% endif %}
       <div class="ui-btnrow"><button class="ui-btn ui-btn-danger">Delete {{ lost_go_|length }} Lost session{{ 's' if lost_go_|length != 1 }}</button></div></form>{% endcall %}{% endif %}
   {% if sessions or archived or orphans %}{% call ui.inline_form('reset-client', 'Reset client') %}
     {% set all_ = sessions|list + archived|list %}
     <form method="post" action="{{ url_for('client_reset', hid=h.id) }}">
-      <p>Reset {{ h.name }}: their sessions go, and {{ h.name }} and their contact details stay, for a client starting over.</p>
+      <p>Reset {{ h.name }}: removes their sessions and keeps their name and contact details, for a client starting over.</p>
       <ul id="reset-list">
         {% for s in all_ %}{% set off_ = official(s.id) %}<li>{{ s.title or type_label[s.type] }}{{ ', ' ~ nice(s.shoot_date) if s.shoot_date }}:
           {% if off_ %}archived, not deleted ({{ off_|join(', ') }}): kept whole, and Unarchive brings it back{% else %}deleted, with its History, galleries and photos; it can be brought back for {{ recent_days }} days{% endif %}</li>{% endfor %}
-        {% if orphans %}<li>{{ orphans }} History line{{ 's' if orphans != 1 }} left by sessions deleted before: removed, and one line without a name stays</li>{% endif %}
+        {% if orphans %}<li>{{ orphans }} History entr{{ 'y' if orphans == 1 else 'ies' }} from sessions deleted earlier: removed. One entry without a name is kept.</li>{% endif %}
       </ul>
       <label class="ui-check" for="confirm-reset">To reset, type RESET</label> <input id="confirm-reset" name="confirm" placeholder="RESET" autocomplete="off" class="ui-input-short" required>
       <div class="ui-btnrow"><button class="ui-btn ui-btn-danger">Reset {{ h.name }}</button></div></form>{% endcall %}{% endif %}
@@ -85,7 +85,7 @@
     <input type="hidden" name="business_posted" value="1">
     <label class="ui-check"><input type="checkbox" name="business" value="1"{{ ' checked' if is_business_client(h.id) }}>Business client{{ help("Shows the business options on their sessions: a PO number on the invoice, and license terms with the quote. Ticked for a company or a business session type; change it either way.") }}</label>
     {% if taxes_list() %}<input type="hidden" name="tax_posted" value="1">
-    <div class="ui-form-grid"><label class="ui-check"><input type="checkbox" name="tax_exempt" value="1"{{ ' checked' if h.tax_exempt }}>Tax exempt{{ help("Their quotes carry no tax, on every session not yet booked. A booked session keeps what it was booked with.") }}</label>
+    <div class="ui-form-grid"><label class="ui-check"><input type="checkbox" name="tax_exempt" value="1"{{ ' checked' if h.tax_exempt }}>Tax exempt{{ help("Their quotes carry no tax, on every session not yet booked. Sessions already booked don't change.") }}</label>
       <label><span>Exemption certificate (optional)</span><input name="tax_cert" maxlength="100" value="{{ h.tax_cert or '' }}" placeholder="Certificate number"></label></div>{% endif %}
     <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save details</button></div>
   </form>
@@ -95,7 +95,7 @@
   <div class="ui-form-grid">
     {%- set opt_ = '' if p else ' (optional)' %}
     <label><span>Name</span><input name="name" maxlength="200" value="{{ p.name if p else '' }}" required></label>
-    <label><span>Relationship{{ opt_ }}{{ help("Who this person is to the client. For a client under " ~ majority_age() ~ ", add their parent or guardian with mother, father, or guardian here: the quote, the agreement, and your emails then go to them.") }}</span><input name="relation" list="rels" autocomplete="off" value="{{ (p.relation or '') if p else '' }}" placeholder="mother, father, guardian, son, owner"></label>
+    <label><span>Relationship{{ opt_ }}{{ help("How this person is related to the rest of the family, the client included: mother, father, or guardian for someone who signs for a child, or son or daughter for the child. For a client under " ~ majority_age() ~ ", add their parent or guardian here: the quote, the agreement, and your emails then go to them.") }}</span><input name="relation" list="rels" autocomplete="off"{{ ' autofocus' if p and request.args.get('field') == 'relation' and request.args.get('edit') == 'person-' ~ p.id }} value="{{ (p.relation or '') if p else '' }}" placeholder="mother, father, guardian, son, owner"></label>
     <label><span>Email{{ opt_ }}</span><input type="email" name="email" maxlength="200" value="{{ p.email if p else '' }}"></label>
     <label><span>Phone{{ opt_ }}</span><input type="tel" name="phone" maxlength="200" value="{{ p.phone if p else '' }}"></label>
     {% if show_born %}<label><span>Born or due{{ opt_ }}</span><input type="date" name="birth_date" value="{{ (p.birth_date or '') if p else '' }}" class="ui-input-date"></label>{% endif %}
@@ -114,7 +114,7 @@
 
 
   {% for p in people %}{% set fb_ = p.name.split()[0] if p.name.split()|length > 1 else p.name %}{% set wl_ = p.name ~ who_is(p)[fb_|length:] %}
-  <div class="ui-factrow ui-person-row" id="person-{{ p.id }}"><p class="ui-factrow-text">{{ wl_ ~ ((', ' ~ p.phone) if p.phone else '') }}{% if p.email %}<br><span class="ui-mute">{{ p.email }}</span>{% endif %}</p>
+  <div class="ui-factrow ui-person-row" id="person-{{ p.id }}"><p class="ui-factrow-text">{{ wl_ ~ ((', ' ~ p.phone|phone) if p.phone else '') }}{% if p.email %}<br><span class="ui-mute">{{ p.email }}</span>{% endif %}</p>
     <div class="ui-btnrow">{{ ui.dialog_button('person-' ~ p.id, 'Edit') }}</div></div>
   {% call ui.dialog('person-' ~ p.id, p.name, wide=true) %}
     <form method="post" action="{{ url_for('person_save', pid=p.id) }}" id="p{{ p.id }}" data-ui-inplace><input type="hidden" value="{{ edit_stamp('people', p.id) }}" name="seen">
@@ -122,6 +122,8 @@
       <div class="ui-btnrow"><button class="ui-btn ui-btn-primary" data-ui-unchanged="No changes to save">Save {{ p.name }}</button>
         <button class="ui-btn ui-btn-quiet" name="delete" value="1" data-confirm="Remove {{ p.name }}? A release they already signed stays as a record until the client is deleted.">Remove {{ p.name }}</button></div>
     </form>
+    
+    {% if p.role in ('parent', 'adult') and (is_studio_help(p) or not (sessions or archived)) %}<div class="ui-btnrow">{{ ui.action(url_for('sdoc_new'), 'Second shooter agreement with ' ~ p.name, dict(kind='associate', person=p.id), url_for('client_view', hid=h.id), inplace=false) }}</div>{% endif %}
   {% endcall %}{% else %}<p class="ui-mute">No one yet.</p>{% endfor %}
   
   {% if offer %}{% set who_ = offer.p.name.split()[0] if offer.p.name.split() else offer.p.name %}{% set one_ = offer.sessions|length == 1 %}
@@ -143,6 +145,12 @@
 {% endcall %}
 
 
+{% if sdocs %}{% call ui.section('Documents', id='documents', icon='documents') %}
+  {% for d_ in sdocs %}{{ ui.list_row(url_for('sdoc_page', did=d_.id), d_.title ~ ' - ' ~ d_.who, '',
+     ui.chip(('signed ' ~ nice(d_.signed)) if d_.status == 'signed' else ('sent ' ~ nice(d_.sent)) if d_.sent else 'not sent', 'done' if d_.status == 'signed' else 'neutral')) }}{% endfor %}
+{% endcall %}{% endif %}
+
+
 {% call ui.card('Reference photo', 'photo', icon='reference', show=avatar(h.id, 48), edit='Change', dialog_title='Reference photo') %}
   <form method="post" action="{{ url_for('face_upload', hid=h.id) }}" enctype="multipart/form-data" class="ui-form-row">
     {{ avatar(h.id, 48) }}<label class="ui-check">{{ 'Change the photo' if f.url else 'Add a photo' }} <input type="file" name="photo" accept="image/*" data-autosubmit></label>
@@ -153,16 +161,16 @@
 
 {% set history_more_ = ui.topic_more('history', 'History', [
     dict(label='All history (' ~ history|length ~ ')', href=url_for('studio_history_view', client=h.id)),
-    dict(label='Remove History of deleted sessions (' ~ orphans ~ ' line' ~ ('s' if orphans != 1 else '') ~ ')', post=url_for('client_orphan_lines_remove', hid=h.id),
+    dict(label='Remove History of deleted sessions (' ~ orphans ~ ' entr' ~ ('ies' if orphans != 1 else 'y') ~ ')', post=url_for('client_orphan_lines_remove', hid=h.id),
          back=url_for('client_view', hid=h.id) ~ '#history', inplace=false,
-         confirm='Remove ' ~ orphans ~ ' History line' ~ ('s' if orphans != 1 else '') ~ ' left by sessions deleted before? Current sessions and ' ~ h.name ~ "'s own lines stay. One line without a name stays, with any issued document numbers.") if orphans else
-      dict(label='Remove History of deleted sessions', why='No History lines of deleted sessions'),
+         confirm='Remove ' ~ orphans ~ ' History entr' ~ ('ies' if orphans != 1 else 'y') ~ ' left by sessions deleted before? Current sessions and ' ~ h.name ~ "'s own entries stay. One entry without a name stays, with any issued document numbers.") if orphans else
+      dict(label='Remove History of deleted sessions', why='No History entries of deleted sessions'),
     dict(label='Studio history, all clients', href=url_for('studio_history_view')),
   ]) %}
 {% call ui.section('History', id='history', icon='history', more=history_more_) %}
   {% if history %}<div class="hlist" id="client-history">{% for r in history[:5] %}<div class="hrow k-{{ r.kind|replace(' ', '-') }}"><span class="htime">{{ nice(r.day) }}{{ ', ' ~ r.time if r.time }}</span>
     {{ sym((r.icon or 'history') if r.kind == 'audit' else {'note':'edit_note','call':'call','text':'sms','email':'mail','in person':'groups'}.get(r.kind, 'edit_note'), 'next', 18) }}
-    <div class="htext"><span>{{ r.text }}</span>{% if r.note %} <em>{{ r.note }}</em>{% endif %}{% if r.gone %} <small class="ui-mute">From a deleted session</small>{% endif %}</div></div>{% endfor %}</div>
+    <div class="htext"><span>{{ r.text }}</span>{% if r.file %} <a href="{{ r.file }}">Download</a>{% endif %}{% if r.note %} <em>{{ r.note }}</em>{% endif %}{% if r.gone %} <small class="ui-mute">From a deleted session</small>{% endif %}</div></div>{% endfor %}</div>
   {% else %}<p class="ui-mute">Nothing yet.</p>{% endif %}
   <p class="ui-shortlist-more">{{ ui.go(url_for('studio_history_view', client=h.id), 'All history (' ~ history|length ~ ')') }}</p>
 {% endcall %}
@@ -181,11 +189,16 @@
   </div>
   {% call ui.inline_form('purge-client', 'Purge this client') %}
   <form method="post" action="{{ url_for('client_delete', hid=h.id) }}">
-    <p id="purge-what">Purge {{ h.name }}: for a client who asks that everything about them be removed. Their galleries come off the web; their photos and sealed archives are destroyed; and every session (archived and recently deleted ones too), document (issued invoices and receipts, signed agreements and releases), note, and History line about them is removed. This is the one way past Archive, and it cannot be undone.</p>
+    <p id="purge-what">Purge {{ h.name }}: for a client who asks that everything about them be removed. Their galleries come off the web; their photos and sealed archives are destroyed; and every session (archived and recently deleted ones too), document (issued invoices and receipts, signed agreements and releases), note, and History entry about them is removed. This is the one way past Archive, and it cannot be undone.</p>
     {% set held_ = held_records((sessions|list + archived|list)|map(attribute='id')|list) %}{% if held_ %}
     <p id="purge-held">Download these first: they are removed with the client.</p>
     <div class="ui-btnrow">{% for k_ in held_ if k_.href %}{{ ui.button_link(k_.href, k_.verb or ('Download ' ~ k_.what)) }}{% endfor %}</div>{% endif %}
-    <p id="purge-stays">What stays, with no name on it: the money they paid, as lines in your yearly totals (date, amount, tax, session type), so your yearly totals stay the same; their session expenses, as overhead; one History line saying a client was purged; and the numbers of their issued documents, which are never used again. Sealed backups keep the record for up to 30 days; if an older backup is ever restored, Lumen Aureum purges them again.</p>
+    {% set kept_ = purge_kept_documents(h.id) %}{% if kept_ %}
+    <p id="purge-kept">What they signed on other clients' sessions stays there, as those clients' records, with their name. A record signed online keeps their email too:</p>
+    <ul>{% for k_ in kept_ %}<li>{{ k_.title }}, signed by {{ k_.who }}, on {{ k_.client }}'s session{% if k_.day %} of {{ k_.day }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+    {% set online_ = client_purging_words(h.id, (sessions|list + archived|list)|map(attribute='id')|list) %}{% if online_ %}<p id="purge-online">{{ online_ }}</p>{% endif %}
+    {% set links_ = signing_links_note(theirs=true) %}{% if links_ %}<p id="purge-links">{{ links_.words }} {% if links_.off == 'Signatures is off' %}Signatures is off. Turn it on first and the purge takes theirs down: {{ ui.go(url_for('plugins_settings', tab='installed'), 'Plugins') }}{% else %}{{ links_.off }}, so purging doesn't take {{ 'it' if links_.one else 'them' }} down. Take {{ 'it' if links_.one else 'them' }} down first: {{ ui.go(url_for('signing_links_page'), 'Signing links still online') }}{% endif %}</p>{% endif %}
+    <p id="purge-stays">What stays, with no name on it: the money they paid, as lines in your yearly totals (date, amount, tax, session type), so your yearly totals stay the same; their session expenses, as overhead; one History entry saying a client was purged; and the numbers of their issued documents, which are never used again. Sealed backups keep the record for up to 30 days; if an older backup is ever restored, Lumen Aureum purges them again.</p>
     <label class="ui-check" for="confirm-del">To purge this client, type PURGE</label> <input id="confirm-del" name="confirm" placeholder="PURGE" autocomplete="off" class="ui-input-short" required>
     <button class="ui-btn ui-btn-danger">Purge this client</button></form>
   {% endcall %}

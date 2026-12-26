@@ -229,7 +229,7 @@ def test_adding_a_note_is_in_plain_sight_on_the_session(tmp_path, monkeypatch):
     assert 'action="/client/1/note"' in notes and ">Save note</button>" in notes
 
     assert 'href="/history?client=1"' in notes
-    assert "Find words in the history" in e.c.get("/history?client=1", environ_base=PE.E).get_data(as_text=True)
+    assert "Search the history" in e.c.get("/history?client=1", environ_base=PE.E).get_data(as_text=True)
     e.c.post("/client/1/note", data={"session_id": "1", "text": "Prefers the lake at golden hour", "channel": "note",
                                      "back": "/c/1?s=1#notes"}, environ_base=PE.E)
     page = e.c.get("/c/1?s=1", environ_base=PE.E).get_data(as_text=True)

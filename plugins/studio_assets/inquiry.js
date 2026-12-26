@@ -5,11 +5,6 @@
 // inquiry.php checks with two hashes. Without script or this browser's crypto, the form stays hidden and the email link
 // is the way to write.
 // sealed.js begin
-// The shared sealed format (docs/sealed-format.md): the one source; tools/sync_sealed.py copies it, byte for byte, into
-// the gallery page and the studio page's inquiry script. Seals in the browser with WebCrypto only, always LAS2 (ECDH
-// P-384, HKDF-SHA384: a short-term step, not post-quantum); a P-256 studio key is refused. Opens mode 1 (gallery)
-// envelopes of either version (LAS1 is read only); checks any envelope's shape exactly as sealed.py and sealed.php do.
-// Errors carry .code (E_...).
 const LAS = (() => {
   "use strict";
   const PURPOSES = Object.freeze({
@@ -17,14 +12,14 @@ const LAS = (() => {
     draft: Object.freeze({ code: 2, mode: 1, max: 262144, kinds: "g" }),
     inquiry: Object.freeze({ code: 3, mode: 2, max: 16384, kinds: "" }),
     "print-order": Object.freeze({ code: 4, mode: 3, max: 65536, kinds: "g" }),
-    close: Object.freeze({ code: 6, mode: 1, max: 1024, kinds: "g" }),   // 1.8: the client closes their gallery
-    reply: Object.freeze({ code: 7, mode: 3, max: 16384, kinds: "s" }),   // 1.9: a client's reply on a session link
-    receipt: Object.freeze({ code: 8, mode: 2, max: 2048, kinds: "" }),   // 1.9: what a host script noted on a reply
+    close: Object.freeze({ code: 6, mode: 1, max: 1024, kinds: "g" }),
+    reply: Object.freeze({ code: 7, mode: 3, max: 16384, kinds: "s" }),
+    receipt: Object.freeze({ code: 8, mode: 2, max: 2048, kinds: "" }),
+    upload: Object.freeze({ code: 10, mode: 3, max: 16384, kinds: "s" }),
   });
-  const LINK_LEN = 25;                                // kind letter, "-", 23 characters
+  const LINK_LEN = 25;
   const te = new TextEncoder();
   const LABEL = te.encode("lumen-aureum sealed\0");
-  // per version: its magic, the studio key's curve, its public key's length, HKDF's hash, ECDH's bits. LAS1 is read only.
   const VERSIONS = Object.freeze({
     1: Object.freeze({ magic: Uint8Array.of(0x4c, 0x41, 0x53, 0x31), modes: [1, 2, 3], curve: "P-256", point: 65,
       hash: "SHA-256", bits: 256 }),
@@ -34,6 +29,15 @@ const LAS = (() => {
   const SEALS = VERSIONS[2];
   const headLen = (v, mode, n) => 7 + n + (mode === 1 ? 0 : 8 + VERSIONS[v].point);
   const keyVersion = k => k.length && k[0] === 4 ? (k.length === 65 ? 1 : k.length === 97 ? 2 : 0) : 0;
+  const P384 = 2n ** 384n - 2n ** 128n - 2n ** 96n + 2n ** 32n - 1n;
+  const B384 = 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aefn;
+  const big = u => u.reduce((a, x) => (a << 8n) | BigInt(x), 0n);
+  const pointOk = k => {
+    const q = k instanceof Uint8Array ? k : new Uint8Array(0);
+    if (keyVersion(q) !== 2) return false;
+    const x = big(q.subarray(1, 49)), y = big(q.subarray(49, 97));
+    return x < P384 && y < P384 && (y * y - (x * x * x - 3n * x + B384)) % P384 === 0n;
+  };
   const C = () => globalThis.crypto;
   const fail = c => { const e = new Error(c); e.code = c; return e; };
   const u8 = x => x instanceof Uint8Array ? x : new Uint8Array(x);
@@ -43,7 +47,7 @@ const LAS = (() => {
   const gidByte = b => (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === 45 || b === 95;
   const purpose = name => { const p = Object.prototype.hasOwnProperty.call(PURPOSES, name) ? PURPOSES[name] : null;
     if (!p) throw fail("E_PURPOSE"); return p; };
-  function parse(env, name, gid, kid) {              // steps 1 to 15 of the check, in order: { v, mode, n, h }
+  function parse(env, name, gid, kid) {
     const p = purpose(name), e = u8(env), len = e.length;
     if (len < 4) throw fail("E_SHORT");
     if (e[0] !== 0x4c || e[1] !== 0x41 || e[2] !== 0x53) throw fail("E_MAGIC");
@@ -78,7 +82,6 @@ const LAS = (() => {
       { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   }
   const binding = (p, gid) => { const g = te.encode(gid); return cat(SEALS.magic, Uint8Array.of(p.mode, p.code, g.length), g); };
-  // the key ID: the first 8 bytes of SHA-384 of a P-384 key (LAS2), of SHA-256 of any other (the P-256 key of LAS1)
   async function kidOf(pub) { const k = u8(pub);
     return new Uint8Array(await C().subtle.digest(keyVersion(k) === 2 ? "SHA-384" : "SHA-256", k)).slice(0, 8); }
   async function sealLink(name, gid, linkKey, plaintext) {
@@ -113,7 +116,7 @@ const LAS = (() => {
     if (!gidOk(gid, p.mode)) throw fail("E_SCOPE");
     kindOk(p, gid);
     const rpk = recipientPublic ? u8(recipientPublic) : new Uint8Array(0);
-    if (keyVersion(rpk) !== 2) throw fail("E_KEY");            // P-384 only: nothing seals LAS1 any more
+    if (!pointOk(rpk)) throw fail("E_KEY");
     const V = SEALS, pt = u8(plaintext);
     if (!pt.length || headLen(2, p.mode, gid.length) + 12 + pt.length + 16 > p.max) throw fail("E_LONG");
     if (p.mode === 3 && u8(gk).length !== 32) throw fail("E_KEY");
@@ -148,9 +151,8 @@ const LAS = (() => {
     if (encode(out) !== d) throw fail("E_ENCODING");
     return out;
   }
-  // the bytes a studio seal adds to its plaintext (header, nonce, tag)
   const studioOverhead = gidLen => headLen(2, 2, gidLen || 0) + 28;
-  return Object.freeze({ PURPOSES, sealLink, openLink, sealStudio, check, kidOf, encode, decode, studioOverhead });
+  return Object.freeze({ PURPOSES, sealLink, openLink, sealStudio, check, kidOf, encode, decode, studioOverhead, pointOk });
 })();
 // sealed.js end
 (function () {

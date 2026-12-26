@@ -159,14 +159,15 @@ def fetch(method, url, headers=None, body=None, lan_http=False, *, max_body=None
         return r.status, {k.lower(): v for k, v in r.getheaders()}, b"".join(chunks)
     except SendError:
         raise
-    except (ValueError, http.client.InvalidURL):
-        raise SendError(BAD_ADDRESS) from None
     except ssl.SSLCertVerificationError:
         raise SendError("its security certificate isn't one this studio can trust") from None
+    except (ValueError, http.client.InvalidURL):
+        raise SendError(BAD_ADDRESS) from None
     except (socket.timeout, TimeoutError):
         raise SendError("it took too long to answer") from None
     except socket.gaierror:
-        raise SendError("the address wasn't found (check it, and this machine's internet connection)") from None
+
+        raise SendError("this machine couldn't look the address up (check its internet connection)") from None
     except (OSError, http.client.HTTPException) as e:
         raise SendError(_conn_words(e)) from None
     finally:
@@ -202,7 +203,7 @@ def _status_words(status):
     if status == 404:
         return "it doesn't know that calendar"
     if status == 429:
-        return "it asked the studio to slow down; trying again later"
+        return "it asked Lumen Aureum to slow down; trying again later"
     if 300 <= status < 400:
         return "it sent the studio to another address, which is never followed"
     if status >= 500:
@@ -388,7 +389,7 @@ def graph_device_finish(client_id, device_code):
     got = graph_token(client_id, {"grant_type": "urn:ietf:params:oauth:grant-type:device_code",
                                   "device_code": device_code})
     if not got.get("refresh_token"):
-        raise SendError("Microsoft signed in without the permission to keep the studio signed in")
+        raise SendError("Microsoft signed in without the permission to keep Lumen Aureum signed in")
     return got
 
 class CalDAVConnection(Connection):

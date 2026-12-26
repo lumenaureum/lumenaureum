@@ -38,10 +38,13 @@ def _save(p, data):
     p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f"{p.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, p)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def own_network(server, resolve=True):
 
@@ -191,7 +194,11 @@ def started_locked(now=None):
         st = _load(state_path())
         if not st.get("locked_since"):
             st = dict(locked_since=(now or _now()).isoformat(timespec="seconds"))
-            _save(state_path(), st)
+            try:
+                _save(state_path(), st)
+            except OSError as e:
+                import logging
+                logging.getLogger(__name__).error("the time the studio locked could not be saved: %s", e)
         return st
 
 def locked_since():

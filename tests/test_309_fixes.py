@@ -52,10 +52,10 @@ def test_309c_a_proofs_gallery_online_never_puts_a_gallery_in_a_usb_agreement(st
     sql(A, "UPDATE documents SET status='signed', sent=?, signed=? WHERE session_id=? AND kind='agreement'", (day(-3), day(-2), sid))
     c.post(f"/session/{sid}/agreement/unsign", data={}, environ_base=E)
     a_ = agreement_text(c, sid)
-    assert "online gallery" not in a_ and "Your gallery link works for anyone who has it" not in a_
+    assert "online gallery" not in a_ and "Keep your gallery link" not in a_
     c.post(f"/session/{sid}/quick", data={"act": "sign", "kind": "agreement"}, environ_base=E)
     a_ = agreement_text(c, sid)
-    assert "online gallery" not in a_ and "Your gallery link works for anyone who has it" not in a_
+    assert "online gallery" not in a_ and "Keep your gallery link" not in a_
 
 def test_309d_dropping_retouching_takes_its_lines_off_and_bringing_it_back_restores_them(studio):
     A, c = studio

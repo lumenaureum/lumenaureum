@@ -139,9 +139,78 @@ def test_setup_shows_what_the_host_can_do_and_today_flags_a_change(app_env, monk
     monkeypatch.setattr(hostcheck, "probe", lambda host, base: hostcheck.Probe(kind="none", version="", wait=0, detail=""))
     c.post("/gallery/sync", environ_base=E)
     today = c.get("/alerts", environ_base=E).get_data(as_text=True)
-    assert "Your web host no longer runs PHP" in today
+    assert "Your web host changed: galleries there no longer close" in today and "Settings, Online galleries says" in today
+    assert "PHP" not in today
 
     page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
-    assert "needs a host that runs PHP" in page
+    assert "PHP does not run there" in page and "needs a host that runs PHP" not in page
 
+def test_a_redirecting_address_is_named_and_never_followed(tmp_path):
+
+    import http.server
+    import threading
+    import hostcheck
+    hits = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(301)
+            self.send_header("Location", "http://www.localhost:%d%s" % (self.server.server_port, self.path))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_port
+        p = hostcheck.probe(_Folder(tmp_path), f"http://localhost:{port}/g")
+        assert p.kind == "unreachable" and len(hits) == 1
+        assert p["redirect"] == dict(status=301, to=f"http://www.localhost:{port}/g/", same=True)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert not list(tmp_path.glob("probe-*"))
+    R = hostcheck.redirect_of
+    n = "probe-1.php"
+    assert R("https://example.com/g/", n, 301, {"location": "https://www.example.com/g/" + n}) == dict(
+        status=301, to="https://www.example.com/g/", same=True)
+    assert R("https://www.example.com/g/", n, 302, {"location": "https://example.com/g/" + n})["same"] is True
+    assert R("http://example.com/g/", n, 301, {"location": "https://example.com/g/" + n})["to"] == "https://example.com/g/"
+    assert R("https://example.com/g", n, 308, {"location": "/g/" + n}) is not None
+    assert R("https://example.com/g/", n, 301, {"location": "http://example.com/g/" + n})["same"] is False
+    assert R("https://example.com/g/", n, 301, {"location": "https://example.com/other/" + n})["same"] is False
+    other = R("https://example.com/g/", n, 302, {"location": "https://parked.example.net/landing"})
+    assert other == dict(status=302, to="https://parked.example.net/landing", same=False)
+    assert R("https://example.com/g/", n, 301, {"location": "https://www.example.com/"})["same"] is False
+    assert R("https://example.com/g/", n, 301, {"location": "https://www.example.com:8443/g/" + n})["same"] is False
+    assert R("https://example.com/g/", n, 301, {}) is None
+
+def test_setup_says_the_address_redirects(app_env, monkeypatch):
+    import hostcheck
+    A, c = app_env
+    seen = {}
+
+    def probe(host, base):
+        seen["base"] = base
+        return hostcheck.Probe(kind="unreachable", version="", wait=0, detail="its web address answered 301 for a file just put there",
+                               redirect=dict(status=301, to="https://www.example.com/g/", same=True))
+    monkeypatch.setattr(hostcheck, "probe", probe)
+    c.post("/setup/host-check", environ_base=E)
+    page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
+    assert "Your web host sends this address to https://www.example.com/g/. Use that address instead." in page
+    assert "its web address sends visitors elsewhere" in page
+    con = A.connect()
+    assert con.execute("SELECT value FROM settings WHERE key='gallery_base_url'").fetchone()[0] == PUBLIC + "g/"
+    con.close()
+    monkeypatch.setattr(hostcheck, "probe", lambda host, base: hostcheck.Probe(
+        kind="unreachable", version="", wait=0, detail="its web address answered 302 for a file just put there",
+        redirect=dict(status=302, to="https://parked.example.net/landing", same=False)))
+    c.post("/setup/host-check", environ_base=E)
+    page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
+    assert "sends this address to another site, https://parked.example.net/landing" in page
+    assert "Use that address instead" not in page
 

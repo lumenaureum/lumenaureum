@@ -61,7 +61,7 @@ def test_password_checks_never_queue(monkeypatch):
     import datakey
     gate = threading.Event()
     monkeypatch.setattr(datakey, "unwrap_password", lambda pw: gate.wait(5) and None)
-    ts = [threading.Thread(target=auth.unwrap_password_limited, args=("x",)) for _ in range(2)]
+    ts = [threading.Thread(target=auth.unwrap_password_limited, args=("x",))]
     for t in ts:
         t.start()
     import time

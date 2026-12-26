@@ -72,7 +72,7 @@ def test_each_bucket_says_what_it_is_for_and_where_to_drop(env):
 
     assert "These are what Lane receives" in p or ("The photos Lane sees" in p and "the gallery is built from these" in p)
     assert "Drop everything from the shoot here to keep it in Originals" in p
-    assert "Drop your finished photos here for the client&#39;s gallery" in p or "Drop your finished photos here" in p
+    assert "Drop the edited photos here for the client&#39;s gallery" in p or "Drop the edited photos here" in p
     assert "Download all originals" in p
 
 def test_straight_to_delivery_the_selection_is_the_delivery(env):
@@ -147,7 +147,7 @@ def test_retouch_requested_and_retouched_are_marks_that_settle_the_retouch_step(
         A.db()
         st = A.retouch_state(s_)
         assert (st["n"], st["n_in"], st["all_in"]) == (1, 0, False)
-        assert A.retouch_refused(sid).startswith("Not done yet: 0 of 1")
+        assert A.retouch_refused(sid).startswith("0 of 1")
     one = fid(A, sid, "IMG_1.jpg", "export")
     p = page(c, f"/session/{sid}/photo/{one}")
     assert "Retouch requested by the client, in their picks" in p and "The client asked for it in their picks" in p
@@ -176,7 +176,7 @@ def test_originals_is_only_added_to_marks_client_supplied_and_can_be_downloaded(
     A, c, sid, hid = env
     send(c, sid, "DSC_0001.NEF", b"N" * 3000, "raw")
     j = send(c, sid, "DSC_0001.NEF", b"M" * 2999, "raw")
-    assert not j["ok"] and "already in Originals" in j["message"] and "only ever added to" in j["message"]
+    assert not j["ok"] and "already here" in j["message"] and "Reload this page" in j["message"]
     send(c, sid, "from-grandma.jpg", jpeg(), "raw")
     g_ = fid(A, sid, "from-grandma.jpg", "raw")
     c.post(f"/session/{sid}/photo/{g_}/mark", data={"mark": "client", "set": "1"}, environ_base=E)
@@ -199,7 +199,7 @@ def test_two_keeping_numbers_print_in_the_agreement_and_live_in_settings(env):
     assert C.originals_keep_days("family") == 365
     assert C.selection_keep_days("family") == C.raw_keep_days("family") == 90
     p = page(c, "/settings/keeping")
-    assert 'name="orig_family"' in p and 'name="sel_family"' in p and "What each bucket is for" in p
+    assert 'name="orig_family"' in p and 'name="sel_family"' in p and "Originals: every file from the shoot" in p and "What Originals and Selection are for" not in p
     c.post("/settings/keeping", data={"orig_family": "730", "sel_family": "90"}, environ_base=E)
     assert (C.originals_keep_days("family"), C.selection_keep_days("family")) == (730, 90)
     with A.app.test_request_context():

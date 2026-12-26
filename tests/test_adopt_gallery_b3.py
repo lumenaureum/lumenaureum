@@ -201,7 +201,7 @@ def test_the_link_must_be_on_this_studios_web_host(env):
     A, c, G, host, key, photos, m = env
     before = snapshot(host / GID)
     adopt(c, f"https://elsewhere.example/g/{GID}/#k={key}")
-    assert "isn't on this studio's web host" in notice(c) and nothing_adopted(A)
+    assert "isn't on your web host" in notice(c) and nothing_adopted(A)
     adopt(c, f"{BASE}_0fwNotHere1/#k={key}")
     assert "no gallery folder _0fwNotHere1 on this studio's web host" in notice(c) and nothing_adopted(A)
     assert snapshot(host / GID) == before
@@ -348,7 +348,7 @@ def test_bring_the_photos_home_keeps_the_gallerys_photos_as_the_sessions_own(env
     A, c, G, host, key, photos, m = env
     adopt(c, f"{BASE}{GID}/#k={key}")
     page = c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
-    assert "Bring the photos home" in page and 'action="/session/1/gallery/photos-home"' in page
+    assert "Copy the photos back" in page and 'action="/session/1/gallery/photos-home"' in page
     before = snapshot(host / GID)
     r = c.post("/session/1/gallery/photos-home", environ_base=E)
     assert r.status_code == 302
@@ -363,8 +363,8 @@ def test_bring_the_photos_home_keeps_the_gallerys_photos_as_the_sessions_own(env
     finally:
         con.close()
     assert row(A, "SELECT photos_home_at FROM galleries WHERE session_id=1")[0] == date.today().isoformat()
-    assert any(h.startswith("Brought the adopted gallery's 3 photos home") for h in history(A))
-    assert "Bring the photos home" not in c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
+    assert any(h.startswith("Copied the adopted gallery's 3 photos back") for h in history(A))
+    assert "Copy the photos back" not in c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
     c.post("/session/1/gallery/photos-home", environ_base=E)
     con = A.connect()
     try:

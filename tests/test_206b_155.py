@@ -49,7 +49,7 @@ def test_a_save_never_waits_behind_a_slow_check(e, monkeypatch):
         assert e.c.post("/client/1/check", data={"back": "/c/1?s=1"}, environ_base=E).status_code == 302
         assert time.monotonic() - t0 < 5
         with e.c.session_transaction() as s_:
-            assert s_.get("notice") == "Checking now. What came in shows on the From the client line when it is done."
+            assert s_.get("notice") == 'Checking now. You\'ll see the result under "From the client".'
         assert inside.wait(20)
         assert held == [False]
         text, p = line(e)

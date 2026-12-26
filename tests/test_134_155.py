@@ -34,6 +34,24 @@ def test_reset_page_says_how_many_galleries_are_online(site):
     assert "2 galleries are online on your web host" in page
     assert "Take the 2 galleries down from the web host" in page and "removed 30 days later" in page
 
+def test_reset_names_and_takes_down_a_plugins_own_pages_with_the_gallery(site):
+
+    A = site.A
+    taken = []
+    hook = dict(count=lambda: 0 if taken else 3, take_down=lambda job: (taken.append(1), (3, 0))[1])
+    A.hooks.reset_pages.append(hook)
+    try:
+        site.gallery("Comes Down")
+        page = site.c.get("/settings?tab=system", environ_base=E).get_data(as_text=True)
+        assert "1 gallery and 3 other pages are online on your web host" in page
+        assert "Take the 1 gallery and 3 other pages down from the web host" in page
+        job = _reset(site, take_down="1")
+        assert job.get("state") == "done", job
+        assert taken
+        assert "3 other pages came down from the web host" in job.get("message", "")
+    finally:
+        A.hooks.reset_pages.remove(hook)
+
 def test_reset_takes_the_galleries_down(site):
     sid = site.gallery("Comes Down")
     gid = site.gid(sid)
@@ -92,7 +110,9 @@ def test_photo_files_after_a_reset_are_removed_30_days_later_without_a_restart(s
     assert photostore.path_of(row["id"]).exists()
     first = site.q("SELECT first_seen FROM photo_orphans WHERE id=?", (row["id"],))
     assert first and first[0][0] == date.today().isoformat()
-    site.q("UPDATE photo_orphans SET first_seen=?", ((date.today() - timedelta(days=31)).isoformat(),))
+    then = (date.today() - timedelta(days=31)).isoformat()
+    site.q("UPDATE photo_orphans SET first_seen=?", (then,))
+    site.q("UPDATE settings SET value=? WHERE key IN ('clock_confirmed', 'clock_restored')", (then,))
     site.A.sweep_photo_orphans()
     assert not photostore.path_of(row["id"]).exists()
 

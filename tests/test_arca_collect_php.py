@@ -137,7 +137,7 @@ def test_the_phone_question_covers_the_buttons(site):
     st, _h, _c, body = call(port, "GET", base(), {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148"})
     page = body.decode()
     assert st == 200 and '<body class="phone">' in page
-    assert "This sealed file opens only on a Windows or Mac computer. Are you on a computer right now?" in page
+    assert "Save this file to your computer first, then open it. It may not open on a phone. Are you on a computer right now?" in page
     assert "I&#039;m on a computer - show the collect buttons" in page or "I'm on a computer - show the collect buttons" in page
     assert ".phone .parts{display:none}" in page and ".phone .pc:checked~.parts{display:block}" in page
     st, _h, _c, body = call(port, "GET", base(), {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0"})

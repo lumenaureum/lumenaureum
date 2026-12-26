@@ -23,7 +23,7 @@ def _page(c, url):
 
 def test_the_settings_list_marks_only_the_page_shown(env):
     A, c = env
-    for url, label in (("/settings?tab=notifications", "Notifications"), ("/vault", "Backups"), ("/security", "Security")):
+    for url, label in (("/settings?tab=notifications", "Phone notices"), ("/vault", "Backups"), ("/security", "Security")):
         nav = _page(c, url).split('class="settabs', 1)[1].split("</nav>", 1)[0]
         on = re.findall(r'<a href="[^"]*" class="ui-row on"[^>]*><span class="ui-row-main"><b>([^<]+)</b>', nav)
         assert on == [label], (url, on)
@@ -42,7 +42,7 @@ def test_backups_speaks_plainly_and_uses_the_shared_buttons(env):
     run(A, "INSERT OR REPLACE INTO settings (key, value) VALUES ('setup_complete', '1')")
     page = _page(c, "/vault")
     assert "Sealed sessions" not in page and "Master key set<" not in page
-    assert "Sessions in the key backup" in page or "No master key yet" in page
+    assert "Last backup" in page and "key backup" not in page and "objects" not in page
     src = (TPL / "vault.html").read_text()
     assert 'class="quiet"' not in src and 'class="grow"' not in src and 'class="primary"' not in src
     assert '<button class="ui-btn ui-btn-quiet">Check the newest backup opens</button>' in src
@@ -50,15 +50,15 @@ def test_backups_speaks_plainly_and_uses_the_shared_buttons(env):
 
     assert "ui.chip('Master key: set up', 'done')" in src and "master[:18] }}...{{" not in src
     import vault.web as VW
-    assert VW.OBJ_WORDS["session"] == "Sessions in the key backup"
+    assert VW.OBJ_WORDS["session"] == "Sessions in the vault"
 
     setup = (TPL / "setup.html").read_text()
-    assert '<div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save the backup time</button></div>' in setup
+    assert '<div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save backup time</button></div>' in setup
 
 def test_security_idle_time_button_says_what_it_saves(env):
     A, c = env
     page = _page(c, "/security")
-    assert ">Save the idle time</button>" in page
+    assert ">Save idle time</button>" in page
     assert not re.search(r'id="idle".*?<button class="ui-btn ui-btn-primary">Save</button>', page, re.S)
 
 def test_import_uses_the_shared_file_picker_with_a_plain_label(env):

@@ -1,0 +1,10 @@
+
+{%- set signin_ = url_for('login', next=restart_next) if restart_next else url_for('login') -%}
+<dialog class="ui-dialog" id="la-restart" open data-restarting aria-labelledby="la-restart-t" aria-describedby="la-restart-d"
+        data-health="{{ url_for('healthz') }}" data-signin="{{ signin_ }}">
+  <h2 id="la-restart-t" class="ui-dialog-title">Restarting Lumen Aureum</h2>
+  <p id="la-restart-d">{% if restart_words %}{{ restart_words }} {% endif %}You can sign in here as soon as Lumen Aureum is back.</p>
+  <p data-restart-late hidden>Lumen Aureum isn't back yet. If it doesn't come back, restart it the way it was started.</p>
+  <div class="ui-btnrow" data-restart-fallback><a class="ui-btn ui-btn-primary" href="{{ signin_ }}">Go to sign in</a></div>
+</dialog>
+

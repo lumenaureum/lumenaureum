@@ -97,6 +97,40 @@ def test_off_by_default_and_listed_in_settings(env):
     page = c.get("/settings/studio-page", environ_base=E).get_data(as_text=True)
     assert 'name="site_about"' in page and "https://www.example.com/" in page
 
+def test_r12_the_mailing_address_is_shown_only_once_ticked(env):
+
+    A, c, S, tmp, web = env
+    switch_on(c)
+    add_own(c, jpeg_with_metadata())
+
+    def tick():
+        page = c.get("/settings/studio-page", environ_base=E).get_data(as_text=True)
+        return "checked" in page.split('name="site_show_address"', 1)[1].split(">", 1)[0]
+
+    def shown():
+        c.post("/settings/studio-page/preview", environ_base=E)
+        return any("PO Box 1" in f.read_text() for f in (S.SITE_ROOT / "preview").rglob("*.html"))
+    assert not tick() and not shown()
+    c.post("/settings/studio-page/show", data={"site_show_phone": "1", "site_show_address": "1"}, environ_base=E)
+    assert tick() and shown()
+
+@pytest.mark.parametrize("had, want", [
+    ({"site_state": "up", "business_address": "PO Box 1"}, "1"),
+    ({"site_state": "up", "business_address": "PO Box 1", "site_show_address": "0"}, "0"),
+    ({"site_state": "up", "business_address": " "}, None), ({"site_state": "down", "business_address": "PO Box 1"}, None),
+    ({"site_on": "1", "business_address": "PO Box 1"}, None)])
+def test_r12_the_update_keeps_an_address_that_is_already_online(env, had, want):
+    A = env[0]
+    con = A.connect()
+    try:
+        con.execute("DELETE FROM settings WHERE key IN ('site_state', 'site_on', 'business_address', 'site_show_address')")
+        con.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", had.items())
+        A._migrate_14(con)
+        got = con.execute("SELECT value FROM settings WHERE key='site_show_address'").fetchone()
+        assert (got[0] if got else None) == want
+    finally:
+        con.close()
+
 def test_settings_page_names_every_field(env):
     A, c, S, tmp, web = env
     switch_on(c)

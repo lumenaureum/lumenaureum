@@ -374,7 +374,7 @@ def test_when_it_takes_effect_every_known_browser_is_forgotten_and_no_fresh_one_
 
 def test_the_copy_says_every_device_will_be_signed_out(env):
     A, c, _ = env
-    assert "every device is signed out, this one too" in page(c, "/security")
+    assert "When it starts, every device is signed out." in page(c, "/security")
     fresh_code()
     start(c)
     new, body = shown_key(c)

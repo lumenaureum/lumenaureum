@@ -3,6 +3,11 @@
 Lumen Aureum is a small web app that you run yourself and open in a browser on your computer, tablet, or phone.
 
 ## The machine
+**To run a business on it**, use a machine that is always on: a NAS like TrueNAS, a home server, or a Raspberry Pi.
+Your NAS works if it can run Docker containers with Docker Compose. **A Mac or Windows PC with Docker Desktop** is for
+trying it first: set it up there, then move your studio to an always-on machine with a backup and a restore (see
+[Moving your studio to another machine](#moving-your-studio-to-another-machine)).
+
 It needs a machine that is **always on**: the daily backup, gallery checks, and scheduled deletions run in the
 background. Suitable machines:
 - **A NAS that runs containers** (Docker), with an Intel, AMD, or 64-bit ARM processor. On a TrueNAS, install it from
@@ -15,8 +20,9 @@ background. Suitable machines:
 - **A desktop computer running Linux with Docker** works, but only while it is on and awake; scheduled work waits
   until it is.
 
-- **A Mac or Windows PC with Docker Desktop**, for one person using the app on that computer: see
-  [On a Mac or Windows](#on-a-mac-or-windows-docker-desktop).
+- **A Mac or Windows PC with Docker Desktop**, to try it first, for one person on that computer: see
+  [On a Mac or Windows](#on-a-mac-or-windows-docker-desktop). Move your studio to an always-on machine before you
+  run the business on it.
 A laptop that sleeps or travels is a poor choice.
 
 After any restart the app is locked until you sign in (see [Security](security.md)). An optional ntfy notice tells
@@ -58,6 +64,10 @@ the same catalog.
 Lumen Aureum runs on a Mac or a Windows PC with Docker Desktop, for use **on that computer only**. Other computers and
 phones on your network can't reach it; galleries still work, because they live on your web host.
 
+Use it to try Lumen Aureum, then move your studio to an always-on machine (a NAS like TrueNAS, a home server, or a
+Raspberry Pi) before you run the business on it: see
+[Moving your studio to another machine](#moving-your-studio-to-another-machine).
+
 ### What changes from an always-on machine
 - **It works only while the computer is on and awake.** The daily backup, gallery checks, and scheduled deletions wait
   until it is. Keep it plugged in and set it not to sleep while on power, or set the backup for a time it is usually on.
@@ -67,14 +77,15 @@ phones on your network can't reach it; galleries still work, because they live o
   elsewhere, the data is gone. A NAS usually has redundant drives (a mirror or RAID) and snapshots, so it doesn't
   share that weakness. So on a Mac or PC: in Settings, Backups, choose a backup location on a different disk (an
   external drive you leave plugged in, a NAS share, or cloud storage), set the second copy somewhere else again, and
-  check that backups run (Settings, Backups shows the last one). Until you choose, Today says **Your backups are on
-  the same disk as your studio. Move them somewhere safer.** See [Backups](getting-started.md#3-backups).
+  check that backups run (Settings, Backups shows the last one). Until you choose, you'll see **Your backups are on the
+  same disk as your studio. Move them somewhere safer.** on your Today page. See
+  [Backups](getting-started.md#3-backups).
 - **After a restart** the app is locked until you sign in, as on any machine.
 - **Updates are yours to run.** Nothing updates on its own, and there is no Update button as in the TrueNAS app
   catalog. You hear about a new version from the weekly check (if you turned it on), the **Check for updates** button
-  in Settings, Updates, or Today's note when your version is about four months old. To update with `:1` in `compose-
-  desktop.yaml`, run `docker compose pull`, then `docker compose up -d`; with an exact version, change the tag to the
-  new one first. The app still makes its backup before the update at your first sign-in. If you have a NAS, the
+  in Settings, Updates, or the note on your Today page when your version is about four months old. To update with `:2` in
+  `compose-desktop.yaml`, run `docker compose pull`, then `docker compose up -d`; with an exact version or `:1`, change
+  the tag first. The app still makes its backup before the update at your first sign-in. If you have a NAS, the
   TrueNAS app catalog is the easier path. See [Upgrading](operations.md#upgrading).
 
 ### Install on a Mac
@@ -126,6 +137,19 @@ sign-in page and the app could not tell them apart from you. To use Lumen Aureum
 always-on machine with compose.yaml instead ([The machine](#the-machine)). If Docker reports that the network overlaps
 one already in use (a VPN, say), change `10.87.241` in compose-desktop.yaml to another unused range, in all three
 places.
+
+### Moving your studio to another machine
+Everything you set up on Docker Desktop comes with you, through a backup and a restore:
+1. In Settings, Backups, choose a backup location the new machine can reach too (a NAS share, a drive you will plug
+   into it, or cloud storage), and press **Back up now**. Keep your master key at hand: the restore asks for it.
+2. Install Lumen Aureum on the new machine, with that backup folder mounted at `/vault` (the example compose file and
+   the TrueNAS app already mount one there).
+3. On its first screen, choose **Restore from a backup** instead of setting up the account, pick the newest backup,
+   paste your master key, and restore. The steps are in [Restoring a backup](operations.md#restoring-a-backup), under
+   A new install.
+4. Sign in with your usual password. Your clients, sessions, money, settings, and galleries are there. Uploaded
+   photos come back from their mirror copy in your backup location.
+5. Stop the app on the Mac or PC (`docker compose down`), so only one copy of your studio runs.
 
 ## A server in the cloud
 It runs in Docker on any 64-bit Intel, AMD, or ARM machine, including a rented server. We recommend a computer you own, for one reason.
@@ -181,8 +205,8 @@ host style.
 Galleries must be reachable by clients over the internet, so they are published (encrypted) to web space you choose:
 any web host with SFTP access, or a folder that a web server on your network serves. The app itself does not need to
 be exposed to the internet. On a web host that runs PHP (most shared hosting), each gallery also enforces its own
-expiry date, so it comes down on time even if the app is locked or off, and the client's picks come back to the app
-by themselves. Where PHP is turned off, the app removes galleries at its next check after their last day.
+expiry date, so it comes down on time even if the app is locked or off, and the app collects the client's picks
+automatically. Where PHP is turned off, the app removes galleries at its next check after their last day.
 
 ### Choosing a web host
 Galleries need a host's small scripts for everything but showing the photos, and those scripts are PHP only: there is
@@ -191,10 +215,10 @@ no version for other script platforms. What each kind of host gives you:
 | | A web host that runs PHP 7.4 or later | A web host with PHP turned off |
 |---|---|---|
 | Galleries close on their last day, even with Lumen Aureum off | yes | no: the app removes them when it next checks |
-| Clients' picks come back by themselves (sealed) | yes | no: the client sends them by email, with a fingerprint the app checks; you paste it on the session page (Check a picks email) |
+| Clients' picks are collected automatically (sealed) | yes | no: the client sends them by email, with a fingerprint the app checks; you paste it on the session page (Check a picks email) |
 | The studio page's inquiry form | yes | no: the form can't send, and shows your email instead |
 | Print ordering from galleries ([Print orders](print-orders.md)) | yes | no: galleries say "For prints, email" with your address |
-| Galleries with a passphrase (every gallery has one) | yes, and wrong guesses are slowed down | yes, but nothing limits guesses: the passphrase's own strength protects the gallery |
+| Galleries with a passphrase (every gallery, unless you turn it off for a kind of session) | yes, and wrong guesses are slowed down | yes, but nothing limits guesses: the passphrase's own strength protects the gallery |
 | Clients close their own gallery when they are done | yes: "I'm done, close my gallery" on the gallery page | no: the page shows no close button; you close it (Close now) |
 
 Setup's Online galleries step checks the host you connect (that PHP runs there, its version, that it keeps a real
@@ -205,11 +229,11 @@ which someone with only the link can't guess in any useful time. A proxy or CDN 
 print orders then use limits for everyone instead of limits per visitor, so nobody is turned away because of someone
 else. Let it pass the `X-Host-Scripts` header through: without it, a gallery sends picks by email instead.
 The check runs again once a day; if something changes for the worse
-(PHP turned off, say), Today says so. On a host below PHP 7.4, galleries keep the scripts they have and Today names the
-host and its version.
+(PHP turned off, say), you're told. On a host below PHP 7.4, galleries keep the scripts they have, and you'll see the
+host and its version on your Today page.
 
 Setup offers a web host reached over SFTP and a web server's folder at home. Both normally run PHP; the right-hand
-column is what you get if PHP is turned off there, and why Setup and Today say so when it is.
+column is what you get if PHP is turned off there, and why you're told when it is.
 
 ### Galleries on S3 storage
 Until 1.8, galleries could also go to an S3-compatible bucket served as a static website. Since 1.9 they can't: a
@@ -222,11 +246,11 @@ If your galleries are on S3 storage when you update, nothing breaks and nothing 
   its last day, takes them down, and Close now works.
 - Nothing new goes up there. Upload, an update, and putting a gallery back online say that cloud storage no longer
   hosts galleries, and the gallery online stays as it is. The studio page doesn't go there either.
-- Today and Setup's Online galleries step say so, and link to the move.
+- You'll see that on your Today page and in Setup's Online galleries step, with a link to the move.
 - A settings file that puts galleries on S3 storage imports everything else and skips the web host and its
   gallery address, saying so. A file naming the S3 storage your galleries are on now imports as before.
 
-To move: in Setup, Online galleries, press **Replace** and connect a web host that runs PHP (or a web server at
+To move: in Settings, Online galleries, press **Replace** and connect a web host that runs PHP (or a web server at
 home). The bucket becomes an earlier host. **Move galleries** then puts every open gallery up on the new host, with
 its days and picks. If the gallery address changed, send each client the new link (Move galleries lists them). Then
 press **Take the old copies down** to remove them from the bucket; any copy left there also comes down on its
@@ -263,16 +287,19 @@ a check can't end up on another address.
 
 - **If the key changes** (you made a new certificate with a new key, or something sits between the app and the
   host), or the certificate no longer names the address, the app stops
-  checking the host and never accepts the new one by itself. Today says "The web host's certificate changed. Check it
-  in Setup.", and Setup shows the certificate you confirmed and the new one, side by side. Trust the new one only if
+  checking the host and never accepts the new one by itself. You'll see "The web host's certificate changed. Check it in
+  Settings, Online galleries.", and those settings show the certificate you confirmed and the new
+  one, side by side. Trust the new one only if
   you changed it yourself; **Keep the old one** leaves the checks stopped until the host shows the one you confirmed.
   A host that moves to a publicly trusted certificate: confirm it once and the app goes back to public trust, so its
   renewals never stop anything.
-- **If your confirmed certificate expires**, the app still accepts it (it is the one you confirmed), and Today notes
-  the date it expired. Clients' browsers may warn about it, so renew it on the web server (a renewal with a new key
-  asks you to confirm it in Setup).
-- **Until a certificate is trusted**, the host's checks wait: Today says "The web host's certificate isn't trusted.
-  Check it in Setup." and links there. Galleries already online stay as they are meanwhile.
+- **If your confirmed certificate expires**, the app still accepts it (it is the one you confirmed), and you're told the
+  date it expired. Clients' browsers may warn about it, so renew it on the web server (a renewal
+  with a new key
+  asks you to confirm it in Settings, Online galleries).
+- **Until a certificate is trusted**, the host's checks wait: you'll see "The web host's certificate isn't trusted.
+  Check it in Settings, Online galleries.", with a link there. Galleries already online stay as they
+  are meanwhile.
 
 There is no setting that turns certificate checks off.
 
@@ -289,6 +316,34 @@ takes it down at its next check) and doesn't limit guesses at its passphrase; Se
 
 When you rebuild a gallery that is already online, the new files go up first, and the old photo files are removed as
 soon as the new page is up. A page a client already has open notices the new build and asks them to reload.
+
+### A gallery folder on your own network
+A folder a web server on this machine serves can hold your galleries. It must be mounted into the container first (see
+[Folders outside the container](#folders-outside-the-container)).
+
+The web server must be able to write in the folder: run it as the app's user, or give it the folder's group with write
+permission. Otherwise first visits and picks aren't recorded, and galleries stay up a year. In that folder alone,
+Lumen Aureum makes its gallery files readable by everyone and writable by the group (folders 775, files 664), so the web
+server can serve them. They are all encrypted, and the app never follows a link out of the folder. Everything else it
+writes is readable by its own user only.
+
+### Changing web hosts
+Every earlier host is kept, each with what may still be online there, until its copies are down: changing hosts twice
+before moving keeps both. Turning galleries off in Online galleries moves nothing and takes nothing down; turning them on
+again with the same host continues where things were.
+
+A folder on this machine (or a mounted share) is the same host wherever it is mounted: the app keeps its own id in the
+folder's marker file, so after a mount path changes, or a backup of it is restored into another folder, type the new path
+in Online galleries and nothing needs moving. If that folder is a copy and the original is still there, Setup says so.
+
+Old gallery folders on the web host in use (any kind) that no gallery owns any more (left by an earlier move) are looked
+for once after the update and listed on Move galleries, to remove or keep; nothing is removed unless you ask. Deleting a
+session or client takes its gallery down from every host that holds a copy; one that can't be reached then is listed on
+Move galleries (and on your Today page) and comes down at a later check, or with Take the old copies down.
+
+If an earlier host is gone for good (the account closed), use **This host is gone for good: forget it** there: you'll
+find any gallery that may still be online on it in History. Changing your time zone in Settings moves the closing instant
+of every gallery online at the next check.
 
 ## Folders outside the container
 The app runs inside a container and sees only the folders `compose.yaml` mounts into it. A folder that exists on the
@@ -307,6 +362,11 @@ the name inside the container in setup. For example:
       - /mnt/usb-backup/lumenaureum:/backup2       # a second backup copy: type /backup2 in setup, Backups
       - /srv/www/galleries:/galleries        # a folder a web server here serves: type /galleries in setup, Online galleries
 ```
+
+On a Mac or Windows PC with Docker Desktop, a drive you plug in works the same way. Its folder on the computer is
+`/Volumes/<drive name>/...` on a Mac and `D:\...` (the drive's letter) on Windows, for example
+`- /Volumes/Backup/lumenaureum:/backup2` or `- D:\lumenaureum:/backup2`. On a Mac, Docker Desktop may ask to share
+that drive with containers: allow it, under Settings, Resources, File sharing, if it doesn't ask.
 
 Then:
 1. Create the folder on the machine and give it the owner in the compose file's `user` line, for example
@@ -345,6 +405,24 @@ fingerprint against the container log. Keep it on your local network; do not exp
   what the visitor sent: see [Behind a reverse proxy](operations.md#behind-a-reverse-proxy), with examples for nginx,
   Caddy and Traefik.
 
+### The setup code
+A new install asks for its setup code first. It shows you are the person who installed the app, and it stops working once
+setup is done. It is in two places:
+- **The container log:** `docker compose logs lumenaureum`. From the TrueNAS app catalog: Apps, lumenaureum, Logs.
+- **The file `SETUP-CODE.txt` in the `data` folder.** On a Mac or Windows PC, open the file. On Linux or a NAS only the
+  app's user can read it, so use `sudo cat data/SETUP-CODE.txt` (on TrueNAS it is in the data dataset).
+
+### Which addresses may connect
+By default, devices on your local network can connect, over HTTPS, using an address or a name listed in
+`CRM_HOSTNAMES`. Every device on your network can reach the sign-in page.
+
+To allow fewer addresses, set `CRM_ALLOW_ONLY` to the addresses that may connect, then restart the app. With
+`compose.yaml`, it is a line under `environment:`. On a TrueNAS catalog install, it goes in the app's Edit screen, under
+Additional Environment Variables.
+
+Settings, Who can reach this shows the address your request came from. Devices behind a router or VPN can share one
+address, so it may be the router's rather than your device's.
+
 ## The app's HTTPS
 The app speaks only TLS 1.3, which every browser of the last several years supports. A browser that offers
 post-quantum key exchange (current Chrome, Edge and Firefox) gets it: the connection is then protected even against
@@ -356,7 +434,7 @@ exchange. Browsers without it, such as Safari on macOS Monterey, can't open your
 Firefox can. It can't be turned on from a browser without post-quantum connections: from such a browser, the app
 says "Your current browser does not use post-quantum connections, so it would be refused. Switch to a browser that
 does, then turn this on." It takes effect at once; to turn it off, open Settings from one of those browsers. If the
-app can't confirm at start that it can hold the setting, Settings says it can't be enforced and it can't be turned on. With `CRM_TLS=off`
+app can't confirm at start that it can hold the setting, you'll see in Settings that it can't be enforced, and it can't be turned on. With `CRM_TLS=off`
 (your own proxy) it does nothing: set it on your proxy instead.
 
 The certificate the app makes for itself has an ECDSA P-384 key, signed with SHA-384. A certificate an earlier

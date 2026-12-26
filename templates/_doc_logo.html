@@ -1,2 +1,3 @@
-{% set lg_ = logo_src() %}{% if lg_ %}<img class="doclogo" src="{{ lg_ }}" alt="">{% endif %}
+
+{% set lg_ = signed_logo_src(a.signed_logo) if a is defined and a.signed_logo is defined else signed_logo_src(v.signed_logo) if v is defined and v.signed_logo is defined else logo_src() %}{% if lg_ %}<img class="doclogo" src="{{ lg_ }}" alt="">{% endif %}
 

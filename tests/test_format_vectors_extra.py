@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from cryptography.exceptions import InvalidTag
+from latens_arca import absoluta, perennis
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -73,18 +74,17 @@ def test_the_key_record_opens_with_the_master_key_and_holds_the_photos_key(tmp_p
     p = tmp_path / (m["id"] + ".lap")
     p.write_bytes(lap_file(v))
     out = io.BytesIO()
-    photostore.read_file_plain(p, m["id"], m["fkey"], out, size=m["size"])
+    perennis.read_file_plain(p, m["id"], m["fkey"], out, size=m["size"])
     assert out.getvalue() == _plain(v)
 
 @pytest.mark.parametrize("v", LAPX["invalid"], ids=lambda v: v["name"])
 def test_every_invalid_photo_file_is_refused(v, tmp_path):
-    import photostore
     data = lap_file(v)
     assert len(data) == v["file_len"] and hashlib.sha256(data).hexdigest() == v["file_sha256"]
     p = tmp_path / "x.lap"
     p.write_bytes(data)
     with pytest.raises((ValueError, InvalidTag)) as e:
-        photostore.read_file_plain(p, v["file_id"], v["key_hex"], io.BytesIO(), size=v["size"])
+        perennis.read_file_plain(p, v["file_id"], v["key_hex"], io.BytesIO(), size=v["size"])
     if v["refused"] == "size":
         assert "size" in str(e.value)
     if v["name"] == "short-record-before-last":
@@ -97,7 +97,8 @@ def test_the_tool_rebuilds_the_frozen_file_byte_for_byte():
 
     class Con:
         def execute(self, *a):
-            return type("R", (), {"rowcount": 1})()
+            return type("R", (), {"rowcount": 1, "__iter__": lambda self: iter(()), "fetchone": lambda self: None,
+                                  "fetchall": lambda self: []})()
 
         def commit(self):
             pass
@@ -119,10 +120,9 @@ def _file(tail=None):
 
 @pytest.mark.parametrize("v", LAAX["normalization"]["vectors"], ids=lambda v: v["normalized"][:20])
 def test_normalization_vectors_in_python(v):
-    import arca
     from plugins import gallery as G
     assert G.norm_codeword(v["passphrase"]) == v["normalized"]
-    assert arca.arca_key(v["passphrase"], v["salt"], v["id"]).hex() == v["key_hex"]
+    assert absoluta.key(v["passphrase"], v["salt"], v["id"]).hex() == v["key_hex"]
 
 def test_normalization_vectors_in_the_pages_own_block():
 
@@ -130,8 +130,9 @@ def test_normalization_vectors_in_the_pages_own_block():
     if not node:
         pytest.skip("node is not installed")
     import arca
-    block = arca._region((Path(ROOT) / "plugins" / "gallery_assets" / "viewer.html").read_text(),
-                         arca._PASS_BEGIN, arca._PASS_END)
+    from latens_arca import asset
+    block = asset("passphrase.js").decode()
+    assert block in (Path(ROOT) / "plugins" / "gallery_assets" / "viewer.html").read_text()
     assert block in arca.viewer_script()
     vs = LAAX["normalization"]["vectors"] + LAA["kdf"]["vectors"]
     script = block + "\nconst vs = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n" \
@@ -141,27 +142,26 @@ def test_normalization_vectors_in_the_pages_own_block():
     assert json.loads(out.stdout) == [v["normalized"] for v in vs]
 
 def test_the_complete_file_has_its_fingerprint_and_opens():
-    import arca
     F = LAAX["file"]
     data = _file()
     assert len(data) == F["file_len"] and hashlib.sha384(data).hexdigest() == F["fingerprint"]
-    assert arca.fingerprint(data) == F["fingerprint"] and arca.fp_groups(F["fingerprint"]) == F["groups"]
+    assert absoluta.fingerprint(data) == F["fingerprint"] and absoluta.fp_groups(F["fingerprint"]) == F["groups"]
     assert F["tail"] == LAA["file"]["tail"]
-    head, blocks, at = arca.parse_arca(data)
+    head, blocks, at = absoluta.parse(data)
     assert at == len(F["page"].encode("utf-8")) and head == LAA["file"]["head"]
-    man, photos = arca.open_arca(data, F["passphrase"])
+    man, photos = absoluta.open(data, F["passphrase"])
     assert man == LAA["file"]["manifest"] and photos == [base64.b64decode(b) for b in LAA["file"]["photos_b64"]]
     page = F["page"]
     assert page.startswith("<!DOCTYPE html>") and page.endswith("</script>\n") and '<script id="laa-' not in page
-    assert arca.CSP_TAG in page and "<title>Sealed photos</title>" in page
+    assert absoluta.CSP_TAG in page and "<title>Sealed photos</title>" in page
 
 def test_the_apps_writer_makes_exactly_the_complete_file(monkeypatch):
 
     import secrets
     import arca
     F = LAAX["file"]
-    if arca.page_prefix().decode() != F["page"]:
-        pytest.skip("the fixed page has changed since the vectors were made (the blocks are checked above)")
+    monkeypatch.setattr(arca, "page_prefix", lambda font=None: F["page"].encode("utf-8"))
+    monkeypatch.setattr(absoluta, "_need_generated", lambda p: None)
     b64u = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
     head, man = LAA["file"]["head"], LAA["file"]["manifest"]
     nonces = {b["name"]: bytes.fromhex(b["nonce_hex"]) for b in LAA["file"]["blocks"]}
@@ -173,19 +173,18 @@ def test_the_apps_writer_makes_exactly_the_complete_file(monkeypatch):
 
 @pytest.mark.parametrize("v", LAAX["invalid"], ids=lambda v: v["name"])
 def test_every_invalid_sealed_file_is_refused_where_the_vector_says(v):
-    import arca
     data = _file(v["tail"])
     if v["refused"] == "layout":
         with pytest.raises(ValueError):
-            arca.parse_arca(data)
+            absoluta.parse(data)
         return
-    arca.parse_arca(data)
+    absoluta.parse(data)
     if v["refused"] == "tag":
         with pytest.raises(InvalidTag):
-            arca.open_arca(data, LAAX["file"]["passphrase"])
+            absoluta.open(data, LAAX["file"]["passphrase"])
     else:
         with pytest.raises(ValueError) as e:
-            arca.open_arca(data, LAAX["file"]["passphrase"])
+            absoluta.open(data, LAAX["file"]["passphrase"])
         assert not isinstance(e.value, InvalidTag)
 
 def test_the_page_must_not_hold_a_block_tag_or_another_policy(monkeypatch):
@@ -203,13 +202,12 @@ HOSTILE = ["../../evil.jpg", "..\\..\\evil.jpg", "/etc/passwd", "C:\\Windows\\x.
            "", "photo.jpg", "Photo.JPG", "été.jpg"]
 
 def test_a_name_from_the_database_is_never_a_path_in_the_manifest():
-    import arca
     from plugins import gallery as G
-    names = G.zip_names([arca.item_name(n, i) for i, n in enumerate(HOSTILE)])
-    assert all(arca.name_ok(n) for n in names), [n for n in names if not arca.name_ok(n)]
+    names = G.zip_names([absoluta.item_name(n, i) for i, n in enumerate(HOSTILE)])
+    assert all(absoluta.name_ok(n) for n in names), [n for n in names if not absoluta.name_ok(n)]
     assert len({n.lower() for n in names}) == len(names)
     for n in names:
-        assert "/" not in n and "\\" not in n and not n.startswith(".") and len(n) <= arca.NAME_MAX
+        assert "/" not in n and "\\" not in n and not n.startswith(".") and len(n) <= absoluta.NAME_MAX
         assert not any(ord(c) < 32 or ord(c) == 127 for c in n)
     assert names[-3:] == ["photo.jpg", "Photo (2).JPG", "été.jpg"]
 
@@ -218,7 +216,7 @@ def test_the_writer_refuses_a_name_that_is_a_path():
     jpg = base64.b64decode(LAA["file"]["photos_b64"][0])
     for bad in ("../x.jpg", "a/b.jpg", "a\\b.jpg", ".x.jpg", "..", "", "x" * 256, "a\x01.jpg", "rtl\u202e.jpg"):
         with pytest.raises(ValueError):
-            arca.build_arca([(bad, jpg)], "aloe bamboo cactus daisy fern grove harbor iris juniper kelp")
+            arca.build_arca([(bad, jpg)], "aloe cable cargo calm cane cape card carol carry carve")
 
 def test_make_parts_uses_safe_names_for_whatever_the_database_holds(monkeypatch, tmp_path):
 
@@ -230,7 +228,7 @@ def test_make_parts_uses_safe_names_for_whatever_the_database_holds(monkeypatch,
 
     class Con:
         def execute(self, sql, *a):
-            return type("C", (), {"fetchone": lambda s: ("aloe bamboo cactus daisy fern grove harbor iris juniper kelp",
+            return type("C", (), {"fetchone": lambda s: ("aloe cable cargo calm cane cape card carol carry carve",
                                                          arca_session.DELIVERY)})()
     monkeypatch.setattr(arca_session, "photo_choices", lambda con, sid: rows)
     monkeypatch.setattr(arca_session, "_sealed_photo", lambda f, full, keep_gps=False: (f["name"], jpg))

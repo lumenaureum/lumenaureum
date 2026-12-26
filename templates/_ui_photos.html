@@ -3,12 +3,12 @@
 {% import "_ui_mail.html" as uim with context %}
 
 {% set DROP_WORDS = {'raw': ('Drop everything from the shoot here to keep it in Originals, or', 'files for Originals'),
-                     'export': ('Drop your finished photos here for the client\'s gallery, or', 'photos for the selection'),
+                     'export': ('Drop the edited photos here for the client\'s gallery, or', 'photos for the selection'),
                      'version': ('Drop the retouched versions here, or', 'retouched versions')} %}
 
 {% macro drop_zone(sid, kind, id, words='', of='') -%}
 {%- set w_ = DROP_WORDS.get(kind, ('Drop the files here, or', 'files')) -%}
-<div class="dropzone ui-drop" id="{{ id }}" data-upload="{{ url_for('photos_upload', sid=sid) }}" data-status="{{ url_for('photos_status', sid=sid) }}" data-kind="{{ kind }}"{% if of %} data-of="{{ of }}"{% endif %}>
+<div class="dropzone ui-drop" id="{{ id }}" data-upload="{{ url_for('photos_upload', sid=sid) }}" data-status="{{ url_for('photos_status', sid=sid) }}" data-expect="{{ url_for('photos_expect', sid=sid) }}" data-same="{{ url_for('photos_same', sid=sid) }}" data-kind="{{ kind }}"{% if of %} data-of="{{ of }}"{% endif %}>
   <label class="ui-drop-pick">{{ words or w_[0] }} <u>Browse</u><input type="file"{% if not of %} multiple{% endif %} id="{{ id }}-in"{% if kind in ('export', 'version') %} accept="image/jpeg,image/png,.jpg,.jpeg,.png"{% endif %} class="vh" aria-label="Browse {{ w_[1] }} to upload"></label>
   <div class="dz-list"></div>
 </div>
@@ -52,7 +52,9 @@
     <p class="ui-photokind-head"><b>{{ g_.label }}</b>{% if not g_.done %} <span class="ui-mute">{{ 'none readable now' if g_.sealed else 'none yet' }}</span>{% endif %}</p>
     <p class="ui-mute ui-photokind-about" data-bucket-about="{{ k }}">{{ g_.about }}</p>
     {%- if g_.sealed %}<p class="ui-mute">{{ g_.label }}: {{ g_.sealed|length }} file{{ '' if g_.sealed|length == 1 else 's' }} sealed in the vault. Open them for a reprint from Photo storage, or drop a photo here again to make a readable copy of it (the sealed one stays in the vault).</p>{% endif %}
-    {%- for r_ in g_.partial %}{% call fact_row('Unfinished: ' ~ r_.name ~ ' (' ~ (r_.received|size) ~ ' of ' ~ (r_.size|size) ~ '). Drop the same file again to finish it.', tone='attention') %}
+    {%- for d_ in [drop_state(sid, k, 60)] + ([drop_state(sid, 'version', 60)] if k == 'export' else []) if d_ %}{% call fact_row(d_.words, id='missing-' ~ d_.kind, tone='attention') %}
+      {{- ui.action(url_for('photos_not_coming', sid=sid), "The rest isn't coming", dict(kind=d_.kind, n=d_.n), back ~ '#photos', confirm=d_.ask) }}{% endcall %}{% endfor %}
+    {%- for r_ in g_.partial if r_.received %}{% call fact_row('Unfinished: ' ~ r_.name ~ ' (' ~ (r_.received|size) ~ ' of ' ~ (r_.size|size) ~ '). Drop the same file again to finish it.', tone='attention') %}
       {{- ui.action(url_for('photo_delete', fid=r_.id), 'Remove the unfinished upload', back=back ~ '#photos', confirm='Remove the unfinished upload of ' ~ r_.name ~ '? What arrived of it is deleted. Sealing waits until it is finished or removed.') }}{% endcall %}{% endfor %}
     {%- if k in zones %}{{ drop_zone(sid, k, 'dz-' ~ k ~ '-' ~ sid, g_.drop) }}{% endif -%}
   </div>{% endfor %}

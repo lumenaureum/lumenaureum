@@ -129,7 +129,7 @@ def test_about_shows_whats_new_from_the_changelog(env, monkeypatch):
     assert news and all(lines for _h, lines in news)
     page = _get(c, "/about")
     assert 'id="whats-new"' in page and f"What's new in {top}" in page
-    assert news[0][1][0].split(":")[0][:30].replace("'", "&#39;") in page
+    assert str(about.change_line(news[0][1][0])) in page
     assert about.whats_new("0.0.0") == []
 
 def test_the_backups_page_is_called_backups_and_marks_the_copy_taken_before_an_update(env):
@@ -139,7 +139,7 @@ def test_the_backups_page_is_called_backups_and_marks_the_copy_taken_before_an_u
     page = _get(c, "/vault")
     assert "<h1>Backups</h1>" in page and "<h1>Vault</h1>" not in page
     assert "<b>Before the update</b>" in page and "Daily" in page
-    assert "upgrade on local" not in page and "Before an update on local" in page
+    assert "on local" not in page and ">Before an update</td>" in page
 
 def test_setup_documents_says_approve_where_used(fresh):
     A, c = fresh
@@ -214,7 +214,7 @@ def test_setup_stepper_never_breaks_a_word_on_a_phone(browser, fresh):
             assert p.evaluate(NO_SIDEWAYS)
             assert p.locator(".stepper .lab:visible").count() == 0
             cap = p.locator(".stepper-cap")
-            assert cap.is_visible() and re.match(r"Step \d of 2", cap.inner_text())
+            assert cap.is_visible() and re.match(r"Step \d of 4", cap.inner_text())
             assert p.evaluate(WORD_FITS, ".stepper-cap, h1")
     finally:
         ctx.close()
@@ -271,7 +271,16 @@ def test_payments_and_terms_reads_on_a_phone(browser, fresh):
 def test_setup_step_one_heading_matches_the_later_steps(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     src = (ROOT / "templates" / "auth_setup_owner.html").read_text()
-    assert re.search(r"<h1( [^>]*)?>Step 1 of 3: you</h1>", src) and "<h2>Step 1" not in src
+    assert re.search(r"<h1( [^>]*)?>Step 1 of 4: you</h1>", src) and "<h2>Step 1" not in src
     for f in ("auth_setup_verify.html", "auth_setup_key.html"):
-        assert re.search(r"<h1>Step [23] of 3", (ROOT / "templates" / f).read_text())
+        assert re.search(r"<h1>Step [23] of 4", (ROOT / "templates" / f).read_text())
+
+def test_a_changelog_line_links_only_to_our_own_pages():
+    import about
+    a = about.change_line("With [a plugin](https://lumenaureum.org/buy/x/), <b>one</b>.")
+    assert a == ('With <a href="https://lumenaureum.org/buy/x/" target="_blank" rel="noopener">a plugin</a>, '
+                 '&lt;b&gt;one&lt;/b&gt;.')
+    for other in ("[x](https://example.com/)", "[x](javascript:alert(1))", "[x](https://lumenaureum.org.example.com/)",
+                  '[x](https://lumenaureum.org/"onclick=1)', "[x](http://lumenaureum.org/)"):
+        assert "<a" not in about.change_line(other)
 

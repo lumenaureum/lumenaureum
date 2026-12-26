@@ -96,14 +96,14 @@ def test_nothing_is_downloaded_before_the_password_and_the_code_is_checked_after
     A, c = studio(tmp_path, monkeypatch)
     fetched = []
 
-    def fake_from_link(link, taken=(), keys=None):
+    def fake_from_link(link, taken=(), keys=None, extra=None):
         fetched.append(link)
         raise P.Refused("not a plugin, for the test")
     monkeypatch.setattr(P, "from_link", fake_from_link)
     link = "https://plugins.example.com/m.json?k=secret"
     c.post("/settings/plugins/add", data=dict(how="link", link=link, current="wrong password", code="000000"),
            environ_base=E)
-    assert fetched == [] and "Your current password" in notice(c)
+    assert fetched == [] and "That password isn" in notice(c)
     f = confirm(A)
     c.post("/settings/plugins/add", data=dict(f, how="link", link=link), environ_base=E)
     assert fetched == [link] and "not a plugin, for the test" in notice(c)
@@ -120,7 +120,7 @@ def test_the_link_in_history_is_cut_to_scheme_host_and_path(tmp_path, monkeypatc
     use_test_keys(monkeypatch, P)
     A, c = studio(tmp_path, monkeypatch)
     m, data = build()
-    def from_link(link, taken=(), keys=None):
+    def from_link(link, taken=(), keys=None, extra=None):
         got, files = P.verify_package(data, taken=taken)
         return got, data, files
     monkeypatch.setattr(P, "from_link", from_link)

@@ -47,10 +47,9 @@ def one(A, sql, args=()):
         con.close()
 
 def get_zip(c, year):
-    r = c.get(f"/money/accounts.zip?year={year}", environ_base=E)
-    assert r.status_code == 200
-    z = zipfile.ZipFile(io.BytesIO(r.data))
-    return {n: list(csv.DictReader(io.StringIO(z.read(n).decode("utf-8-sig")))) for n in z.namelist()}
+
+    from helpers import accounts_csvs
+    return {n: list(csv.DictReader(io.StringIO(b.decode("utf-8-sig")))) for n, b in accounts_csvs(c, year).items()}
 
 def taxed(A, pct="6"):
     run(A, f"INSERT INTO settings (key, value) VALUES ('tax_mode', 'flat'), ('sales_tax_pct', '{pct}')")
@@ -329,14 +328,14 @@ def test_e26_mark_signed_with_several_pending_opens_the_paperwork(env):
     assert a.get("doc") == "/session/1/agreement" and not a.get("theirs")
     c.post("/session/1/docs/sent?kind=agreement", environ_base=E)
     with A.app.test_request_context():
-        a = next(a for a in A.build_actions() if a.get("what") == "Agreement signed")
+        a = next(a for a in A.build_actions() if a.get("what") == "Get the agreement signed")
     assert a.get("doc", "").endswith("#paperwork") and a.get("doc_verb") == "Mark who signed" and not a.get("post")
     r = c.post("/session/1/quick", data={"act": "sign", "kind": "agreement"}, environ_base=E)
     assert r.headers["Location"].endswith("#paperwork")
     assert one(A, "SELECT COUNT(*) FROM documents WHERE status='signed'")[0] == 0
     run(A, "UPDATE documents SET status='signed', signed='2026-11-01' WHERE id=1")
     with A.app.test_request_context():
-        a = next(a for a in A.build_actions() if a.get("what") == "Agreement signed")
+        a = next(a for a in A.build_actions() if a.get("what") == "Get the agreement signed")
     assert a.get("verb") == "Mark signed" and a.get("post")
     c.post("/session/1/quick", data={"act": "sign", "kind": "agreement"}, environ_base=E)
     assert one(A, "SELECT COUNT(*) FROM documents WHERE status='signed'")[0] == 2

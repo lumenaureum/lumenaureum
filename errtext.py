@@ -67,3 +67,17 @@ def plain(e, limit=LIMIT):
         own = _OWN_ERRNO.sub("", str(e))
     return scrub(own, limit) or kind
 
+def unreachable(e):
+
+    import socket
+    if isinstance(e, (socket.gaierror, TimeoutError, ConnectionError, socket.timeout)):
+        return True
+    t = str(e).lower()
+    return type(e).__name__ in ("NoValidConnectionsError", "gaierror", "URLError") or any(
+        w in t for w in ("name resolution", "name or service not known", "network is unreachable", "no route to host",
+                         "connection refused", "timed out", "nodename nor servname"))
+
+def reach(e, what="your web host", limit=LIMIT):
+
+    return f"couldn't reach {what}" if unreachable(e) else plain(e, limit)
+

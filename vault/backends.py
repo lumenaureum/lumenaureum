@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import hashlib
 import base64
 import os
@@ -6,9 +7,27 @@ import posixpath
 import re
 import secrets
 import shutil
+import time
 import weakref
 
 CHUNK = 1024 * 1024
+
+PART = re.compile(r"\.[0-9a-f]{12}\.part")
+PART_AGE = 24 * 3600
+_WRITING = set()
+
+def _part():
+    name = f".{secrets.token_hex(6)}.part"
+    _WRITING.add(name)
+    return name
+
+class NotStored(OSError):
+    pass
+
+def _whole(name, want, got):
+
+    if got != want:
+        raise NotStored(f"only {got or 0:,} of {want:,} bytes of {name} were kept there. It is probably out of space.")
 
 class _Hashing:
 
@@ -50,6 +69,10 @@ class Backend:
 
     def remove_dir(self, prefix):
         pass
+
+    def sweep_parts(self, prefix, older=PART_AGE):
+
+        return 0
 
     @contextlib.contextmanager
     def session(self):
@@ -118,10 +141,19 @@ class LocalBackend(Backend):
         return contained(self.root, os.path.join(self.root, *_check(name).split("/")))
 
     def put_stream(self, name, reader, content_type=None, cache_control=None):
+        try:
+            return self._put_stream(name, reader)
+        except OSError as e:
+            if e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+                e.full_folder = self.root
+            raise
+
+    def _put_stream(self, name, reader):
         dst = self._p(name)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         contained(self.root, dst)
-        tmp = os.path.join(os.path.dirname(dst), f".{secrets.token_hex(6)}.part")
+        part = _part()
+        tmp = os.path.join(os.path.dirname(dst), part)
         hr = _Hashing(reader)
         try:
             with open(tmp, "wb") as f:
@@ -131,6 +163,7 @@ class LocalBackend(Backend):
                         break
                     f.write(b)
                 f.flush(); os.fsync(f.fileno())
+            _whole(name, hr.n, os.path.getsize(tmp))
             if self.public:
                 os.chmod(tmp, 0o664)
                 d_ = os.path.dirname(dst)
@@ -144,6 +177,7 @@ class LocalBackend(Backend):
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
+            _WRITING.discard(part)
         return hr.n, hr.h.hexdigest()
 
     def get_stream(self, name, writer):
@@ -201,6 +235,15 @@ class LocalBackend(Backend):
         except OSError:
             pass
         return True
+
+    def sweep_parts(self, prefix, older=PART_AGE):
+        d, n = self._p(prefix.rstrip("/")), 0
+        for fn in (os.listdir(d) if os.path.isdir(d) else []):
+            p = os.path.join(d, fn)
+            if PART.fullmatch(fn) and fn not in _WRITING and time.time() - os.lstat(p).st_mtime >= older:
+                os.remove(p)
+                n += 1
+        return n
 
     def remove_dir(self, prefix):
         try:
@@ -338,6 +381,15 @@ class SFTPBackend(Backend):
             except IOError:
                 sf.mkdir(cur)
 
+    def _size(self, sf, path):
+
+        try:
+            return sf.stat(path).st_size
+        except (IOError, OSError) as e:
+            if self._dropped(e):
+                raise
+            return None
+
     def put_stream(self, name, reader, content_type=None, cache_control=None):
         dst = self._p(name)
         start = None
@@ -350,8 +402,9 @@ class SFTPBackend(Backend):
         def put(sf):
             if start is not None:
                 reader.seek(start)
-            tmp = posixpath.join(posixpath.dirname(dst), f".{secrets.token_hex(6)}.part")
-            hr = _Hashing(reader)
+            part = _part()
+            tmp = posixpath.join(posixpath.dirname(dst), part)
+            hr, writing = _Hashing(reader), True
             try:
                 self._mkdirs(sf, posixpath.dirname(dst))
                 with sf.open(tmp, "wb") as f:
@@ -361,10 +414,23 @@ class SFTPBackend(Backend):
                         if not b:
                             break
                         f.write(b)
+
+                    sent = getattr(f, "_reqs", ())
+                    while sent:
+                        sf._read_response(sent.popleft())
+                writing = False
+                got = self._size(sf, tmp)
+                if got is not None:
+                    _whole(name, hr.n, got)
                 try:
                     sf.posix_rename(tmp, dst)
                 except IOError:
                     sf.rename(tmp, dst)
+                if got is None:
+                    got = self._size(sf, dst)
+                    if got is not None and got != hr.n:
+                        sf.remove(dst)
+                        _whole(name, hr.n, got)
                 return hr.n, hr.h.hexdigest()
             except Exception as e:
                 if not self._dropped(e):
@@ -374,7 +440,12 @@ class SFTPBackend(Backend):
                         pass
                 if start is None and self._dropped(e):
                     raise IOError(f"sftp: connection dropped while writing {name}") from e
+                if writing and isinstance(e, OSError) and not self._dropped(e) and str(e).strip().lower() in ("failure", ""):
+
+                    raise NotStored(f"{name} was refused there. It is probably out of space.") from e
                 raise
+            finally:
+                _WRITING.discard(part)
         return self._run(put)
 
     def get_stream(self, name, writer):
@@ -458,6 +529,22 @@ class SFTPBackend(Backend):
         except IOError:
             return None
 
+    def sweep_parts(self, prefix, older=PART_AGE):
+        d = self._p(prefix.rstrip("/"))
+
+        def sweep(sf):
+            n = 0
+            try:
+                there = sf.listdir_attr(d)
+            except FileNotFoundError:
+                return 0
+            for e in there:
+                if PART.fullmatch(e.filename) and e.filename not in _WRITING and time.time() - (e.st_mtime or 0) >= older:
+                    sf.remove(posixpath.join(d, e.filename))
+                    n += 1
+            return n
+        return self._run(sweep)
+
     def remove_dir(self, prefix):
         def rmd(sf):
             try:
@@ -525,6 +612,7 @@ class S3Backend(Backend):
     def put_stream(self, name, reader, content_type=None, cache_control=None):
         hr = _Hashing(reader)
         self.s3.upload(self._k(name), hr, content_type=content_type, cache_control=cache_control)
+        _whole(name, hr.n, self.stat(name))
         return hr.n, hr.h.hexdigest()
 
     def get_stream(self, name, writer):

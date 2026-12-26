@@ -165,6 +165,21 @@ def cents(v):
         raise ValueError("not an amount")
     return int((Decimal(s) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
+def refund_credits(rows, total):
+
+    paid = credit = 0
+    out = []
+    for r in rows:
+        c, amt = 0, int(r["amount_cents"] or 0)
+        if r["kind"] == "refund":
+            c = max(0, amt - max(0, paid + credit - total)) if amt > 0 else -min(credit, -amt)
+            credit += c
+            paid -= amt
+        else:
+            paid += amt
+        out.append(c)
+    return out
+
 def dollars(c):
     if c is None:
         return ""
@@ -454,6 +469,12 @@ def address_flags(ship, who=None):
         out.append("Ships to Alaska or Hawaii")
     return out
 
+def share(cents, paid, total):
+
+    n = Fraction(int(cents) * int(paid), int(total))
+    whole = int(abs(n) + Fraction(1, 2))
+    return -whole if n < 0 else whole
+
 def tax_cents(amount_cents, rate_pct):
     return int((Decimal(int(amount_cents)) * Decimal(str(rate_pct)) / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
@@ -534,15 +555,15 @@ def round_days(seconds):
 def seal_order(payload, spk, gid, link_key):
 
     import json
-    import sealed
+    from latens_arca import signata
     body = dict(payload, pad="")
     raw = json.dumps(body, separators=(",", ":")).encode()
-    over = sealed.studio_overhead(len(gid.encode()))
+    over = signata.studio_overhead(len(gid.encode()))
     size = pad_size(len(raw) + over)
     if size is None:
         raise ValueError("This order is too large to send at once; please split it")
     body["pad"] = " " * (size - over - len(raw))
-    env = sealed.seal_studio("print-order", spk, json.dumps(body, separators=(",", ":")).encode(), gid=gid,
+    env = signata.seal_studio("print-order", spk, json.dumps(body, separators=(",", ":")).encode(), gid=gid,
                              link_key=link_key)
     assert len(env) == size
     return env

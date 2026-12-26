@@ -35,7 +35,7 @@ def public_b64(pem):
 
 def opening_keys(get):
 
-    import sealed
+    from latens_arca import signata
     pems = [get(CURRENT) or "", get(OLDER) or ""]
     try:
         old = json.loads(get(OLD_LIST) or "[]")
@@ -48,7 +48,7 @@ def opening_keys(get):
             continue
         try:
             k = load(pem)
-            out[sealed.kid_of(public_raw(k))] = k
+            out[signata.kid_of(public_raw(k))] = k
         except Exception:
             continue
     return out
@@ -69,7 +69,7 @@ def earlier_pems(get):
 
 def export_text(get, older=False):
 
-    import sealed
+    from latens_arca import signata
     if not older:
         pem = get(CURRENT) or ""
         return (pem if pem.endswith("\n") else pem + "\n", 1) if pem else ("", 0)
@@ -79,7 +79,7 @@ def export_text(get, older=False):
         try:
             k = load(pem)
             curve = {"secp256r1": "P-256, LAS1", "secp384r1": "P-384, LAS2"}.get(k.curve.name, k.curve.name)
-            kid = sealed.kid_of(public_raw(k)).hex()
+            kid = signata.kid_of(public_raw(k)).hex()
         except Exception:
             curve, kid = "unreadable here", "unknown"
         parts.append(f"# Lumen Aureum earlier studio key {i} of {len(keys)}: {label}; {curve}; key ID {kid}\n"

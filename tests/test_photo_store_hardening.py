@@ -4,6 +4,7 @@ import shutil
 import sys
 
 import pytest
+from latens_arca import perennis
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -90,7 +91,7 @@ def test_a_record_length_larger_than_a_record_is_refused_before_reading(install)
     raw = bytearray(p.read_bytes())
     raw[4:8] = (0xFFFFFFF0).to_bytes(4, "big")
     p.write_bytes(bytes(raw))
-    for fn in (lambda: photostore.plain_bytes(r), lambda: photostore.read_file_plain(p, r["id"], r["fkey"], io.BytesIO()),
+    for fn in (lambda: photostore.plain_bytes(r), lambda: perennis.read_file_plain(p, r["id"], r["fkey"], io.BytesIO()),
                lambda: photostore.rekey(r, str(p) + ".x")):
         with pytest.raises(ValueError, match="wrong length"):
             fn()

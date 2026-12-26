@@ -94,11 +94,13 @@
 
 
 {% macro connection_card(title, id, rows, status=none, test_url='', replace_href='', remove=none, plain_http=false,
-                         in_form=false, test_fields={}, test_label='Test now', warn=none) -%}
+                         in_form=false, test_fields={}, test_label='Test now', warn=none, said=true) -%}
 <div class="sui-conn" id="{{ id }}">
   <div class="sui-conn-head"><b>{{ title }}</b>
-    {%- if status and status.ok %}<span class="sui-conn-state sui-ok"><span class="ms" aria-hidden="true">check_circle</span>Tested {{ status.at }}: it works</span>
-    {%- elif status %}<span class="sui-conn-state sui-warn"><span class="ms" aria-hidden="true">warning</span>The test on {{ status.at }} failed{{ ': ' ~ status.why if status.why }}</span>
+    
+    {%- set at_ = moment(status.at) if status else '' %}
+    {%- if not said %}{% elif status and status.ok %}<span class="sui-conn-state sui-ok"><span class="ms" aria-hidden="true">check_circle</span>Tested {{ at_ }}: it works</span>
+    {%- elif status %}<span class="sui-conn-state sui-warn"><span class="ms" aria-hidden="true">warning</span>The test on {{ at_ }} failed{{ ': ' ~ status.why if status.why }}</span>
     {%- else %}<span class="sui-conn-state ui-mute">Not tested here yet</span>{% endif %}</div>
   <dl class="sui-conn-facts">{% for k_, v_ in rows %}<div><dt>{{ k_ }}</dt><dd>{{ v_ }}</dd></div>{% endfor %}</dl>
   {% if plain_http %}<p class="sui-hint">Plain http://: the requests cross your network unencrypted.</p>{% endif %}

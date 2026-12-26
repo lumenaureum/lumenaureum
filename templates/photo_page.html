@@ -22,18 +22,18 @@
     <li class="{{ 'ui-ok' if 'retouched' in marks }}">{{ 'Retouched' if 'retouched' in marks else 'Not marked retouched' }}</li>
   </ul>
   <div class="ui-btnrow">
-    {% if asked == 'client' %}<button type="button" class="ui-btn ui-btn-quiet" disabled aria-describedby="why-asked">Take the retouch request off</button><span class="ui-mute" id="why-asked">The client asked for it in their picks; their picks are on the session's Delivery.</span>
-    {% elif 'retouch' in marks %}{{ ui.action(url_for('photo_mark', sid=s.id, fid=item.id), 'Take the retouch request off', dict(mark='retouch', set='0'), inplace=false) }}
+    {% if asked == 'client' %}<button type="button" class="ui-btn ui-btn-quiet" disabled aria-describedby="why-asked">Remove the retouch request</button><span class="ui-mute" id="why-asked">The client asked for it in their picks; their picks are on the session's Delivery.</span>
+    {% elif 'retouch' in marks %}{{ ui.action(url_for('photo_mark', sid=s.id, fid=item.id), 'Remove the retouch request', dict(mark='retouch', set='0'), inplace=false) }}
     {% else %}{{ ui.action(url_for('photo_mark', sid=s.id, fid=item.id), 'Retouch requested', dict(mark='retouch', set='1'), inplace=false) }}{% endif %}
     {{ ui.action(url_for('photo_mark', sid=s.id, fid=item.id), 'Not retouched yet' if 'retouched' in marks else 'Mark retouched', dict(mark='retouched', set='0' if 'retouched' in marks else '1'), inplace=false) }}
   </div>
-  <p class="ui-mute">A newer version added while retouching is asked for marks the photo retouched by itself.</p>
+  <p class="ui-mute">If you add a newer version while retouching is requested, the photo is marked retouched for you.</p>
 {% endcall %}
 
 {% call ui.section('Versions', id='photo-versions') %}
-  <p class="ui-mute">The newest version is what the client sees and receives. Older versions stay beneath it; delete the newest to bring back the one under it.</p>
+  <p class="ui-mute">The newest version is what the client sees and receives. Older versions are kept. To go back to the one before, delete the newest.</p>
   <ul class="ui-checks">
-    {% for v_ in vers %}<li id="v-{{ v_.id }}"><b>{{ v_.name }}</b> <span class="ui-mute">{{ v_.size|size }}{% if v_.done_at %} · added {{ nice(v_.done_at[:10]) }}{% endif %}{% if loop.first and v_.state == 'done' %} · what the client sees{% endif %}{% if v_.state == 'partial' %} · unfinished{% endif %}</span>
+    {% for v_ in vers %}<li id="v-{{ v_.id }}"><b>{{ v_.name }}</b> <span class="ui-mute">{{ v_.size|size }}{% if v_.done_at %} · added {{ nice(utc_day(v_.done_at)) }}{% endif %}{% if loop.first and v_.state == 'done' %} · what the client sees{% endif %}{% if v_.state == 'partial' %} · unfinished{% endif %}</span>
       <span class="ui-btnrow">{% if v_.state == 'done' %}{{ ui.button_link(url_for('photo_download', fid=v_.id), 'Download') }}{% endif %}{{ ui.action(url_for('photo_delete', fid=v_.id), 'Delete this version', {}, url_for('photo_page', sid=s.id, fid=item.id), inplace=false, confirm=delete_ask(v_)) }}</span></li>{% endfor %}
     <li id="v-{{ item.id }}"><b>{{ item.name }}</b> <span class="ui-mute">{{ item.size|size }} · the photo as first added{% if not vers %} · what the client sees{% endif %}</span>
       <span class="ui-btnrow">{% if item.state == 'done' %}{{ ui.button_link(url_for('photo_download', fid=item.id), 'Download') }}{% endif %}</span></li>

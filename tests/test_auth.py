@@ -210,7 +210,7 @@ def test_change_password_and_new_codes(client):
     secret, codes, _ = claim(c, A)
     finish_setup(A)
     r = c.post("/security", data=dict(act="password", current="wrong", password="x" * 14, password2="x" * 14), environ_base=E)
-    assert b"current password" in r.data
+    assert b"password isn" in r.data
     c.post("/security", data=dict(act="password", current=PW, password="another good one", password2="another good one"), environ_base=E)
     r = c.post("/security", data=dict(act="codes", current="another good one"), environ_base=E)
     new = re.findall(r"[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}", r.get_data(as_text=True))

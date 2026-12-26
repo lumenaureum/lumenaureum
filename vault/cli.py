@@ -43,6 +43,8 @@ import os
 import sys
 from datetime import date
 
+from latens_arca import perennis
+
 from . import backup as BK
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -81,10 +83,41 @@ def _unlock():
         sys.exit("That password doesn't open this install.")
     datakey.set_unlocked(key)
 
+def _carry_numbers(secret, folder):
+
+    import restore as R
+    if not datakey.exists() or not os.path.exists(DB):
+        return
+    try:
+        here = D.connect(DB, key=datakey.unwrap_master(secret))
+    except Exception:
+        return
+    try:
+        there = D.connect(os.path.join(folder, "crm.db"), key=datakey.unwrap_master(secret, os.path.join(folder, "keyring.json")))
+        try:
+            R.carry_numbers(here, there)
+            there.commit()
+        finally:
+            there.close()
+    except Exception as e:
+        print(f"The numbers issued since this backup could not be noted in it ({e}): check the next invoice number under "
+              "Settings before you send one.")
+    finally:
+        here.close()
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(USAGE); return 0
     cmd = argv[0]
+    import restoreswap
+    if restoreswap.pending():
+        import rotate as rotate_
+        if rotate_.app_running():
+            sys.exit("A restore is under way in the app. Try again in a minute.")
+        try:
+            print(restoreswap.SAID[restoreswap.recover(drop_check=False)])
+        except restoreswap.Stuck as e:
+            sys.exit(str(e))
     if cmd == "init-store" and len(argv) == 2:
         from . import backends as B
         B.LocalBackend.init_root(argv[1]); print("vault root ready:", argv[1]); return 0
@@ -123,12 +156,17 @@ def main(argv):
         if not expected:
             print(UNCHECKED.format(what="backup"))
         BK.restore(argv[1], secret, argv[2], backend=backend, settings_only=settings_only, expected_sha=expected)
+        if not settings_only:
+            _carry_numbers(secret, argv[2])
         if settings_only:
             print("restored", os.path.join(argv[2], "settings.json"), "- import it in Settings (Import settings)")
         else:
             print("restored to", argv[2], "(crm.db, keyring.json, and settings.json, storage.json, deletions.restored.json "
                   "and doc-numbers.restored.json when the backup has them; the master key opens it, and so does the password "
                   "that was current when the backup was made). See Restoring a backup in docs/operations.md for the next steps.")
+            if datakey.is_unlocked() and datakey.unwrap_master(secret, os.path.join(argv[2], "keyring.json")) != datakey.dk():
+                print("The data key was changed after this backup was made. If you put this data in place, the earlier key "
+                      "and the password of that time open it again: run relink-photos, then rotate, before you start the app.")
         return 0
     if cmd in ("orphans", "open-orphan"):
         from . import backends as B, seal as S, web as W
@@ -187,7 +225,7 @@ def main(argv):
                 untraced += 1
                 continue
             try:
-                P.read_file_plain(P.path_of(r[0]), r[0], m["fkey"], _Null(), size=r[2])
+                perennis.read_file_plain(P.path_of(r[0]), r[0], m["fkey"], _Null(), size=r[2])
             except Exception:
                 print(f"skipped {r[0]}: its key record does not open the photo")
                 bad += 1
@@ -216,7 +254,7 @@ def main(argv):
         if datakey.exists() and len(argv) == 2:
             datakey.set_unlocked(datakey.unwrap_master(secret))
             con = D.connect(DB)
-            known = {r[0] for r in con.execute("SELECT id FROM photo_files")} if con.execute(
+            known = {r[0] for r in con.execute("SELECT id FROM photo_files WHERE state != 'aside'")} if con.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='photo_files'").fetchone() else set()
             con.close()
         n = failed = 0
@@ -236,7 +274,8 @@ def main(argv):
 
             base = Path(argv[1]).resolve()
             label = P.clean_name(str(m.get("label") or f"session {m.get('session')}"))
-            kind = m.get("kind") if m.get("kind") in P.UPLOAD_KINDS + ("final",) or m.get("kind") in P.OTHER_KINDS else "other"
+            kind = m.get("kind") if m.get("kind") in P.UPLOAD_KINDS + ("final",) or m.get("kind") in P.OTHER_KINDS else \
+                "plugin" if P.other_label(m.get("kind")) else "other"
             out = (base / label / kind / P.clean_name(str(m.get("name") or kp.stem))).resolve()
             if base not in out.parents:
                 print(f"skipped {kp.name}: unsafe path")
@@ -249,7 +288,7 @@ def main(argv):
             try:
                 fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "wb") as f:
-                    P.read_file_plain(lap, m["id"], m["fkey"], f, size=m.get("size"))
+                    perennis.read_file_plain(lap, m["id"], m["fkey"], f, size=m.get("size"))
             except Exception as e:
                 print(f"skipped {kp.name}: the photo did not decrypt ({e.__class__.__name__}); nothing kept from it")
                 out.unlink(missing_ok=True)
@@ -349,7 +388,7 @@ def main(argv):
         finally:
             con.close()
         print(f"Removed {argv[1]} from the vault and from the record. To finish the session's move to its new key, "
-              "open Settings, Security, Upgrading your master key, and carry on with your master key.")
+              "open Settings, Security, Upgrading your master key, and continue with your master key.")
         return 0
     if cmd == "rotate":
         import rotate

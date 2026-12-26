@@ -39,7 +39,7 @@ def test_the_row_offers_the_paste_and_a_paste_records_the_picks(env):
     A, c, G, host, *_ = env
     key = no_php_gallery(A, G)
     page = c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
-    assert "Their picks come back by email: none pasted yet" in page and ">Paste their picks email</a>" in page
+    assert "Their picks arrive by email: none pasted yet" in page and ">Paste their picks email</a>" in page
     assert 'action="/session/1/picks/paste" data-ui-inplace' in page
     r = c.post("/session/1/picks/paste", data={"text": email(G, key), "back": "/c/1?s=1#gallery"}, environ_base=E)
     assert r.headers["Location"].endswith("/c/1?s=1#gallery")

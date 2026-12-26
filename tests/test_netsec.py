@@ -9,7 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import confirm_data, fresh_modules, signed_in_client
+from helpers import client_export_data, confirm_data, fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "192.168.1.20"}
 OTHER = {"REMOTE_ADDR": "192.168.1.66"}
@@ -184,7 +184,7 @@ def test_client_delete_and_export(env):
     con.execute("INSERT INTO payments (session_id, received, amount, kind, method) VALUES (1, '2026-03-02', 106, 'payment', 'cash')")
     con.commit(); con.close()
     c.post("/client/1/note", data={"summary": "Ava loves the river", "channel": "note"}, environ_base=E)
-    data = c.get("/client/1/export.json", environ_base=E).get_json()
+    data = client_export_data(c, 1, environ_base=E)
     assert data["households"][0]["name"] == "Harlow Family" and data["people"][0]["name"] == "Ava Harlow"
     assert "/client/1" in c.post("/client/1/delete", data={"confirm": "nope"}, environ_base=E).location
     c.post("/client/1/delete", data={"confirm": "DELETE"}, environ_base=E)

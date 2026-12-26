@@ -1,47 +1,37 @@
 import argparse
 import base64
 import hashlib
-import io
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 os.environ.setdefault("CRM_TESTING", "1")
+from latens_arca import perennis
 
 FROZEN = REPO / "tests" / "vectors" / "photo-format.json"
 OTHER_ID = "ffeeddccbbaa99887766554433221100"
-
-class _Con:
-
-    def execute(self, *a):
-        return type("R", (), {"rowcount": 1})()
-
-    def commit(self):
-        pass
 
 def plaintext(v):
     if "plaintext_hex" in v:
         return bytes.fromhex(v["plaintext_hex"])
     return bytes(i % 251 for i in range(v["plaintext_len"]))
 
-def write(fid, key_hex, pt, rec=None):
+def write(fid, key_hex, pt):
 
-    import photostore
-    keep = photostore.ROOT, photostore.REC
-    with tempfile.TemporaryDirectory() as d:
-        photostore.ROOT = Path(d)
-        if rec:
-            photostore.REC = rec
-        try:
-            row = dict(id=fid, size=len(pt), received=0, records=0, ct_len=0, state="partial", fkey=key_hex)
-            photostore.append(_Con(), row, 0, io.BytesIO(pt), len(pt))
-            return photostore.path_of(fid).read_bytes()
-        finally:
-            photostore.ROOT, photostore.REC = keep
+    return perennis.seal_bytes(key_hex, fid, pt)
+
+def write_short(fid, key_hex, pt, rec):
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    aes, out = AESGCM(bytes.fromhex(key_hex)), [perennis.MAGIC]
+    for i in range(0, len(pt), rec):
+        k = i // rec
+        ct = aes.encrypt(perennis.nonce(k), pt[i:i + rec], perennis.aad(fid, k, i + rec >= len(pt)))
+        out += [len(ct).to_bytes(4, "big"), ct]
+    return b"".join(out)
 
 def frames(blob):
 
@@ -91,7 +81,7 @@ def main():
     }
 
     other = write(OTHER_ID, key, pt1)
-    short = write(fid, key, pt1, rec=16)
+    short = write_short(fid, key, pt1, 16)
     r1 = frames(one)[0]
     inv = []
 
@@ -112,7 +102,7 @@ def main():
     add("length-16", "a length field of 16 (a tag and no ciphertext)", "layout",
         b"LAP1" + (16).to_bytes(4, "big") + r1[4:20])
     add("length-too-large", "a length field of 1 MiB + 17", "layout",
-        b"LAP1" + (photostore.REC + 17).to_bytes(4, "big") + r1[4:])
+        b"LAP1" + (perennis.REC + 17).to_bytes(4, "big") + r1[4:])
     add("length-one-more", "a length field one more than the record that follows", "layout",
         b"LAP1" + (len(r1) - 3).to_bytes(4, "big") + r1[4:])
     add("short-record-before-last", "records of 16 bytes (made by the writer with 16-byte records): every tag "
@@ -133,7 +123,7 @@ def main():
             ("first-record-repeated", "the first record twice, then the last: record 1 is record 0 again", "tag",
              dict(records=[0, 0, 1])),
             ("altered-tag-of-first-record", "the last byte of the first record's tag changed", "tag",
-             dict(records=[0, 1], xor=(4 + 4 + photostore.REC + 15, 1))),
+             dict(records=[0, 1], xor=(4 + 4 + perennis.REC + 15, 1))),
             ("truncated-at-the-end", "the last 10 bytes are gone", "layout", dict(records=[0, 1], cut=10))):
         data = recipe(two, **kw)
         e = dict(name=name, why=why, refused=how, file_id=fid, key_hex=key, size=len(n2), plaintext_of="two-records",
@@ -144,7 +134,7 @@ def main():
 
     doc = {
         "format": "LAP1, docs/photo-format.md: more vectors beside photo-format.json (made by tools/make_photo_vectors.py)",
-        "record_bytes": photostore.REC,
+        "record_bytes": perennis.REC,
         "key_record": key_record,
         "invalid": inv,
     }

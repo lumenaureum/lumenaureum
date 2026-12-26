@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_macros.html" import avatar, phone, sym, seg, help with context %}{% import "_ui.html" as ui with context %}{% import "_ui_mail.html" as uim with context %}{% import "_ui_photos.html" as ph with context %}
 {% macro hrow_(r, anchor) -%}
-      <div class="hrow k-{{ r.kind|replace(" ", "-") }}"{% if r.written and r.written[:16] != r.at[:16] %} data-tip="Written {{ nice(r.written[:10]) }}, {{ clock(r.written[11:16]) }}"{% endif %}>
+      <div class="hrow k-{{ r.kind|replace(" ", "-") }}"{% if r.written and r.written[:16] != r.at[:16] %} data-tip="Written {{ moment(r.written) }}"{% endif %}>
         <span class="htime">{{ r.time }}</span>
         {{ sym(r.icon if r.kind == 'audit' else {'audit':'history','note':'edit_note','call':'call','text':'sms','email':'mail','in person':'groups'}.get(r.kind, 'edit_note'), 'next', 18) }}
         <div class="htext"><span>{% if r.shown is not none %}{{ private_span(r.shown) }}{% else %}{{ r.text }}{% endif %}</span>{% if r.note %}<em>{{ r.note }}</em>{% endif %}
@@ -17,29 +17,29 @@
 {% set free_ = nothing_to_pay(s.id, t) if t else false %}
 {% set cur = wf.current %}
 {% set open_steps = cur.steps|rejectattr('done')|map(attribute='label')|map('row_word')|list if cur else [] %}
-{% set intake_q = C.INTAKE.get(s.type) or [] %}
+{% set intake_q = C.INTAKE.get(s.type) or [] %}{% set intake_all = intake_questions(s.type, intake) %}
 {% set nq_ = namespace(n=0) %}{% for k, _l in intake_q %}{% if (intake.get(k) or '')|trim %}{% set nq_.n = nq_.n + 1 %}{% endif %}{% endfor %}{% set n_answered = nq_.n %}
 {% set others = sess|rejectattr('id', 'equalto', s.id)|list %}
 {% set block_by = {} %}{% for title, html in blocks %}{% set _ = block_by.update({title: html}) %}{% endfor %}
 {% set qchg_ = quote_changed(s.id) if s.stage in ('inquiry', 'quoted') else none %}
 
 {% set early_ = shot_early(s) %}
-{% set when_words %}{% if s.shoot_date %}{% if early_ %}Shot {{ nice(early_) }} (early){% elif s.shoot_date > today.isoformat() %}Shoot {{ nice(s.shoot_date) }}{% if s.date_tentative %}, date not final yet{% endif %}{% if s.start_time %}, {{ clock(s.start_time) }}{% endif %}
-  {%- elif s.shoot_date == today.isoformat() and s.stage == 'booked' %}Shooting today{% if s.start_time %}, {{ clock(s.start_time) }}{% endif %}{% elif s.date_tentative and s.stage == 'booked' %}Date to confirm: {{ nice(s.shoot_date) }} was tentative
+{% set when_words %}{% if s.shoot_date %}{% if early_ %}Shot {{ nice(early_) }} (early){% elif s.shoot_date > today.isoformat() %}Shoot {{ nice(s.shoot_date) }}{% if s.date_tentative %}, date not final yet{% endif %}{% if s.start_time %} at {{ clock(s.start_time) }}{% endif %}
+  {%- elif s.shoot_date == today.isoformat() and s.stage == 'booked' %}Shooting today{% if s.start_time %} at {{ clock(s.start_time) }}{% endif %}{% elif s.date_tentative and s.stage == 'booked' %}Date to confirm: {{ nice(s.shoot_date) }} was tentative
   {%- elif s.stage in ('inquiry', 'quoted', 'booked') %}
   {%- if s.shoot_date == today.isoformat() %}Shoot today{% if s.start_time %}, {{ clock(s.start_time) }}{% endif %}{% else %}Shoot date {{ nice(s.shoot_date) }} has passed{% endif %}
   {%- elif s.stage == 'lost' %}Shoot {{ nice(s.shoot_date) }}{% else %}Shot {{ nice(s.shoot_date) }}{% endif %}{% endif %}{% endset %}
 
 {% set handover_ = handover_recorded(s) if C.delivery_method(s.type, s.delivery_method) in ('usb', 'sd', 'disc', 'card') else '' %}
-{% set handover_ask_ = ('Undo the handover of ' ~ nice(handover_) ~ '? The photos count as not delivered yet' ~ (', and the session goes back to Shot.' if s.stage in ('delivered', 'closed') else '.')) if handover_ else '' %}
-{% set undo_handover_ = dict(label='Undo the handover', post=url_for('delivery_undo', sid=s.id), confirm=handover_ask_, inplace=false) if handover_ else dict(label='Undo the handover', why='No handover recorded') %}
+{% set handover_ask_ = ('Undo the delivery of ' ~ nice(handover_) ~ '? The photos count as not delivered yet' ~ (', and the session goes back to Shot.' if s.stage in ('delivered', 'closed') else '.')) if handover_ else '' %}
+{% set undo_handover_ = dict(label='Undo the delivery', post=url_for('delivery_undo', sid=s.id), confirm=handover_ask_, inplace=false) if handover_ else dict(label='Undo the delivery', why='No handover recorded') %}
 
 {% set unsign_ = dict(label='Mark the agreement not signed', post=url_for('agreement_unsign', sid=s.id), inplace=false,
      confirm='Mark the agreement not signed? It stays marked sent, and its signed copy is kept. Mark it signed again once the new signed copy is back.') if agreement_is_signed(s.id) else none %}
 <nav class="jumps" aria-label="On this page"><a href="#billing">Skip to billing</a><a href="#history">Skip to history</a></nav>
 <div class="ui-page" data-ui-layout="{{ fst }}">
 
-{% if s.archived %}<p class="ui-late" id="archived-note">Archived {{ nice(s.archived) }}: kept with its documents and History, off the client page's list and Today. {{ ui.action(url_for('session_unarchive', sid=s.id), 'Unarchive', {}, back, 'quiet', inplace=false) }}</p>{% endif %}
+{% if s.archived %}<p class="ui-late" id="archived-note">Archived {{ nice(s.archived) }}: kept with its documents and History, off the client page's list and your Today page. {{ ui.action(url_for('session_unarchive', sid=s.id), 'Unarchive', {}, back, 'quiet', inplace=false) }}</p>{% endif %}
 
 
 
@@ -64,7 +64,8 @@
 {{ ui.page_head(h.name ~ (' (sample)' if h.demo else ''), status=status_, kicker=kick_, face=avatar(h.id, 64), sub=sub_) }}
 
 
-{% set message_ %}{% if x_.message %}{% set m_ = x_.message %}{% set fs_ = first_sender(people) %}{{ ui.message(m_.who or (fs_.name if fs_ else '') or (contact.name if contact else '') or h.name, m_.how, m_.when,
+{% set msg_title_ = 'Your note' if x_.message and x_.message.mine else 'Their message' %}
+{% set message_ %}{% if x_.message %}{% set m_ = x_.message %}{% set fs_ = first_sender(people) %}{{ ui.message('Your note' if m_.mine else (m_.who or (fs_.name if fs_ else '') or (contact.name if contact else '') or h.name), m_.how, m_.when,
     [('Preferred date', m_.preferred)] if m_.preferred else [], m_.body,
     'The message was longer; only its first part was kept.' if m_.cut else '') }}{% else %}<p class="ui-mute">No message on file.</p>{% endif %}{% endset %}
 
@@ -75,6 +76,8 @@
   {% if s.shoot_date and not head_when %}{{ ui.fact('When', when_words) }}{% endif %}
   {% if x_.place and fst == 'shoot_day' %}{{ ui.fact('Where', ui.place(x_.place)) }}{% elif x_.place and fst not in ('booked',) %}{{ ui.fact('Where', x_.place) }}{% endif %}
   {% if light_ and (T.light == 1 or (T.light == 3 and s.shoot_date >= today.isoformat())) %}{{ ui.fact('Light', light_.text) }}{% endif %}
+  
+  {% if T.intake != 1 %}{% for k, label in intake_q if k in ('access', 'rooms', 'menu') or 'feature' in label|lower %}{% if (intake.get(k) or '')|trim %}{{ ui.fact(label, intake[k]) }}{% endif %}{% endfor %}{% endif %}
   {% for c_ in clash %}<p>{{ ui.chip('Overlaps ' ~ c_.name ~ ', ' ~ c_.when, 'attention') }} {{ ui.go(url_for('client_stage', hid=c_.hid, s=c_.sid), 'Open ' ~ c_.name) }}</p>{% endfor %}
   {% set call_ = fst == 'shoot_day' and contact and contact.phone %}{% set done_now = fst == 'shoot_day' and can_shot and x_.shoot_passed %}
   {% if call_ or done_now %}<div class="ui-btnrow">
@@ -90,7 +93,7 @@
 {% set from_line_ %}{% if from_client %}{% set ck_ = from_client.checked %}{% if from_client.checking %}{% set fl_ %}From the client: checking now{{ ui.job_watch(from_client.key) }}{% endset %}{% call ph.fact_row(fl_, id='from-client') %}{% endcall %}
 {% else %}{% set ago_ = ('just now' if ck_ < 1 else '1 min ago' if ck_ == 1 else ck_ ~ ' min ago' if ck_ < 120 else (ck_ // 60) ~ ' hours ago') if ck_ is not none else '' %}
 
-{% call ph.fact_row(('From the client, ' ~ from_client.said) if from_client.said else (('From the client: not opened yet (checked ' ~ ago_ ~ ')') if ago_ else 'From the client: not checked yet') if not s.first_visit else 'From the client' ~ ((': last checked ' ~ ago_) if ago_ else ''), id='from-client') %}{{ ui.action(url_for('client_check_now', hid=h.id), 'Check now', {}, back, 'quiet') }}{% endcall %}{% endif %}{% endif %}{% endset %}
+{% call ph.fact_row(('From the client' ~ from_client.said) if from_client.said else ("From the client: can't be checked right now (since " ~ moment(from_client.unread) ~ ')' ~ ((', last checked ' ~ ago_) if ago_ else '')) if from_client.unread else (('From the client: not opened yet (checked ' ~ ago_ ~ ')') if ago_ else 'From the client: not checked yet') if not s.first_visit else 'From the client' ~ ((': last checked ' ~ ago_) if ago_ else ''), id='from-client') %}{{ ui.action(url_for('client_check_now', hid=h.id), 'Check now', {}, back, 'quiet') }}{% endcall %}{% endif %}{% endif %}{% endset %}
 {% set follow_ = acts|selectattr('followup')|first if s.stage == 'quoted' else none %}
 
 {% set pencil_ %}{% if s.stage in ('inquiry', 'quoted') and s.shoot_date and (not s.event_id or penciled(s)) %}
@@ -132,13 +135,13 @@
   <form method="post" action="{{ url_for('session_stage', sid=s.id) }}" class="ui-form-row" data-ui-inplace>
     <input type="hidden" name="stage" value="lost"><input type="hidden" name="back" value="{{ back }}">{{ seg('lost_reason', C.LOST_REASONS, s.lost_reason, attrs='data-autosubmit', label='Why it was lost') }}</form>
   {% if own_credit or t.kept > 0.005 or t.refund_due > 0.005 %}<p class="ui-mute">{% if own_credit %}{{ 'The deposit'|dep }}, {{ money(own_credit.amount) }}, is held as a credit toward a future session{% if own_credit.used > 0.005 or own_credit.left < own_credit.amount - 0.005 %}: {{ money(own_credit.used) }} used, {{ money(own_credit.left) }} left{% endif %}. It shows on this client's next session, ready to use.
-    {%- elif t.kept > 0.005 %}{{ 'You keep the deposit'|dep }}, {{ money(t.kept) }}, per the Terms, whatever the reason it was lost{% if kept_tax %}; it carries {{ money(kept_tax) }} sales tax, counted in the year it was paid{% endif %}.{% else %}{{ 'No deposit to keep.'|dep }}{% endif %}
+    {%- elif t.kept > 0.005 %}{{ 'You keep the deposit'|dep }}, {{ money(t.kept) }}, per the Terms, whatever the reason.{% if kept_tax %} Its sales tax, {{ money(kept_tax) }}, counts in the year it was paid.{% endif %}{% else %}{{ 'No deposit to keep.'|dep }}{% endif %}
     {% if t.refund_due > 0.005 %}<b>Refund due: {{ money(t.refund_due) }}</b>, {{ 'paid beyond the deposit'|dep }}. Record it under Billing as a Refund once it goes back.{% endif %}</p>{% endif %}
   
   {% if (t.kept > 0.005 and not own_credit) or (own_credit and own_credit.used <= 0.005) %}<form method="post" action="{{ url_for('session_credit_choice', sid=s.id) }}" class="ui-form-row" data-ui-inplace>
-    <input type="hidden" name="back" value="{{ back }}"><span class="ui-label" id="dep-choice">{{ 'The deposit'|dep }}</span>{{ seg('deposit', [('keep', 'Keep it'), ('credit', 'Credit toward a future session')], 'credit' if own_credit else 'keep', attrs='data-autosubmit', by='dep-choice') }}{{ help(("Keep it: the Terms say you keep the deposit if the client cancels."|dep) ~ " A credit: the client may put it toward a session they book later; until they do, it counts as kept. Undo is here until any of it is used.") }}</form>{% endif %}
+    <input type="hidden" name="back" value="{{ back }}"><span class="ui-label" id="dep-choice">{{ 'The deposit'|dep }}</span>{{ seg('deposit', [('keep', 'Keep it'), ('credit', 'Credit toward a future session')], 'credit' if own_credit else 'keep', attrs='data-autosubmit', by='dep-choice') }}{{ help(("Keep it: the Terms say you keep the deposit if the client cancels."|dep) ~ " A credit: the client may put it toward a session they book later; until they do, it counts as kept. You can undo this until some of it is used.") }}</form>{% endif %}
 {% endcall %}
-{% elif s.stage == 'inquiry' %}{% call ui.needs('Their message', id='message', lead=from_line_) %}{{ message_ }}
+{% elif s.stage == 'inquiry' %}{% call ui.needs(msg_title_, id='message', lead=from_line_) %}{{ message_ }}
   <div class="ui-btnrow">
     
     {% set reply_ = reply_ways(s.id) %}{% set replied_ = replied_on(s.id) %}
@@ -165,7 +168,7 @@
 {% elif fst == 'closed' %}{% call ui.needs('Closed', id='closed-now', lead=from_line_) %}
   <p class="ui-needs-line">{% if s.shoot_date %}{{ when_words|trim }} &middot; {% endif %}{% if free_ %}No charge{% else %}{{ money(t.paid) }} of {{ money(t.quoted) }} paid{% endif %}{% if t.written_off > 0.005 %}, {{ money(t.written_off) }} waived{% endif %}</p>
   
-  {% if handover_ %}<p class="ui-mute" id="closed-handover">Photos handed over {{ nice(handover_) }} ({{ C.DELIVERY_METHODS[C.delivery_method(s.type, s.delivery_method)][0] }}). {{ ui.action(url_for('delivery_undo', sid=s.id), 'Undo the handover', {}, back, 'inline', inplace=false, confirm=handover_ask_) }}</p>{% endif %}
+  {% if handover_ %}<p class="ui-mute" id="closed-handover">Photos handed over {{ nice(handover_) }} ({{ C.DELIVERY_METHODS[C.delivery_method(s.type, s.delivery_method)][0] }}). {{ ui.action(url_for('delivery_undo', sid=s.id), 'Undo the delivery', {}, back, 'inline', inplace=false, confirm=handover_ask_) }}</p>{% endif %}
   <div class="ui-btnrow">{{ ui.opener('new-session', '+ New session for ' ~ h.name, 'primary') }}
     
     {% set share_ = gallery_share_offer(s) if s.stage == 'closed' and gallery_share_offer is defined else none %}
@@ -181,7 +184,7 @@
 
 
 {% macro line_form(own, add, rest, first, primary, custom) -%}
-  {% macro fee_opt(it) %}<option value="{{ it.key }}">{{ it.label|replace(', every edited image included', '') }} - {% if it.unit == 'mile' and not it.amount %}mileage rate{% else %}{{ money(it.amount) }}{% if it.unit == 'hour' %} per hour{% elif it.unit == 'mile' %} per mile{% elif it.unit == 'each' %} each{% endif %}{% endif %}</option>{% endmacro %}
+  {% macro fee_opt(it) %}<option value="{{ it.key }}">{{ it.label|replace(', every edited image included', '') }} - {% if it.unit == 'mile' and not it.amount %}mileage rate{% else %}{{ C.rate_words(it.amount) if it.unit == 'mile' else money(it.amount) }}{% if it.unit == 'hour' %} per hour{% elif it.unit == 'mile' %} per mile{% elif it.unit == 'each' %} each{% endif %}{% endif %}</option>{% endmacro %}
   <form method="post" action="{{ url_for('quote_fee', sid=s.id) }}" class="qnewf ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="once" value="{{ form_once() }}">
     <select name="fee_key"{% if custom %} data-show-custom{% endif %} data-focus-after aria-label="Line to add" class="ui-grow">
       <option value="">{{ first }}</option>
@@ -198,7 +201,7 @@
 {% macro inst_form() -%}
   <form method="post" action="{{ url_for('session_installments', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
     <label>{{ 'The balance after the deposit'|dep }} in <input type="number" name="n" min="1" max="{{ [C.INSTALLMENTS_MAX, inst_n]|max }}" value="{{ [inst_n, 1]|max }}" class="ui-input-qty" required> payments</label>
-    <button class="ui-btn ui-btn-quiet">Save payments</button>{{ help("Equal payments, one a month on the same day of the month as the booking; the last is due on the day the balance is due. With fewer months than payments, they are spread evenly instead. At most " ~ C.INSTALLMENTS_MAX ~ " payments. 1 is one payment. Only the dates change: the price stays as agreed.") }}</form>
+    <button class="ui-btn ui-btn-quiet">Save payments</button>{{ help("With 1, the client pays the balance when your terms say it is due. With 2 to " ~ C.INSTALLMENTS_MAX ~ ", the balance is split into equal monthly payments, and the last is due when the balance is due. With fewer months than payments, they are spread evenly instead. Only the dates change: the price stays as agreed.") }}</form>
   {% if inst_n > C.INSTALLMENTS_MAX %}<p class="ui-mute">This plan has {{ inst_n }} payments, set before plans were limited to {{ C.INSTALLMENTS_MAX }}. It stays as agreed. A new or changed plan has at most {{ C.INSTALLMENTS_MAX }} payments.</p>{% endif %}
   
   
@@ -219,9 +222,8 @@
 
 {% set qv_ = namespace(items=[]) %}{% for v in versions %}{% set newer_ = versions[loop.index0 - 1] if not loop.first else none %}{% set qv_.items = qv_.items + [dict(label='Quote ' ~ (v.number or v.id) ~ ', ' ~ nice(v.at[:10]) ~ (', canceled' if v.id in canceled_vids else (', replaced by ' ~ (newer_.number or newer_.id)) if newer_ else ''), href=url_for('quote_doc', vid=v.id), blank=true)] %}{% endfor %}
   {% if open_q and sch_id_ and not prices_approved(sch_id_) %}<div id="sample-prices">
-    <p>{{ ui.chip('SAMPLE prices', 'attention') }} These are the starter prices that came with the app, not yet approved by you. Approving them makes them your prices: this quote and every one after prints them as yours.</p>
-    <div class="ui-btnrow">{{ ui.action(url_for('fees_approve', sched_id=sch_id_), 'Approve these prices', {}, back, 'quiet',
-       confirm='Approve these prices as they are? Approving counts as your review: they are final, stop printing SAMPLE, and print as your prices on every quote from now on.') }}{{ ui.go(url_for('fees_view', sched_id=sch_id_), 'See all the prices') }}</div></div>{% endif %}
+    <p>{{ ui.chip('SAMPLE prices', 'attention') }} {% if prices_starter(sch_id_) %}These are the starter prices that came with the app, not yet approved by you. Approving them makes them your prices: this quote and every one after prints them as yours.{% else %}These are your prices, not yet approved by you. Approving them makes them final: this quote and every one after prints them as yours, without SAMPLE.{% endif %}</p>
+    {% set ap_ = price_approval(sch_id_) %}<div class="ui-btnrow">{{ ui.action(url_for('fees_approve', sched_id=sch_id_), ap_.label, ap_.fields, back, 'quiet', confirm=ap_.ask) }}{{ ui.go(url_for('fees_view', sched_id=sch_id_), 'See all the prices' ~ (' and the terms' if ap_.terms else '')) }}</div></div>{% endif %}
   {% call ui.money_table('Quote') %}
     {% for l in lines %}{% call ui.money_row(money(l.amount), 'ui-money-sub' if l.kind in ('discount', 'tax') else '') %}
       {%- if edit_q and l.kind in ('fee', 'passthrough', 'custom') and l.unit %}<form method="post" action="{{ url_for('line_qty', lid=l.id) }}" class="ui-qty" data-ui-inplace><input type="hidden" name="back" value="{{ back }}"><input type="number" name="qty" step="0.5" min="0.5" value="{{ '%g' % (l.qty or 1) }}" data-autosubmit aria-label="Quantity"></form>
@@ -233,8 +235,9 @@
     {% endcall %}{% endfor %}
     {% if lines or free_ %}{{ ui.money_total('Total', 'No charge' if free_ else money(t.quoted)) }}{% endif %}
     {% for it_ in included %}{% call ui.money_row(money(it_.amount), 'ui-money-sub') %}Includes {{ it_.name }} ({{ '%g' % it_.rate }}%){% endcall %}{% endfor %}
-    {% for p_ in x_.payments %}{% call ui.money_row(money(p_.amount), 'ui-money-sub') %}{{ nice(p_.received) if p_.received else '' }} {{ p_.kind|dep }}{% if p_.method == 'other' and p_.note %}, {{ p_.note }}{% elif p_.method %}, {{ p_.method }}{% endif %}{% endcall %}{% endfor %}
-    {% if lines and t.paid %}{{ ui.money_total('Paid', money(t.paid)) }}{% if t.due > 0.005 %}{{ ui.money_total('Balance', money(t.due)) }}{% endif %}{% endif %}
+    {% for p_ in x_.payments %}{% call ui.money_row(money(p_.amount), 'ui-money-sub') %}{{ nice(p_.received) if p_.received else '' }} {{ p_.kind|dep }}{% if p_.method == 'other' and p_.note %}, {{ p_.note }}{% elif p_.method %}, {{ p_.method }}{% endif %}
+      {%- if p_.id and not (p_.received and year_closed(p_.received[:4])) %} {{ ui.action(url_for('money_delete', what='payment', rid=p_.id), 'Void', dict(set='void'), back ~ '#billing', confirm='Void this ' ~ money(p_.amount|abs) ~ ' ' ~ p_.kind ~ '? It stays listed in Edit all session details, struck through, and counts in nothing. You can restore it there.') }}{% endif %}{% endcall %}{% endfor %}
+    {% if lines and t.paid %}{{ ui.money_total('Paid', money(t.paid)) }}{% if t.due > 0.005 and s.stage != 'lost' %}{{ ui.money_total('Balance', money(t.due)) }}{% endif %}{% endif %}
   {% endcall %}
   
   {% set payrow_ = acts|selectattr('form', 'in', ['deposit_paid', 'pay_balance'])|first %}
@@ -263,7 +266,7 @@
     <div class="ui-btnrow">{{ ui.opener('inst-form', 'Pay in installments') }}</div>{% call ui.inline_form('inst-form', 'Pay in installments') %}{{ inst_form() }}{% endcall %}
   {% endif %}
   {% if edit_q and not on_plan_ %}{% set mine_ = fee_sched['items']|selectattr('type', 'defined')|selectattr('type', 'equalto', s.type)|map(attribute='key')|list %}
-  {% set own_ = fee_sched['items']|selectattr('key', 'in', mine_)|list %}{% set add_ = fee_sched['items']|selectattr('key', 'in', C.ADDON_FEES)|rejectattr('key', 'in', [] if C.OFFER_RETOUCH and not retouch_dropped(s.id) else ['retouch'])|list %}
+  {% set own_ = fee_sched['items']|selectattr('key', 'in', mine_)|list %}{% set add_ = fee_sched['items']|selectattr('key', 'in', C.ADDON_FEES)|rejectattr('key', 'in', [] if C.OFFER_RETOUCH and not retouch_dropped(s.id) else ['retouch'])|rejectattr('key', 'in', [C.MEDIA_FEE] if media_refused(s.id) else [])|list %}
   {% set rest_ = fee_sched['items']|rejectattr('key', 'in', mine_)|rejectattr('key', 'in', C.ADDON_FEES)|list %}
   
   
@@ -279,7 +282,7 @@
       <span class="seg" role="radiogroup" aria-label="Discount reason">{% for k, lab, pct in C.DISCOUNTS %}<label><input type="radio" name="reason" value="{{ k }}" data-fill="pct" data-value="{{ pct }}"{{ ' checked' if (quote.discount_reason if quote else '') == k }}><span>{{ lab }}{% if pct %} ({{ pct }}%){% endif %}</span></label>{% endfor %}</span>
       <input type="number" name="pct" min="0" max="100" step="1" value="{{ (quote.discount_pct|int) if quote else 0 }}" class="ui-input-qty" title="Discount %" aria-label="Discount percent"><span class="ui-mute">%</span><button class="ui-btn ui-btn-quiet">Apply</button></form>
     {% if C.TYPE_KIND.get(s.type) != 'property' %}<form method="post" action="{{ url_for('portfolio_set', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
-      <span class="ui-mute">Portfolio{{ help("Allowed: you may show up to " ~ C.MARKETING_PICKS ~ " photos (you choose; the client may suggest favorites and say no to any). Not allowed: nothing from this session is ever shown.") }}</span>
+      <span class="ui-mute">Portfolio{{ help("Allowed: you may show up to " ~ C.MARKETING_PICKS ~ " photos (you choose; the client may suggest favorites and say no to any, so tell them which photo before you first show it). Not allowed: nothing from this session is ever shown.") }}</span>
       {{ seg('set', [('allowed', 'Allowed' ~ (' (' ~ C.portfolio_discount_words(s.type) ~ ' off)' if C.portfolio_discount_words(s.type) else '')), ('declined', 'Not allowed')], 'declined' if s.portfolio_no else 'allowed', attrs='data-autosubmit', label='Portfolio') }}</form>{% endif %}
     {% if taxed %}{% if tax_exempt_why == 'client' %}{{ ui.fact('Tax', 'Exempt, the client\'s certificate' ~ (' ' ~ tax_cert if tax_cert else '') ~ ' on file') }}
     {% else %}<form method="post" action="{{ url_for('quote_exempt', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
@@ -305,7 +308,9 @@
     - {{ ui.go(url_for('fees_view', sched_id=quote.schedule_id), sched_name(quote.schedule_id)) }}
     {% if quote.expired and open_q %}{{ ui.action(url_for('quote_requote', sid=s.id), 'Requote at current fees', {}, back) }}{% endif %}</p>{% endif %}
   <div class="ui-btnrow">{% if lines and open_q %}{% set qcls_ = 'primary' if s.stage == 'quoted' and not versions or s.stage == 'inquiry' else 'quiet' %}
-    {%- if quote_same %}<a class="ui-btn ui-btn-{{ qcls_ }}" href="{{ url_for('quote_doc', vid=quote_same.id) }}" target="_blank" title="Nothing changed since quote {{ quote_same.number or quote_same.id }} was made: open it to email, print, or mark sent">Send the quote</a>
+    
+    {%- if quote_same and quote_same_sent is defined and quote_same_sent %}
+    {%- elif quote_same %}<a class="ui-btn ui-btn-{{ qcls_ }}" href="{{ url_for('quote_doc', vid=quote_same.id) }}" target="_blank" title="Nothing changed since quote {{ quote_same.number or quote_same.id }} was made: open it to email, print, or mark sent">Send the quote</a>
     {%- else %}<form method="post" action="{{ url_for('quote_send', sid=s.id) }}" class="ui-action" data-quote-send title="Numbers the quote and opens it to email, print, or mark sent. Nothing is emailed yet."><input type="hidden" name="total" value="{{ '%.2f'|format(t.quoted) }}"><button class="ui-btn ui-btn-{{ qcls_ }}">{{ 'Prepare updated quote' if versions else 'Prepare quote' }}</button></form>
     {{ ui.go(url_for('quote_preview', sid=s.id), 'Preview', blank=true) }}{% endif %}{% endif %}
     
@@ -316,9 +321,9 @@
     {%- else %}{{ ui.action(url_for('bill_issue', sid=s.id, kind='invoice'), 'Issue a no-charge invoice', dict(no_charge='1'), back,
        confirm='Issue a no-charge invoice? It gets the next invoice number and a total of $0.00, as a record of what was given. There is nothing to pay and no receipt to follow.') }}{% endif %}{% endif %}</div>
   
-  {% if lines and open_q and (s.stage == 'inquiry' or replacing) %}<p class="ui-mute">The quote opens in a new tab. Press Email it there, then Mark sent once it has gone.</p>{% endif %}
+  {% if lines and open_q and (s.stage == 'inquiry' or replacing) %}<p class="ui-mute">The quote opens in a new tab. There, press "Email it", then "Mark sent".</p>{% endif %}
 {% endset %}
-{% set bill_sum %}{% if free_ and not lines %}No charge{% elif free_ %}Quote: no charge{% if s.stage == 'quoted' and qchg_ %}, changed since sent{% elif s.stage == 'quoted' and versions %}, sent {{ nice(versions[0].at[:10]) }}{% endif %}{% elif s.stage == 'quoted' and lines %}Quote {{ money(t.quoted) }}{% if qchg_ %}, changed since sent{% elif versions %}, sent {{ nice(versions[0].at[:10]) }}{% endif %}{% if t.deposit_short > 0.005 %} &middot; {{ 'deposit'|dep }} {{ money(t.deposit_short) }} due{% endif %}{% elif lines %}{{ money(t.paid) }} of {{ money(t.quoted) }} paid{% if t.written_off > 0.005 %}, {{ money(t.written_off) }} waived{% endif %}{% if t.due > 0.005 %}, balance {{ money(t.due) }}{% endif %}{% elif s.plan_of %}Billing: on the quote of {{ plan_head_label(s.id) }}{% else %}Billing: no quote yet{% endif %}{% endset %}
+{% set bill_sum %}{% if free_ and not lines %}No charge{% elif free_ %}Quote: no charge{% if s.stage == 'quoted' and qchg_ %}, changed since sent{% elif s.stage == 'quoted' and versions %}, sent {{ nice(versions[0].at[:10]) }}{% endif %}{% elif s.stage == 'quoted' and lines %}Quote {{ money(t.quoted) }}{% if qchg_ %}, changed since sent{% elif versions %}, sent {{ nice(versions[0].at[:10]) }}{% endif %}{% if t.deposit_short > 0.005 %} &middot; {{ 'deposit'|dep }} {{ money(t.deposit_short) }} due{% endif %}{% elif lines and s.stage == 'lost' %}{{ money(t.paid) }} paid{% elif lines %}{{ money(t.paid) }} of {{ money(t.quoted) }} paid{% if t.written_off > 0.005 %}, {{ money(t.written_off) }} waived{% endif %}{% if t.due > 0.005 %}, balance {{ money(t.due) }}{% endif %}{% elif s.plan_of %}Billing: on the quote of {{ plan_head_label(s.id) }}{% else %}Billing: no quote yet{% endif %}{% endset %}
 
 {% set rows_ = acts|reject('sameas', follow_)|list %}{% set todo_first = fst in ('booked', 'shot', 'delivered') %}
 
@@ -328,6 +333,7 @@
 {% set early_shot_ = dict(say=('Shoot ' ~ nice(s.shoot_date[:10]) ~ (', date not final yet' if s.date_tentative else '') ~ '.') if s.shoot_date else 'No shoot date yet.',
      ask=('The shoot date is ' ~ nice(s.shoot_date[:10]) ~ '. Mark shot anyway?') if s.shoot_date else 'No shoot date is set. Mark shot anyway?')
      if s.stage == 'booked' and not s.event_id and not can_shot else none %}
+{% set far_shot_ = early_shot_ and far_early(s) %}
 {% set todo_ %}
   {% with clash_form='todo' %}{% include "_edit_clash.html" %}{% endwith %}
   
@@ -347,31 +353,35 @@
   
   {% if cr_ > 0.005 %}{% call ph.fact_row(money(cr_) ~ ' paid for retouching that is no longer included. Refund it, or keep it as a credit toward something else.', id='retouch-credit', tone='attention') %}{{ refund_credit_(cr_) }}{% endcall %}{% endif %}{% endif %}
   
-  {% if s.stage == 'booked' and not s.event_id %}<p class="ui-mute ui-shortlist-more">Not every client needs every step. {{ ui.go(url_for('session_steps', sid=s.id), 'Steps for this session') }}</p>{% endif %}
+  {% if s.stage == 'booked' and not s.event_id %}<p class="ui-mute ui-shortlist-more">Some clients don't need every step. {{ ui.go(url_for('session_steps', sid=s.id), 'Steps for this session') }}</p>{% endif %}
   
-  {% if early_shot_ %}<div class="ui-btnrow" id="mark-shot"><span class="ui-mute">{{ early_shot_.say }}</span>{{ ui.action(url_for('quick', sid=s.id), 'Mark shot', dict(act='mark_shot'), back, 'quiet', confirm=early_shot_.ask) }}</div>{% endif %}
+  {% if early_shot_ %}<div class="ui-btnrow" id="mark-shot"><span class="ui-mute">{{ early_shot_.say }}</span>{% if far_shot_ %}{{ ui.opener('mark-shot-when', 'Mark shot') }}{% else %}{{ ui.action(url_for('quick', sid=s.id), 'Mark shot', dict(act='mark_shot'), back, 'quiet', confirm=early_shot_.ask) }}{% endif %}</div>{% endif %}
+  
+  {% if far_shot_ %}{% call ui.inline_form('mark-shot-when', 'Shot today, or on ' ~ nice(s.shoot_date[:10]) ~ '?') %}<p class="ui-mute">Shot today moves the shoot date to today.</p><div class="ui-btnrow">{{ ui.action(url_for('quick', sid=s.id), 'Shot today', dict(act='mark_shot', when='today'), back, 'primary', inplace=false) }}{{ ui.action(url_for('quick', sid=s.id), 'Shot on ' ~ nice(s.shoot_date[:10]), dict(act='mark_shot', when='planned'), back, 'quiet', inplace=false) }}</div>{% endcall %}{% endif %}
   {% call ui.inline_form('add-step', 'Add a step') %}<form method="post" action="{{ url_for('task_add', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}"><input name="title" maxlength="200" placeholder="Add a step" aria-label="Add a step" required class="ui-grow"><button class="ui-btn ui-btn-primary">Add the step</button></form>{% endcall %}
 {% endset %}
 
-{% set skip_why_ %}{% if s.date_tentative %}The shoot date is still tentative. Set the real date first.{% elif not s.shoot_date %}Set the shoot date first.{% else %}Not before the shoot date, {{ nice(s.shoot_date[:10]) }}. Shot already? Use Mark shot.{% endif %}{% endset %}
+{% set skip_why_ %}{% if s.date_tentative %}The shoot date is still tentative. Set the real date first.{% elif not s.shoot_date %}Set the shoot date first.{% else %}You can do this from the shoot date, {{ nice(s.shoot_date[:10]) }}. Shot already? Use Mark shot.{% endif %}{% endset %}
 {% set rl_ = retouch_lines_total(s.id) %}
 {% set rt_item_ = (dict(label='No retouching for this session', post=url_for('close_step'), fields=dict(task=rt_.st.task_id, outcome='na', note_why='No retouching for this session'), inplace=false,
-                        confirm='No retouching for this session? Nothing waits on retouched photos, and the gallery offers no retouching from its next build.' ~ ((' The quote\'s retouching (' ~ money(rl_[1]) ~ ') comes off what is still owed; anything already paid for it shows as a credit.') if rl_[0] else '') ~ ' Bring retouching back undoes it all.') if not rt_.st.done else
+                        confirm='No retouching for this session? You won\'t be asked for retouched photos, and the gallery won\'t offer retouching once you rebuild it.' ~ ((' The quote\'s retouching (' ~ money(rl_[1]) ~ ') comes off what is still owed; anything already paid for it shows as a credit.') if rl_[0] else '') ~ ' You can undo this with Bring retouching back.') if not rt_.st.done else
                    dict(label='Bring retouching back', post=url_for('step_reopen'), fields=dict(task=rt_.st.task_id), inplace=false) if rt_.st.outcome else
                    dict(label='No retouching for this session', why='The retouched photos are sent')) if rt_.st else
                   none %}
 {% set tasks_more_ = ui.topic_more('tasks', 'Tasks', [
     (dict(label='Steps for this session', href=url_for('session_steps', sid=s.id)) if s.stage not in ('closed', 'lost') else dict(label='Steps for this session', why='Closed: reopen it first' if s.stage == 'closed' else 'Not booked')) if not s.event_id else dict(label='Steps for this session', why='A group event sets its shared steps on the event'),
     dict(label='Add a step', open='add-step'),
-    (dict(label='Mark shot', post=url_for('quick', sid=s.id), fields=dict(act='mark_shot'), confirm=early_shot_.ask, inplace=false) if early_shot_ else none),
+    (dict(label='Mark shot', open='mark-shot-when') if far_shot_ else dict(label='Mark shot', post=url_for('quick', sid=s.id), fields=dict(act='mark_shot'), confirm=early_shot_.ask, inplace=false) if early_shot_ else none),
     (dict(label='Skip to ' ~ stage_label[wf.next_stage], why=skip_why_|trim) if wf.next_stage == 'shot' and not can_move else
      dict(label='Skip to ' ~ stage_label[wf.next_stage], post=url_for('quick', sid=s.id), fields=dict(act='stage', stage=wf.next_stage),
-          confirm='Skip to ' ~ stage_label[wf.next_stage] ~ '?' ~ ((' Still open: ' ~ open_steps|join(', ') ~ '. They carry along to ' ~ stage_label[wf.next_stage] ~ '.') if open_steps else ''))) if wf.next_stage and s.stage != 'lost'
+          confirm='Skip to ' ~ stage_label[wf.next_stage] ~ '?' ~ ((' Still open: ' ~ open_steps|join(', ') ~ '. They stay on your list after you skip to ' ~ stage_label[wf.next_stage] ~ '.') if open_steps else ''))) if wf.next_stage and s.stage != 'lost'
       else dict(label='Skip to the next stage', why=('Closed is the last stage. Reopen it from More... in Session details.' if s.stage == 'closed' else 'Not booked: reopen it first.')),
     rt_item_ if s.stage not in ('lost',) else none,
   ], back) %}
 {% if todo_first %}<section class="ui-needs" id="needs" data-ui-part><div class="ui-sec-head"><h2 class="ui-sec-title">{{ ui.ic('tasks') }}Tasks</h2>{{ tasks_more_ }}</div>{{ from_line_ }}{{ todo_ }}</section>{{ timeline_ }}
 {% elif rows_ or s.stage not in ('lost', 'closed') or g.get('edit_clash_form') == 'todo' %}{% call ui.section('Tasks', id='needs', icon='tasks', part=true, more=tasks_more_) %}{{ todo_ }}{% endcall %}{% endif %}
+
+{% if nobody_photographed(s) %}{% call ph.fact_row('Who is being photographed? Nobody is ticked yet.', id='who-photographed') %}{{ ui.go(url_for('session_edit', sid=s.id) ~ '#subjects-l', 'Tick them in Edit details') }} {{ ui.go(url_for('client_view', hid=h.id) ~ '#people', 'Add a person') }}{% endcall %}{% endif %}
 
 {% macro fact_edit_(href, what) -%}<a class="ui-go ui-fact-edit" href="{{ href }}" aria-label="{{ what }}">Change &rsaquo;</a>{%- endmacro %}
 {% set edit_ = url_for('session_edit', sid=s.id) ~ '?from=details' %}
@@ -386,14 +396,13 @@
     (dict(label='Change the date, time, or place', open=when_form_) if when_form_ and (shoot_row_ or s.shoot_date) else
      dict(label='Change the date, time, or place', why='Set on the group event') if s.event_id else
      dict(label='Change the date, time, or place', href=edit_ ~ '#f-shoot_date')),
-    dict(label='Change how the files go', open='files-go') if s.stage != 'lost' else dict(label='Change how the files go', why='Not booked'),
-    (dict(label='Shoot done', post=url_for('quick', sid=s.id), fields=dict(act='shot'),
-          confirm=(open_steps|join(', ') ~ (' is' if open_steps|length == 1 else ' are') ~ ' still open. Move to Shot?') if open_steps else none) if done_now_ else
-     dict(label='Shoot done', why=('From the morning of the shoot date' ~ (', ' ~ nice(s.shoot_date[:10]) if s.shoot_date else '') ~ '. Shot already? Use Mark shot.') if s.stage == 'booked' else
-                                  ('Book it first' if s.stage in ('inquiry', 'quoted') else 'Done: the session is past the shoot' if s.stage in ('shot', 'delivered', 'closed') else 'Not booked'))),
+    dict(label='Change how the files are delivered', open='files-go') if s.stage != 'lost' else dict(label='Change how the files are delivered', why='Not booked'),
+    dict(label='Mark shot', post=url_for('quick', sid=s.id), fields=dict(act='shot'),
+         confirm=(open_steps|join(', ') ~ (' is' if open_steps|length == 1 else ' are') ~ ' still open. Move to Shot?') if open_steps else none) if done_now_ else
+    dict(label='Mark shot', open='mark-shot-when') if far_shot_ else
     dict(label='Mark shot', post=url_for('quick', sid=s.id), fields=dict(act='mark_shot'),
          confirm=early_shot_.ask if early_shot_ else 'Mark this session shot?') if s.stage == 'booked' and not s.event_id and not done_now_ else
-      dict(label='Mark shot', why='Use Shoot done' if done_now_ else 'Set on the group event' if s.event_id else 'Only a booked session' if s.stage in ('inquiry', 'quoted', 'lost') else 'Shot already'),
+      dict(label='Mark shot', why='Set on the group event' if s.event_id else 'Only a booked session' if s.stage in ('inquiry', 'quoted', 'lost') else 'Shot already'),
     dict(label='Book without a quote', post=url_for('quick', sid=s.id), fields=dict(act='book'), confirm='Book ' ~ h.name ~ ' without a quote? It moves to Booked now.') if s.stage == 'inquiry' else
       dict(label='Book without a quote', why='Only an inquiry books without a quote' if s.stage != 'quoted' else 'There is a quote: use Book it'),
     dict(label='Do not book', open='dont-book') if s.stage in ('inquiry', 'quoted') else dict(label='Do not book', why='Booked already: cancel the booking instead' if s.stage not in ('lost',) else 'Not booked already'),
@@ -408,9 +417,14 @@
       dict(label='Move to another client', why='Only an inquiry filed from the Inbox moves, before anything went out'),
     (dict(label='Make it a new client', post=url_for('inquiry_refile', sid=s.id), fields=dict(do='new'), inplace=false,
           confirm='Make ' ~ rf_.name ~ ' a client of their own? This inquiry, their message, and their contact details move there.') if rf_ and not rf_.reason else none),
-    dict(label='Their message', href=('#message' if T.message == 1 else view_('message', 'message'))) if s.stage != 'inquiry' else none,
+    dict(label='Paperwork', href=('#paperwork' if T.paperwork in (1, 2, 3) or show_ == 'paperwork' else view_('paperwork', 'paperwork'))) if j.docs else none,
+    dict(label='Session sheet', href=url_for('session_details', sid=s.id), blank=true),
+    dict(label='The shoot', href=view_('shoot', 'shoot')) if s.shoot_date and T.shoot not in (1, 2) and fst != 'shoot_day' else none,
+    dict(label='Picks', href=('#picks' if T.picks in (1, 2) else view_('picks', 'picks'))) if s.retouch_picks or s.favorites or s.veto else none,
+    dict(label=msg_title_, href=('#message' if T.message == 1 else view_('message', 'message'))) if s.stage != 'inquiry' else none,
     dict(label='What they want', href=('#intake-box' if T.intake == 1 else view_('intake', 'intake-box'))) if intake_q else none,
     dict(label='Timeline', href=('#timeline' if T.timeline == 1 else view_('timeline', 'timeline'))),
+    dict(label='Delivery details', href=('#delivery' if T.delivery == 1 else view_('delivery', 'delivery'))) if s.stage in ('shot', 'delivered', 'closed') else none,
     dict(label='People', href=url_for('client_view', hid=h.id) ~ '#people'),
     dict(label='All history (' ~ history|length ~ ')', href=url_for('studio_history_view', client=h.id)),
     dict(label='Unarchive session', post=url_for('session_unarchive', sid=s.id), inplace=false) if s.archived else
@@ -423,15 +437,15 @@
   {% set mg_ = minor_without_guardian(h.id) %}{% if mg_ and s.stage not in ('lost',) %}{% call ph.fact_row(mg_ ~ ' is under ' ~ majority_age() ~ ', and no parent or guardian is on file. Add one, so the quote, the agreement and your emails go to them.', id='add-guardian', tone='attention') %}{{ ui.button_link(url_for('client_view', hid=h.id) ~ '#people', 'Add a parent or guardian') }}{% endcall %}{% endif %}
   
   {% if s.stage != 'lost' %}
-  {{ ui.fact('Date', ((nice(s.shoot_date[:10]) ~ (', ' ~ clock(s.start_time) if s.start_time else '') ~ (', not final yet' if s.date_tentative else '')) if s.shoot_date else 'Not set yet') ~ ' ' ~ fact_edit_(edit_ ~ '#f-shoot_date', 'Change the date')) }}
+  {{ ui.fact('Date', ((nice(s.shoot_date[:10]) ~ (' at ' ~ clock(s.start_time) if s.start_time else '') ~ (', not final yet' if s.date_tentative else '')) if s.shoot_date else 'Not set yet') ~ ' ' ~ fact_edit_(edit_ ~ '#f-shoot_date', 'Change the date')) }}
   
   {{ ui.fact('Place', (x_.place or 'Not set yet') ~ ' ' ~ fact_edit_(edit_ ~ '#f-stops', 'Change the place')) }}
   
   {% set dm_ = C.delivery_method(s.type, s.delivery_method) %}
-  {{ ui.fact('Files go', C.DELIVERY_METHODS[dm_][0] ~ (', and a download gallery' if dl_too_ else '') ~ ' ' ~ '<a class="ui-go ui-fact-edit" href="#files-go" data-ui-open="files-go" aria-controls="files-go" aria-label="Change how the files go">Change &rsaquo;</a>'|safe) }}
-  {% call ui.inline_form('files-go', 'Change how the files go') %}<form method="post" action="{{ url_for('session_files_go', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
-    <select name="delivery_method" aria-label="How the files go" class="ui-grow">{% for k_, v_ in C.DELIVERY_CHOICES %}<option value="{{ k_ }}"{{ ' selected' if k_ == dm_ }}>{{ v_ }}</option>{% endfor %}</select>
-    <button class="ui-btn ui-btn-primary">Save how the files go</button></form>{% if dl_too_ %}<p class="ui-mute">The download gallery stays either way.</p>{% endif %}{% endcall %}
+  {{ ui.fact('Delivery', C.DELIVERY_METHODS[dm_][0] ~ (', and a download gallery' if dl_too_ else '') ~ ' ' ~ '<a class="ui-go ui-fact-edit" href="#files-go" data-ui-open="files-go" aria-controls="files-go" aria-label="Change how the files are delivered">Change &rsaquo;</a>'|safe) }}
+  {% call ui.inline_form('files-go', 'Change how the files are delivered') %}<form method="post" action="{{ url_for('session_files_go', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
+    <select name="delivery_method" aria-label="How the files are delivered" class="ui-grow">{% for k_, v_ in C.DELIVERY_CHOICES %}<option value="{{ k_ }}"{{ ' selected' if k_ == dm_ }}>{{ v_ }}</option>{% endfor %}</select>
+    <button class="ui-btn ui-btn-primary">Save delivery method</button></form>{% if dl_too_ %}<p class="ui-mute">The download gallery stays either way.</p>{% endif %}{% endcall %}
   
   {% set qd_ = sent_quote_delivery_differs(s.id) %}{% if qd_ %}<p class="ui-mute" id="quote-delivery-old">The quote you sent says: {{ qd_ }} {{ ui.go('#billing', 'Send it again') }}</p>{% endif %}
   
@@ -459,15 +473,15 @@
 {% set intake_ %}
   {% with clash_form='intake' %}{% include "_edit_clash.html" %}{% endwith %}
   {% set iform_ %}<form method="post" action="{{ url_for('session_intake', sid=s.id) }}" class="ui-form-grid" data-ui-inplace><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="seen" value="{{ edit_stamp('intake', s.id) }}">
-    {% for k, label in intake_q %}<label><span>{{ label }}</span><input name="{{ k }}" value="{{ intake.get(k, '') }}"></label>{% endfor %}
+    {% for k, label in intake_all %}<label><span>{{ label }}</span><input name="{{ k }}" value="{{ intake.get(k, '') }}"></label>{% endfor %}
     <div><button class="ui-btn ui-btn-quiet">Save</button></div></form>{% endset %}
-  {% if fst in ('shoot_day', 'shot') or (n_answered and show_ == 'intake') %}{% for k, label in intake_q %}{% if intake.get(k) %}{{ ui.fact(label, intake[k]) }}{% endif %}{% endfor %}
+  {% if fst in ('shoot_day', 'shot') or (n_answered and show_ == 'intake') %}{% for k, label in intake_all %}{% if intake.get(k) %}{{ ui.fact(label, intake[k]) }}{% endif %}{% endfor %}
     {% if not n_answered %}<p class="ui-mute">No answers yet.</p>{% endif %}
     <div class="ui-btnrow">{{ ui.opener('intake-edit', 'Edit their answers') }}</div>{% call ui.inline_form('intake-edit', 'Edit their answers') %}{{ iform_ }}{% endcall %}
   {% else %}{{ iform_ }}{% endif %}
 {% endset %}
 {% if intake_q and (T.intake == 1 or show_ == 'intake' or g.get('edit_clash_form') == 'intake') %}{% call ui.section('What they want', id='intake-box', icon='wants', part=true) %}{{ intake_ }}{% endcall %}{% endif %}
-{% if show_ == 'message' and T.message != 1 %}{% call ui.section('Their message', id='message', icon='message') %}{{ message_ }}{% endcall %}{% endif %}
+{% if show_ == 'message' and T.message != 1 %}{% call ui.section(msg_title_, id='message', icon='message') %}{{ message_ }}{% endcall %}{% endif %}
 
 
 {% set row_kinds = rows_|selectattr('drop')|map(attribute='drop')|list %}
@@ -480,9 +494,9 @@
 {% set has_storage_ = 'Photo storage' in block_by %}
 {% set photos_more_ = ui.topic_more('photos', 'Photos', [
     dict(label='Photo storage: encrypt, keep, or delete early', href=('#storage' if T.storage == 1 else view_('storage', 'storage'))) if has_storage_ else dict(label='Photo storage', why='Nothing stored for this session yet'),
-    dict(label='Upload more photos', href='#photos-sec') if zones_ else dict(label='Upload more photos', why='Uploads open once the shoot is done' if s.stage in ('inquiry', 'quoted', 'booked') else 'Each bucket is uploaded on its step row'),
+    dict(label='Upload more photos', href='#photos-sec') if zones_ else dict(label='Upload more photos', why='Uploads open once the shoot is done' if s.stage in ('inquiry', 'quoted', 'booked') else 'Originals and Selection are each uploaded on their step row'),
     dict(label='Download all originals (one zip)', href=url_for('originals_zip', sid=s.id)) if photos and photos.raw.done else dict(label='Download all originals', why='Nothing in Originals yet'),
-    dict(label='Settings: how long each bucket is kept', href=url_for('settings_keeping') ~ '#keeping'),
+    dict(label='Settings: how long Originals and Selection are kept', href=url_for('settings_keeping') ~ '#keeping'),
   ], back) %}
 
 {% set fk = session_step_keys(s.id) %}
@@ -498,22 +512,21 @@
     {% if 'gallery_built' in fk %}<li class="{{ 'ui-ok' if s.gallery_built }}">{{ (('Encrypted gallery built ' if made_ else 'Gallery step marked done ') ~ nice(s.gallery_built)) if s.gallery_built else 'Gallery not built yet' }}</li>{% endif %}
     {% if 'letter_mailed' in fk %}<li class="{{ 'ui-ok' if s.letter_mailed }}">{{ ('QR letter mailed ' ~ nice(s.letter_mailed)) if s.letter_mailed else 'QR letter not mailed yet' }}</li>{% endif %}
     {% if 'gallery_built' in fk or 'first_visit' in fk %}<li class="{{ 'ui-ok' if s.first_visit }}">{{ ('Client opened the gallery ' ~ nice(s.first_visit)) if s.first_visit else 'Client has not opened the gallery yet' }}</li>{% endif %}
-    {% if 'sd_shipped' in fk %}<li class="{{ 'ui-ok' if s.sd_shipped }}">{{ ('Final photos delivered (' ~ C.DELIVERY_METHODS[C.delivery_method(s.type, s.delivery_method)][0] ~ ') ' ~ nice(s.sd_shipped)) if s.sd_shipped else 'Final photos not delivered yet (' ~ C.DELIVERY_METHODS[C.delivery_method(s.type, s.delivery_method)][0] ~ ')' }}{% if handover_ %} {{ ui.action(url_for('delivery_undo', sid=s.id), 'Undo', {}, back, 'inline', inplace=false, confirm=handover_ask_) }}{% endif %}</li>{% endif %}
+    {% if 'sd_shipped' in fk %}<li class="{{ 'ui-ok' if s.sd_shipped }}">{{ ('Edited photos delivered (' ~ C.DELIVERY_METHODS[C.delivery_method(s.type, s.delivery_method)][0] ~ ') ' ~ nice(s.sd_shipped)) if s.sd_shipped else 'Edited photos not delivered yet (' ~ C.DELIVERY_METHODS[C.delivery_method(s.type, s.delivery_method)][0] ~ ')' }}{% if handover_ %} {{ ui.action(url_for('delivery_undo', sid=s.id), 'Undo', {}, back, 'inline', inplace=false, confirm=handover_ask_) }}{% endif %}</li>{% endif %}
     {% if 'favorites' in fk %}<li class="{{ 'ui-ok' if s.favorites or s.retouch_picks or s.veto }}">{{ ('Suggested for portfolio ' ~ (s.favorites or '')) if s.favorites or s.retouch_picks or s.veto else 'Nothing suggested for portfolio yet' }}</li>
     {% if s.veto %}<li class="ui-ok">Don't show {{ s.veto }}</li>{% endif %}{% endif %}
   </ul>
   {% if not s.address and s.stage != 'closed' and 'letter_mailed' in fk %}<p class="ui-mute">No mailing address. {{ ui.go(url_for('client_view', hid=h.id) ~ '#details', 'Add a mailing address') }}</p>{% endif %}
-  {% for lab, cnt, html in tabs %}<h3 class="ui-sub-title">{{ lab }}</h3>{{ html }}{% endfor %}
+  {% for lab, cnt, html in tabs %}<h3 class="ui-sub-title" id="{{ lab|lower|replace(' ', '-') }}">{{ lab }}</h3>{{ html }}{% endfor %}
   {% if 'Letters' in block_by %}<h3 class="ui-sub-title">Letters</h3>{{ block_by['Letters'] }}{% endif %}
 {% endset %}
 {% set delivery_more_ = ui.topic_more('delivery', 'Delivery', [
     dict(label='Record the handover', open='f-deliver-' ~ s.id) if deliver_row_ else
-      dict(label='Record the handover', why=('Delivered ' ~ nice(s.sd_shipped)) if s.sd_shipped else ('Not yet: the photos go out once they are shot and edited' if s.stage in ('inquiry', 'quoted', 'booked', 'shot') else 'No handover step on this session')),
+      dict(label='Record the handover', why=('Delivered ' ~ nice(s.sd_shipped)) if s.sd_shipped else ('The photos go out once they are shot and edited' if s.stage in ('inquiry', 'quoted', 'booked', 'shot') else 'No handover step on this session')),
     undo_handover_,
-    dict(label='Change how the files go', open='files-go') if s.stage != 'lost' else dict(label='Change how the files go', why='Not booked'),
+    dict(label='Change how the files are delivered', open='files-go') if s.stage != 'lost' else dict(label='Change how the files are delivered', why='Not booked'),
     dict(label='The gallery', href='#gallery-sec') if 'Gallery' in block_by and (T.gallery in (1, 2) or show_ == 'gallery') else dict(label='The gallery', why='No gallery for this session yet' if s.stage in ('inquiry', 'quoted', 'booked') else 'Share one from Gallery or Photos'),
     dict(label='Add a mailing address', href=url_for('client_view', hid=h.id) ~ '#details') if not s.address else none,
-    dict(label='Delivery details', href=view_('delivery', 'delivery')) if T.delivery != 1 and s.stage in ('shot', 'delivered', 'closed') else none,
   ], back) %}
 
 {% if ph_.n %}{% call ui.section('Photos', id='photos-sec', icon='photos', part=true, more=photos_more_) %}{{ photos_ }}{% endcall %}{% endif %}
@@ -536,7 +549,7 @@
 {% set payments_more_ = ui.topic_more('payments', 'Payments', [
     dict(label='Record payment', open=pay_form_id_) if due_ and not pay_open_ else dict(label='Record payment', open=ui.step_form_id(pay_open_)|trim) if pay_open_ else
       dict(label='Record payment', why=plan_words_ or ('Nothing owed' if lines or free_ else 'No quote yet')),
-    (dict(label='Send the quote', href=url_for('quote_doc', vid=quote_same.id), blank=true) if quote_same else dict(label='Prepare the quote to send', post=url_for('quote_send', sid=s.id), fields=dict(total='%.2f'|format(t.quoted)), inplace=false)) if lines and (s.stage in ('inquiry', 'quoted') or replacing) else
+    (dict(label='Send the quote again' if quote_same_sent is defined and quote_same_sent else 'Send the quote', href=url_for('quote_doc', vid=quote_same.id), blank=true) if quote_same else dict(label='Prepare the quote to send', post=url_for('quote_send', sid=s.id), fields=dict(total='%.2f'|format(t.quoted)), inplace=false)) if lines and (s.stage in ('inquiry', 'quoted') or replacing) else
       dict(label='Send the quote', why=plan_words_ or ('Add the first line to the quote' if s.stage in ('inquiry', 'quoted') else 'Booked: the quote is agreed. Replace it to change it')),
     dict(label='Preview the quote', href=url_for('quote_preview', sid=s.id), blank=true) if lines and s.stage in ('inquiry', 'quoted') else none,
     (dict(label='Replace the quote', post=url_for('quote_replace', sid=s.id), confirm=h.name ~ ' agreed to ' ~ ('a session at no charge' if free_ else money(t.quoted)) ~ '. Replace the quote? The booked quote is canceled and kept in History, and the new one needs Book it again'
@@ -560,13 +573,13 @@
     dict(label='Waive the balance', post=url_for('close_step'), fields=dict(sid=s.id, step='balance_paid', outcome='waived'), ask='Why (required)', ask_name='note_why',
          confirm='Waive the balance? It is written off, not paid: Finances count it as a write-off, not income.') if lines and t.due > 0.005 and s.stage in ('shot', 'delivered', 'closed') else
       dict(label='Waive the balance', why='Nothing owed' if not (lines and t.due > 0.005) else 'After the shoot'),
-    dict(label='Approve these prices', post=url_for('fees_approve', sched_id=sch_id_), confirm='Approve these prices as they are? Approving counts as your review: they are final, stop printing SAMPLE, and print as your prices on every quote from now on.') if sch_id_ and not prices_approved(sch_id_) else none,
+    dict(label='Approve these prices', post=url_for('fees_approve', sched_id=sch_id_), fields=price_approval(sch_id_).fields, confirm=price_approval(sch_id_).ask) if sch_id_ and not prices_approved(sch_id_) else none,
     dict(label='See all the prices', href=url_for('fees_view', sched_id=sch_id_)) if sch_id_ else none,
     dict(label='The whole quote and every payment', href=view_('billing', 'billing')) if not (full_bill_ or replacing) else none,
   ] + qv_.items, back) %}
 
 {% set oc_ = ((-t.due) - ([retouch_lines_off(s.id) or 0, -t.due]|min)) if t and lines and t.due < -0.005 and s.stage not in ('lost',) else 0 %}
-{% set over_ %}{% if oc_ > 0.005 %}{% call ph.fact_row(money(oc_) ~ ' more than the price was paid. Refund it, or keep it as a credit toward something else.', id='overpaid-credit', tone='attention') %}{{ refund_credit_(oc_) }}{% endcall %}{% endif %}{% endset %}
+{% set over_ %}{% if oc_ > 0.005 %}{% call ph.fact_row(money(oc_) ~ ' more than the price was paid. Refund it, or keep it as a credit toward something else.', id='overpaid-credit', tone='attention') %}{{ refund_credit_(oc_) }}{% if not full_bill_ %}{{ ui.button_link(view_('billing', 'billing'), 'See every payment, to void one') }}{% endif %}{% endcall %}{% endif %}{% endset %}
 {% set pay_title_ = 'Quote' if s.stage in ('inquiry', 'quoted') else 'Payments' %}
 {% if replacing %}
 {% elif full_bill_ %}{% call ui.section(pay_title_, id='billing', icon='payments', part=true, more=payments_more_) %}{% if s.stage not in ('inquiry', 'quoted') %}<p class="ui-glance">{{ bill_sum }}</p>{% endif %}{{ over_ }}{{ bill_ }}{% endcall %}
@@ -587,31 +600,43 @@
 
 
 {% set agr_off_ = namespace(v=false) %}{% for g_ in wf.stages %}{% for st in g_.steps %}{% if st.key == 'agreement_signed' and st.outcome %}{% set agr_off_.v = true %}{% endif %}{% endfor %}{% endfor %}
-{% set papers_ %}{% for d in j.docs %}{% set url_ = url_for('release_doc', did=d.id) if d.kind in ('release', 'property release') else url_for('agreement', sid=s.id) if d.kind == 'agreement' else url_for('session_edit', sid=s.id) ~ '#doc-' ~ d.id %}
-  {%- set dkind_ = 'property release' if d.covers_kind == 'property' else d.kind %}
+{% set papers_ %}{% for d in j.docs %}{% set studio_ = is_studio_doc(d.kind) %}{% set url_ = url_for('release_doc', did=d.id) if d.kind in ('release', 'property release') else url_for('agreement', sid=s.id) if d.kind == 'agreement' else url_for('sdoc_page', did=d.id) if studio_ else url_for('session_edit', sid=s.id) ~ '#doc-' ~ d.id %}
+  {%- set dkind_ = doc_kind_label(d) if studio_ else 'property release' if d.covers_kind == 'property' else d.kind %}
   <div class="ui-form-row">{{ ui.chip('skipped' if d.kind == 'agreement' and agr_off_.v else d.status, 'neutral' if d.kind == 'agreement' and agr_off_.v else 'done' if d.status == 'signed' else ('late' if s.shoot_date and s.shoot_date < today.isoformat() and fst != 'closed' else ('attention' if s.shoot_date and s.shoot_date <= (today + delta3).isoformat() else 'neutral'))) }}
-    {{ ui.go(url_, ('Signed ' ~ dkind_) if d.status == 'signed' else (dkind_|capitalize ~ (' (not needed for this session)' if d.kind == 'agreement' and agr_off_.v else ' to sign')) ~ (' - ' ~ d.person if d.person else ''), blank=d.kind != 'other') }}{% if d.signer %} <small class="ui-mute">{{ d.signer }}</small>{% endif %}</div>{% endfor %}
+    {{ ui.go(url_, ('Signed ' ~ (dkind_|lower if studio_ else dkind_)) if d.status == 'signed' else (dkind_|capitalize ~ (' (not needed for this session)' if d.kind == 'agreement' and agr_off_.v else ' to sign')) ~ (' - ' ~ d.person if d.person else ''), blank=d.kind != 'other' and not studio_) }}{% if d.signer %} <small class="ui-mute">{{ d.signer }}</small>{% endif %}{% for a_ in signed_copy_action(d) %} {{ ui.button_link(a_.href, a_.verb) }}{% endfor %}
+    {%- set online_ = signed_online(d) if d.status == 'signed' and d.id else '' %}
+    {%- if online_ and not signed_copy_action(d) %} {{ ui.button_link(url_for('signed_copy_file', did=d.id), 'Download the signed ' ~ online_ ~ ' and its record') }}{% endif %}
+    {%- if d.status == 'signed' and d.id and not online_ %}{% set pc_ = paper_copy(d.id) %}{% if pc_ %} {{ ui.button_link(url_for('paper_copy_file', did=d.id), 'Signed copy') }}{% endif %}
+    <form method="post" action="{{ url_for('paper_copy_add', did=d.id) }}" enctype="multipart/form-data" class="ui-inline" id="paper-copy-{{ d.id }}"><input type="hidden" name="back" value="{{ back }}#paperwork"><label class="ui-check">{{ 'Replace the signed copy' if pc_ else 'Add the signed copy' }}{{ help("A PDF or a photo of the copy signed on paper, kept with this session as a record. It is encrypted with your photos and backed up with them.") }} <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.heic,application/pdf,image/jpeg,image/png,image/heic" data-autosubmit></label></form>{% endif %}
+    {%- if d.kind == 'agreement' and agr_off_.v and d.status != 'signed' %}<br><small class="ui-mute" id="agreement-off-hint">Never needed for {{ C.SESSION_TYPES.get(s.type, 'this type') }}? {{ ui.go(url_for('type_edit', key=s.type) ~ '#steps', 'Turn this step off for the type') }}</small>{% endif %}
+    {%- if d.kind == 'addendum' and addendum_open(d).sure %} {{ ui.chip('Session not changed to match yet', 'attention') }} {{ ui.button_link(url_ ~ '#addendum-match', 'See what to change') }}{% endif %}</div>{% endfor %}
+  {% if agreement_terms_behind(s.id) == 'signed' %}{{ ui.chip(SIGNED_TERMS_BEHIND, 'attention') }}{% endif %}
   {% set said_ = signed_delivery_differs(s.id) %}{% if said_ %}{{ ui.chip('The signed agreement says you deliver the photos ' ~ said_ ~ '.', 'attention') }}{% endif %}
   {% if C.TYPE_KIND.get(s.type) == 'personal' %}<form method="post" action="{{ url_for('trade_copies_set', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
-    <label class="ui-check"><input type="checkbox" name="trade_copies" value="1" data-autosubmit {{ 'checked' if s.trade_copies }}>Traded for photos{{ help("The releases say the person receives copies of the edited photos they appear in, for personal use. A release already signed keeps its words.") }}</label></form>{% endif %}{% endset %}
+    <label class="ui-check"><input type="checkbox" name="trade_copies" value="1" data-autosubmit {{ 'checked' if s.trade_copies }}>Traded for photos{{ help("The releases say the person receives copies of the edited photos they appear in, for personal use. A release already signed keeps its wording.") }}</label></form>{% endif %}{% endset %}
 {% set n_signed = j.docs|selectattr('status', 'equalto', 'signed')|list|length + (1 if agr_off_.v and j.docs|selectattr('kind', 'equalto', 'agreement')|rejectattr('status', 'equalto', 'signed')|list else 0) %}
 {% set has_agr_ = j.docs|selectattr('kind', 'equalto', 'agreement')|list %}
 {% set paper_more_ = ui.topic_more('paperwork', 'Paperwork', [
     unsign_,
     dict(label='Open the agreement', href=url_for('agreement', sid=s.id), blank=true) if has_agr_ else dict(label='Open the agreement', why='No agreement for this kind of session'),
     dict(label='Who signs, and add a release', href=url_for('session_edit', sid=s.id) ~ '#paperwork'),
+    dict(label='Add an addendum to the agreement', post=url_for('sdoc_new'), fields=dict(kind='addendum', sid=s.id), inplace=false) if has_agr_ else dict(label='Add an addendum to the agreement', why='No agreement for this kind of session'),
+    dict(label='Add a second shooter agreement', post=url_for('sdoc_new'), fields=dict(kind='associate', sid=s.id), inplace=false),
+    dict(label='Add another studio document', href=url_for('session_edit', sid=s.id) ~ '#new-studio-doc'),
     dict(label='Send the session sheet', href=url_for('session_details', sid=s.id), blank=true),
     dict(label="Their answers to the intake questions", href=('#intake-box' if T.intake == 1 else view_('intake', 'intake-box'))) if intake_q else dict(label='Intake questions', why='This kind of session has none'),
     dict(label='Paperwork details', href=view_('paperwork', 'paperwork')) if not (T.paperwork in (1, 2, 3) or show_ == 'paperwork') else none,
   ], back) %}
 {% if j.docs and (T.paperwork in (1, 2, 3) or show_ == 'paperwork') %}
-{% call ui.section('Paperwork' ~ (': all signed' if n_signed == j.docs|length else ''), id='paperwork', icon='documents', part=true, more=paper_more_) %}{{ papers_ }}{% endcall %}{% endif %}
+{% set n_really_signed = j.docs|selectattr('status', 'equalto', 'signed')|list|length %}
+
+{% call ui.section('Paperwork' ~ ((': all signed' if n_really_signed else ': none needed') if n_signed == j.docs|length else ''), id='paperwork', icon='documents', part=true, more=paper_more_) %}{{ papers_ }}{% endcall %}{% endif %}
 
 
 {% set rt_sent_ = cur and cur.steps|selectattr('label', 'equalto', 'Send retouched photos')|selectattr('done')|rejectattr('outcome')|list %}
 {% if (T.picks in (1, 2) or show_ == 'picks') and (s.retouch_picks or s.favorites or s.veto) %}{% call ui.section(('Picks (no retouching for this session)' if s.retouch_picks and retouch_dropped(s.id) else 'Picks: ' ~ ((s.retouch_picks or '').strip().splitlines()|length) ~ (' retouched' if rt_sent_ else ' to retouch')) if s.retouch_picks else 'Picks', id='picks', icon='picks', part=true) %}
   {% if s.retouch_picks %}<p class="ui-pre">{{ s.retouch_picks }}</p>{% endif %}
-  {% if s.favorites %}{{ ui.fact('Portfolio', s.favorites) }}{% endif %}{% if s.veto %}{{ ui.fact("Don't show", s.veto) }}{% endif %}{% endcall %}{% endif %}
+  {% if s.favorites %}{{ ui.fact('Portfolio', s.favorites) }}<p class="ui-mute">Tell the client which photo before you first show it.</p>{% endif %}{% if s.veto %}{{ ui.fact("Don't show", s.veto) }}{% endif %}{% endcall %}{% endif %}
 {% if T.timeline != 1 and show_ == 'timeline' %}{% call ui.section('Timeline', id='timeline', icon='timeline') %}{% include "_journey.html" %}{% endcall %}{% endif %}
 
 {% for title, html in blocks if title not in block_key %}{% call ui.section(title, id='blk-' ~ loop.index) %}{{ html }}{% endcall %}{% endfor %}

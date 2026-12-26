@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
-import sealed as S
+from latens_arca import signata as S
 import sealed_browser_page
 import test_sealed_vectors_v2 as T
 

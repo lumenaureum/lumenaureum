@@ -236,3 +236,48 @@ def unlayout(host, folder):
             done.append(plain)
     return done
 
+BASE_INDEX = "index.html"
+BASE_HTACCESS = ".htaccess"
+
+BASE_HTACCESS_TEXT = b'Options -Indexes\n<FilesMatch "^\\.">\n  Require all denied\n</FilesMatch>\n'
+BASE_HTACCESS_OLD = (b"Options -Indexes\n",)
+BASE_PAGES = ("index.html", "index.htm", "index.php", "default.htm", "default.html", "index.shtml",
+              "index.cgi", "index.xhtml")
+
+def guard_base(host):
+
+    b = unwrap(host)
+    if getattr(b, "kind", "") == "s3":
+        return False
+    try:
+        pages = {n: b.stat(n) for n in BASE_PAGES}
+        if all(v is None for v in pages.values()):
+            b.put_stream(BASE_INDEX, io.BytesIO(b""), content_type="text/html", cache_control="no-cache")
+        elif any(v is not None for n, v in pages.items() if n != BASE_INDEX) or pages[BASE_INDEX]:
+            return True
+        had = b.stat(BASE_HTACCESS)
+        if had is None or (had < 100 and _raw(b, BASE_HTACCESS) in BASE_HTACCESS_OLD):
+            b.put_stream(BASE_HTACCESS, io.BytesIO(BASE_HTACCESS_TEXT), content_type="text/plain")
+        open_base(b)
+        return b.stat(BASE_INDEX) is not None
+    except Exception:
+        return False
+
+def open_base(host):
+
+    b = unwrap(host)
+    root = getattr(b, "root", None)
+    if getattr(b, "kind", "") != "local" or not getattr(b, "public", False) or not root:
+        return
+    import os
+    import stat as st
+    try:
+        mode = st.S_IMODE(os.stat(root).st_mode)
+        if mode & 0o011 != 0o011:
+            os.chmod(root, mode | 0o011)
+        mark = os.path.join(root, ".vault-root")
+        if os.path.isfile(mark) and not os.path.islink(mark) and st.S_IMODE(os.stat(mark).st_mode) & 0o077:
+            os.chmod(mark, 0o600)
+    except OSError:
+        pass
+

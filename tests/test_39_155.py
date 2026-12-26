@@ -308,7 +308,8 @@ def test_finances_overdue_names_only_late_installments_before_and_after_the_shoo
         s_ = A.q("SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id WHERE s.id=1", one=True)
         rows, rem = A.installment_schedule(1), A.payment_reminder(s_)
 
-    assert A.balance_due_date(_iso(A, -1), "family", sid=1) >= A.today().isoformat()
+    with A.app.test_request_context():
+        assert A.balance_due_date(_iso(A, -1), "family", sid=1) >= A.today().isoformat()
     late = [r for r in rows if r["status"] == "late"]
     assert rem["amount"] == round(sum(r["left"] for r in late), 2) < 900.0
 

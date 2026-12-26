@@ -5,7 +5,7 @@
 <div class="ui-page" data-ui-layout="history">
 {%- set n_ = rows|length -%}
 {%- set facts_ = [] -%}
-{%- if hid == 0 %}{% set _ = facts_.append('Studio lines, no client') %}{% elif hid %}{% for c_ in clients if c_.id == hid %}{% set _ = facts_.append(c_.name) %}{% endfor %}{% endif -%}
+{%- if hid == 0 %}{% set _ = facts_.append('Entries with no client') %}{% elif hid %}{% for c_ in clients if c_.id == hid %}{% set _ = facts_.append(c_.name) %}{% endfor %}{% endif -%}
 {%- if start or end %}{% set _ = facts_.append((nice(start) if start else 'The start') ~ ' to ' ~ (nice(end) if end else 'today')) %}{% endif -%}
 {%- if term %}{% set _ = facts_.append('"' ~ term ~ '"') %}{% endif -%}
 {%- if page > 1 %}{% set _ = facts_.append('Page ' ~ page) %}{% endif -%}
@@ -15,17 +15,17 @@
 <form method="get" action="{{ url_for('studio_history_view') }}" class="ui-form-grid" aria-label="Client and dates">
   {%- if term %}<input type="hidden" name="q" value="{{ term }}">{% endif %}
   <label><span>Client</span><select name="client">
-    <option value="">Every client</option><option value="none"{{ ' selected' if hid == 0 }}>Studio lines, no client</option>
+    <option value="">Every client</option><option value="none"{{ ' selected' if hid == 0 }}>Entries with no client</option>
     {%- for c_ in clients %}<option value="{{ c_.id }}"{{ ' selected' if hid == c_.id }}>{{ c_.name }}</option>{% endfor %}</select></label>
   <label><span>From</span><input type="date" name="from" value="{{ start }}" max="{{ today_iso }}" class="ui-input-date"></label>
   <label><span>To</span><input type="date" name="to" value="{{ end }}" max="{{ today_iso }}" class="ui-input-date"></label>
   <div class="ui-btnrow"><button class="ui-btn ui-btn-quiet">Show these entries</button>
-  {%- if keep %}{{ ui.go(url_for('studio_history_view'), 'All of the history') }}{% endif %}</div>
+  {%- if keep %}{{ ui.go(url_for('studio_history_view'), 'Show all history') }}{% endif %}</div>
 </form>
 
 {%- set kinds_ = rows|map(attribute='what')|list %}{% set keep_bar_ = {} %}{% for k_, v_ in keep.items() if k_ != 'q' %}{% set _ = keep_bar_.update({k_: v_}) %}{% endfor %}
 {{ uf.filter_bar('history', today_iso, status=false, groups=[dict(key='kind', label='Kind', values=kinds_, order=kind_order)],
-                 q=term, placeholder='Find words in the history', noun='history', server=true, keep=keep_bar_) }}
+                 q=term, placeholder='Search the history', noun='history', server=true, keep=keep_bar_) }}
 
 {% set count_ %}<span data-f-count data-one="entry" data-many="entries">{{ n_ }} entr{{ 'y' if n_ == 1 else 'ies' }}</span>{{ help("Every change the app recorded, across all clients, newest first. A client's own History is on their page. Sign-ins, password changes, and exports are in Settings, Security, Account activity.") }}{% endset %}
 {% call ui.section(count_, id='studio-history') %}
@@ -38,7 +38,7 @@
     <div class="hrow k-{{ r.kind|replace(' ', '-') }}" {{ uf.item(groups=dict(kind=r.what)) }}>
       <span class="htime">{{ nice(r.day) }}{% if r.time %}<br>{{ r.time }}{% endif %}</span>
       {{ sym(r.icon if r.kind == 'audit' else {'note':'edit_note','call':'call','text':'sms','email':'mail','in person':'groups'}.get(r.kind, 'edit_note'), 'next', 18) }}
-      <div class="htext"><span>{% if r.shown is not none %}{{ private_span(r.shown) }}{% else %}{{ r.text }}{% endif %}</span>{% if r.note %}<em>{{ r.note }}</em>{% endif %}
+      <div class="htext"><span>{% if r.shown is not none %}{{ private_span(r.shown) }}{% else %}{{ r.text }}{% endif %}</span>{% if r.file %} <a href="{{ r.file }}">Download</a>{% endif %}{% if r.note %}<em>{{ r.note }}</em>{% endif %}
         {%- if r.link %}<small>{{ ui.go(r.link, r.client ~ (': ' ~ r.session if r.session else '')) }}</small>
         {%- elif r.client %}<small>{{ r.client }}</small>{% endif %}
         {%- if r.gone %}<small class="ui-mute">From a deleted session</small>{% endif %}

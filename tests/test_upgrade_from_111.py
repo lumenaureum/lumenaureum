@@ -68,7 +68,7 @@ def _finances(A, c, year):
         A.render_template = real
     return dict(total=round(seen["total"], 2), refunds=round(seen["refunds"], 2), tax_due=round(seen["tax_due"], 2),
                 received={r["type"]: round(r["v"], 2) for r in seen["received"]},
-                by_month={r["mo"]: round(r["v"], 2) for r in seen["by_month"]},
+                by_month={r["mo"]: round(r["v"] - r["prints"], 2) for r in seen["by_month"]},
                 outstanding={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["outstanding"] + seen.get("to_invoice", [])},
                 upcoming={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["upcoming"]})
 
@@ -117,7 +117,7 @@ def test_the_schema_moves_only_if_it_changed(upgraded):
     assert A.SCHEMA_VERSION >= V111_SCHEMA
     assert _q(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION
     assert taken == (["upgrade"] if A.SCHEMA_VERSION > V111_SCHEMA else [])
-    assert A.SCHEMA_VERSION == 13 and taken == ["upgrade"]
+    assert A.SCHEMA_VERSION == 15 and taken == ["upgrade"]
     cols = {t: [r[1] for r in _q(A, f"PRAGMA table_info({t})")] for t in ("bill_snapshots", "sessions", "galleries")}
     assert "html" in cols["bill_snapshots"] and "priced_on" in cols["sessions"]
     assert {"proof", "prune_due"} <= set(cols["galleries"])

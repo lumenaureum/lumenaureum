@@ -95,8 +95,7 @@ def test_a_settings_file_never_puts_galleries_on_s3_and_imports_the_rest():
     notes = []
     settings, _r, _f, storage = settings_io.parse(json.dumps(f), {}, notes)
     assert notes == [settings_io.SKIPPED_S3_GALLERIES]
-    assert settings_io.SKIPPED_S3_GALLERIES == ("Skipped: galleries on S3 storage. Connect a web host that runs PHP in "
-                                                "Setup, Online galleries.")
+    assert settings_io.SKIPPED_S3_GALLERIES == "Skipped: galleries on S3 storage. Connect a web host in Settings, Online galleries."
     assert "gallery_host" not in storage and "gallery_base_url" not in settings
     assert settings["business_name"] == "North Light" and storage["secondary"]["bucket"] == "away"
     notes = []

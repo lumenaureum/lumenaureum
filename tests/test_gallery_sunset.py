@@ -193,6 +193,13 @@ def test_put_back_for_seven_days(env):
     con.commit(); con.close()
     c.post("/gallery/sync", environ_base=E)
     assert one(A, "SELECT upload_state FROM galleries WHERE session_id=1")[0] == "removed"
+    con = A.connect()
+    said = [r[0] for r in con.execute("SELECT action FROM audit WHERE action LIKE 'Gallery taken down (%'")]
+    con.close()
+    assert len(said) == 1 and "the extra days you gave it have ended" in said[0]
+
+    old = "Gallery removed from the web (3 files), its days back online are over"
+    assert A.history_icon(said[0]) == A.history_icon(old) and A.history_kind(said[0]) == A.history_kind(old) == "Deletions"
 
 def test_a_one_time_download_goes_dark_once_it_has_been_made(env, tmp_path):
     A, c, G, host = env

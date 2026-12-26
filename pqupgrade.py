@@ -220,9 +220,8 @@ def _ensure_backup(connect, old=None, now=None, make=None):
     if old is not None:
         tmp, held = _scratch(SCRATCH[0])
         try:
-            BK.restore(name, old, os.path.join(tmp, "r"), expected_sha=copies[0][2])
-            for f_ in ("settings.json", "storage.json"):
-                Path(tmp, "r", f_).unlink(missing_ok=True)
+            BK.restore(name, old, os.path.join(tmp, "r"), expected_sha=copies[0][2], plain_settings=False)
+            Path(tmp, "r", "storage.json").unlink(missing_ok=True)
             _at("backup-check:opened")
         except Exception as e:
             import errtext
@@ -607,7 +606,7 @@ def _run(connect, old, new, job, backends, mirror, make_backup, audit, password,
                      + ", ".join(f"session {s_}" for s_ in vr["half"][:5]) + (" and more" if n_h > 5 else "")
                      + f"): {'each' if n_h != 1 else 'it'} now seals to {'its' if n_h == 1 else 'their'} new key and "
                      "keeps the earlier one only for the archives named above. Repair or remove each of those, then "
-                     "carry on here to finish the move (Today says so until then)")
+                     "continue here to finish the move (you'll see a note on your Today page until then)")
         if vr.get("second"):
             line += f"; {vr['second']}"
     if j.get("opened") is not None:
@@ -719,7 +718,8 @@ def _sessions_to(con, old_id, new_id, new_pub):
 
 def _local_rows(con):
     try:
-        return con.execute("SELECT * FROM photo_files WHERE fkey != '' AND state != 'sealed'").fetchall()
+
+        return con.execute("SELECT * FROM photo_files WHERE fkey != '' AND state NOT IN ('sealed', 'aside')").fetchall()
     except Exception:
         return []
 
@@ -754,7 +754,8 @@ def _stray_keys(con):
         return []
     known = {r["id"] for r in _local_rows(con)}
     try:
-        known |= {r[0] for r in con.execute("SELECT id FROM photo_files")}
+        known |= {r[0] for r in con.execute("SELECT id FROM photo_files WHERE state != 'aside'")}
+
     except Exception:
         pass
     return [p for p in sorted(photostore.ROOT.glob("*/*.key")) if p.stem not in known]
@@ -805,6 +806,10 @@ def _rewrap(connect, j, old_id, new_id, backends, mirror, progress):
         def one(i, r):
             kp = photostore.key_path(r["id"])
             if _earlier_pq(kp, new_id):
+
+                out["earlier"].append(f"photos:{kp.name}")
+                return
+            if kp.exists() and r["state"] == "done" and photostore.key_fits(r) is False:
 
                 out["earlier"].append(f"photos:{kp.name}")
                 return
@@ -1129,9 +1134,8 @@ def _backup_after(connect, new_id, make_backup):
         con.close()
     tmp, held = _scratch(SCRATCH[1])
     try:
-        BK.restore(name, new_id, os.path.join(tmp, "r"), expected_sha=sha)
-        for f_ in ("settings.json", "storage.json"):
-            Path(tmp, "r", f_).unlink(missing_ok=True)
+        BK.restore(name, new_id, os.path.join(tmp, "r"), expected_sha=sha, plain_settings=False)
+        Path(tmp, "r", "storage.json").unlink(missing_ok=True)
         _at("backup-after:opened")
     finally:
         _drop_scratch(tmp, held)

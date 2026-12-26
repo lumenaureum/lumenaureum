@@ -1,0 +1,22 @@
+{% from "_doc_bar.html" import draft with context %}{% from "_sdoc_bar.html" import sdoc_bar with context %}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{{ v.title }}{% if v.signers %} - {{ v.signers|map(attribute='name')|join(', ') }}{% endif %}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_doc_style.html" %}</head><body>
+
+{% if not pdf %}{{ sdoc_bar(v, send, waiting, edit_url) }}{% endif %}
+<div class="page">
+  {% include "_doc_logo.html" %}
+  {% if not v.reviewed %}{{ draft(v.review, v.title|lower, v.approve, pdf) }}{% endif %}
+  {% if v.holes %}<div class="promise" id="not-final"><b>Not final.</b> {{ v.holes|join(' ') }}</div>{% endif %}
+  <h1>{{ v.title }}</h1>
+  <p class="sub">{{ v.photographer }}{% if v.business %}, {{ v.business }}{% endif %}</p>
+  <table class="facts" style="margin-top:14px">
+    {% for k_, val_ in v.facts %}<tr><td>{{ k_ }}</td><td>{{ val_ }}</td></tr>{% endfor %}
+  </table>
+{{ v.custom }}
+
+  <div class="sig">
+  {%- if v.studio.signs %}<div>{% if v.studio.at %}Signed for the studio by {{ v.studio.name }}{% if v.business %}, for {{ v.business }}{% endif %}<br><br>{{ v.studio.on }}, {{ v.studio.time }}{% else %}{{ v.photographer }}{% if v.business %}, for {{ v.business }}{% endif %}<br><br>Date{% endif %}</div>
+  {%- else %}<div>{{ v.photographer }}{% if v.business %}, for {{ v.business }}{% endif %}<br><br>Date</div>{% endif %}
+  {%- for s_ in v.signers or [dict(name='Signature')] %}<div>{{ s_.name }}<br><br>{{ ('Signed copy received ' ~ v.signed_on) if v.signed_on else 'Date' }}</div>{% endfor %}</div>
+</div>{% if not pdf %}<script src="{{ url_for('static', filename='ui.js', v=static_v('ui.js')) }}"></script>{% endif %}</body></html>
+

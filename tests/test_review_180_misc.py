@@ -420,7 +420,7 @@ def test_l7_settings_says_it_cant_be_enforced(studio, monkeypatch):
     monkeypatch.setattr(gunicorn_tls, "connection_group", lambda environ: "X25519MLKEM768")
     gunicorn_tls.set_setting(False)
     _turn_on(c)
-    assert gunicorn_tls.require_pq() is False and "could not be enforced here" in _settings(c)
+    assert gunicorn_tls.require_pq() is False and "this installation can't refuse other connections" in _settings(c)
 
 def test_sftp_pinned_paramiko_is_the_one_with_mlkem():
     lock = (ROOT / "requirements.lock").read_text()

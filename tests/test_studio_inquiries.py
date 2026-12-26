@@ -2,7 +2,6 @@ import base64
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -12,6 +11,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from latens_arca import asset
 
 from helpers_tools import need_tool
 
@@ -111,14 +111,18 @@ def _free_port():
     s.close()
     return p
 
-def test_inquiry_php_keeps_only_the_envelope(tmp_path):
+@pytest.mark.parametrize("script_set", ["1.9.0", None])
+def test_inquiry_php_keeps_only_the_envelope(tmp_path, script_set):
     need_tool("php")
     S = S_()
     _, pub = S.new_inquiry_key()
     site = tmp_path / "site"
     (site / "inquiries").mkdir(parents=True)
-    (site / "inquiry.php").write_text(S.inquiry_php_source("ab" * 16, 8, S.kid_hex(pub)))
-    shutil.copyfile(Path(ROOT) / "plugins" / "sealed_assets" / "sealed.php", site / "sealed.php")
+    php = S.inquiry_php_source("ab" * 16, 8, S.kid_hex(pub))
+    if script_set:
+        php = re.sub(r"X-Host-Scripts: [0-9.]+", "X-Host-Scripts: " + script_set, php)
+    (site / "inquiry.php").write_text(php)
+    (site / "sealed.php").write_bytes(asset("sealed.php"))
     port = _free_port()
     srv = subprocess.Popen(["php", "-d", "display_errors=1", "-d", "error_reporting=E_ALL", "-S", f"127.0.0.1:{port}", "-t", str(site)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -269,4 +273,19 @@ def test_draft_build_is_relative_and_sends_nothing(env, tmp_path):
     S.build_site(out, dict(conf, draft=False, php=False, htaccess=False), [])
     contact = (out / "contact" / "index.html").read_text()
     assert 'id="inq"' not in contact and "mailto:hello@example.com" in contact and not (out / "inquiry.php").exists()
+
+def test_an_inquiry_the_host_sends_part_of_stays_there(env, monkeypatch):
+
+    A, c, S, tmp, web = env
+    switch_on(c)
+    c.post("/settings/studio-page/upload", environ_base=E)
+    wait(S)
+    pub = S.inquiry_public(setting(A, "studio_key_p384"))
+    good = put_inquiry(web, S.seal_inquiry(pub, GOOD))
+    import hostfiles
+    real = hostfiles.read_capped
+    monkeypatch.setattr(hostfiles, "read_capped", lambda b, n, cap=0: real(b, n, cap)[:100] if n.endswith(".las") else real(b, n, cap))
+    assert A.app.config["studio_page_collect"]() == dict(added=0, dropped=0, bad=0) and good.is_file()
+    monkeypatch.setattr(hostfiles, "read_capped", real)
+    assert A.app.config["studio_page_collect"]() == dict(added=1, dropped=0, bad=0) and not good.exists()
 

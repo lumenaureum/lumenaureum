@@ -78,8 +78,8 @@ MUST_NOT_MISS = [
 
     ("app.py", "The signed agreement says you deliver the photos", "signed agreement contradicted"),
     ("app.py", "The Terms charge a reschedule fee for this one", "money: a fee to add or waive"),
-    ("app.py", "so the discount stays, as the agreement says", "agreement + money: the removal asked for did not happen"),
-    ("app.py", "more than the balance, so the session now", "money: a credit owed back"),
+    ("app.py", "so the discount stays", "agreement + money: the removal asked for did not happen"),
+    ("app.py", "more than the balance, so the session shows", "money: a credit owed back"),
     ("app.py", "This is the public ntfy server, where anyone who learns the topic", "privacy: notices readable by anyone"),
 
     ("plugins/gallery.py", "The web host could not be told", "a gallery coming down: the host was not told"),

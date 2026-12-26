@@ -445,7 +445,7 @@ def test_a_replaced_link_carries_the_clients_picks_and_draft_into_the_new_galler
     freeze_clock(monkeypatch)
     import json
     import shutil
-    import sealed
+    from latens_arca import signata
     import prints_env as PE
     from helpers import hosted, seal_picks
     monkeypatch.setenv("CRM_PHOTO_FOLDERS", "1")
@@ -468,8 +468,8 @@ def test_a_replaced_link_carries_the_clients_picks_and_draft_into_the_new_galler
     draft_env = seal_picks(old_key, old_gid, draft, "draft", at="2026-11-17T11:00:00.000Z")
     (e.host / old_gid / "picks.las").write_bytes(pick_env)
     (e.host / old_gid / "draft.las").write_bytes(draft_env)
-    pick_body = sealed.open_link("picks", old_gid, G.key_bytes(old_key), pick_env)
-    draft_body = sealed.open_link("draft", old_gid, G.key_bytes(old_key), draft_env)
+    pick_body = signata.open_link("picks", old_gid, G.key_bytes(old_key), pick_env)
+    draft_body = signata.open_link("draft", old_gid, G.key_bytes(old_key), draft_env)
 
     con = A.connect()
     con.execute("UPDATE sessions SET gallery_codeword=? WHERE id=1", (CW,))
@@ -489,12 +489,12 @@ def test_a_replaced_link_carries_the_clients_picks_and_draft_into_the_new_galler
     folder = e.host / new_gid
     got_p = hosted(folder, "picks.las", ekey).read_bytes()
     got_d = hosted(folder, "draft.las", ekey).read_bytes()
-    assert sealed.open_link("picks", new_gid, G.key_bytes(ekey), got_p) == pick_body
-    assert sealed.open_link("draft", new_gid, G.key_bytes(ekey), got_d) == draft_body
+    assert signata.open_link("picks", new_gid, G.key_bytes(ekey), got_p) == pick_body
+    assert signata.open_link("draft", new_gid, G.key_bytes(ekey), got_d) == draft_body
     for env in (got_p, got_d):
         for gid_, k_ in ((old_gid, old_key), (new_gid, old_key)):
             try:
-                sealed.open_link("picks", gid_, G.key_bytes(k_), env)
+                signata.open_link("picks", gid_, G.key_bytes(k_), env)
             except Exception:
                 continue
             raise AssertionError("opened with the old link")

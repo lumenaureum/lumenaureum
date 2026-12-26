@@ -43,7 +43,7 @@ def test_wrong_current_password_changes_nothing(env):
     import auth
     other = auth.start_session(1)
     r = post(c, current="not the password", act="others")
-    assert b"Your current password, please." in r.data
+    assert b"That password isn&#39;t right." in r.data or b"That password isn't right." in r.data
     assert auth.SESSIONS.get(other) == 1
 
 def test_mismatched_new_passwords_are_refused(env):

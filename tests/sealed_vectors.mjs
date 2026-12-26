@@ -1,5 +1,5 @@
 // The LAS vectors (tests/vectors/sealed-v1.json, sealed-v2.json) against the JavaScript library
-// (plugins/sealed_assets/sealed.js), in Node 20. Prints one JSON line: {"pass": n, "fail": [names], "purposes": {...}}.
+// (Latens Arca's sealed.js; its folder: LATENS_ARCA_ASSETS, set by tests/conftest.py), in Node 20. Prints one JSON line: {"pass": n, "fail": [names], "purposes": {...}}.
 // LAS2 vectors are sealed again byte for byte; LAS1 is read only (nothing seals it any more), so its valid envelopes
 // are checked and, in mode 1, opened, and sealing to its P-256 key must be refused (E_KEY).
 //   node tests/sealed_vectors.mjs <vectors.json>
@@ -11,7 +11,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = fs.readFileSync(path.join(here, "..", "plugins", "sealed_assets", "sealed.js"), "utf8");
+const src = fs.readFileSync(path.join(process.env.LATENS_ARCA_ASSETS, "sealed.js"), "utf8");
 const LAS = new Function(src + "\nreturn LAS;")();
 const core = fs.readFileSync(path.join(here, "sealed_vectors_core.js"), "utf8");
 const H = new Function("LAS", "return (" + core + ")(LAS);")(LAS);

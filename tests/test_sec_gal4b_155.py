@@ -14,12 +14,12 @@ def _restored_backup(site, sid):
     site.q("UPDATE sessions SET gallery_id=NULL WHERE id=?", (sid,))
 
 def test_the_link_form_is_the_one_the_app_makes():
-    import sealed
-    assert len(LINK) == 25 and sealed.LINK_ID.fullmatch(LINK)
+    from latens_arca import signata
+    assert len(LINK) == 25 and signata.LINK_ID.fullmatch(LINK)
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugins"))
     import gallery
     g = gallery.new_gid()
-    assert gallery.is_link(g) and sealed.LINK_ID.fullmatch(g)
+    assert gallery.is_link(g) and signata.LINK_ID.fullmatch(g)
 
 def test_a_link_named_folder_on_a_restored_backup_is_adopt_only(site):
     keep = site.gid(site.gallery("Owner One"))

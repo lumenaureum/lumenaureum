@@ -208,7 +208,7 @@ def test_a_reschedule_fee_never_makes_a_paid_installment_overdue(env):
     sch, ov, rem = plan(A)
     assert [r_["amount"] for r_ in sch] == [245.0, 245.0, 245.0, 299.0]
     assert [r_["status"] for r_ in sch] == ["paid", "due", "due", "due"]
-    assert sch[-1]["due"] == "2026-06-15"
+    assert sch[-1]["due"] == "2026-06-22"
     assert ov == dict(amount=0.0, since=None)
     assert rem["words"] == "Installment (2 of 4) $245.00, due Tue Mar 10" and not rem["late"]
     page = c.get("/money", environ_base=E).get_data(as_text=True)
@@ -355,7 +355,7 @@ def test_moving_the_shoot_date_never_makes_an_installment_overdue_that_day(env):
 
     A, c, freeze = env
     _plan_of_four(A, c, freeze)
-    agreed = ["2026-02-10", "2026-03-10", "2026-04-10", "2026-06-15"]
+    agreed = ["2026-02-10", "2026-03-10", "2026-04-10", "2026-06-22"]
     assert json.loads(one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0]) == agreed
     freeze("2026-03-09")
     sch, ov, rem = plan(A)
@@ -375,7 +375,7 @@ def test_moving_the_shoot_date_never_makes_an_installment_overdue_that_day(env):
     freeze("2026-03-09")
     post(c, "/session/1/installments", n="4", redate="1")
     sch, ov, rem = plan(A)
-    assert [r_["due"] for r_ in sch] == ["2026-02-07", "2026-03-08", "2026-04-06", "2026-05-04"]
+    assert [r_["due"] for r_ in sch] == ["2026-02-10", "2026-03-10", "2026-04-10", "2026-05-11"]
     assert not ctx(A, A.plan_dates_moved, 1)
     assert one(A, "SELECT COUNT(*) FROM audit WHERE action LIKE 'The payment plan''s dates were set again%'")[0] == 1
 
@@ -390,14 +390,14 @@ def test_a_plan_is_agreed_at_booking_and_follows_the_date_until_then(env):
     run(A, "UPDATE sessions SET shoot_date='2026-07-01' WHERE id=1")
     assert one(A, "SELECT stage FROM sessions WHERE id=1")[0] == "quoted"
     assert one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0] is None
-    assert ctx(A, A.installment_schedule, 1)[-1]["due"] == "2026-07-15"
+    assert ctx(A, A.installment_schedule, 1)[-1]["due"] == "2026-07-22"
     run(A, "INSERT INTO stage_log (session_id, stage, at) VALUES (1, 'booked', '2026-01-10')")
     with A.app.test_request_context():
         A.set_stage(1, "booked")
         A.db().commit()
-    assert json.loads(one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0]) == ["2026-02-10", "2026-03-10", "2026-07-15"]
+    assert json.loads(one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0]) == ["2026-02-10", "2026-03-10", "2026-07-22"]
     post(c, "/session/1/installments", n="2")
-    assert json.loads(one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0]) == ["2026-02-10", "2026-07-15"]
+    assert json.loads(one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0]) == ["2026-02-10", "2026-07-22"]
     post(c, "/session/1/installments", n="1")
     assert one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0] is None
 
@@ -411,9 +411,9 @@ def test_a_plan_from_before_the_update_keeps_the_dates_it_shows_that_day(env):
     with A.app.test_request_context():
         A._seed_plan_dates()
         A.db().commit()
-    assert json.loads(one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0]) == ["2026-02-10", "2026-03-10", "2026-06-15"]
+    assert json.loads(one(A, "SELECT plan_dates FROM sessions WHERE id=1")[0]) == ["2026-02-10", "2026-03-10", "2026-06-22"]
     run(A, "UPDATE sessions SET shoot_date='2026-08-01' WHERE id=1")
-    assert [r_["due"] for r_ in ctx(A, A.installment_schedule, 1)] == ["2026-02-10", "2026-03-10", "2026-06-15"]
+    assert [r_["due"] for r_ in ctx(A, A.installment_schedule, 1)] == ["2026-02-10", "2026-03-10", "2026-06-22"]
 
 MIXED = [dict(key="in", name="Held", rate=10, included=True, default=True),
          dict(key="top", name="Top", rate=2.75, included=False, default=True)]
@@ -600,7 +600,7 @@ def test_a_closed_years_deposit_is_not_corrected_below_what_already_moved_on_as_
     assert one(A, "SELECT COUNT(*) FROM payments WHERE corrects IS NOT NULL")[0] == 0
     assert tot(A, 1)["paid"] == 0.0 and tot(A, 2)["paid"] == 100.0
     page = c.get(r.headers["Location"], environ_base=E, follow_redirects=True).get_data(as_text=True)
-    assert "moved on as a credit" in page
+    assert "used as a credit on another session" in page
 
     rid = one(A, "SELECT refund_id FROM credit_uses")[0]
     post(c, f"/money/payment/{rid}/correct", should_be="0", why="the deposit was never real")

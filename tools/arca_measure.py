@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import arca
 
-WORDS = "blue heron river stone maple quiet lantern"
+WORDS = "bunny cadet river canal cameo quiet cedar aloe cable cargo"
 MB = 1024 * 1024
 
 def photos_for(size_mb):

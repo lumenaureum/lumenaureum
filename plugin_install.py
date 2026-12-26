@@ -21,6 +21,7 @@ MLDSA_CONTEXT = b"lumenaureum-plugin"
 FORMAT = "lumenaureum-plugin/1"
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 VERSION_RE = re.compile(r"\d{1,6}(?:\.\d{1,6}){0,3}")
+TITLE_MAX = 60
 PART_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 SHA_RE = re.compile(r"[0-9a-f]{64}")
 MAX_MANIFEST = 256 * 1024
@@ -48,15 +49,16 @@ NOT_SAFE = ("That plugin holds something a plugin never may (a link, or a file o
 TOO_BIG = "That plugin is larger than a plugin can be, so it wasn't added."
 WITHDRAWN = ("Lumen Aureum withdrew {name} {version}, so it wasn't added. Add a newer version from Browse plugins, or "
              "from a newer file.")
-NOT_LISTED = ("That plugin isn't the one the plugin list names, so it wasn't added. Browse plugins again, then add it "
+NOT_LISTED = ("That plugin doesn't match the one on the plugin list, so it wasn't added. Browse plugins again, then add it "
               "from the list.")
 WITHDRAWN_FILE = Path(__file__).resolve().with_name("plugin_withdrawn.json")
 
 class Refused(Exception):
 
-    def __init__(self, words, short=""):
+    def __init__(self, words, short="", why=""):
         super().__init__(words)
         self.words = words
+        self.why = why
         self.short = short or "it didn't pass its checks"
 
 def _vtuple(v):
@@ -71,6 +73,16 @@ def newer(a, b):
 def app_version():
     import about
     return about.version()
+
+_VERSION_BASE = re.compile(r"(\d{1,6}(?:\.\d{1,6}){0,3})(?=$|[^\d.])")
+
+def app_too_old(min_app, have=None):
+
+    have = (app_version() if have is None else have or "").strip()
+    if have == "dev":
+        return False
+    m = _VERSION_BASE.match(have)
+    return m is None or newer(min_app, m.group(1))
 
 def _path_ok(p, name):
 
@@ -125,13 +137,38 @@ def parse_manifest(raw):
     if not isinstance(sig, str) or not isinstance(pkg, str) or not isinstance(sig_ml, str) or len(pkg) > MAX_LINK \
             or len(sig) > 200 or len(sig_ml) > 8000:
         raise Refused(NOT_PLUGIN)
+    title = m.get("title")
+    if title is not None and not title_ok(title):
+        raise Refused(NOT_PLUGIN)
+    lic, terms = m.get("license"), m.get("terms")
+    if lic is not None and lic != "required":
+        raise Refused(NOT_PLUGIN)
+    if terms is not None and not (isinstance(terms, str) and terms in {e["path"] for e in out} and not is_code(terms)
+                                  and "/" not in terms):
+        raise Refused(NOT_PLUGIN)
     clean = dict(format=FORMAT, name=name, version=version, min_app=min_app,
                  files=sorted(out, key=lambda e: e["path"]), signature=sig)
+    if title:
+        clean["title"] = title
+    if lic:
+        clean["license"] = lic
+    if terms:
+        clean["terms"] = terms
     if sig_ml:
         clean["signature_mldsa87"] = sig_ml
     if pkg:
         clean["package"] = pkg
     return clean
+
+def title_ok(title):
+
+    return (isinstance(title, str) and 0 < len(title) <= TITLE_MAX and title.isprintable()
+            and title == " ".join(title.split()))
+
+def display_name(m):
+
+    t = (m or {}).get("title")
+    return t if title_ok(t) else (m or {}).get("name", "")
 
 def files_digest(files):
 
@@ -140,8 +177,15 @@ def files_digest(files):
 
 def signed_bytes(m):
 
-    return (f"{FORMAT}\nname {m['name']}\nversion {m['version']}\nmin_app {m['min_app']}\n"
-            f"files {files_digest(m['files'])}\n").encode("ascii")
+    title = f"title {m['title']}\n" if m.get("title") else ""
+    lic = f"license {m['license']}\n" if m.get("license") else ""
+    terms = f"terms {m['terms']}\n" if m.get("terms") else ""
+    return (f"{FORMAT}\nname {m['name']}\nversion {m['version']}\nmin_app {m['min_app']}\n{title}{lic}{terms}"
+            f"files {files_digest(m['files'])}\n").encode("utf-8")
+
+def needs_license(m):
+
+    return (m or {}).get("license") == "required"
 
 def _b64(text):
     return base64.b64decode(text, validate=True)
@@ -219,7 +263,7 @@ def check_fits(m, taken):
         raise Refused(f"A plugin named {m['name']} is already part of Lumen Aureum, so this one wasn't added.",
                       "its name belongs to another plugin")
     have = app_version()
-    if VERSION_RE.fullmatch(have or "") and newer(m["min_app"], have):
+    if app_too_old(m["min_app"], have):
         raise Refused(f"That plugin needs Lumen Aureum {m['min_app']} or newer, and this studio runs {have}. Update "
                       "first, then add it again.", f"it needs Lumen Aureum {m['min_app']} or newer")
 
@@ -291,13 +335,13 @@ def verify_package(data, manifest=None, taken=()):
     return manifest, files
 
 SEALED_PURPOSE = "plugin"
-SEALED_ELSEWHERE = ("That plugin file was sealed for another studio, so it wasn't added. It has to be sealed with this "
-                    "studio's plugin key, shown under Add a plugin.")
-SEALED_BAD = "That plugin file is damaged or was changed after it was sealed, so it wasn't added."
+SEALED_ELSEWHERE = ("That plugin file was made for another studio, so it wasn't added. Ask the seller for a copy made "
+                    "with this studio's plugin key, shown under Add a plugin.")
+SEALED_BAD = "That plugin file is damaged or was changed after it was made, so it wasn't added."
 
 def max_sealed():
-    import sealed
-    return sealed.PURPOSES[SEALED_PURPOSE].max_len
+    from latens_arca import signata
+    return signata.PURPOSES[SEALED_PURPOSE].max_len
 
 def is_sealed(data):
 
@@ -340,25 +384,25 @@ def public_from_text(text):
 
 def seal_package(public_raw, package, size=0):
 
-    import sealed
+    from latens_arca import signata
     package = bytes(package)
     if not package or len(package) > MAX_PACKAGE:
         raise ValueError("the package is empty or larger than a plugin can be")
     head = json.dumps(dict(v=1, id=secrets.token_hex(16), package=base64.b64encode(package).decode("ascii")),
                       separators=(",", ":"))[:-1] + ',"pad":"'
     tail = '"}'
-    over = sealed.studio_overhead()
+    over = signata.studio_overhead()
     pad = max(0, min(int(size or 0), max_sealed()) - over - len(head) - len(tail))
-    return sealed.seal_studio(SEALED_PURPOSE, bytes(public_raw), (head + "0" * pad + tail).encode("ascii"))
+    return signata.seal_studio(SEALED_PURPOSE, bytes(public_raw), (head + "0" * pad + tail).encode("ascii"))
 
-def open_sealed(data, keys):
+def open_sealed(data, keys, extra=None):
 
-    import sealed
+    from latens_arca import signata
     if len(data) > max_sealed():
         raise Refused(TOO_BIG)
     try:
-        pt = sealed.open_studio(SEALED_PURPOSE, keys or {}, bytes(data))
-    except sealed.SealedError as e:
+        pt = signata.open_studio(SEALED_PURPOSE, keys or {}, bytes(data))
+    except signata.SealedError as e:
         if e.code == "E_KID":
             raise Refused(SEALED_ELSEWHERE, "it was sealed for another studio") from None
         if e.code in ("E_VERSION", "E_PURPOSE", "E_MODE", "E_SCOPE"):
@@ -373,12 +417,22 @@ def open_sealed(data, keys):
         package = b""
     if not package:
         raise Refused(NOT_PLUGIN)
+    seller = body.get("seller")
+    if extra is not None and isinstance(seller, str) and 0 < len(seller) <= MAX_LINK:
+        extra["seller"] = seller
+    lic = body.get("license")
+    if extra is not None and isinstance(lic, dict):
+        extra["license"] = lic
+    orders = body.get("orders")
+    if extra is not None and isinstance(orders, list) and 0 < len(orders) <= 4 and \
+            all(isinstance(x, str) and 0 < len(x) <= 60 for x in orders):
+        extra["orders"] = orders
     return package
 
-def verify_any(data, keys, taken=()):
+def verify_any(data, keys, taken=(), extra=None):
 
     if is_sealed(data):
-        data = open_sealed(data, keys)
+        data = open_sealed(data, keys, extra)
     m, files = verify_package(data, taken=taken)
     return m, data, files
 
@@ -392,7 +446,7 @@ def _get(url, cap, deadline, what="The plugin", nothing="Nothing was added."):
                                          max_body=cap, deadline=deadline, too_big="it was larger than a plugin can be",
                                          peer_ok=LINK_PEER_OK or calsend.not_this_machine)
         except calsend.SendError as e:
-            raise Refused(f"{what} couldn't be downloaded: {e.words}. {nothing}") from None
+            raise Refused(f"{what} couldn't be downloaded: {e.words}. {nothing}", why=e.words) from None
         except ValueError:
             raise Refused(f"That {what.split(' ', 1)[-1]} link isn't a complete address. {nothing}") from None
         if st in (301, 302, 303, 307, 308) and hd.get("location"):
@@ -405,7 +459,8 @@ def _get(url, cap, deadline, what="The plugin", nothing="Nothing was added."):
                 raise Refused(f"{what} link sent the studio to an address that isn't https://, so {low}.")
             continue
         if st != 200:
-            raise Refused(f"{what} couldn't be downloaded: the server answered with an error. {nothing}")
+            why = "the server answered with an error"
+            raise Refused(f"{what} couldn't be downloaded: {why}. {nothing}", why=why)
         return url, body
     raise Refused(f"{what} link sent the studio on to other addresses too many times, so {low}.")
 
@@ -421,7 +476,7 @@ def link_for_history(url):
         return "a link"
     return f"{u.scheme.lower()}://{host}{port}{u.path}"[:300] if host else "a link"
 
-def from_link(url, taken=(), keys=None, listed=None):
+def from_link(url, taken=(), keys=None, listed=None, extra=None):
 
     url = (url or "").strip()
     try:
@@ -435,7 +490,7 @@ def from_link(url, taken=(), keys=None, listed=None):
     if is_sealed(raw):
         if listed:
             raise Refused(NOT_LISTED)
-        return verify_any(raw, keys, taken)
+        return verify_any(raw, keys, taken, extra)
     m = parse_manifest(raw)
     verify_signature(m)
     if listed and (m["name"] != listed["name"] or m["version"] != listed["version"]):
@@ -496,6 +551,10 @@ def checked(con, taken=()):
             if m["name"] != name or not r["package"]:
                 raise Refused(MISMATCH, "its record in the studio is damaged: add it again")
             m, files = verify_package(r["package"], manifest=m, taken=taken)
+            if needs_license(m):
+                import plugin_license as L
+                if not L.best(con, name):
+                    raise Refused(L.NEEDED, L.SHORT)
         except Refused as e:
             bad.append((name, e.short))
             continue
@@ -503,7 +562,7 @@ def checked(con, taken=()):
             bad.append((name, "its record in the studio is damaged: add it again"))
             continue
         good.append(dict(name=name, version=m["version"], code=files[f"{name}.py"], files=files,
-                         on=switched_on(con, name)))
+                         on=switched_on(con, name), title=m.get("title", ""), licensed=needs_license(m)))
     return good, bad
 
 FILES_PREFIX = "lumenaureum-plugin-files-"

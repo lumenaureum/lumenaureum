@@ -2,6 +2,52 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 2.0.0 (2026-12-26)
+
+### New
+- More documents to sign, in Paperwork and Documents, by second shooters and vendors too. Edit their wording, or write your own.
+- An addendum records a change to an agreement, like a new date or price.
+- A portfolio and social media consent and a liability waiver, one per person.
+- Marking a quote acceptance signed books the session.
+- Paperwork keeps a PDF or photo of a copy signed on paper.
+- When a child is photographed, the app asks whether the signer is a parent or guardian.
+- Export your client list as one sealed file, and import it later.
+- Invoices and quotes can carry a link to your own payment page.
+- Set the next invoice and receipt numbers yourself.
+- Add each person on a new inquiry, with their own age.
+
+### Changed
+- The sample agreement has new wording: a canceled client gets back anything paid beyond the deposit within 14 days, for example. Wording you approved stays as it is.
+- After the shoot, the balance gets its own invoice, showing the deposit as paid.
+- Year-end Details (CSV) and Export everything about them each make one sealed file, with its own passphrase.
+- Your studio page shows your mailing address only if you tick it. An address already online stays.
+- Approving your prices also approves the terms on your price list. A quote says what is still to approve.
+- A new inquiry has only the online gallery ticked. A drive, card, or disc adds Storage media to the quote once you set its price.
+
+### Fixed
+- Galleries on a web server at home work when that server runs as its own user.
+- If the power goes out during a restore, the next start finishes or undoes it.
+- Erasing a client no longer changes that year's sales tax on prints.
+- Print orders are now in every total and in your accountant's files, for past years too.
+- Sales tax rounds half a cent up. What you've sent or closed stays as it was.
+- You're told when a disk or web host is full. Nothing is called saved or online unless it is.
+
+### Security
+- The encryption for photos, galleries, and sealed files is now its own open-source library, [Latens Arca](https://github.com/walkupweb/latens-arca). Anyone can read, check, or use it.
+- No one can browse your online galleries' folder anymore. Sign in once after updating to turn this on.
+- Plugins not made by Lumen Aureum run at your own risk. A plugin runs inside your studio and can reach everything in it. Turning one on takes your password and a two-factor code.
+- Wrong passwords tried from your network no longer hold up your own work.
+- A restore refuses a backup that holds anything besides its own files.
+- A client's export no longer includes sealed memory card codes or encrypted keys.
+- The docs show how to check that your image is ours.
+- A session type can let its galleries open with the link alone. Anyone it reaches could then see the photos, so it's off by default.
+
+### Before you update
+- Plugins in your own plugin folder start off after updating. Turn on each one you trust in Settings, Plugins.
+- If your studio page is online, press Upload on it after updating.
+- If your compose file says `:1`, change it to `:2`. `:1` stays on 1.9.
+- 1.9.0 can't open your data once 2.0 has updated it. The update makes a backup first.
+
 ## 1.9.0 (2026-12-11)
 
 ### New
@@ -19,7 +65,7 @@ New features, behavior changes, security fixes, and other fixes in each release.
 
 ### Before you update
 - Galleries already on S3 storage stay online until their last day. Nothing new goes there.
-- To move them, connect a web host that runs PHP in Setup, Online galleries, then use Move galleries and Take the old copies down.
+- To move them, connect a web host that runs PHP in Settings, Online galleries, then use Move galleries and Take the old copies down.
 
 ## 1.8.4 (2026-12-10)
 

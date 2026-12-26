@@ -24,19 +24,48 @@
   };
   const flying = new Set();              // a file already uploading here is not started twice
   window.addEventListener('beforeunload', e => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
-  async function send(zone, file) {
+  const line = (zone, name) => {
     const row = document.createElement('div'); row.className = 'dz-row';
     row.innerHTML = '<span class="dz-name"></span><span class="mbar"><span></span></span><span class="dz-pct mute"></span>';
-    row.querySelector('.dz-name').textContent = file.name;
+    row.querySelector('.dz-name').textContent = name;
     zone.querySelector('.dz-list').appendChild(row);
+    return row;
+  };
+  const fresh = () => ({ did: [], here: [], beside: [], unsure: [], wrong: [], sent: false });
+  let sum = fresh();
+  const refuse = (zone, name, why) => { const row = line(zone, name); row.classList.add('err'); row.querySelector('.dz-pct').textContent = why;
+    say(name + ': ' + why, true); sum.wrong.push(name + ': ' + why); };
+  const MIB = 1 << 20;
+  async function contentHash(file, n) {
+    try {
+      const marks = [];
+      for (let at = 0; at < n; at += 8 * MIB) {
+        const buf = await file.slice(at, Math.min(at + 8 * MIB, n)).arrayBuffer(), todo = [];
+        for (let i = 0; i < buf.byteLength; i += MIB) todo.push(crypto.subtle.digest('SHA-256', new Uint8Array(buf, i, Math.min(MIB, buf.byteLength - i))));
+        marks.push(...await Promise.all(todo));
+      }
+      const all = new Uint8Array(marks.length * 32); marks.forEach((m, i) => all.set(new Uint8Array(m), i * 32));
+      return [...new Uint8Array(await crypto.subtle.digest('SHA-256', all))].map(x => x.toString(16).padStart(2, '0')).join('');
+    } catch (_) { return ''; }
+  }
+  const ask = async (url, body) => {     // three tries: a list that didn't reach the app uploads nothing
+    for (let i = 0; i < 3; i++) {
+      try { const r = await fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+        if (r.status !== 503) return await r.json(); } catch (_) {}
+      await new Promise(res => setTimeout(res, 1000 * (i + 1)));
+    }
+    return null;
+  };
+  async function send(zone, file, slot) {
+    const row = line(zone, slot.name);
     const bar = row.querySelector('.mbar span'), pct = row.querySelector('.dz-pct');
-    const kind = zone.dataset.kind, name = encodeURIComponent(file.name),
-      q = 'kind=' + kind + (zone.dataset.of ? '&of=' + encodeURIComponent(zone.dataset.of) : '') + '&size=' + file.size;
-    const tag = kind + '/' + file.name + '/' + file.size;
-    if (flying.has(tag)) { row.remove(); return false; }
+    const kind = zone.dataset.kind, name = encodeURIComponent(slot.name);
+    let q = 'kind=' + kind + (zone.dataset.of ? '&of=' + encodeURIComponent(zone.dataset.of) : '') + '&size=' + file.size + '&id=' + slot.id;
+    const tag = slot.id;
+    if (flying.has(tag)) { row.remove(); return null; }
     flying.add(tag);
     const prog = row.querySelector('.mbar');
-    prog.setAttribute('role', 'progressbar'); prog.setAttribute('aria-label', file.name);
+    prog.setAttribute('role', 'progressbar'); prog.setAttribute('aria-label', slot.name);
     prog.setAttribute('aria-valuemin', '0'); prog.setAttribute('aria-valuemax', '100');
     let quarter = -1;
     const show = (n, msg) => {
@@ -44,9 +73,9 @@
       bar.style.width = p + '%'; prog.setAttribute('aria-valuenow', String(p));
       pct.textContent = msg || (fmt(n) + ' of ' + fmt(file.size));
       const q_ = Math.floor(p / 25);
-      if (!msg && q_ > quarter && p < 100) { quarter = q_; say(file.name + ': ' + (p ? q_ * 25 + ' percent' : 'uploading'), false, tag); }
+      if (!msg && q_ > quarter && p < 100) { quarter = q_; say(slot.name + ': ' + (p ? q_ * 25 + ' percent' : 'uploading'), false, tag); }
     };
-    const fail = m => { show(at_, m); row.classList.add('err'); say(file.name + ': ' + m, true); return false; };
+    const fail = m => { show(at_, m); row.classList.add('err'); say(slot.name + ': ' + m, true); sum.wrong.push(slot.name + ': ' + m); return false; };
     let at_ = 0;
     busy++;
     try {
@@ -55,7 +84,9 @@
       catch (e) {                                   // not JSON: the app restarted and is locked, or signed out
         return fail('Signed out or locked: sign in, then drop the files again.'); }
       if (!j.ok) return fail(j.message || 'Refused');
-      let at = at_ = j.received, piece = j.piece, tries = 0;
+      const goOn = id => { if (id && id !== slot.id) { q = q.replace('&id=' + slot.id, '&id=' + id); slot.id = id; } };   // its row has a new id
+      goOn(j.id);
+      let at = at_ = j.received, piece = j.piece, tries = 0, over = 0;
       show(at);
       while (at < file.size) {
         const end = Math.min(at + piece, file.size);
@@ -64,6 +95,7 @@
             headers: { 'X-File-Name': name, 'Content-Type': 'application/octet-stream' } });
           j = await r.json();
         } catch (e) { j = null; }
+        if (j && j.restart && ++over >= 3) return fail('The photos folder can\'t keep this file: what was written there doesn\'t open. Check the disk, then drop the file again.');
         if (j && (j.ok || r.status === 409) && typeof j.received === 'number') {
           if (!j.ok && j.received === at) await new Promise(res => setTimeout(res, 1000));   // busy elsewhere: wait, then go on
           at = at_ = j.received; tries = 0; show(at); continue; }
@@ -71,7 +103,7 @@
         if (++tries > 5) return fail('Stopped. Drop the file again to resume.');
         show(at, 'Connection lost, retrying...');
         await new Promise(res => setTimeout(res, 1500 * tries));
-        try { j = await (await fetch(zone.dataset.status + '?' + q, { headers: { 'X-File-Name': name } })).json(); if (j.ok) at = at_ = j.received; } catch (e) {}
+        try { j = await (await fetch(zone.dataset.status + '?' + q, { headers: { 'X-File-Name': name } })).json(); if (j.ok) { goOn(j.id); at = at_ = j.received; } } catch (e) {}
       }
       show(file.size, 'Sealed'); row.classList.add('ok'); say(file.name + ': sealed');
       if (j && j.note) notes.add(j.note);             // what the upload settled ("Cull and Edit marked done: ...")
@@ -82,37 +114,82 @@
   const SMALL = 8 << 20;                 // one upload piece (photostore.PIECE): sent in one request
   const RAW_EXT = /\.(3fr|ari|arw|bay|braw|cr2|cr3|crw|dcr|dng|erf|fff|iiq|k25|kdc|mef|mos|mrw|nef|nrw|orf|ori|pef|raf|raw|rw2|rwl|sr2|srf|srw|x3f)$/i;
   async function take(zone, list) {
-    let ok = 0;
     const odd = list.filter(f => !RAW_EXT.test(f.name));
     if (zone.dataset.kind === 'raw' && odd.length && !confirm((odd.length === list.length ? (list.length === 1 ? 'This doesn\'t' : 'These don\'t')
         : odd.length + ' of these don\'t') + ' look like RAW files (' + odd.slice(0, 3).map(f => f.name).join(', ') + (odd.length > 3 ? ', ...' : '')
         + '). Originals keeps every file from the shoot, images the client gave you too; the client\'s gallery is built from the Selection. Keep them in Originals?')) return;
-    if (list.length > 1) say('Uploading ' + list.length + ' files');
-    const pool = new Set();
-    const run = f => { const p = send(zone, f).then(r => { if (r) ok++; pool.delete(p); }); pool.add(p); return p; };
-    for (const f of list) {
-      if (f.size > SMALL) { await Promise.all([...pool]); await run(f); continue; }
-      if (pool.size >= 3) await Promise.race([...pool]);
-      run(f);
-    }
-    await Promise.all([...pool]);
-    const added = ok + (ok === 1 ? ' file added' : ' files added');
-    if (ok) say(added);
-    if (ok && !busy) {
-      if (document.activeElement && zone.contains(document.activeElement)) document.activeElement.blur();
-      const said = [...notes]; notes.clear();
-      setTimeout(async () => {
-        if (window.laRefresh) await window.laRefresh(); else { location.reload(); return; }
-        const z_ = document.getElementById(zone.id), carry = z_ && z_.closest('.ui-todo-carry');
-        const row = carry && carry.previousElementSibling && carry.previousElementSibling.matches('.ui-todo') ? carry.previousElementSibling : null;
-        const at_ = row ? row.querySelector('.ui-todo-what') : (z_ && z_.closest('.ui-photokind'));
-        if (at_) { const n = document.createElement(row ? 'small' : 'p'); n.className = (row ? 'ui-todo-line ' : '') + 'ui-note ui-note-ok ui-added';
-          n.setAttribute('role', 'status'); n.textContent = added; at_.appendChild(n); }
-        said.forEach(m => { say(m); const z = document.getElementById(zone.id) || document.querySelector('[data-ui-part]');
-          if (z) { const n = document.createElement('p'); n.className = 'ui-note ui-note-ok'; n.setAttribute('role', 'status'); n.textContent = m;
-            z.after(n); setTimeout(() => n.remove(), 7000); } });
-      }, 400);
-    }
+    list = list.slice();                             // the picker's own list empties when the page is refreshed
+    busy++;
+    let checking = null;
+    try {
+      const said = await ask(zone.dataset.expect, { kind: zone.dataset.kind, of: zone.dataset.of || '',
+        files: list.map(f => ({ name: f.name, size: f.size, mod: f.lastModified || 0 })) });
+      if (!said || !said.ok || !said.files) {
+        refuse(zone, list.length === 1 ? list[0].name : list.length + ' files', ((said && said.message)
+          || 'The app didn\'t answer, or you are signed out.') + ' Nothing was uploaded. Drop ' + (list.length === 1 ? 'it' : 'them') + ' again.');
+        return;
+      }
+      sum.sent = true;
+      const go = [];
+      const odd_ = said.files.filter(s_ => s_.check && s_.check.length).length;
+      if (odd_) { checking = line(zone, 'Checking ' + odd_ + (odd_ === 1 ? ' file that looks' : ' files that look') + ' like one already here'); say('Checking files already here'); }
+      let n_ = 0;
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i]; let s_ = said.files[i];
+        if (!s_ || s_.message) { refuse(zone, f.name, (s_ && s_.message) || 'Refused'); continue; }
+        if (s_.check && s_.check.length) {
+          const hashes = {}, made = {};
+          for (const [id, n] of s_.check) hashes[id] = [n, made[n] = made[n] || await contentHash(f, n)];
+          const a_ = await ask(zone.dataset.same, { id: s_.id, hashes });
+          checking.querySelector('.mbar span').style.width = Math.round(100 * ++n_ / odd_) + '%';
+          if (a_ && !a_.ok) { refuse(zone, f.name, a_.message || 'Refused'); continue; }
+          if (a_ && a_.same) {
+            if (a_.received === f.size) { sum.here.push(a_.name); continue; }
+            s_ = { id: a_.id, name: a_.name };
+          } else if (a_ && a_.again) s_ = { id: a_.id, name: a_.name };   // the very photo the studio lost: it is put back
+          else (a_ && a_.unsure ? sum.unsure : sum.beside).push([s_.name, s_.beside]);   // different, or it can't be known: both are kept
+        } else if (s_.beside) sum.beside.push([s_.name, s_.beside]);
+        go.push([f, s_]);
+      }
+      if (checking) checking.remove();
+      if (go.length > 1) say('Uploading ' + go.length + ' files');
+      const pool = new Set();
+      const run = (f, s_) => { const p = send(zone, f, s_).then(r => { if (r) sum.did.push(s_.name); pool.delete(p); }); pool.add(p); return p; };
+      for (const [f, s_] of go) {
+        if (f.size > SMALL) { await Promise.all([...pool]); await run(f, s_); continue; }
+        if (pool.size >= 3) await Promise.race([...pool]);
+        run(f, s_);
+      }
+      await Promise.all([...pool]);
+    } finally { busy--; if (checking) checking.remove(); if (!busy) tell(zone); }
+  }
+  function tell(zone) {
+    const { did, here, wrong, sent } = sum, beside = sum.beside.filter(b_ => did.includes(b_[0])), unsure = sum.unsure.filter(b_ => did.includes(b_[0])); sum = fresh();
+    const n_ = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+    const some = (l_, most) => l_.slice(0, most).join(', ') + (l_.length > most ? ' and ' + (l_.length - most) + ' more' : '');
+    const added = did.length ? n_(did.length, 'file added', 'files added') : '';
+    const good = [added, here.length ? n_(here.length, 'was already here', 'were already here') + (did.length ? '' : ', nothing to add') : ''].filter(Boolean).join('. ');
+    const twin = [beside.length ? some(beside.map(b_ => 'A different ' + b_[1] + ' was already here, so this one is kept as ' + b_[0]), 5) + '. Both are kept.' : '',
+      unsure.length ? some(unsure.map(b_ => b_[1] + ' as ' + b_[0]), 5) + ': kept under a second name. The first ones can\'t be opened here now, so the app can\'t tell whether they are the same photos.' : ''].filter(Boolean).join(' ');
+    const bad = wrong.length ? n_(wrong.length, 'file was not added', 'files were not added') + '. ' + some(wrong.slice(), 5) : '';
+    if (good) say(good); if (twin) say(twin);
+    if (document.activeElement && zone.contains(document.activeElement)) document.activeElement.blur();
+    const said = [...notes]; notes.clear();
+    setTimeout(async () => {
+      if (sent) { if (window.laRefresh) await window.laRefresh(); else { location.reload(); return; } }
+      const z_ = document.getElementById(zone.id), carry = z_ && z_.closest('.ui-todo-carry');
+      const row = carry && carry.previousElementSibling && carry.previousElementSibling.matches('.ui-todo') ? carry.previousElementSibling : null;
+      const at_ = row ? row.querySelector('.ui-todo-what') : (z_ && z_.closest('.ui-photokind')) || (z_ && z_.parentElement);
+      const put = (text, cls, role) => { const n = document.createElement(row ? 'small' : 'p');
+        n.className = (row ? 'ui-todo-line ' : '') + 'ui-note ' + cls; n.setAttribute('role', role); n.textContent = text; at_.appendChild(n); };
+      if (at_) { at_.querySelectorAll('.ui-added').forEach(n => n.remove());
+        if (good) put(good, 'ui-note-ok ui-added', 'status');
+        if (twin) put(twin, 'ui-added', 'status');
+        if (bad) put(bad, 'ui-note-error ui-added', 'alert'); }
+      said.forEach(m => { say(m); const z = document.getElementById(zone.id) || document.querySelector('[data-ui-part]');
+        if (z) { const n = document.createElement('p'); n.className = 'ui-note ui-note-ok'; n.setAttribute('role', 'status'); n.textContent = m;
+          z.after(n); setTimeout(() => n.remove(), 7000); } });
+    }, 400);
   }
   const zoneOf = e => e.target && e.target.closest ? e.target.closest('.dropzone') : null;
   document.addEventListener('dragover', e => { const zone = zoneOf(e); if (!zone) return; e.preventDefault(); zone.classList.add('over'); });

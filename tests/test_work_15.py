@@ -131,7 +131,7 @@ def test_shot_follows_the_work_and_never_stacks_parentheticals(env, monkeypatch)
     first = [w for w in words if "From Booked" in w]
     assert first and all(words.index(w) < words.index(next(x for x in words if x.startswith("Upload original photos"))) for w in first)
 
-    assert not [w for w in words if w.startswith("Mail QR letter once paid")]
+    assert not [w for w in words if w.startswith("Mail the QR letter once paid")]
     order = ["Upload original photos", "Cull", "Upload edited photos", "Gallery", "Invoice ($400.00 balance, Family session)"]
     at = [next((i for i, w in enumerate(words) if w.startswith(o)), o) for o in order]
     assert all(isinstance(i, int) for i in at), (at, words)
@@ -301,7 +301,7 @@ def test_a_recorded_fact_settles_its_step_and_a_later_step_settles_earlier_ones(
     _in(A, lambda: A.advance(1))
     done = dict(_sql(A, "SELECT title, outcome_note FROM tasks WHERE session_id=1 AND title IN ('Cull', 'Edit', 'Back up photos')"))
     assert done["Cull"] == done["Edit"] == "Settled: the gallery is built" and done["Back up photos"] is None
-    assert "Done: Cull, Upload edited photos (the gallery is built)" in _history(A)
+    assert "Done: Cull, Edited photos uploaded (the gallery is built)" in _history(A)
     n = len(_history(A))
     _in(A, lambda: A.advance(1))
     assert len(_history(A)) == n
@@ -313,7 +313,7 @@ def test_the_1_4_0_database_takes_the_new_table_and_columns_once(tmp_path, monke
     cols = lambda t: {r[1] for r in _q(A, f"PRAGMA table_info({t})")}
     assert {"note"} <= cols("payments") and {"note"} <= cols("write_offs")
     assert {"session_id", "old_vid", "old_total", "old_lines", "agreement", "new_vid", "booked_at"} <= cols("quote_replacements")
-    assert _q(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION == 13
+    assert _q(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION == 15
     assert _q(A, "SELECT COUNT(*) FROM payments WHERE note != ''")[0][0] == 0
     paid = _q(A, "SELECT session_id, SUM(amount) FROM payments WHERE voided IS NULL GROUP BY session_id ORDER BY 1")
     wo = _q(A, "SELECT session_id, SUM(amount) FROM write_offs GROUP BY session_id ORDER BY 1")

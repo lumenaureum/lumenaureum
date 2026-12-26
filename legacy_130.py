@@ -52,14 +52,14 @@ def open_inquiry(pem, blob):
 def _before_links(env, purpose, gid):
 
     import re
-    import sealed
-    p = sealed.PURPOSES.get(purpose)
+    from latens_arca import signata
+    p = signata.PURPOSES.get(purpose)
     env = bytes(env) if isinstance(env, (bytes, bytearray)) else b""
     if p is None or not isinstance(gid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", gid) or len(env) > p.max_len \
-            or sealed.LINK_ID.fullmatch(gid):
+            or signata.LINK_ID.fullmatch(gid):
         raise ValueError("not a sealed item of this gallery")
     g = gid.encode()
-    if env[:4] != sealed.MAGIC1 or len(env) < 7 or env[4] != p.mode or env[5] != p.code or env[6] != len(g) \
+    if env[:4] != signata.MAGIC1 or len(env) < 7 or env[4] != p.mode or env[5] != p.code or env[6] != len(g) \
             or env[7:7 + len(g)] != g:
         raise ValueError("not a sealed item of this gallery")
     h = 7 + len(g) + (0 if p.mode == 1 else 73)
@@ -67,22 +67,27 @@ def _before_links(env, purpose, gid):
         raise ValueError("not a sealed item of this gallery")
     return p.mode, h
 
+def _las1_key(ikm, salt, binding):
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    from latens_arca import signata
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=signata.LABEL + binding).derive(ikm)
+
 def open_las_before_links(purpose, gid, key, env):
 
-    import sealed
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     mode, h = _before_links(env, purpose, gid)
     if mode != 1:
         raise ValueError("not a gallery item")
     env = bytes(env)
     try:
-        return AESGCM(sealed._key(_key(key), b"", env[:h])).decrypt(env[h:h + 12], env[h + 12:], env[:h])
+        return AESGCM(_las1_key(_key(key), None, env[:h])).decrypt(env[h:h + 12], env[h + 12:], env[:h])
     except Exception as e:
         raise ValueError("does not open") from e
 
 def open_order_before_links(private_keys, env, gid, key):
 
-    import sealed
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -96,7 +101,7 @@ def open_order_before_links(private_keys, env, gid, key):
         epk = env[15 + n:80 + n]
         z = priv.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), epk))
         rpk = priv.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-        k = sealed._key(z + _key(key), epk + rpk, env[:7 + n])
+        k = _las1_key(z + _key(key), epk + rpk, env[:7 + n])
         return AESGCM(k).decrypt(env[h:h + 12], env[h + 12:], env[:h])
     except Exception as e:
         raise ValueError("does not open") from e

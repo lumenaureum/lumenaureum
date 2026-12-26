@@ -10,6 +10,7 @@ import time
 from urllib.parse import unquote
 
 import pytest
+from latens_arca import linkfiles, passphrase
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import fresh_modules, signed_in_client
@@ -37,7 +38,7 @@ def test_a_passphrase_is_five_words_from_the_list_and_only_those_count():
     assert not G.codeword_made("spruce otter raven lantern")
     assert not G.codeword_made(made + " " + made.split()[0])
     assert not G.codeword_made(" ".join(made.split()[:4]) + " zzzqx")
-    assert len(G.CODEWORD_WORDS) == 1054 and G.CODEWORD_PICKS == 5 and G.CODEWORD_ROUNDS == 600_000
+    assert len(passphrase.WORDS) == 1054 and G.CODEWORD_PICKS == 5 and linkfiles.ROUNDS == 600_000
 
 @pytest.fixture
 def app_env(tmp_path, monkeypatch):
@@ -388,7 +389,7 @@ def test_each_way_of_telling_clears_the_to_do_and_history_names_it(site, how, wo
 def test_the_email_way_says_when_the_mailbox_would_hold_both_and_text_needs_a_number(site):
     sid, word = _tell_env(site, phone="", emailed=True)
     tell = _page(site, f"/session/{sid}/gallery/tell-passphrase")
-    assert "Their gallery link went to them by email, so an email with the passphrase puts both in one mailbox." in tell
+    assert "You emailed them the gallery link. If you email the passphrase too, both are in one mailbox." in tell
     assert "no phone number on file" in tell and "Copy the message" in tell and word in tell
 
 def test_a_typed_passphrase_replaced_at_the_build_asks_to_tell_the_client(app_env):

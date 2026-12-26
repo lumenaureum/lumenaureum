@@ -1,8 +1,10 @@
+import json
 import os
 import sys
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import client_export_data
 from test_adopt_gallery_b3 import BASE, E, GID, adopt, env
 
 def test_m3_a_refused_adoption_keeps_the_other_clients_name_out_of_history_and_export(env):
@@ -22,5 +24,5 @@ def test_m3_a_refused_adoption_keeps_the_other_clients_name_out_of_history_and_e
     con.close()
     assert any(r.startswith("Adopting a gallery refused: that gallery already belongs to another session") for r in rows)
     assert not [r for r in rows if owner in r]
-    assert owner not in c.get("/client/2/export.json", environ_base=E).get_data(as_text=True)
+    assert owner not in json.dumps(client_export_data(c, 2, environ_base=E))
 

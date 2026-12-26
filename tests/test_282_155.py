@@ -36,9 +36,9 @@ def test_the_look_says_unsaved_changes_and_what_saving_does(env):
     A, c = env
     page = _page(c, "/settings?tab=branding")
     form = page.split('id="gallery-look"', 1)[1].split("</form>", 1)[0]
-    assert "Save the gallery look</button>" in form
+    assert "Save gallery look</button>" in form
     assert 'data-ui-unsaved hidden role="status">Unsaved changes<button type="reset" class="ui-btn ui-btn-quiet">Discard changes</button>' in form
-    assert "keep theirs until you rebuild them" in form
+    assert "don&#39;t change until you press Rebuild with the new details" in form
 
 def test_every_upload_beside_the_look_saves_the_look_first_and_says_so(env):
     A, c = env
@@ -60,7 +60,7 @@ def test_the_credit_line_is_a_switch_that_saves_on_its_own(env):
     page = _page(c, "/settings?tab=branding")
     form = page.split('id="credit"', 1)[0].rsplit("<form", 1)[1] + page.split('id="credit"', 1)[1].split("</form>", 1)[0]
     assert "data-ui-autosave" in form and "data-no-keep" in form
-    assert "<noscript>" in form and "Save the credit line" in form
+    assert "<noscript>" in form and "Save credit line" in form
     c.post("/settings?tab=branding", data=dict(credit_posted="1", form_id="credit"), environ_base=E)
     assert _setting(A, "credit_off") == "1"
     c.post("/settings?tab=branding", data=dict(credit_posted="1", form_id="credit", credit="1"), environ_base=E)
@@ -94,7 +94,7 @@ def test_studio_page_words_say_unsaved_and_the_ticks_save_apart(studio):
     A, c, web = studio
     page = _page(c, "/settings/studio-page")
     words = page.split('id="words"', 1)[1].split("</form>", 1)[0]
-    assert "Save the words</button>" in words and "data-ui-unsaved" in words
+    assert ">Save</button>" in words and "data-ui-unsaved" in words
     for n in ("site_show_phone", "site_show_address", "site_inquiries", "site_llms", "site_mark"):
         assert re.search(r'form="sp-show" data-no-keep name="%s"' % n, words), n
     assert '<form method="post" action="/settings/studio-page/show" id="sp-show" data-ui-autosave hidden></form>' in page
@@ -124,9 +124,9 @@ def test_the_gallery_block_saves_before_any_action():
     for words in ("Save and build the gallery", "Save and put online", "Save and put the proofs online",
                   "Save and put online before payment", "Save and build from the folder"):
         assert words in src, words
-    assert src.count("dirty='Save and put online'") == 3
+    assert src.count("dirty='Save and put online'") == 1 and src.count("{{ up_now('") == 3
     prints = src.split("prints_gallery_switch", 1)[1].split("</form>", 1)[0]
-    assert "data-ui-autosave" in prints and "data-autosubmit" not in prints and "Save the prints choice" in prints
+    assert "data-ui-autosave" in prints and "data-autosubmit" not in prints and ">Save</button></noscript>" in prints
 
 def test_the_web_host_step_says_unsaved_and_its_checks_ask_for_a_save(env):
     A, c = env

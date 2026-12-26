@@ -25,6 +25,9 @@ def start(app, key, label, fn, link="", quiet=False):
         except Exception as e:
             app.logger.error("job %s failed: %s", key, traceback.format_exc())
             j.update(state="error", message=errtext.words(e, 0))
+            said = app.config.get("disk_full_said")
+            if said:
+                j["message"] = said(e, "this wasn't finished.") or j["message"]
         finally:
             j["ended"] = time.time()
     if os.environ.get("CRM_TESTING") and not os.environ.get("CRM_JOBS_ASYNC"):

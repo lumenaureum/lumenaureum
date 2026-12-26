@@ -75,7 +75,7 @@ def test_off_to_start_with_and_findable(env):
     A, c, S, tmp, web = env
     switch_on(c)
     card = _card(_page(c))
-    assert "Use the inquiry form on another website" in card
+    assert "Inquiry form on another website" in card
     assert 'id="sp-widget" name="site_widget" value="1" data-no-keep>' in card
     assert "sp-snippet" not in card and "sp-widget-sites" not in card
     import settings_registry
@@ -97,7 +97,7 @@ def test_switch_saves_on_its_own_and_asks_for_the_address(env):
     assert r.status_code == 302 and "saved=sp-widget-sites" in r.headers["Location"]
     assert setting(A, "site_widget_sites") == "https://mystudio.com"
     card = _card(_page(c, r.headers["Location"]))
-    assert "Not added: http://bad.com: only https:// websites can show the form. nope: not a website address." in card
+    assert "These were left out: http://bad.com: only https:// websites can show the form. nope: not a website address." in card
     assert 'data-copy="#sp-snippet">Copy the code</button>' in card
     assert _snippet(card) == S.widget_snippet("https://www.example.com/inquiry-form.php", "Pat Lens")
     assert "Not on your web host yet" in card
@@ -111,7 +111,7 @@ def test_it_needs_the_form(env):
     con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('site_inquiries', '0')")
     con.commit(); con.close()
     card = _card(_page(c))
-    assert "which is off: tick An inquiry form under Words" in card and "sp-snippet" not in card
+    assert "which is off: tick An inquiry form under Text" in card and "sp-snippet" not in card
     _upload(c, S)
     assert setting(A, "site_state") == "up" and not (web / S.WIDGET_PAGE).exists()
 

@@ -35,10 +35,12 @@ def test_plugins_in_plain_words_with_the_technical_note_behind_a_question_mark(e
         row = page.split(f'id="plg-{raw}"', 1)[1].split('<li class="ui-item"', 1)[0]
         assert 'class="ui-item-sub"' in row, raw
         shown = row.replace(row[row.index('<span class="qh"'):row.index("</span></span>") + 14], "")
-        assert ".py." not in shown and ".py." in row, raw
-        assert "CRM_PLUGINS_OFF" not in shown, raw
+        assert ".py" not in row and "CRM_PLUGINS_OFF" not in row, raw
+        assert 'class="qh"' in row, raw
         if raw not in A.CORE_PLUGINS:
-            assert "CRM_PLUGINS_OFF" in row, raw
+            assert "keep this plugin off for good, with a setting" in row, raw
+        else:
+            assert "it can&#39;t be turned off" in row or "it can't be turned off" in row, raw
     intro = page.split("<h1>Plugins</h1>", 1)[1].split('<div class="card', 1)[0]
     assert "CRM_PLUGINS_OFF" not in intro.split('<span class="qh"', 1)[0]
 

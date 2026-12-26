@@ -133,7 +133,7 @@ def test_findable_from_search_and_a_clients_history_not_the_top_bar(env):
     A, c = env
     _seed(A)
     page = _page(c, "/search?q=deposit")
-    assert 'href="/history?q=deposit"' in page and "1 History line with" in page
+    assert 'href="/history?q=deposit"' in page and "1 History entry with" in page
     assert 'href="/history"' in _page(c, "/search")
     assert "/history" not in _page(c, "/search?q=zzzz-nothing")
     assert c.get("/search?q=Reyes", environ_base=E).status_code == 302

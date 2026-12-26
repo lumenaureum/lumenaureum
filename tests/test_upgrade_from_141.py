@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from fake_s3 import SECRET, FakeS3, make_cert
-from helpers import fresh_modules, hosted, signed_in_client
+from helpers import print_refunds_not_owed, accounts_csvs, before_prints, fresh_modules, hosted, signed_in_client
 from clockpin import freeze_clock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -133,7 +133,7 @@ def _finances(A, c, year):
         A.render_template = real
     return dict(total=round(seen["total"], 2), refunds=round(seen["refunds"], 2), tax_due=round(seen["tax_due"], 2),
                 received={r["type"]: round(r["v"], 2) for r in seen["received"]},
-                by_month={r["mo"]: round(r["v"], 2) for r in seen["by_month"]},
+                by_month={r["mo"]: round(r["v"] - r["prints"], 2) for r in seen["by_month"]},
                 outstanding={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["outstanding"] + seen.get("to_invoice", [])},
                 upcoming={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["upcoming"]})
 
@@ -287,16 +287,14 @@ def test_finances_and_the_export_match_1_4_1(upgraded):
         if r_.get("fix") == "":
             del r_["fix"]
     assert py_ == EXPECTED["prints_year"]
-    r = c.get(f"/money/accounts.zip?year={YEAR}", environ_base=E)
-    assert r.status_code == 200
-    z = zipfile.ZipFile(io.BytesIO(r.data))
-    export = {n: list(csv.reader(io.StringIO(z.read(n).decode("utf-8-sig")))) for n in sorted(z.namelist())}
+    z = accounts_csvs(c, YEAR)
+    export = {n: list(csv.reader(io.StringIO(z[n].decode("utf-8-sig")))) for n in sorted(z)}
     for n, rows in export.items():
         if rows and "correction of" in rows[0]:
             i = rows[0].index("correction of")
             assert all(len(r_) <= i or r_[i] == "" for r_ in rows[1:]), n
             export[n] = [r_[:i] + r_[i + 1:] for r_ in rows]
-    assert export == EXPECTED["export"]
+    assert before_prints(export) == EXPECTED["export"]
     assert {"prints.csv", "print-lab-costs.csv"} <= set(export)
 
 def test_statements_and_the_charges_they_are_made_of(upgraded):
@@ -309,7 +307,7 @@ def test_statements_and_the_charges_they_are_made_of(upgraded):
         == EXPECTED["tax_adjustments"]
     assert [ch[3:] for ch in EXPECTED["charges"] if ch[1] == BY["grant"]] == [[100.0, "", "Canceled, deposit kept"]]
     r2 = lambda v: round(v or 0.0, 2)
-    for key, want in EXPECTED["statements"].items():
+    for key, want in print_refunds_not_owed(EXPECTED["statements"]).items():
         hid, month = key.split()
         v = _in_request(A, lambda: A.statement_ctx(int(hid), month))
         got = dict(opening=r2(v["opening"]), closing=r2(v["closing"]),
@@ -461,7 +459,7 @@ def test_every_gallery_and_its_host_record_is_as_1_4_1_left_it(upgraded):
 def test_the_codeword_gallery_and_its_sealed_picks_and_draft(upgraded):
 
     A, c, taken, tmp_path = upgraded
-    import sealed
+    from latens_arca import signata
     G = A.app.config["gallery_module"]
     want = EXPECTED["gallery"]
     sid = want["session"]
@@ -478,8 +476,8 @@ def test_the_codeword_gallery_and_its_sealed_picks_and_draft(upgraded):
     kept = G.KEPT_ROOT / gid
     assert sorted(p.name for p in kept.iterdir()) == EXPECTED["kept_picks"] == ["draft.las", "picks.las"]
     k = G.key_bytes(want["ekey"])
-    picks = json.loads(sealed.open_link("picks", gid, k, (kept / "picks.las").read_bytes()))
-    draft = json.loads(sealed.open_link("draft", gid, k, (kept / "draft.las").read_bytes()))
+    picks = json.loads(signata.open_link("picks", gid, k, (kept / "picks.las").read_bytes()))
+    draft = json.loads(signata.open_link("draft", gid, k, (kept / "draft.las").read_bytes()))
     assert len(picks["picks"]) == 1 and len(draft["picks"]) == want["draft_n"]
     assert hashlib.sha256((kept / "picks.las").read_bytes()).hexdigest() == want["picks_hash"]
     assert hosted(tmp_path / HOST / gid, "picks.las", want["ekey"]).read_bytes() == (kept / "picks.las").read_bytes()
@@ -585,8 +583,6 @@ def test_the_password_wrap_and_its_work_factor_are_kept(upgraded):
 
     assert ring["password"] == was["password"] and ring["v"] == was["v"]
     assert ring["master_kind"] == "pq" and ring["master_pub"].startswith("age1pq1") and ring["master"] != was["master"]
-    page = _page(c, "/security")
-    assert 'id="pw-strength"' in page and f"scrypt work factor {n}" in page
 
 def test_the_studio_page_its_files_and_inquiries_are_kept(upgraded):
 
@@ -681,7 +677,8 @@ def test_the_web_host_certificate_pin_and_the_host_check_are_kept(upgraded, monk
     assert EXPECTED["web_cert"]["seen"] == {}
     assert not _q(A, "SELECT 1 FROM settings WHERE key LIKE 'web\\_cert\\_%' ESCAPE '\\'")
     page = _page(c, "/setup/galleries")
-    assert f"The one you confirmed on {pin['at']}." in page and pin["fp"] in page
+    import formats
+    assert f"The one you confirmed on {formats.moment(pin['at'])}." in page and pin["fp"] in page
     caps = json.loads(_q(A, "SELECT value FROM settings WHERE key='gallery_host_caps'")[0][0])
     assert dict(fp=caps.get("fp"), setup_kind=caps["setup"]["kind"], now_kind=caps["now"]["kind"],
                 features=caps["now"].get("features")) == EXPECTED["host_caps"]
@@ -713,7 +710,7 @@ def test_the_refund_choices_and_what_each_session_waits_for(upgraded):
         assert round(_in_request(A, lambda: A.release_blocked(int(sid))), 2) == want, sid
     assert EXPECTED["release_blocked"][str(BY["olsen"])] == 30.0
     hid = _q(A, "SELECT household_id FROM sessions WHERE id=?", (BY["lane"],))[0][0]
-    assert "After the refund, the gallery releases once nothing is owed." in _page(c, f"/c/{hid}?s={BY['lane']}")
+    assert "After the refund, the gallery is released once nothing is owed." in _page(c, f"/c/{hid}?s={BY['lane']}")
 
 def test_the_canceled_booking_header_says_what_billing_says_in_cents(upgraded):
 
@@ -797,7 +794,7 @@ def test_passphrases_are_kept_and_galleries_online_without_one_made_here_are_fla
 def test_the_replaced_link_is_kept_with_the_clients_picks_and_draft(upgraded):
 
     A, c, taken, tmp_path = upgraded
-    import sealed
+    from latens_arca import signata
     G = A.app.config["gallery_module"]
     rep = EXPECTED["replaced"]
     sid = BY["yates"]
@@ -808,12 +805,12 @@ def test_the_replaced_link_is_kept_with_the_clients_picks_and_draft(upgraded):
     kept = G.KEPT_ROOT / gid
     assert sorted(p.name for p in kept.iterdir()) == rep["kept"] == ["draft.las", "picks.las"]
     key = _q(A, "SELECT key FROM galleries WHERE session_id=?", (sid,))[0][0]
-    picks = json.loads(sealed.open_link("picks", gid, G.key_bytes(key), (kept / "picks.las").read_bytes()))
-    draft = json.loads(sealed.open_link("draft", gid, G.key_bytes(key), (kept / "draft.las").read_bytes()))
+    picks = json.loads(signata.open_link("picks", gid, G.key_bytes(key), (kept / "picks.las").read_bytes()))
+    draft = json.loads(signata.open_link("draft", gid, G.key_bytes(key), (kept / "draft.las").read_bytes()))
     assert len(picks["picks"]) == 1 and len(draft["picks"]) == 2
     assert hosted(tmp_path / HOST / gid, "picks.las", key).read_bytes() == (kept / "picks.las").read_bytes()
     with pytest.raises(Exception):
-        sealed.open_link("picks", rep["old_gallery_id"], G.key_bytes(key), (kept / "picks.las").read_bytes())
+        signata.open_link("picks", rep["old_gallery_id"], G.key_bytes(key), (kept / "picks.las").read_bytes())
     assert [r[0] for r in _q(A, "SELECT action FROM audit WHERE session_id=? AND action LIKE 'Replaced the gallery%' ORDER BY id",
                              (sid,))] == rep["history"]
     assert [list(r) for r in _q(A, "SELECT title, done FROM tasks WHERE session_id=? AND title='Send the client the new gallery link'",

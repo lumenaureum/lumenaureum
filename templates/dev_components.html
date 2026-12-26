@@ -93,7 +93,7 @@
 
 {% call ui.section('Photo list') %}
   <ul class="ui-photos"><li class="ui-photo"><span style="display:block;width:100px;height:66px;background:var(--surface-2);border-radius:4px"></span><div class="ui-photo-body">
-    <form method="post" action="{{ url_for('dev_components_post') }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="what" value="ok"><input type="hidden" name="back" value="{{ url_for('dev_components') }}"><input name="alt" placeholder="What it shows" aria-label="What the photo shows" class="ui-grow"><button class="ui-btn ui-btn-quiet">Save the description</button></form>
+    <form method="post" action="{{ url_for('dev_components_post') }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="what" value="ok"><input type="hidden" name="back" value="{{ url_for('dev_components') }}"><input name="alt" placeholder="What it shows" aria-label="What the photo shows" class="ui-grow"><button class="ui-btn ui-btn-quiet">Save description</button></form>
     <div class="ui-mute" style="font-size:12.5px">Your upload: AM_01.jpg {{ ui.chip('No description yet', 'attention') }}</div></div></li></ul>
 {% endcall %}
 
@@ -127,7 +127,7 @@
 
 
 {% call ui.dismissible(url_for('dev_components_post'), url_for('dev_components'), title='A note you can hide', id='demo-dnote') %}
-  <p>The X in the corner hides this note. Anything else the note offers stays inside it as a normal button.</p>
+  <p>The X in the corner hides this note. Any other button stays inside the note as a normal button.</p>
   <div class="ui-btnrow">{{ ui.button_link('#demo-dnote', 'Use the usual date') }}</div>
 {% endcall %}
 
@@ -149,7 +149,7 @@
     {{ ui.step_row(dict(what='Morgan owes $318.00 · invoice 2026-014 sent Mon Nov 16', detail='Balance $318.00 of $318.00 (Family session, invoice 2026-014). The photos are released on payment.',
          verb='Record payment ($318.00)', post=try_, fields=dict(what='ok'), sym='payments', more_items=[dict(verb='Waive the balance', post=try_, fields=dict(what='ok'),
          ask='Why (required)', ask_name='note_why', confirm='Waive the balance? It is written off, not paid.')]), here_) }}
-    {{ ui.step_row(dict(what='Mail QR letter once paid', wait='After payment', sym='mail', detail='The letter carries the gallery link: it goes out once the $318.00 balance is paid.'), here_) }}
+    {{ ui.step_row(dict(what='Mail the QR letter once paid', wait='After payment', sym='mail', detail='The letter carries the gallery link: it goes out once the $318.00 balance is paid.'), here_) }}
   </ul>
 {% endcall %}
 

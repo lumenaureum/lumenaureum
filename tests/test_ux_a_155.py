@@ -126,7 +126,7 @@ def test_draft_invoice_bar_puts_its_status_on_its_own_line_on_a_phone(env):
     add_line(c, sid)
     p = c.get(f"/session/{sid}/invoice", environ_base=E).get_data(as_text=True)
     assert "Issue and email it" in p and "Draft, no number yet" in p
-    assert re.search(r"@media \(max-width: 640px\).*body > \.bar > \.ui-note \{ flex: 1 1 100%; order: -1; \}", p, re.S)
+    assert re.search(r"@media \(max-width: 640px\).*body > \.bar > \.ui-note(, [^{}]+)? \{ flex: 1 1 100%; order: -1; \}", p, re.S)
 
 def test_clients_faces_share_todays_size_and_keep_their_initials_centered(env):
     A, c = env

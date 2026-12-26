@@ -10,7 +10,7 @@
   {% if st and st.newer %}Lumen Aureum {{ st.latest }} is out.{% if st.whatsnew %} {{ st.whatsnew }}{% endif %}
     {% if st.notes %}<a href="{{ st.notes }}" target="_blank" rel="noopener noreferrer">What changed</a>{% endif %}
   {% elif st %}It is the newest version.{% endif %}</p>
-  {% if news.checked %}<p class="sui-hint">Last checked {{ news.checked[:10] }}.</p>{% endif %}
+  {% if utc_day(news.checked) %}<p class="sui-hint">Last checked {{ nice(utc_day(news.checked)) }}.</p>{% endif %}
   {% if news.months %}<p>This version is {{ news.months }} months old. Check for a newer one.</p>{% endif %}
   <form method="post" action="{{ url_for('updates_check') }}"><button class="ui-btn">Check for updates</button></form>
   <p class="sui-hint">Checking downloads Lumen Aureum's signed plugin list from GitHub (or lumenaureum.org if GitHub

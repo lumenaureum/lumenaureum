@@ -95,7 +95,7 @@ def test_needs_password_and_second_factor(env):
     import auth
     import datakey
     r = start(c, current="wrong password here")
-    assert "Your current password" in r.get_data(as_text=True) and not auth.NEWKEY
+    assert "That password isn" in r.get_data(as_text=True) and not auth.NEWKEY
     r = start(c, code_="000000")
     assert "two-factor code" in r.get_data(as_text=True) and not auth.NEWKEY
     assert c.get("/security/new-master-key", environ_base=E).location.endswith("/security#master-key")

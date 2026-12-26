@@ -109,3 +109,33 @@ def test_shoot_step_keeps_imported_types_as_they_are(tmp_path, monkeypatch):
     assert fam["label"] == "Families (mine)" and fam["steps"]["booked"] == [["do", "Charge batteries", -1]]
     assert C2.SESSION_TYPES["portfolio"] == "Portfolio (mine)"
 
+def test_importing_your_own_export_keeps_the_wording_you_approved(tmp_path, monkeypatch):
+
+    A, c = install(tmp_path, "one", monkeypatch)
+    con = A.connect()
+    con.execute("INSERT INTO settings (key, value) VALUES ('agreement_text', '# Terms\nMy own terms.') "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    con.execute("INSERT INTO settings (key, value) VALUES ('vendor_text', '# Vendor\nMy vendor words.') "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    con.commit()
+    con.close()
+    for d_ in ("agreement", "vendor"):
+        c.post(f"/settings/review/{d_}", data={"back": "/settings"}, environ_base=E)
+
+    def reviews():
+        con_ = A.connect()
+        r_ = con_.execute("SELECT value FROM settings WHERE key='doc_reviews'").fetchone()
+        con_.close()
+        return {k.split(":")[0] for k in json.loads(r_[0])} if r_ else set()
+    assert {"agreement", "vendor"} <= reviews()
+    data = json.loads(c.get("/settings/export.json", environ_base=E).data)
+    upload(c, data)
+    assert {"agreement", "vendor"} <= reviews()
+    with c.session_transaction() as s:
+        assert "brings its own" not in json.dumps(s.get("import_result") or {})
+    data["settings"]["vendor_text"] = "# Vendor\nSomeone else's words."
+    upload(c, data)
+    assert "agreement" in reviews() and "vendor" not in reviews()
+    with c.session_transaction() as s:
+        assert "brings its own vendor image-sharing agreement wording" in json.dumps(s.get("import_result") or {})
+

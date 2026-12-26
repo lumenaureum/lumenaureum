@@ -66,13 +66,13 @@ def _received(A):
 
 def test_new_sessions_and_galleries_get_g_link_ids(env):
     A, c, G, host, key = env
-    import sealed
+    from latens_arca import signata
     with A.app.test_request_context():
         A.db()
         sid = A.create_session(1, "family")
         A.g.db.commit()
     gid = _q(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))[0][0]
-    assert sealed.LINK_ID.fullmatch(gid) and gid.startswith("g-") and G.is_link(gid)
+    assert signata.LINK_ID.fullmatch(gid) and gid.startswith("g-") and G.is_link(gid)
     assert "." not in gid and len(gid) == 25
     assert not G.is_link("Ab3dEf6hIj9k") and not G.is_link("s" + gid[1:])
 
@@ -121,17 +121,17 @@ def test_an_older_draft_put_back_never_shows(env):
 def test_a_purpose_for_a_link_of_another_kind_is_refused(env):
 
     A, c, G, host, key = env
-    import sealed
+    from latens_arca import signata
     env_ = seal_picks(key, GID, PICKS_A)
     other = "s" + GID[1:]
     relabeled = env_[:7] + other.encode() + env_[32:]
-    with pytest.raises(sealed.SealedError) as e:
-        sealed.check(relabeled, "picks", other)
+    with pytest.raises(signata.SealedError) as e:
+        signata.check(relabeled, "picks", other)
     assert e.value.code == "E_KIND"
     with pytest.raises(Exception):
         G.open_picks(relabeled, key, other)
-    with pytest.raises(sealed.SealedError) as e:
-        sealed.seal_link("picks", other, G.key_bytes(key), b'{"v":1}')
+    with pytest.raises(signata.SealedError) as e:
+        signata.seal_link("picks", other, G.key_bytes(key), b'{"v":1}')
     assert e.value.code == "E_KIND"
 
 def test_the_host_refuses_a_purpose_for_a_link_of_another_kind(tmp_path):
@@ -139,13 +139,13 @@ def test_the_host_refuses_a_purpose_for_a_link_of_another_kind(tmp_path):
     from helpers_tools import need_tool
     import subprocess
     php = need_tool("php")
-    import sealed
+    from latens_arca import signata
     gid = GID
-    env_ = sealed.seal_link("picks", gid, bytes(32), json.dumps({"v": 1, "id": "e" * 32, "picks": []}).encode())
+    env_ = signata.seal_link("picks", gid, bytes(32), json.dumps({"v": 1, "id": "e" * 32, "picks": []}).encode())
     other = "e" + gid[1:]
     relabeled = env_[:7] + other.encode() + env_[32:]
     script = tmp_path / "t.php"
-    script.write_text("<?php require '" + os.path.join(ROOT, "plugins", "sealed_assets", "sealed.php") + "';\n"
+    script.write_text("<?php require '" + os.path.join(os.environ["LATENS_ARCA_ASSETS"], "sealed.php") + "';\n"
                       "echo sealed_host_check(hex2bin($argv[1]), 'picks', $argv[2], null), '|',"
                       " sealed_host_check(hex2bin($argv[3]), 'picks', $argv[4], null);\n")
     out = subprocess.run([php, str(script), relabeled.hex(), other, env_.hex(), gid], capture_output=True, text=True).stdout
@@ -228,13 +228,13 @@ def test_two_sessions_never_share_a_link_id(env):
 
 def _seal_before_links(key, gid):
 
-    import sealed
+    from latens_arca import signata
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     body = json.dumps({"v": 1, "id": "0" * 32, "at": "2026-11-09T10:00:00.000Z", "picks": PICKS_A}).encode()
     g = gid.encode()
     binding = b"LAS1" + bytes([1, 1, len(g)]) + g
     nonce = bytes(12)
-    return binding + nonce + AESGCM(sealed._key(key, b"", binding)).encrypt(nonce, body, binding)
+    return binding + nonce + AESGCM(signata._key(key, b"", binding)).encrypt(nonce, body, binding)
 
 def test_the_fenced_reader_refuses_a_link_id():
 

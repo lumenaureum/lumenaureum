@@ -395,7 +395,7 @@ def test_c1_a_sent_quote_edited_after_it_went_counts_as_changed_and_book_it_wait
     assert "$100.00" in a_ and "$150.00" not in a_
     c.post(f"/session/{sid}/quick", data={"act": "book", "back": back}, environ_base=E)
     assert sql(A, "SELECT stage FROM sessions WHERE id=?", (sid,))[0][0] == "quoted"
-    assert "This quote changed since you sent it. Send the new one, or put it back." in page_of(c, back)
+    assert "This quote changed since you sent it. Send the new one, or change it back." in page_of(c, back)
     rush = sql(A, "SELECT id FROM lines WHERE label='Rush editing'")[0][0]
     c.post(f"/money/line/{rush}/delete", data={"back": back}, environ_base=E)
     assert "changed since you sent" not in page_of(c, back)

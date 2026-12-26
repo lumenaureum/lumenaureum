@@ -20,12 +20,12 @@
   {% call ui.section('Backup', id='restore-list') %}
   {% if items %}
     {% for b in items %}<label class="ui-check" style="display:flex"><input type="radio" name="source" value="{{ ('folder:' ~ b.name) if fresh else b.name }}"{{ ' checked' if loop.first }}>
-      {{ nice(b.created[:10]) if nice is defined else b.created[:10] }} {{ b.created[11:16] }} &middot; {{ b.what }} &middot; {{ '%.1f'|format(b.size / 1048576) }} MB</label>{% endfor %}
+      {{ moment(b.created) }} &middot; {{ b.what }}{% if b.was %} from {{ b.was }}{% endif %} &middot; {{ '%.1f'|format(b.size / 1048576) }} MB</label>{% endfor %}
   {% elif fresh and need_code %}<p class="ui-mute">Type the setup code beside the folder and press List the backups here to see the backups in {{ folder }}.</p>
   {% elif fresh and folder %}<p class="ui-mute">No backups in {{ folder }}. Check the folder, or choose a backup file below.</p>
   {% elif not fresh %}<p class="ui-mute">No backups on record yet. Choose a backup file below.</p>{% endif %}
   {% if asides %}{% call ui.fold('Data set aside at an earlier restore', id='restore-asides', count=asides|length, always=true) %}
-    {% for a in asides %}<label class="ui-check" style="display:flex"><input type="radio" name="source" value="aside:{{ a.stamp }}">Set aside {{ a.when }}</label>{% endfor %}
+    {% for a in asides %}<label class="ui-check" style="display:flex"><input type="radio" name="source" value="aside:{{ a.stamp }}">Set aside {{ moment(a.when) }}</label>{% endfor %}
   {% endcall %}{% endif %}
   <div class="sui-field" style="margin-top:8px"><label class="l" for="r-file">Or a backup file from this computer{{ help("A .age file from your backup folder, copied here. A file chosen here is used instead of the list. A file the app has no record of can't be told apart from one someone else made, so it is restored only after a warning.") }}</label>
     <input type="file" id="r-file" name="file" accept=".age" style="width:auto"></div>
@@ -44,6 +44,7 @@
 {{ ui.page_head('Restore this backup?', sub='From ' ~ p.label ~ '.') }}
 {% if err %}<p class="ui-note ui-note-error" role="alert" id="restore-err">{{ err }}</p>{% endif %}
 {% if p.checked %}<p class="ui-note" id="restore-checked">{{ ui.chip('Checked', 'done') }} It opened with your master key, and it is the file the app made: its fingerprint matches the one recorded then.</p>
+{% elif p.aside %}<p class="ui-note" id="restore-from-aside">It opened with your master key. It is the copy in the set-aside folder in your data folder, which the app made at an earlier restore. No fingerprint is kept for that folder, so check the dates below.</p>
 {% else %}<p class="ui-note ui-note-error" id="restore-unchecked">{{ unchecked_words }}</p>{% endif %}
 {% call ui.section('What changes', id='restore-changes') %}
 <table class="data" style="width:100%"><thead><tr><th></th>{% if p.now %}<th>Now</th>{% endif %}<th>In the backup</th></tr></thead><tbody>
@@ -51,20 +52,37 @@
   <tr><td>{{ words }}</td>{% if p.now %}<td>{{ p.now[k] if p.now[k] not in (none, '') else '-' }}</td>{% endif %}<td>{{ p.then[k] if p.then[k] not in (none, '') else '-' }}</td></tr>{% endfor %}
 </tbody></table>
 <ul class="restore-notes">
-  {% if p.down %}<li>{{ p.down|length }} galler{{ 'y' if p.down|length == 1 else 'ies' }} online now {{ 'is' if p.down|length == 1 else 'are' }} not online in the backup. The app takes {{ 'it' if p.down|length == 1 else 'them' }} down from the web host at the next gallery check, and Today lists {{ 'it' if p.down|length == 1 else 'them' }} until then.</li>{% endif %}
+  
+  {% if p.went_back %}<li id="restore-went-back"><b>To go back to {{ p.went_back }}, stop Lumen Aureum after the restore and start {{ p.went_back }} on this data, before you sign in.</b> Signing in to this version runs the update again.</li>{% endif %}
+  {% if p.test_build %}<li id="restore-test-build"><b>This backup holds the data of a 2.0 test build that also calls itself {{ p.test_build.says }}</b> (database layout {{ p.test_build.layout }}){% if p.test_build.came %}. That build was an update from {{ p.test_build.came }}{% endif %}. It takes you back to that test build. The released {{ p.test_build.says }} can't open it.</li>{% endif %}
+  {% if p.updated_already %}<li id="restore-updated-already"><b>This backup can't take you back to {{ p.updated_already }}.</b> Its data was already changed by {{ p.updated_by or 'a later version' }}, which {{ p.updated_already }} can't open. To go back, choose an earlier one named Before the update from {{ p.updated_already }}.</li>{% endif %}
+  
+  {% if p.new_inq %}<li id="restore-new-inquiries">{{ p.new_inq }} website inquir{{ 'y' if p.new_inq == 1 else 'ies' }} came in after this backup and {{ 'is' if p.new_inq == 1 else 'are' }} not in it. The web host no longer holds {{ 'it' if p.new_inq == 1 else 'them' }}, so after the restore {{ 'it is' if p.new_inq == 1 else 'they are' }} only in the data set aside. Write down who sent {{ 'it' if p.new_inq == 1 else 'them' }} before you restore.</li>{% endif %}
+  {% if p.new_orders %}<li id="restore-new-orders">{{ p.new_orders }} print order{{ '' if p.new_orders == 1 else 's' }} came in after this backup and {{ 'is' if p.new_orders == 1 else 'are' }} not in it. The web host no longer holds {{ 'it' if p.new_orders == 1 else 'them' }}, so after the restore {{ 'it is' if p.new_orders == 1 else 'they are' }} only in the data set aside. Write down who ordered what before you restore.</li>{% endif %}
+  
+  {% if p.new_signed or p.new_links %}<li id="restore-new-signed">{% if p.new_signed %}{{ p.new_signed }} document{{ ' was' if p.new_signed == 1 else 's were' }} signed online after this backup. Download the signed cop{{ 'y' if p.new_signed == 1 else 'ies' }} before you restore. {% endif %}{% if p.new_links %}Signing links shared after this backup stay online, but the restored studio won't collect what is signed there. Note who has one, and send them a new link after the restore.{% endif %}</li>{% endif %}
+  
+  {% set own_ = (p.missing or 0) - (p.missing_mirrored or 0) %}
+  {% if own_ > 0 %}<li id="restore-photos-missing"><b>The photos are not in this backup.</b> {{ own_ }} uploaded photo{{ '' if own_ == 1 else 's' }} {{ 'is' if own_ == 1 else 'are' }} not on this machine. Copy the photos folder from the old machine into {{ photos_root }} here, before or after the restore. Until then {{ 'it shows' if own_ == 1 else 'they show' }} as missing, and Alerts lists the sessions. After the restore, the app also looks for them in your backup locations and brings back what is there.</li>{% endif %}
+  {% if p.missing_mirrored %}<li id="restore-photos-mirror">{{ p.missing_mirrored }} uploaded photo{{ '' if p.missing_mirrored == 1 else 's' }} {{ 'is' if p.missing_mirrored == 1 else 'are' }} not on this machine yet. {{ 'It comes' if p.missing_mirrored == 1 else 'They come' }} back from the copy on your backup location on {{ 'its' if p.missing_mirrored == 1 else 'their' }} own, once the restored studio can reach it.</li>{% endif %}
+  {% if p.down %}<li>{{ p.down|length }} galler{{ 'y' if p.down|length == 1 else 'ies' }} online now {{ 'is' if p.down|length == 1 else 'are' }} not online in the backup. The app takes {{ 'it' if p.down|length == 1 else 'them' }} down from the web host at the next gallery check, and you'll see {{ 'it' if p.down|length == 1 else 'them' }} on your Today page until then.</li>{% endif %}
   {% if p.marked %}<li>{{ p.marked|length }} galler{{ 'y' if p.marked|length == 1 else 'ies' }} the backup has online {{ 'was' if p.marked|length == 1 else 'were' }} taken down since. {{ 'It shows' if p.marked|length == 1 else 'They show' }} as taken down, with Put back online.</li>{% endif %}
   {% if p.gone_photos %}<li>{{ p.gone_photos }} uploaded photo{{ '' if p.gone_photos == 1 else 's' }} added since {{ 'is' if p.gone_photos == 1 else 'are' }} not in the backup. {{ 'It stays' if p.gone_photos == 1 else 'They stay' }} in the photos folder for 30 days.{{ help("The command line's recover-photos opens them into a folder with your master key (docs/operations.md, Restoring a backup).") }}</li>{% endif %}
   {% if p.gone_other %}<li>{{ p.gone_other }} equipment receipt{{ '' if p.gone_other == 1 else 's' }} added since {{ 'is' if p.gone_other == 1 else 'are' }} not in the backup. {{ 'It stays' if p.gone_other == 1 else 'They stay' }} in the photos folder for 30 days.{{ help("The command line's recover-photos opens them into a folder with your master key, like photos (docs/operations.md, Restoring a backup).") }}</li>{% endif %}
-  {% if p.now %}<li>Clients and sessions you deleted since the backup stay deleted, and invoice and client numbers carry on from the highest used.</li>{% endif %}
+  {% if p.now %}<li>Clients and sessions you deleted since the backup stay deleted, and invoice and client numbers continue from the highest used.</li>{% endif %}
   {% if p.faces == 'restored' %}<li>The face photos come back from the backup too.{% if p.now %} The face photos here now are set aside with the rest.{% endif %}</li>
   {% elif p.faces == 'upload' %}<li>No face photos file was chosen, so the face photos are not restored. The face photos here stay as they are.</li>
   {% elif p.faces == 'upload-unopened' %}<li>The face photos file you chose did not open as face photos sealed to this master key, so the face photos are not restored. The face photos here stay as they are.</li>
+  {% elif p.faces == 'refused' %}<li id="restore-faces-refused">This backup's face photos file has something else in it. Lumen Aureum didn't make it, so it won't be used. The face photos here stay as they are. Find out who can write to your backup folder.</li>
   {% elif p.faces == 'unopened' %}<li>The face photos file made with this backup could not be opened. The face photos here stay as they are.</li>
   {% elif p.now %}<li>No face photos file was made with this backup. The face photos here stay as they are.</li>{% endif %}
   {% if p.older_key %}<li>This backup is sealed to an earlier master key, the one you typed. After the restore it is the studio's master key again. If you replaced it because it was lost or seen, replace it again in Settings, Security.</li>{% endif %}
-  {% if p.rotate %}<li>Your master key was replaced and the data key is not rotated yet. The restored studio still asks you to rotate it.</li>{% endif %}
+  
+  {% if p.other_key %}<li id="restore-other-key">{% if p.aside %}<b>This copy has a different data key from the one your studio uses now.</b> The restore brings that key back, with the password that opened it then.{% else %}<b>Your studio's data key was changed after this backup was made.</b> The restore brings the earlier key back, with the password you had then.{% endif %} If someone may have seen a password, a key, or a copy of your data from that time, they could open the restored studio with it. So after the restore, Settings, Security asks you to rotate the data key, with the steps.</li>
+  {% if p.relink %}<li id="restore-relink">{{ p.relink }} uploaded photo{{ '' if p.relink == 1 else 's' }} got {{ 'a new key' if p.relink == 1 else 'new keys' }} since, so {{ 'it does' if p.relink == 1 else 'they do' }} not open right after the restore. Nothing is lost: the first of those steps puts the right key{{ '' if p.relink == 1 else 's' }} back, with your master key.</li>{% endif %}{% endif %}
+  {% if p.rotate and not p.other_key %}<li>Your master key was replaced and the data key is not rotated yet. The restored studio still asks you to rotate it.</li>{% endif %}
   {% if p.waiting %}<li>The backup was made while a new master key was waiting to take effect. That wait is not carried over. Ask for a new key again if you still need one.</li>{% endif %}
-  {% if p.now %}<li>The data here now is set aside in {{ data_dir }}/set-aside for 30 days, then removed. Today says so a few days before. You can come back to it the same way until then.</li>{% endif %}
+  {% if p.now %}<li>The data here now is set aside in {{ data_dir }}/set-aside for 30 days, then removed. You'll get a reminder a few days before. You can come back to it the same way until then.</li>{% endif %}
   <li>Lumen Aureum then restarts. Sign in with the password you had when the backup was made.</li>
 </ul>
 {% endcall %}
@@ -81,9 +99,11 @@
 
 {% elif step == 'done' %}
 {{ ui.page_head('Restored', sub='Lumen Aureum is restarting with ' ~ label ~ '.') }}
-{% if where %}<p class="ui-note" id="restore-aside">The data from before is set aside in {{ where }}. Nothing was deleted. Lumen Aureum removes it after 30 days, and Today says so a few days before.</p>{% endif %}
+{% if where %}<p class="ui-note" id="restore-aside">The data from before is set aside in {{ where }}. Nothing was deleted. Lumen Aureum removes it after 30 days, and you'll get a reminder a few days before.</p>{% endif %}
+{% if went_back %}<p class="ui-note ui-note-error" id="restore-went-back-done"><b>Going back to {{ went_back }}?</b> Stop Lumen Aureum now and start {{ went_back }} on this data, before you sign in. Signing in here runs the update again.</p>{% endif %}
 <p>{% if same %}Sign in with your password, as before.{% else %}Sign in with the password you had when the backup was made. Forgot it? Your master key sets a new one on the sign-in page.{% endif %}</p>
 <div class="ui-btnrow" style="margin-top:12px">{{ ui.button_link(url_for('login'), 'Sign in to the restored studio', kind='primary') }}</div>
+{% set restart_words = '' if same else 'Sign in with the password you had when the backup was made.' %}{% include "_restarting.html" %}
 {% endif %}
 </div>
 {% endblock %}

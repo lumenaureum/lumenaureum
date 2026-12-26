@@ -1,7 +1,9 @@
 from datetime import date
 
 from flask import abort, current_app, url_for
+from latens_arca import absoluta
 
+NETWORK = []
 STAGES = ("shot", "delivered", "closed")
 STEP = "QR letter mailed"
 FILES_STEP = "Files delivered"
@@ -187,71 +189,32 @@ def register(ctx):
         when = f" on {long_date(s['shoot_date'])}" if s["shoot_date"] else ""
         name_ = {"one": "sealed-file-letter", "link": "sealed-file-letter-1-link",
                  "pass": "sealed-file-letter-2-passphrase"}[which]
-        return pdf(SEALED_LETTER, f"{name_}-{slug(s)}.pdf", studio=studio(), which=which, CLOUD=SEALED_CLOUD,
+
+        studio_ = studio() or (setting("business_name") or "").strip()
+        return pdf(SEALED_LETTER, f"{name_}-{slug(s)}.pdf", which=which, CLOUD=SEALED_CLOUD,
+                   studio="" if studio_ == (setting("photographer_name") or "").strip() else studio_,
                    made=long_date(st["made_at"]) if st.get("made_at") else "",
-                   photographer=setting("photographer_name"), draft=not word or not (s["address"] or "").strip(),
-                   word=word, word_lines=word_lines(word or " ".join(["xxxx"] * arca_session.arca.ARCA_WORDS)), lines=lines, today=date.today().strftime("%B %-d, %Y"), greeting=greeting(s, adults),
+
+                   photographer=setting("photographer_name"),
+                   draft=not word or (st["route"] == arca_session.COLLECT and not (s["address"] or "").strip()),
+                   word=word, word_lines=word_lines(word or " ".join(["xxxx"] * absoluta.WORDS)), lines=lines, today=date.today().strftime("%B %-d, %Y"), greeting=greeting(s, adults),
                    who=who_shot(s, subjects, adults), when=when, drive=st["route"] != arca_session.COLLECT, link=link,
                    qr=qr_svg(link) if link else None, parts=[dict(p, file=arca_session.part_file_name(p["part"], p["parts"]),
-                   groups=arca_session.arca.fp_groups(p["fingerprint"]), short=arca_session.arca.fp_short(p["fingerprint"]))
+                   groups=absoluta.fp_groups(p["fingerprint"]), short=absoluta.fp_short(p["fingerprint"]))
                                                             for p in st["parts"]],
                    contact=setting("business_email") or "", logo=__import__("app").logo_src(),
                    credit="" if setting("credit_off") == "1" else ctx.C.CREDIT)
 
     @app.get("/letters/<int:sid>/print-release.pdf", endpoint="letter_release")
     def letter_release(sid):
-        s, subjects, adults = load(sid)
-        name_studio, photographer = studio(), setting("photographer_name")
-        owner = photographer or name_studio
-        realestate = ctx.licensed(sid) or bool(s["event_id"])
 
-        places = ctx.C.TYPE_KIND.get(s["type"]) == "property"
-        kind = ctx.C.doc_label(s["type"])
-        picks = ctx.C.MARKETING_PICKS
-        if s["portfolio_no"]:
-            favorites = "I will not show any photo from this session in my portfolio, on my website, on social media, or anywhere else."
-            portfolio = favorites
-        else:
-            favorites = (ctx.C.portfolio_choice(picks) + " This permission continues after this transfer. I show no other photo"
-                         " from your session anywhere.")
-            portfolio = ctx.C.portfolio_choice(picks) + " I show no other photo from your session anywhere."
-        portfolio = portfolio if not places else \
-            "I may show these photos in my portfolio and on my website, never with private details."
-        facts = [("Client" if realestate else "Family", s["household"])] + ([] if places else [
-                 ("Photographed", oxford([p["name"] for p in subjects]) or "-")]) + [
-                 ("Session", kind + (f", {full_date(s['shoot_date'])}" if s["shoot_date"] else "")),
-                 ("Photographer", f"{photographer}, {name_studio}" if photographer and name_studio else owner)]
-        import wording
-        core = __import__("app")
-        doc = "license" if realestate else "transfer"
-        ag = core.agreement_ctx(sid) if realestate else {}
-        values = {"PHOTOGRAPHER": owner,
-                  "FAVORITES": favorites,
-                  "WHAT THE LICENSE COVERS": ctx.C.fill(s["type"], "license_use"),
-                  "LICENSE SCOPE": ag.get("lic_scope", ""), "PORTFOLIO": portfolio,
-                  "OTHER USES": ((ctx.C.MLS_SENTENCE + " " if ctx.C.is_place(s["type"]) else "")
-                                 + "Anyone else who wants to use the photos needs their own license from me." if places else
-                                 "The people photographed share this license. Anything else, such as selling the photos or"
-                                 + (" using them to advertise a business," if ctx.C.fill(s["type"], "license_use")
-                                    == ctx.C.DEFAULT_POLICY["license_use"] else " licensing them to others,")
-                                 + " needs my written permission."),
-                  "PRINT RELEASE": ("" if places else f"This is a print release: any print lab may print these photos for"
-                                                      f" {s['household']} and the people photographed.")}
-        sections = wording.sections(core.own_wording(doc, s["type"]), values)
-        if s["event_id"]:
-            ev_ = core.q("SELECT * FROM events WHERE id=?", (s["event_id"],), one=True)
-            rights_ = core.event_rights_text(s["event_id"]) or (
-                ctx.C.EVENT_RIGHTS_PEOPLE["families"] if ev_ and core.event_nouns(ev_)[0] == "person" else
-                "I keep the copyright in the event photos. Each family receives a permanent personal license to its own"
-                " photos and to group photos that include its child.")
-            sections = [("Your photos", rights_), ("Printing", values["PRINT RELEASE"] or
-                         f"This is a print release: any print lab may print these photos for {s['household']}.")]
-        return pdf(TRANSFER, f"{'photo-license' if realestate else 'copyright-transfer'}-{slug(s)}.pdf",
-                   head=(name_studio or photographer).upper(), title="Photo License" if realestate else "Copyright Transfer",
-                   facts=facts, sections=sections, photographer=photographer,
-                   contacts=[n_ + (f", for {core.company_of(s['household_id'])}" if core.company_of(s["household_id"]) else "")
-                             for n_ in (core.agreement_signers(core.plan_head(sid))[1] or [adults[0]["name"] if adults else ""])],
-                   draft=not core.doc_reviewed(doc, s["type"]))
+        from flask import render_template
+        s, _, _ = load(sid)
+        lt = ctx.copyright_letter(sid)
+        realestate = lt["doc"] == "license"
+        return ctx.html_pdf(render_template("copyright_letter.html", **{k_: lt[k_] for k_ in (
+            "head", "title", "facts", "sections", "photographer", "contacts", "draft")}),
+            f"{'photo-license' if realestate else 'copyright-transfer'}-{slug(s)}.pdf")
 
     @app.get("/letters/<int:sid>/sd-labels.pdf", endpoint="letter_labels")
     def letter_labels(sid):
@@ -313,8 +276,20 @@ def register(ctx):
                     deliver=dict(sid=s["id"], step="sd_shipped", mail=draft, codeword=cw_, usual=key_,
                                  online=bool(gallery_link(s["id"])), card=card_))
 
+    def sealed_row(s):
+
+        import arca_session
+        new_ = next(iter(arca_session.sets(__import__("app").db(), s["id"])), None)
+        page = url_for("sealed_file_page", sid=s["id"])
+        row = dict(what=f"Get the photos to {client_first(s)}", note="By sealed file", close=dict(sid=s["id"], step="sd_shipped"))
+        if new_ and new_["state"] in ("delivered", "collected"):
+            return dict(row, verb="Mark delivered", post=url_for("quick", sid=s["id"]), fields=dict(act="mark", field="sd_shipped"))
+        return dict(row, verb="Open the sealed file" if new_ and new_["live"] else "Make a sealed file", href=page)
+
     def step_action(label, s):
 
+        if label == FILES_STEP and not s["sd_shipped"] and s["delivery"]:
+            return sealed_row(s)
         if label == FILES_STEP and not s["sd_shipped"] and ctx.C.delivery_method(s["type"], s["delivery_method"]) != "link":
             return files_row(s)
         if label != STEP or s["letter_mailed"]:
@@ -383,27 +358,6 @@ body { margin: 0; font: 12.5pt/17.5pt "Times New Roman", Times, serif; color: #0
   <div class="sig">{% if photographer %}{{ photographer }}{% endif %}{% if studio %}<i>{{ studio }}</i>{% endif %}</div>
 {% if credit %}<p class="sans" style="margin-top:18pt;text-align:center;font-size:8pt;color:#8a8478">{{ credit }}</p>{% endif %}
 </div></body></html>"""
-
-TRANSFER = """<!doctype html><html><head><meta charset="utf-8"><style>
-@page { size: Letter; margin: 0.85in 1in 0.8in; }
-body { margin: 0; font: 11.5pt/15.5pt "Times New Roman", Times, serif; color: #000; }
-.head { font: bold 10pt Helvetica, Arial, sans-serif; }
-h1 { font: bold 22pt "Times New Roman", Times, serif; margin: 10pt 0 6pt; padding-bottom: 6pt; border-bottom: 0.6pt solid #000; }
-table { border-collapse: collapse; margin: 6pt 0 10pt; } td { padding: 2pt 0; vertical-align: top; }
-td.k { width: 1.4in; font: 9.5pt Helvetica, Arial, sans-serif; color: #595959; text-transform: uppercase; padding-top: 3pt; }
-h2 { font: bold 10.5pt/14pt Helvetica, Arial, sans-serif; margin: 10pt 0 3pt; } p { margin: 0; }
-.sig { display: flex; gap: 0.6in; margin-top: 40pt; } .sig div { flex: 1; display: flex; gap: 0.15in; }
-.sig span { white-space: nowrap; border-top: 0.6pt solid #000; padding-top: 3pt; font: 8.5pt Helvetica, Arial, sans-serif; color: #595959; text-transform: uppercase; }
-.sig span.l { flex: 1; } .sig span.d { width: 0.85in; }
-.draftline { font: bold 9pt Helvetica, Arial, sans-serif; color: #8a5a6b; border: 1pt dashed #b86f86; padding: 4pt 8pt; margin-bottom: 10pt; }
-</style></head><body>
-{% if draft %}<div class="draftline"><b>SAMPLE wording, not yet reviewed by you.</b> Once signed, this may be binding on you and your client. Read every line and make it fit your business and where you work before you use it.</div>{% endif %}
-<div class="head">{{ head }}</div><h1>{{ title }}</h1>
-<table>{% for k, v in facts %}<tr><td class="k">{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</table>
-{% for h, t in sections %}<h2>{{ h }}</h2><p>{{ t }}</p>{% endfor %}
-<div class="sig"><div><span class="l">Photographer{% if photographer %}&nbsp; {{ photographer }}{% endif %}</span><span class="d">Date</span></div>
-{% for contact in contacts or [''] %}<div><span class="l">Client{% if contact %}&nbsp; {{ contact }}{% endif %}</span><span class="d">Date</span></div>{% endfor %}</div>
-</body></html>"""
 
 CARD_LETTER = """<!doctype html><html><head><meta charset="utf-8"><style>
 @page { size: Letter; margin: 0; }
@@ -487,7 +441,7 @@ body { margin: 0; font: 11.5pt/15pt "Times New Roman", Times, serif; color: #000
 {% if logo %}<div class="abs logo"><img src="{{ logo }}" alt=""></div>{% endif %}
 <div class="abs ret"><b>{{ (studio or photographer)|upper }}</b>{% if photographer and studio %}<span>{{ photographer }}</span>{% endif %}</div>
 {% if draft %}<div class="abs draft">DRAFT{% if not word %}: no passphrase{% endif %}</div>{% elif which in ('link', 'pass') %}<div class="abs draft">LETTER {{ '1 OF 2' if which == 'link' else '2 OF 2' }}</div>{% endif %}
-<div class="abs to">{% for ln in lines %}{{ ln }}<br>{% endfor %}{% if lines|length == 1 %}<i>No mailing address on file</i>{% endif %}</div>
+<div class="abs to">{% for ln in lines %}{{ ln }}<br>{% endfor %}{% if lines|length == 1 and not drive %}<i>No mailing address on file</i>{% endif %}</div>
 <div class="abs date">{{ today }}</div>
 {% if credit %}<div class="abs sans credit">{{ credit }}</div>{% endif %}
 <div class="body">
@@ -497,7 +451,7 @@ body { margin: 0; font: 11.5pt/15pt "Times New Roman", Times, serif; color: #000
   <div class="word">{% for ln in word_lines %}{{ ln }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
   <p>Type it when the sealed file asks for its passphrase. Don't keep this letter with the one that has the link: kept apart, either one alone is useless to anyone else.</p>
   {% else %}
-  <p>Thank you for letting me photograph {{ who }}{{ when }}. Your photos are ready, sealed in {{ 'a file' if parts|length == 1 else parts|length ~ ' files' }} that only {{ "your passphrase" if which == 'link' else "this letter's passphrase" }} opens. You need a Windows or Mac computer: a phone or tablet can't open {{ 'it' if parts|length == 1 else 'them' }}.</p>
+  <p>Thank you for letting me photograph {{ who }}{{ when }}. Your photos are ready, sealed in {{ 'a file' if parts|length == 1 else parts|length ~ ' files' }} that only {{ "your passphrase" if which == 'link' else "this letter's passphrase" }} opens. Open {{ 'it' if parts|length == 1 else 'them' }} on a Windows or Mac computer. Most phones and tablets can't open {{ 'it' if parts|length == 1 else 'them' }}.</p>
   {% if which == 'link' %}<p>Your passphrase arrives separately, in its own letter.</p>{% endif %}
   {% if drive %}
   <ol>
@@ -527,9 +481,9 @@ body { margin: 0; font: 11.5pt/15pt "Times New Roman", Times, serif; color: #000
   {% endif %}
   <div class="why">
   <p class="h">Why your photos come this way</p>
-  <p>Your photos never sit on a website. They travel as one sealed file that only {{ "your passphrase" if which == 'link' else "this letter's passphrase" }} can open, and it opens only on your own computer. Not even the company that hosts our website can see them.</p>
-  <p>The letter and the file reach you separately, so either one alone is useless to anyone else. The fingerprint below lets you confirm the file came from us, unchanged. {% if drive %}The drive came to you directly, so there was nothing online to intercept.{% else %}And because the file can be collected only once, you would know if anyone else ever tried.{% endif %}</p>
-  <p>It takes a few extra minutes. In return, you can be confident your memories are protected, and yours alone. We deliver them with Lumen Aureum, software built on the idea that keeping photos private should be the normal way of doing things, not an extra.</p>
+  <p>Your photos never sit on a website. They travel as {{ 'one sealed file' if parts|length == 1 else 'sealed files' }} that only {{ "your passphrase" if which == 'link' else "this letter's passphrase" }} can open, and {{ 'it opens' if parts|length == 1 else 'they open' }} only on your own computer. Even the company that hosts our website can't see them.</p>
+  <p>{% if drive or which == 'link' %}The letter and the file reach you separately, so either one alone is useless to anyone else.{% else %}Without the passphrase in this letter, the file can't be opened.{% endif %} The fingerprint below lets you confirm the file came from us, unchanged. {% if drive %}The drive came to you directly, so there was nothing online to intercept.{% else %}And because the file can be collected only once, you would know if anyone else ever tried.{% endif %}</p>
+  <p>It takes a few extra minutes. We deliver your photos with Lumen Aureum.</p>
   </div>
   <div class="check">
   <p class="h">Check your file</p>

@@ -343,7 +343,7 @@ def test_a_plugin_file_too_large_says_the_plugin_is_too_large(tmp_path, monkeypa
     assert "That plugin is larger than a plugin can be" in t and "Back to Plugins" in t
     r = c.post("/contact/new", data={"notes": "x" * 2048, "photo": (io.BytesIO(b"x" * 4096), "big.jpg")},
                content_type="multipart/form-data", environ_base=E)
-    assert r.status_code == 413 and "larger than the studio takes" in text(r)
+    assert r.status_code == 413 and "over the 40 MB limit" in text(r)
 
 def test_an_over_long_field_gets_a_page_of_the_apps_own(tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)
@@ -405,9 +405,15 @@ def test_restart_now_shows_only_when_a_restart_is_needed_and_restarts(tmp_path, 
     r = c.post("/settings/restart", headers={"Sec-Fetch-Site": "cross-site"}, environ_base=E)
     assert r.status_code == 403 and not asked
     r = c.post("/settings/restart", environ_base=E)
-    assert r.status_code == 302 and asked == [1] and "The studio restarts now" in notice(c)
+    assert r.status_code == 302 and asked == [1] and "Lumen Aureum restarts now" in notice(c)
+
+    page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
+    assert page.count('id="la-restart"') == 1 and "Restarting Lumen Aureum" in page and 'data-health="/healthz"' in page
+    assert 'data-signin="/login?next=/settings/plugins"' in page and "Go to sign in" in page \
+        and "Lumen Aureum isn't back yet." in page
+    assert 'id="la-restart"' not in c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
     con = A.connect()
-    assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == "Restarted the studio"
+    assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == "Restarted Lumen Aureum"
     con.close()
     monkeypatch.setattr(P, "can_restart", lambda: False)
     assert 'id="restart-now"' not in c.get("/settings/plugins", environ_base=E).get_data(as_text=True)

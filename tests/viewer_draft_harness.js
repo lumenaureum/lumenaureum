@@ -4,7 +4,7 @@ const LSO = require("./ls_open.js");
 const html = fs.readFileSync(process.argv[2], "utf8");
 const src = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const subtle = globalThis.crypto.subtle;
-const LAS = new Function(fs.readFileSync(require("path").join(__dirname, "..", "plugins", "sealed_assets", "sealed.js"), "utf8")
+const LAS = new Function(fs.readFileSync(require("path").join(process.env.LATENS_ARCA_ASSETS, "sealed.js"), "utf8")
   + "\nreturn LAS;")();
 const GID = "g-galXYZAAAAAAAAAAAAAAAAA";
 

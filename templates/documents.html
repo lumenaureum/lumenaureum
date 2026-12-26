@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}
+{% block title %}Documents - Lumen Aureum{% endblock %}
+
+{% block body %}
+<div class="ui-page" data-ui-layout="documents">
+{{ ui.page_head('Documents', kicker='Studio documents') }}
+{% macro doc_row(d_) -%}
+{{ ui.list_row(url_for('sdoc_page', did=d_.id), d_.title ~ (' - ' ~ d_.who if d_.who else ''),
+   [d_.session, ('Added ' ~ nice(d_.created)) if d_.created else '']|select|join(', '),
+   ui.chip(('signed ' ~ nice(d_.signed)) if d_.status == 'signed' else ('sent ' ~ nice(d_.sent)) if d_.sent else 'not sent', 'done' if d_.status == 'signed' else 'neutral')) }}
+{%- endmacro %}
+{% call ui.section('Not tied to a session', id='standalone') %}
+  {% for d_ in alone %}{{ doc_row(d_) }}{% else %}<p class="ui-mute">{{ 'None.' if n_papers or on_sessions else 'None yet.' }}</p>{% endfor %}
+{% endcall %}
+{% if n_papers %}<p class="ui-mute" id="session-papers">Agreements and releases ({{ n_papers }}) are kept with their session. Open the session from {{ ui.go(url_for('clients'), 'Clients') }}, then More..., Paperwork. Or type the client's name and "agreement" in Search.</p>{% endif %}
+{% if on_sessions %}{% call ui.section('On sessions', id='on-sessions') %}
+  {% for d_ in on_sessions %}{{ doc_row(d_) }}{% endfor %}
+{% endcall %}{% endif %}
+{% call ui.section('New document', id='new-document') %}
+  <form method="post" action="{{ url_for('sdoc_new') }}" class="ui-form-row">
+    <label><span class="ui-label">Kind</span><select name="kind">{% for group_, opts_ in choices %}<optgroup label="{{ group_ }}">{% for val_, lab_ in opts_ %}<option value="{{ val_ }}">{{ lab_ }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+    <button class="ui-btn ui-btn-primary">Add the document</button></form>
+{% endcall %}
+</div>
+{% endblock %}
+

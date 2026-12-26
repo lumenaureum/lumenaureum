@@ -26,6 +26,7 @@ from pathlib import Path
 
 os.environ["LA_SAMPLE_TOOL_RAN"] = "1"           # the tests see whether any of it ran (conftest restores the environment)
 
+
 def register(ctx):
     os.environ["LA_SAMPLE_TOOL_REGISTERED"] = "1"
     note = (Path(__file__).with_name("sample_tool_assets") / "note.txt").read_text()
@@ -62,12 +63,14 @@ def use_test_keys(monkeypatch, P=None):
     return P
 
 def build(key=KEY, name=NAME, version="1.0.0", min_app="1.0", files=None, sign=True, after=None, package=None,
-          extra=None, mlkey=MLKEY):
+          extra=None, mlkey=MLKEY, title=None):
 
     import plugin_install as P
     files = dict(FILES if files is None else files)
     entries = [dict(path=p, size=len(b), sha256=hashlib.sha256(b).hexdigest()) for p, b in sorted(files.items())]
     m = dict(format=P.FORMAT, name=name, version=version, min_app=min_app, files=entries)
+    if title is not None:
+        m["title"] = title
     if sign == "ed":
         m["signature"] = base64.b64encode(key.sign(P.signed_bytes(m))).decode()
     elif sign:
@@ -182,6 +185,62 @@ def test_the_signed_bytes_are_pinned(keyed):
     assert P.verify_package(data)[0]["name"] == NAME
     spaced = json.dumps(m, indent=4).encode()
     assert P.parse_manifest(spaced)["signature_mldsa87"] == m["signature_mldsa87"]
+
+def test_a_display_name_is_signed_with_the_rest(keyed):
+
+    P = keyed
+    files = [dict(path="a.py", size=1, sha256="a" * 64)]
+    lines = f"{'a' * 64} 1 a.py\n"
+    want = (f"lumenaureum-plugin/1\nname x1\nversion 1.2.3\nmin_app 2.0\ntitle Caf\u00e9 helper\nfiles "
+            f"{hashlib.sha256(lines.encode()).hexdigest()}\n").encode("utf-8")
+    assert P.signed_bytes(dict(name="x1", version="1.2.3", min_app="2.0", title="Caf\u00e9 helper", files=files)) == want
+    m, data = build(title="Studio helper")
+    got = P.verify_package(data)[0]
+    assert got["title"] == "Studio helper" and P.display_name(got) == "Studio helper"
+    assert P.display_name(P.verify_package(build()[1])[0]) == NAME
+    for after in (lambda m: m.update(title="Something else"), lambda m: m.pop("title")):
+        with pytest.raises(P.Refused):
+            P.verify_package(build(title="Studio helper", after=after)[1])
+    with pytest.raises(P.Refused):
+        P.verify_package(build(after=lambda m: m.update(title="Studio helper"))[1])
+    for bad in ("", " Studio", "Studio  helper", "Studio\nhelper", "x" * 61, 5, ["Studio"]):
+        with pytest.raises(P.Refused):
+            P.parse_manifest(json.dumps(dict(m, title=bad)).encode())
+
+def test_a_plugin_shows_by_its_display_name_from_the_add_on(keyed, tmp_path, monkeypatch):
+
+    A, c = studio(tmp_path, monkeypatch)
+    _m, data = build(title="Studio helper")
+    add_file(A, c, data)
+    assert notice(c).startswith("Added Studio helper 1.0.0. It stays off until you turn it on.")
+    page = c.get("/settings/plugins?tab=installed", environ_base=E).get_data(as_text=True)
+    added = text(c.get("/settings/plugins?tab=installed", environ_base=E)).split("Added", 1)[1]
+    assert "Studio helper" in added and "Remove Studio helper" in page and f"Remove {NAME}" not in page
+    con = A.connect()
+    assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == \
+        "Added the plugin Studio helper 1.0.0, from a file"
+    con.close()
+
+    A, c = studio(tmp_path, monkeypatch)
+    assert NAME in A.ADDED_OFF and "LA_SAMPLE_TOOL_RAN" not in os.environ
+    assert "Studio helper" in text(c.get("/settings/plugins?tab=installed", environ_base=E))
+    c.post("/settings/plugins", data={"name": NAME, "turn": "on"}, environ_base=E)
+    assert notice(c).startswith("Turned Studio helper on.")
+    con = A.connect()
+    assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == "Turned Studio helper on"
+    con.close()
+
+    A, c = studio(tmp_path, monkeypatch)
+    assert NAME in A.LOADED and not A.PLUGIN_ERRORS
+    assert "Studio helper" in text(c.get("/settings/plugins?tab=installed", environ_base=E))
+    about = " ".join(c.get("/about", environ_base=E).get_data(as_text=True).split())
+    assert "Added plugins signed by Lumen Aureum: Studio helper. They run inside the app with the same access it has." in about
+    assert "WARNING" not in about
+    c.post("/settings/plugins/remove", data=dict(confirm(A), name=NAME), environ_base=E)
+    assert notice(c).startswith("Removed Studio helper.")
+    con = A.connect()
+    assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == "Removed the plugin Studio helper"
+    con.close()
 
 @pytest.mark.parametrize("case", ["bad_hash", "bad_signature", "unsigned", "wrong_key", "extra_file", "missing_file",
                                   "traversal", "symlink", "outside_assets"])
@@ -419,16 +478,16 @@ def test_a_dripping_server_is_cut_off_by_the_overall_deadline(keyed, tmp_path, m
 def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove(keyed, tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)
     page = text(c.get("/settings/plugins", environ_base=E)) + text(c.get("/settings/plugins?tab=installed", environ_base=E))
-    assert "Add from a link" in page and "Add from a file" in page and "None yet." in page
+    assert "Add from a link" in page and "Or add from a file" in page and "None yet." in page
     _m, data = build()
     r = add_file(A, c, data)
     assert r.status_code == 302 and r.headers["Location"].endswith("#added")
     assert "Added sample_tool 1.0.0. It stays off until you turn it on." in notice(c)
-    assert "Restart the studio for it to take effect." in notice(c)
+    assert "Restart Lumen Aureum for it to take effect." in notice(c)
     assert recorded(A) == ["plugin_package_sample_tool"]
     assert not (tmp_path / "plugins").exists()
     page = text(c.get("/settings/plugins?tab=installed", environ_base=E))
-    assert "Version 1.0.0. It loads at the next start." in page and "Restart the studio for the plugin changes" in page
+    assert "Version 1.0.0. It loads at the next start." in page and "Restart Lumen Aureum for the plugin changes" in page
     con = A.connect()
     assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == \
         "Added the plugin sample_tool 1.0.0, from a file"
@@ -443,10 +502,10 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     assert c.get("/sample-tool", environ_base=E).status_code == 404
     assert "Sample tool reminder" not in text(c.get("/", environ_base=E))
     page = text(c.get("/settings/plugins?tab=installed", environ_base=E))
-    assert "Added from Lumen Aureum. Version 1.0.0." in page and "While it is off, nothing of it runs." in page
-    assert "Version 1.0.0. Off: nothing of it runs until you turn it on." in page
+    assert "From Lumen Aureum (signed)" in page and "While it is off, none of it runs." in page
+    assert "Version 1.0.0. Off: none of it runs until you turn it on." in page
     r = c.post("/settings/plugins", data={"name": NAME, "turn": "on"}, environ_base=E)
-    assert r.status_code == 302 and "Turned sample_tool on. Restart the studio for it to take effect." in notice(c)
+    assert r.status_code == 302 and "Turned sample_tool on. Restart Lumen Aureum for it to take effect." in notice(c)
     assert switch(A) == "1" and A.PLUGIN_CHANGES and not (tmp_path / "plugins").exists()
     assert "On at the next start" in text(c.get("/settings/plugins?tab=installed", environ_base=E))
 
@@ -472,7 +531,7 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     asked = []
     monkeypatch.setattr(P, "restart_soon", lambda: asked.append(1) or True)
     r = c.post("/settings/plugins", data={"name": NAME}, environ_base=E)
-    assert asked and "Turned Sample tool off. The studio restarts now for it to take effect" in notice(c)
+    assert asked and "Turned Sample tool off. Lumen Aureum restarts now for it to take effect" in notice(c)
     monkeypatch.setattr(P, "restart_soon", lambda: False)
     assert not on(A)
     assert c.get("/sample-tool", environ_base=E).status_code == 404
@@ -481,7 +540,7 @@ def test_add_from_a_file_loads_at_the_next_start_off_until_turned_on_then_remove
     assert NAME in A.ADDED_OFF and "LA_SAMPLE_TOOL_REGISTERED" not in os.environ
 
     r = c.post("/settings/plugins/remove", data=dict(confirm(A), name=NAME), environ_base=E)
-    assert r.status_code == 302 and "Removed sample_tool." in notice(c)
+    assert r.status_code == 302 and "Removed Sample tool." in notice(c)
     assert recorded(A) == [] and not (tmp_path / "plugins").exists()
     con = A.connect()
     assert con.execute("SELECT COUNT(*) FROM settings WHERE key='plugin_on_sample_tool'").fetchone()[0] == 0
@@ -531,7 +590,7 @@ def test_owner_only_and_confirmed_with_password_and_two_factor(keyed, tmp_path, 
                       content_type="multipart/form-data", environ_base=E)
     assert r.status_code == 302 and "/login" in r.headers["Location"]
     add_file(A, c, data, current="wrong password")
-    assert "Your current password, please." in notice(c)
+    assert "That password isn't right." in notice(c)
     add_file(A, c, data, code="000000")
     assert "two-factor code didn't work" in notice(c)
     add_file(A, c, data, current="", code="")
@@ -616,7 +675,7 @@ def test_with_no_key_nothing_is_added_and_nothing_added_before_loads(tmp_path, m
     assert NAME not in A.LOADED
     assert A.PLUGIN_ERRORS == [f"{NAME} (added): this version has no key to check plugins with"]
     page = text(c.get("/settings/plugins", environ_base=E))
-    assert "Plugins can't be added yet" in page and "Add from the link" not in page
+    assert "Plugins can't be added yet" in page and "Add from a link" not in page
     add_file(A, c, build(version="2.0.0")[1])
     assert notice(c) == P.NO_KEY
 
@@ -724,8 +783,9 @@ def test_adding_can_turn_it_on_in_the_same_restart_and_every_restart_is_asked_fi
 
     A, c = studio(tmp_path, monkeypatch)
     page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
-    assert page.count('name="turn_on" value="1" checked') >= 2
-    assert page.count("Add this plugin? The studio restarts, so you'll sign in again.") == 2
+    assert page.count('name="turn_on" value="1" checked') >= 1
+    assert "Adding a plugin restarts Lumen Aureum, so you sign in again." in page
+    assert "Lumen Aureum restarts, so you&#39;ll sign in again." not in page and "you'll sign in again.\"" not in page
     _m, data = build()
     add_file(A, c, data, turn_on="1")
     assert "Added sample_tool 1.0.0 and turned it on." in notice(c) and switch(A) == "1"
@@ -734,7 +794,7 @@ def test_adding_can_turn_it_on_in_the_same_restart_and_every_restart_is_asked_fi
         "Added the plugin sample_tool 1.0.0, from a file, and turned it on"
     con.close()
     page = c.get("/settings/plugins?tab=installed", environ_base=E).get_data(as_text=True)
-    assert "Remove sample_tool? The studio restarts, so you'll sign in again." in page
+    assert "Removing it restarts Lumen Aureum, so you sign in again." in page and "Remove sample_tool?" not in page
     A, c = studio(tmp_path, monkeypatch)
     assert NAME in A.LOADED and on(A) and not A.PLUGIN_ERRORS
 

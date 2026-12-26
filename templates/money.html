@@ -9,6 +9,7 @@
 {% set pr_in = (prints.received / 100) if pr_on else 0 %}{% set pr_tax = (prints.tax / 100) if pr_on else 0 %}
 {% set pr_cost = ((prints.cost + (prints.lab_tax or 0)) / 100) if pr_on else 0 %}
 {% set all_in = total + pr_in %}{% set tax_all = tax_due + pr_tax %}
+{% set refunds = refunds - ((prints.refunds / 100) if pr_on else 0) %}
 {% set net_ = all_in - exp.a - mileage - tax_all - pr_cost %}
 {% set tax_lc = tax_word|lower if tax_word in ('Sales tax', 'Taxes') else tax_word %}
 {% set years_ %}{{ pg.pager(url_for('money_view', year=year-1), year-1, year, url_for('money_view', year=year+1), year+1, 'Year') }}{% endset %}
@@ -38,10 +39,10 @@
     {% call ui.money_row(money(-mileage) if mileage else money(0)) %}Mileage, {{ exp.m|round|int }} miles{% if not rate %}{{ help("No mileage rate is set, so the miles count $0.00. Set it in Settings, Payments and terms.") }}{% endif %}{% endcall %}
     {% if pr_cost %}{% call ui.money_row(money(-pr_cost)) %}Print lab cost{% endcall %}{% endif %}
     {% call ui.money_row(money(-tax_all) if tax_all else money(0)) %}{{ tax_word }} to remit{% if pr_tax %}{{ help("Includes " ~ money(pr_tax) ~ " on print invoices.") }}{% endif %}{% if tax_due and tax_adjusted|abs > 0.005 %}{{ help(('Includes ' if tax_adjusted > 0 else 'After ') ~ money(tax_adjusted|abs) ~ (' added' if tax_adjusted > 0 else ' taken back') ~ ' this year on money received earlier: a price changed after payment, a booking called off or reopened.') }}{% endif %}{% endcall %}
-    {% if tax_names|length > 1 %}{% for n_, v_ in tax_names %}{% call ui.money_row(money(-v_), 'ui-money-sub') %}{{ n_ }}{% endcall %}{% endfor %}{% endif %}
+    {% if tax_names|length > 1 %}{% for n_, v_ in tax_names %}{% call ui.money_row(money(-v_), 'ui-money-sub') %}{{ n_ }}{% endcall %}{% endfor %}{% if pr_tax %}{% call ui.money_row(money(-pr_tax), 'ui-money-sub') %}On print invoices{% endcall %}{% endif %}{% endif %}
     {{ ui.money_total('Net, after ' ~ tax_lc, money(net_)) }}
   {% endcall %}
-  {% if refunds or tips or written_off %}{% call ui.money_table('Inside and beside received') %}
+  {% if refunds or tips or written_off %}{% call ui.money_table('Refunds, tips, and waived balances') %}
     {% if refunds %}{% call ui.money_row(money(-refunds), 'ui-money-sub') %}Refunds{{ help("Counted in Received.") }}{% endcall %}{% endif %}
     {% if tips %}{% call ui.money_row(money(tips), 'ui-money-sub') %}Tips{{ help("Counted in Received. No tax is figured on tips.") }}{% endcall %}{% endif %}
     {% if written_off %}{% call ui.money_row(money(written_off), 'ui-money-sub') %}Balances waived{{ help("Never received, so not in Received." ~ (" A balance written off earlier was paid this year." if written_off < 0 else "")) }}{% endcall %}{% endif %}
@@ -63,7 +64,7 @@
 {% endcall %}
 
 {% call ui.section('By session type', id='by-type') %}
-  {% call ui.money_table('Received by session type') %}{% for r in received %}{% call ui.money_row(money(r.v)) %}{{ type_label[r.type] }}{% endcall %}{% else %}{% call ui.money_row('') %}<span class="ui-mute">Nothing yet</span>{% endcall %}{% endfor %}{% endcall %}
+  {% call ui.money_table('Received by session type') %}{% for r in received %}{% call ui.money_row(money(r.v)) %}{{ type_label[r.type] }}{% endcall %}{% endfor %}{% if pr_on %}{% call ui.money_row(money(pr_in)) %}Print orders{% endcall %}{% elif not received %}{% call ui.money_row('') %}<span class="ui-mute">Nothing yet</span>{% endcall %}{% endif %}{% endcall %}
 {% endcall %}
 
 
@@ -84,7 +85,7 @@
     {% call ui.money_row(money(e.amount) if e.amount else ((e.miles|round(1)) ~ ' mi')) %}<span class="ui-mute">{{ nice(e.date) }}</span> <span class="ui-money-name">{{ e.label }}</span>{% if e.client %} <small class="ui-mute">{{ e.client }}</small>{% elif e.amount and e.miles %} <small class="ui-mute">{{ e.miles|round(1) }} mi</small>{% endif %}{% set cw_ = correction_words('expenses', e) %}{% if cw_ %} <small class="ui-mute">{{ cw_ }}</small>{% endif %}
       {% if books.closed %}{{ ui.opener('fix-e' ~ e.id, 'Correct') }}{% else %}<form method="post" action="{{ url_for('money_delete', what='expense', rid=e.id) }}" class="ui-action" data-ui-inplace><button class="ui-x" aria-label="Remove expense {{ e.label }}" title="Remove this expense">&times;</button></form>{% endif %}{% endcall %}
   {% else %}{% call ui.money_row('') %}<span class="ui-mute">None</span>{% endcall %}{% endfor %}{% endcall %}
-  {% if books.closed %}{% for e in overhead %}{{ ui.correct_form('fix-e' ~ e.id, url_for('money_correct', what='expense', rid=e.id), url_for('money_view', year=year) ~ '#overhead', year ~ ' expense ' ~ e.label, money(e.amount or 0), e.miles if e.miles else none) }}{% endfor %}{% endif %}
+  {% if books.closed %}{% for e in overhead %}{{ ui.correct_form('fix-e' ~ e.id, url_for('money_correct', what='expense', rid=e.id), url_for('money_view', year=year) ~ '#overhead', year ~ ' expense ' ~ e.label, stands_now('expense', e.id), e.miles) }}{% endfor %}{% endif %}
   {% if overhead|length > 5 and not all_ox_ %}<p class="ui-shortlist-more">{{ ui.go(url_for('money_view', year=year, show='overhead') ~ '#overhead', 'All ' ~ overhead|length ~ ' expenses') }}</p>{% endif %}
   <div class="ui-btnrow">{{ ui.opener('add-expense', 'Add a late expense' if books.closed else 'Add an expense', 'quiet') }}</div>
   

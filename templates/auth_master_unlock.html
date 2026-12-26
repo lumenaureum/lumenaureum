@@ -5,7 +5,7 @@
   {% if err == 'code' %}<div class="err">That recovery code is wrong or has expired. Open RECOVERY-CODE.txt in your data folder again.</div>{% elif err == 'password' %}<div class="err">The two new passwords don't match.</div>{% elif err == 'slow' %}<div class="err">Too many tries from here. Try again later.</div>{% elif err %}<div class="err">{{ err }}</div>{% endif %}
   <div><label class="l" for="mu-secret">Master key</label><input type="password" id="mu-secret" name="secret" placeholder="AGE-SECRET-KEY-PQ-1..." autocomplete="off" required autofocus spellcheck="false"></div>
   <div><label class="l" for="mu-code">Recovery code from RECOVERY-CODE.txt</label><input id="mu-code" name="code" placeholder="XXXX-XXXX-XXXX" required spellcheck="false" autocomplete="off"></div>
-  <p class="help" id="pw-suggest">{% if suggestion %}A strong passphrase you could use: <b class="mono pw-words">{{ suggestion }}</b>. Save it in your password manager or write it down somewhere safe. {% endif %}<a href="?suggest=1#pw-suggest">Suggest a strong passphrase</a></p>
+  {% from "_pw_suggest.html" import pw_suggest %}{{ pw_suggest(suggestion, suggest_words, 'mu-pw mu-pw2') }}
   <div><label class="l" for="mu-pw">New password ({{ min_pw }}+ characters, not a common password)</label><input type="password" id="mu-pw" name="password" autocomplete="new-password" minlength="{{ min_pw }}" required></div>
   <div><label class="l" for="mu-pw2">New password again</label><input type="password" id="mu-pw2" name="password2" autocomplete="new-password" required></div>
   <button class="primary">Unlock and set password</button>

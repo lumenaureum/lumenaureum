@@ -57,3 +57,33 @@ def test_ignoring_a_device_never_hides_its_no(gal):
     hist = [r_[0] for r_ in sql(A, "SELECT action FROM audit WHERE session_id=1 ORDER BY id")]
     assert any("That device said not to show: a.jpg, c.jpg" in h for h in hist)
 
+def test_a_picks_file_with_an_impossible_index_never_stops_another_devices_picks(gal):
+
+    A, c, G, d, key = gal
+    bad = dict(pick("", 0, r=True), i=float("inf"))
+    put(d, key, f"picks-{DEV_B}.las", seal(key, [bad, dict(bad, i="x"), dict(bad, i=-3), dict(bad, i=None)], dev=DEV_B))
+    c.post("/gallery/sync", environ_base=E)
+    assert recorded(A)[0] == "photo 1"
+    put(d, key, f"picks-{DEV_A}.las", seal(key, [pick("a.jpg", 4, r=True)], dev=DEV_A))
+    c.post("/gallery/sync", environ_base=E)
+    assert set(recorded(A)[0].split("\n")) == {"photo 1", "a.jpg"}
+    page = c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
+    assert f"Device {DEV_B[:8]}" in page and f"Device {DEV_A[:8]}" in page
+    r = c.post("/session/1/gallery/devices", data={"device": DEV_B, "act": "ignore"}, environ_base=E)
+    assert r.status_code == 302 and recorded(A) == ("a.jpg", "", "")
+
+def test_picks_that_could_not_be_taken_in_are_tried_again(gal, monkeypatch):
+    A, c, G, d, key = gal
+    mod = A.app.config["gallery_module"]
+    real = mod.merged_picks
+    put(d, key, f"picks-{DEV_A}.las", seal(key, [pick("a.jpg", 0, r=True)], dev=DEV_A))
+
+    def breaks(*a, **k):
+        raise RuntimeError("no")
+    monkeypatch.setitem(mod._g, "merged_picks", breaks)
+    c.post("/gallery/sync", environ_base=E)
+    assert recorded(A)[0] != "a.jpg" and "be checked right now" in c.get("/c/1?s=1", environ_base=E).get_data(as_text=True)
+    monkeypatch.setitem(mod._g, "merged_picks", real)
+    c.post("/gallery/sync", environ_base=E)
+    assert recorded(A)[0] == "a.jpg"
+

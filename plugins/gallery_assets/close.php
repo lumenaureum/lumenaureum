@@ -11,7 +11,7 @@
 // once. Lumen Aureum reads closed.php at its next check, opens the request with the gallery key, and only then takes
 // the gallery down; a request it can't open is not taken as one, and the gallery opens again. Nothing else is
 // written, and once closed nothing more is: a second request changes nothing. Orders already sent stay to be collected.
-header('X-Host-Scripts: 1.9.0');
+header('X-Host-Scripts: 2.0.0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); exit; }
@@ -32,8 +32,17 @@ function day_end($lim, $ts, $day) {             // as in gate.php: the exact ins
     if (isset($lim[$ts]) && ctype_digit((string)$lim[$ts])) { return (int)$lim[$ts]; }
     return isset($lim[$day]) ? strtotime($lim[$day] . 'T23:59:59Z') : false;
 }
+function visit_end($lim, $seen) {               // as in gate.php: whole days in the studio's time zone
+    $t = strtotime(trim($seen));
+    if ($t === false) { return false; }
+    $tz = isset($lim['tz']) ? @timezone_open((string)$lim['tz']) : false;
+    if ($tz === false) { return $t + 86400 * (int)$lim['days']; }
+    $day = date_create('@' . $t)->setTimezone($tz)->format('Y-m-d');
+    $next = gmdate('Y-m-d', strtotime($day . 'T00:00:00Z') + 86400 * ((int)$lim['days'] + 1));
+    return date_create($next . ' 00:00:00', $tz)->getTimestamp() - 1;
+}
 $seen = st('seen.txt');
-$end = $seen ? strtotime(trim($seen)) + 86400 * (int)$lim['days'] : day_end($lim, 'unopened_ts', 'unopened_until');
+$end = $seen ? visit_end($lim, $seen) : day_end($lim, 'unopened_ts', 'unopened_until');
 if (isset($lim['until']) || isset($lim['until_ts'])) { $end = day_end($lim, 'until_ts', 'until'); }   // put back online: a fixed last day
 if ($end === false || time() > $end) { http_response_code(410); exit; }
 $raw = @file_get_contents(__DIR__ . '/seen-key.php');

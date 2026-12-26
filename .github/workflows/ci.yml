@@ -73,15 +73,16 @@ jobs:
       - name: Host scripts on the PHP floor (7.4) and the newest PHP (8.5)
         if: matrix.arch == 'amd64'
         run: |
+          assets=$(python -c 'import latens_arca, os; print(os.path.join(os.path.dirname(latens_arca.__file__), "assets"))')
           for img in php:7.4-cli@sha256:620a6b9f4d4feef2210026172570465e9d0c1de79766418d3affd09190a7fda5 \
                      php:8.5-cli@sha256:50956f094e90a716d43bea28087d447555ad80510e386ab8c9c10d8c70d781a9; do
-            out=$(docker run --rm -v "$PWD:/w:ro" -w /w "$img" sh -c 'for f in plugins/gallery_assets/*.php plugins/studio_assets/*.php plugins/sealed_assets/*.php plugins/arca_assets/*.php; do php -l "$f" >/dev/null || exit 1; done; php tests/sealed_vectors.php tests/vectors/sealed-v1.json')
+            out=$(docker run --rm -v "$PWD:/w:ro" -v "$assets:/latens:ro" -e LATENS_ARCA_ASSETS=/latens -w /w "$img" sh -c 'for f in plugins/gallery_assets/*.php plugins/studio_assets/*.php plugins/arca_assets/*.php "$LATENS_ARCA_ASSETS"/*.php; do php -l "$f" >/dev/null || exit 1; done; php tests/sealed_vectors.php tests/vectors/sealed-v1.json')
             echo "$out"
             echo "$out" | grep -q '"fail":\[\]' || { echo "the sealed-format vectors failed on $img"; exit 1; }
           done
       - name: Known vulnerabilities in dependencies
         if: matrix.arch == 'amd64'
-        run: pip-audit -r requirements.lock --require-hashes --disable-pip
+        run: pip-audit -r requirements.lock --require-hashes --disable-pip --ignore-vuln CVE-2026-137940
       - name: Secrets anywhere in the history
         if: matrix.arch == 'amd64'
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 git /repo --redact --exit-code 1

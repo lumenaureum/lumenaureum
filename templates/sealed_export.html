@@ -1,0 +1,50 @@
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}
+{% block title %}{{ {'clients': 'Export clients', 'client': 'Export everything about them'}.get(what, 'Details for your accountant') }} - Lumen Aureum{% endblock %}
+
+{% block body %}
+<div class="ui-page" data-ui-layout="sealed-export">
+{% if what == 'clients' %}
+{{ ui.page_head('Export clients', kicker='Clients') }}
+{% call ui.section(id='export-what') %}
+  <p>One sealed file with your client list in it, as clients.csv. You can import the list again later with "Import clients from a file".</p>
+  <p>The file opens in a browser on any computer, without internet, with a passphrase made for this export only. You see the passphrase once, on the next page.</p>
+  <form method="post" action="{{ url_for('clients_export_make') }}" id="export-form">
+    <div class="ui-form-grid">
+      <label class="ui-span-all"><span class="ui-label">Your studio password</span>
+        <input type="password" name="current" autocomplete="current-password" required></label>
+    </div>
+    <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Make the sealed file</button>{{ ui.go(url_for('clients'), 'Back to Clients') }}</div>
+  </form>
+{% endcall %}
+{% elif what == 'client' %}
+{{ ui.page_head('Export everything about them', kicker=client.name) }}
+{% call ui.section(id='export-what') %}
+  <p>One sealed file with everything Lumen Aureum keeps about this client, as client-{{ client.id }}.json: their details, people, sessions, payments, documents, and history. It includes your private notes about them. Lines that name other people who worked on their sessions, and those people's documents, are left out. Keys and passphrases stay out.</p>
+  <p>The file opens in a browser on any computer, without internet, with a passphrase made for this export only. You see the passphrase once, on the next page. Give the file and the passphrase to your client separately: the passphrase in person, by phone, or in a separate message.</p>
+  <form method="post" action="{{ url_for('client_export_make', hid=client.id) }}" id="export-form">
+    <div class="ui-form-grid">
+      <label class="ui-span-all"><span class="ui-label">Your studio password</span>
+        <input type="password" name="current" autocomplete="current-password" required></label>
+    </div>
+    <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Make the sealed file</button>{{ ui.go(url_for('client_view', hid=client.id), 'Back to the client') }}</div>
+  </form>
+{% endcall %}
+{% else %}
+{{ ui.page_head('Details for your accountant', kicker='Finances') }}
+{% call ui.section(id='export-what') %}
+  <p>One sealed file with the year's details as CSV files: payments, expenses, mileage, sales tax, write-offs, and a summary by month.</p>
+  <p>The file opens in a browser on any computer, without internet, with a passphrase made for this export only. You see the passphrase once, on the next page. Send the file and the passphrase to your accountant separately.</p>
+  <form method="post" action="{{ url_for('money_accounts_make') }}" id="export-form">
+    <div class="ui-form-grid">
+      <label><span class="ui-label">Year</span>
+        <select name="year" class="ui-input-date">{% for y in export_years %}<option value="{{ y }}"{% if y == year %} selected{% endif %}>{{ y }}</option>{% endfor %}</select></label>
+      <label class="ui-span-all"><span class="ui-label">Your studio password</span>
+        <input type="password" name="current" autocomplete="current-password" required></label>
+    </div>
+    <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Make the sealed file</button>{{ ui.go(url_for('money_view', year=year), 'Back to Finances') }}</div>
+  </form>
+{% endcall %}
+{% endif %}
+</div>
+{% endblock %}
+

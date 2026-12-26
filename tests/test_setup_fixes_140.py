@@ -198,8 +198,7 @@ def test_who_can_reach_this_names_the_request_and_both_install_kinds(env, monkey
     page = c.get("/setup/network", environ_base=E).get_data(as_text=True)
     assert "This request came from 127.0.0.1" in page and "This device:" not in page
     assert "router or VPN can share one address" in page
-    if container:
-        assert "compose.yaml" in page and "Additional Environment Variables" in page
-    else:
-        assert "compose.yaml" not in page and "environment the app starts with" in page
+    assert "installation guide</a>" in page and "compose.yaml" not in page
+    guide = open(os.path.join(ROOT, "docs", "where-it-runs.md")).read().split("### Which addresses may connect", 1)[1].split("\n## ", 1)[0]
+    assert "compose.yaml" in guide and "Additional Environment Variables" in guide
 

@@ -8,12 +8,13 @@ from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
+from latens_arca import asset
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_300_plugin_install import (E, NAME, _serve, add_file, build, confirm, keyed, new_mldsa_key, notice,
                                      recorded, studio)
 
-import sealed as S
+from latens_arca import signata as S
 
 ROOT = Path(__file__).resolve().parent.parent
 V = json.loads((ROOT / "tests" / "vectors" / "sealed-v1.json").read_text())
@@ -79,8 +80,8 @@ def test_plugin_vectors_v1_still_open():
 
 def test_the_browser_and_host_libraries_do_not_carry_the_plugin_purpose():
 
-    js = (ROOT / "plugins" / "sealed_assets" / "sealed.js").read_text()
-    php = (ROOT / "plugins" / "sealed_assets" / "sealed.php").read_text()
+    js = asset("sealed.js").decode()
+    php = asset("sealed.php").decode()
     assert '"plugin"' not in js and "'plugin'" not in php
     assert list(S.PURPOSES)[:4] == list(V["purposes"])
 
@@ -158,7 +159,7 @@ def test_a_plugin_key_is_read_back_exactly():
     with pytest.raises(ValueError) as e:
         P.public_from_text(base64.urlsafe_b64encode(P._public_raw(old)).rstrip(b"=").decode())
     assert str(e.value) == P.OLD_PLUGIN_KEY
-    with pytest.raises(sys.modules["sealed"].SealedError):
+    with pytest.raises(S.SealedError):
         P.seal_package(P._public_raw(old), b"PK")
 
 def test_links_reach_private_network_hosts_never_this_machine():
@@ -202,7 +203,7 @@ def test_add_a_sealed_plugin_from_a_file(keyed, tmp_path, monkeypatch):
     _m, data = build()
     _k, other = a_studio_key()
     add_file(A, c, keyed.seal_package(other, data))
-    assert "sealed for another studio" in notice(c) and recorded(A) == []
+    assert "made for another studio" in notice(c) and recorded(A) == []
     add_file(A, c, keyed.seal_package(studio_public(A), data, size=900000))
     assert "Added sample_tool 1.0.0." in notice(c)
     assert recorded(A) == ["plugin_package_sample_tool"]
@@ -249,12 +250,12 @@ def test_add_a_sealed_plugin_from_a_link_and_a_refused_one_keeps_the_code(keyed,
         def add(path, f):
             return c.post("/settings/plugins/add", data=dict(f, how="link", link=srv.url + path), environ_base=E)
         add("/g/aaaaaaaaaaaaaaaaaaaaaaaa.bin", dict(confirm(A), current="wrong password"))
-        assert "Your current password, please." in notice(c) and srv.requests == []
+        assert "That password isn't right." in notice(c) and srv.requests == []
         f = confirm(A)
         add("/g/aaaaaaaaaaaaaaaaaaaaaaaa.bin", f)
-        assert "sealed for another studio" in notice(c)
+        assert "made for another studio" in notice(c)
         add("/g/bbbbbbbbbbbbbbbbbbbbbbbb.bin", f)
-        assert "damaged or was changed after it was sealed" in notice(c)
+        assert "damaged or was changed after it was made" in notice(c)
         assert recorded(A) == [] and not (tmp_path / "plugins").exists()
         add("/g/0123456789abcdef01234567.bin", f)
         assert "Added sample_tool 1.0.0." in notice(c)
@@ -284,7 +285,7 @@ def test_a_plain_signed_package_from_a_link_still_works(keyed, tmp_path, monkeyp
 def test_a_sealed_file_too_large_is_refused_before_it_is_opened(keyed, tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)
     import plugin_install as P
-    S_ = sys.modules["sealed"]
+    S_ = S
     monkeypatch.setattr(S_, "PURPOSES", dict(S_.PURPOSES, plugin=S_.PURPOSES["plugin"]._replace(max_len=8000)))
     _m, data = build(sign="ed")
     add_file(A, c, P.seal_package(studio_public(A), data, size=7000) + b"\0" * 2000)
@@ -297,7 +298,7 @@ def test_adding_is_shown_to_every_owner_with_no_server_switch(keyed, tmp_path, m
     monkeypatch.setenv("CRM_PLUGIN_ADD", "0")
     A, c = studio(tmp_path, monkeypatch)
     page = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
-    assert "Add from the link" in page and "Add from the file" in page and "plugin key" in page
+    assert "Add from a link" in page and "Or add from a file" in page and "plugin key" in page
     assert 'id="browse"' in page and 'id="tab-installed"' in page
     assert c.get("/settings/plugins/plugin-key.txt", environ_base=E).status_code == 200
     _m, data = build()

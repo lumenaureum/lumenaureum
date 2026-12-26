@@ -4,7 +4,7 @@
 @media print { form, button, .noprint { display: none !important; } body, .card { background: #fff !important; color: #000 !important; } .mkey { color: #000; border-color: #000; } }</style>
 {% if replacing %}<h1>Your new master key</h1>
 <p class="mute">Replaces the lost one once you finish. Without the old key it takes effect 48 hours later, and then every device is signed out, this one too. Opens everything if you forget your password. Lumen Aureum never stores it.</p>
-{% else %}<h1>Step 3 of 3: master key</h1>
+{% else %}<h1>Step 3 of 4: master key</h1>
 <p class="mute">Opens everything if you forget your password. Lumen Aureum never stores it.</p>{% endif %}
 <div class="card f">
   {% if secret %}{{ kc.shown(secret, qr) }}
@@ -13,7 +13,7 @@
   {% else %}<p class="mute">Already shown. Lost it? <a href="{{ url_for('setup_owner') }}">Start over</a>.</p>{% endif %}
   <form method="post" style="margin-top:10px">
     {{ kc.fields() }}
-    <button class="primary" style="margin-top:10px">{{ 'Use this master key' if replacing else 'Finish' }}</button></form>
+    <button class="primary" style="margin-top:10px">{{ 'Use this master key' if replacing else 'Next' }}</button></form>
   {% if replacing %}<p class="mute" style="margin:8px 0 0"><a href="{{ url_for('security') }}#master-key">Keep the old key</a>: nothing has changed yet.</p>{% endif %}
   {% if err %}<div class="err">That isn't exactly the key. Check the copy you saved, then paste it again.</div>{% endif %}
 </div>{% endblock %}

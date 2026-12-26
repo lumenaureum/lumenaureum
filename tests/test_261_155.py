@@ -138,7 +138,7 @@ def test_presets_fill_what_is_certain_when_left_blank(env):
                                      gallery_root="example.com/g"), "gallery_")
     assert c["type"] == "sftp" and c["root"] == "example.com/g" and c["host"] == "example.com" and "port" not in c
     c = setup.backend_from_form(dict(primary_type="local.drive", primary_path="/backup2"), "primary_")
-    assert c == {"type": "local", "path": "/backup2"}
+    assert c == {"type": "local", "path": "/backup2", "drive": True}
 
 def test_a_cloud_address_pasted_as_the_provider_shows_it():
     fresh_modules()
@@ -269,4 +269,26 @@ def test_choosing_a_web_host_fills_what_is_certain_and_says_where_to_find_the_re
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     finally:
         ctx.close()
+
+def test_n4_a_folder_at_the_site_top_with_an_address_under_it_is_refused_plainly(env, monkeypatch):
+
+    A, c = env
+    import setup
+    tried = []
+    monkeypatch.setattr(setup, "test_backend", lambda cfg, **kw: tried.append(cfg) or "")
+    page = c.post("/setup/galleries", data=dict(gallery_days="30", unopened_days="14", gallery_type="sftp.siteground",
+                                                gallery_host="example.com", gallery_user="u", gallery_root="littlefern.test",
+                                                gallery_trust="1", gallery_host_key="ssh-ed25519 AAAA",
+                                                gallery_keymode="app", gallery_base_url="https://littlefern.test/g/"),
+                  environ_base=E).get_data(as_text=True)
+    import html
+    page = html.unescape(page)
+    assert "Set the folder to littlefern.test/g to match." in page and not tried
+
+def test_n4_the_last_test_time_reads_as_a_date():
+    import jinja2
+    import os as _os
+    env_ = jinja2.Environment(loader=jinja2.FileSystemLoader(_os.path.join(_os.path.dirname(__file__), "..", "templates")))
+    src = env_.loader.get_source(env_, "_settings_ui.html")[0]
+    assert "Tested {{ status.at }}" not in src and "moment(status.at)" in src
 

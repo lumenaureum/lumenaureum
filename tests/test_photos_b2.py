@@ -30,6 +30,10 @@ def env(tmp_path, monkeypatch):
     con.execute("INSERT INTO settings (key, value) VALUES ('gallery_base_url', 'https://photos.example/g/')")
     con.commit()
     con.close()
+    from vault import web as VW
+    vault = VW.config()["primary"]["path"]
+    os.makedirs(vault, exist_ok=True)
+    open(os.path.join(vault, ".vault-root"), "a").close()
     return A, c, tmp_path
 
 @pytest.fixture(autouse=True)
@@ -134,8 +138,8 @@ def test_one_location_says_only_one_copy_and_offers_a_backup_location(env):
     upload(c, 1, "IMG_0001.NEF", fake_raw())
     assert not _task(A, "Back up photos")[0]
     needs = _needs(_page(c))
-    row = _row(needs, "Upload original photos")
-    assert "Only one copy so far" in row and "Add a backup location" in row and "/setup/storage" in row
+    row = _row(needs, "Back up the originals: only one copy so far")
+    assert "1 file in Originals" in row and "Add a backup location" in row and "/setup/storage" in row
     assert "Mark done" not in row and "I backed it up another way" in row
 
 def test_another_way_warns_that_the_copy_is_not_encrypted_then_marks_it_done(env):
@@ -144,7 +148,7 @@ def test_another_way_warns_that_the_copy_is_not_encrypted_then_marks_it_done(env
     r = c.post("/session/1/backup/elsewhere", data={"back": "/c/1?s=1"}, environ_base=E)
     import html
     body = html.unescape(r.get_data(as_text=True))
-    assert r.status_code == 200 and "isn't encrypted by it" in body and "I backed it up another way" in body
+    assert r.status_code == 200 and "encrypt or back up a copy you keep elsewhere" in body and "I backed it up another way" in body
     assert not _task(A, "Back up photos")[0]
     c.post("/session/1/backup/elsewhere", data={"back": "/c/1?s=1", "sure": "1"}, environ_base=E)
     assert _task(A, "Back up photos")[0]
@@ -157,7 +161,9 @@ def test_two_locations_clear_back_up_once_every_raw_is_on_both(env):
     upload(c, 1, "IMG_0001.NEF", fake_raw())
     upload(c, 1, "IMG_0002.NEF", fake_raw())
     row = _row(_needs(_page(c)), "Upload original photos")
-    assert "On both storage locations: 0 of 2 files in Originals" in row and not _task(A, "Back up photos")[0]
+
+    assert "On both storage locations: 0 of 2 files in Originals; 2 still to be copied" in row
+    assert not _task(A, "Back up photos")[0]
     import photostore
     mark = photostore.config_mark({"type": "local", "path": str(tmp / "second")})
     _sql(A, "UPDATE photo_files SET mirrored=? WHERE name='IMG_0001.NEF'", (mark,))
@@ -229,6 +235,7 @@ def test_browsing_show_files_and_the_viewer_writes_no_plaintext_image_anywhere(e
         data = p.read_bytes()
 
         assert not data.startswith((b"\xff\xd8\xff", b"\x89PNG")), f"an image file written to {p}"
+        assert p.name != "crm.db" or not data.startswith(b"SQLite format 3"), "the database isn't encrypted"
         assert not any(g_[:64] in data for g_ in got), f"a thumbnail written to {p}"
     new = [p for p in tmp.rglob("*") if p.is_file() and p not in before]
     assert not [p for p in new if not p.name.endswith(("-wal", "-shm", "-journal"))], new
@@ -254,7 +261,7 @@ def test_send_retouched_photos_is_done_only_with_a_final_for_every_pick(env):
     _retouch_session(A)
     tid = _sql(A, "SELECT id FROM tasks WHERE session_id=1 AND title='Send retouched photos'")[0][0]
     r = c.post(f"/task/{tid}", data={"set": "1", "back": "/c/1?s=1"}, environ_base=E, follow_redirects=True)
-    assert "Not done yet: 0 of 2 photos are marked retouched" in r.get_data(as_text=True)
+    assert "0 of 2 photos are marked retouched, so this stays open" in r.get_data(as_text=True)
     assert not _task(A, "Send retouched photos")[0]
     c.post("/close", data={"task": tid, "outcome": "done", "back": "/c/1?s=1"}, environ_base=E)
     assert not _task(A, "Send retouched photos")[0]
@@ -283,7 +290,7 @@ def test_the_gallery_check_never_closes_the_retouch_step_without_the_finals(env)
     A, c, tmp = env
     _retouch_session(A)
     with A.app.app_context():
-        assert A.app.config["retouch_refused"](1).startswith("Not done yet: 0 of 2")
+        assert A.app.config["retouch_refused"](1).startswith("0 of 2")
     upload(c, 1, "img1.jpg", jpeg(), kind="final")
     upload(c, 1, "img2.jpg", jpeg(), kind="final")
     with A.app.app_context():
@@ -363,7 +370,7 @@ def test_a_stale_letter_row_settles_itself_once_the_client_used_the_gallery(env)
     _session(A, "delivered", days=-20, first_visit=(date.today() - timedelta(days=4)).isoformat())
     page = _page(c)
     needs = _needs(page)
-    assert "Mark mailed" not in needs and "Print the QR letter" not in needs and "Mail QR letter" not in needs
+    assert "Mark mailed" not in needs and "Print the QR letter" not in needs and "Mail the QR letter" not in needs
     with A.app.test_request_context():
         letter = [st for g_ in A.workflow(1)["stages"] for st in g_["steps"] if st.get("key") == "letter_mailed"][0]
 
@@ -427,10 +434,10 @@ def test_add_them_shows_only_when_uploads_arrived_after_the_gallery_was_made(env
     _session(A, "delivered", days=-20, delivery_method="link", favorites="img1.jpg")
     upload(c, 1, "img1.jpg", jpeg(), kind="export")
     _gallery(A, tmp, opened_days_ago=2, built_upto="2999-01-01 00:00:00")
-    assert "Add them" not in _block(_page(c))
+    assert "Add to the gallery" not in _block(_page(c))
     _sql(A, "UPDATE galleries SET built_upto='2000-01-01 00:00:00'")
     b = _block(_page(c))
-    assert "1 new photo since the gallery was made" in b and "Add them" in b
+    assert "1 new photo since the gallery was made" in b and "Add to the gallery" in b
 
 def test_address_changed_is_a_to_do_row_with_email_the_new_link_gone_once_sent(env):
     A, c, tmp = env
@@ -576,9 +583,9 @@ def test_raws_dropped_on_the_back_up_row_update_it_in_place(browser, env):
         assert row.get_by_role("button", name="Browse files for Originals").count() == 1
         p.set_input_files("#dz-raw-1-in", files=[{"name": "IMG_0001.NEF", "mimeType": "application/octet-stream",
                                                  "buffer": fake_raw()}])
-        p.locator(".ui-todo", has_text="Only one copy so far").wait_for(timeout=16000)
+        p.locator(".ui-todo", has_text="Back up the originals: only one copy so far").wait_for(timeout=16000)
         assert p.evaluate("window.__stay") == 1
-        assert p.locator(".ui-todo", has_text="Upload original photos").get_by_role("link", name="Add a backup location").count() == 1
+        assert p.locator(".ui-todo", has_text="Back up the originals").get_by_role("link", name="Add a backup location").count() == 1
         assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     finally:
         ctx.close()
@@ -616,5 +623,5 @@ def test_a_pre_15_gallery_counts_an_upload_by_its_local_day_not_utc(env):
     assert "new photo" not in _block(_page(c))
     _sql(A, "UPDATE photo_files SET done_at='2026-11-17 15:00:00'")
     b = _block(_page(c))
-    assert "1 new photo since the gallery was made" in b and "Add them" in b
+    assert "1 new photo since the gallery was made" in b and "Add to the gallery" in b
 

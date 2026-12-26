@@ -3,6 +3,7 @@ import re
 import sys
 
 import pytest
+from latens_arca import absoluta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from clockpin import freeze_clock
@@ -10,12 +11,10 @@ from helpers import fresh_modules, signed_in_client
 import helpers_arca as H
 
 WHY_COMMON = ("Your photos never sit on a website. They travel as one sealed file that only this letter's passphrase can "
-              "open, and it opens only on your own computer. Not even the company that hosts our website can see them.",
-              "The letter and the file reach you separately, so either one alone is useless to anyone else. "
+              "open, and it opens only on your own computer. Even the company that hosts our website can't see them.",
+              "Without the passphrase in this letter, the file can't be opened. "
               "The fingerprint below lets you confirm the file came from us, unchanged.",
-              "It takes a few extra minutes. In return, you can be confident your memories are protected, and yours "
-              "alone. We deliver them with Lumen Aureum, software built on the idea that keeping photos private should "
-              "be the normal way of doing things, not an extra.")
+              "It takes a few extra minutes. We deliver your photos with Lumen Aureum.")
 CHECK_TEXT = ("This fingerprint proves the file is exactly the one we made. If it doesn't match, the file may have been replaced "
               "on the way to you. STOP: do not type your passphrase. Contact us for a replacement.")
 WHY_COLLECT = "And because the file can be collected only once, you would know if anyone else ever tried."
@@ -88,7 +87,6 @@ def test_a_collect_link_needs_a_web_host_that_passed_the_check(studio, tmp_path,
     assert [r["collect_state"] for r in H.rows(A, sid)] == ["drive"]
 
 def test_delivery_size_and_full_size(studio, tmp_path, monkeypatch):
-    import arca
     A, c = studio
     _hid, sid = H.new_arca_session(A, c)
     shots = H.photos(c, sid, 2)
@@ -99,7 +97,7 @@ def test_delivery_size_and_full_size(studio, tmp_path, monkeypatch):
     for st in (old, new):
         lf = tmp_path / "sealed" / str(sid) / st
         if (lf / "part-1.html").is_file():
-            got[st] = arca.open_arca((lf / "part-1.html").read_bytes(), H.word(A, sid))[1]
+            got[st] = absoluta.open((lf / "part-1.html").read_bytes(), H.word(A, sid))[1]
     assert old not in got
     assert got[new] == [b for _, b in shots]
     lines = [a for a, _n, _w in H.history(A, sid)]
@@ -109,7 +107,7 @@ def test_delivery_size_and_full_size(studio, tmp_path, monkeypatch):
 
     folder, parts = _make_direct(A, sid, full=False)
     try:
-        ph = arca.open_arca(parts[0][1].read_bytes(), H.word(A, sid))[1]
+        ph = absoluta.open(parts[0][1].read_bytes(), H.word(A, sid))[1]
         assert ph != [b for _, b in shots] and all(b[:3] == b"\xff\xd8\xff" for b in ph)
     finally:
         import arca_session
@@ -175,7 +173,7 @@ def test_the_drive_downloads_need_the_checkbox_and_are_each_their_own_file(studi
     assert r.headers["Content-Disposition"] == 'attachment; filename="How to open.txt"'
     how = r.get_data().decode("ascii")
     assert how.encode() == arca_session.HOW_TO_OPEN
-    for words in ("Windows or Mac computer", "Phones and tablets cannot", "passphrase from the separate letter",
+    for words in ("Windows or Mac computer", "Save the file to your computer first, then open it", "It may not open on a phone.", "passphrase from the separate letter",
                   "No internet is needed", "save your photos to your computer",
                   "If Safari asks whether to allow downloads, choose Allow.",
                   'Get-FileHash -Algorithm SHA384 "Sealed photos.html" | Format-List', 'shasum -a 384 "Sealed photos.html"',
@@ -246,13 +244,12 @@ def test_the_letters(studio, tmp_path, monkeypatch):
     link = f"https://www.example.com/g/{col['host_path'].split('/')[0]}/"
     from plugins.letters import word_lines
     assert link in letter and "<svg" in letter and "<br>".join(word_lines(w)) in letter
-    import arca
     import html as _html
     plain = re.sub(r"<[^>]+>", "", _html.unescape(letter))
     for p_, row in ((1, col),):
-        assert arca.fp_short(row["fingerprint"]) in plain
-        assert re.search(r"Sealed photos\.html:\s*" + arca.fp_groups(row["fingerprint"])[0], plain)
-        assert " ".join(arca.fp_groups(row["fingerprint"])[:6]) in plain and " ".join(arca.fp_groups(row["fingerprint"])[6:]) in plain
+        assert absoluta.fp_short(row["fingerprint"]) in plain
+        assert re.search(r"Sealed photos\.html:\s*" + absoluta.fp_groups(row["fingerprint"])[0], plain)
+        assert " ".join(absoluta.fp_groups(row["fingerprint"])[:6]) in plain and " ".join(absoluta.fp_groups(row["fingerprint"])[6:]) in plain
     assert "(starts" not in plain
     for words in ('Get-FileHash -Algorithm SHA384 "Sealed photos.html" | Format-List', 'shasum -a 384 "Sealed photos.html"',
                   "Compare the fingerprint the command prints with the one in this letter", "Check your file",
@@ -260,10 +257,13 @@ def test_the_letters(studio, tmp_path, monkeypatch):
                   "Keep this letter", "If collecting fails", "Windows or Mac computer", "without internet",
                   "If Safari asks whether to allow downloads, choose Allow."):
         assert words in letter, words
-    assert len(w.split(" ")) == arca.ARCA_WORDS == 10
+    assert len(w.split(" ")) == absoluta.WORDS == 10
     assert plain.index("Press Collect") < plain.index("Check the file's fingerprint, as shown under") \
         < plain.index("Type the passphrase below") < plain.index("Why your photos come this way") < plain.index(CHECK_TEXT)
-    assert "optional" not in plain.lower() and "skip" not in plain.lower()
+    said = plain
+    for line in word_lines(w):
+        said = said.replace(line, "")
+    assert "optional" not in said.lower() and "skip" not in said.lower()
     assert "Check your file" in plain and CHECK_TEXT in plain and "<b>STOP:</b> do not type your passphrase." in letter
     assert_fingerprint_words(plain)
     assert WHY_COMMON[0] in plain and WHY_COLLECT in plain and WHY_DRIVE not in plain
@@ -275,14 +275,18 @@ def test_the_letters(studio, tmp_path, monkeypatch):
     letter = c.get(f"/letters/{sid}/sealed-file-letter.pdf?set={drv['set_id']}", environ_base=H.E).get_data(as_text=True)
     plain = re.sub(r"<[^>]+>", "", _html.unescape(letter))
     assert "https://" not in letter and "<svg" not in letter and "<br>".join(word_lines(w)) in letter
-    assert " ".join(arca.fp_groups(drv["fingerprint"])[:6]) in plain and " ".join(arca.fp_groups(drv["fingerprint"])[6:]) in plain
+    assert " ".join(absoluta.fp_groups(drv["fingerprint"])[:6]) in plain and " ".join(absoluta.fp_groups(drv["fingerprint"])[6:]) in plain
     assert 'Get-FileHash -Algorithm SHA384 "Sealed photos.html" | Format-List' in plain and 'shasum -a 384 "Sealed photos.html"' in plain
     assert "Open the drive on a computer." in letter and "Double-click the file, then type this passphrase" in letter
     assert "(starts" not in plain
     assert plain.index("Open the drive on a computer.") < plain.index("Check the file's fingerprint") \
         < plain.index("Double-click the file, then type this passphrase")
-    assert "optional" not in plain.lower() and "skip" not in plain.lower()
-    assert all(w_ in plain for w_ in WHY_COMMON) and WHY_DRIVE in plain and WHY_COLLECT not in plain
+    said = plain
+    for line in word_lines(w):
+        said = said.replace(line, "")
+    assert "optional" not in said.lower() and "skip" not in said.lower()
+    assert WHY_COMMON[0] in plain and WHY_COMMON[2] in plain and WHY_DRIVE in plain
+    assert "The letter and the file reach you separately, so either one alone is useless to anyone else." in plain and WHY_COLLECT not in plain
     assert "Check your file" in plain and CHECK_TEXT in plain
     assert_fingerprint_words(plain)
     assert "Save your photos to your computer once open" in letter
@@ -311,7 +315,6 @@ def test_the_letter_lays_out_with_nothing_cut_off(drive, parts, nwords):
     import hashlib
     import jinja2
     import weasyprint
-    import arca
     import arca_session
     from plugins import letters
     word = " ".join(["afterglow"] * nwords)
@@ -323,7 +326,7 @@ def test_the_letter_lays_out_with_nothing_cut_off(drive, parts, nwords):
         who="Bartholomew, Christabel and the children", when=" on November 30, 2026", drive=drive,
         link="https://www.example-photography-studio.com/g/c-" + "A" * 22 + "/", qr="<svg viewBox='0 0 10 10'></svg>",
         parts=[dict(part=i + 1, parts=parts, fingerprint=f, file=arca_session.part_file_name(i + 1, parts),
-                    groups=arca.fp_groups(f), short=arca.fp_short(f)) for i, f in enumerate(fps)],
+                    groups=absoluta.fp_groups(f), short=absoluta.fp_short(f)) for i, f in enumerate(fps)],
         contact="hello@example-photography-studio.com", logo=None, credit="Made with Lumen Aureum")
 
     doc = weasyprint.HTML(string=html).render(stylesheets=[weasyprint.CSS(string="@page { size: Letter; margin: 0.5in; }")])
@@ -344,14 +347,15 @@ def test_the_letter_lays_out_with_nothing_cut_off(drive, parts, nwords):
                  "STOP: do not type your passphrase. Contact us for a replacement.", "If Safari asks whether to allow downloads, choose Allow."):
         assert want in text, want
     for f in fps:
-        g = arca.fp_groups(f)
-        assert " ".join(g[:6]) in text and " ".join(g[6:]) in text and arca.fp_short(f) in text
+        g = absoluta.fp_groups(f)
+        assert " ".join(g[:6]) in text and " ".join(g[6:]) in text and absoluta.fp_short(f) in text
     for i in range(1, parts + 1):
-        assert f"{arca_session.part_file_name(i, parts)}: {arca.fp_groups(fps[i - 1])[0]}" in text
+        assert f"{arca_session.part_file_name(i, parts)}: {absoluta.fp_groups(fps[i - 1])[0]}" in text
     assert "(starts" not in text
     if not drive:
         assert all(f"{n}. " in pages[0] for n in range(2, 7))
-    assert "Why your photos come this way" in text and WHY_COMMON[1] in text
+    assert "Why your photos come this way" in text and (WHY_COMMON[1] in text) is not drive
+    assert ("so either one alone is useless to anyone else." in text) is drive
 
 TOK = "c" * 96
 
@@ -435,4 +439,18 @@ def test_a_collect_that_starts_while_the_new_file_is_made_keeps_its_set(studio, 
     lines = [a for a, _n, _w in H.history(A, sid)]
     assert not any(a.startswith("Sealed file replaced") for a in lines)
     assert any(a.startswith("Sealed file not replaced: the client was downloading it") for a in lines), lines
+
+def test_n19_a_usb_drive_letter_needs_no_address(studio, monkeypatch):
+
+    A, c = studio
+    monkeypatch.setattr(A, "html_pdf", lambda html, name: html)
+    hid, sid = H.new_arca_session(A, c)
+    con = A.connect()
+    con.execute("UPDATE households SET address='' WHERE id=?", (hid,))
+    con.commit(); con.close()
+    H.photos(c, sid, 1)
+    H.make(c, sid, "drive")
+    (drv,) = H.rows(A, sid)
+    letter = c.get(f"/letters/{sid}/sealed-file-letter.pdf?set={drv['set_id']}", environ_base=H.E).get_data(as_text=True)
+    assert 'class="abs draft"' not in letter and "No mailing address on file" not in letter
 

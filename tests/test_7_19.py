@@ -7,7 +7,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import TEST_PASSWORD, fresh_modules, signed_in_client
+from helpers import TEST_PASSWORD, client_export_data, fresh_modules, signed_in_client
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 CODE = "Gate code 4417, lockbox 2290"
@@ -74,7 +74,7 @@ def test_make_private_hides_it_everywhere_but_the_clients_own_export(install):
     assert "4417" not in all_ and HIDDEN in all_ and "Show private notes" in all_
     assert not any("4417" in (a["action"] + a["note"]) for a in _rows(A, "SELECT * FROM audit"))
     assert any(a["action"].startswith("Made a note from") and "private" in a["action"] for a in _rows(A, "SELECT * FROM audit"))
-    data = json.loads(c.get(f"/client/{hid}/export.json", environ_base=E).get_data(as_text=True))
+    data = client_export_data(c, hid, environ_base=E)
     assert [l_["private_text"] for l_ in data["log"]] == [CODE]
 
 def test_the_password_again_shows_them_a_few_minutes_then_they_hide(install):
@@ -268,7 +268,7 @@ def test_a_deleted_session_brought_back_keeps_its_private_notes_private(install)
     c.post(f"/client/{hid}/restore/{sid}", environ_base=E)
     assert _rows(A, "SELECT summary FROM log WHERE private_text=?", (CODE,)) == [{"summary": HIDDEN}]
 
-def test_a_1_8_2_studio_updates_to_schema_13_and_its_notes_stay_as_they_were(tmp_path, monkeypatch):
+def test_a_1_8_2_studio_updates_to_this_schema_and_its_notes_stay_as_they_were(tmp_path, monkeypatch):
     import time
     import test_upgrade_from_182 as U
     A, c = U._open(tmp_path, monkeypatch)
@@ -278,7 +278,7 @@ def test_a_1_8_2_studio_updates_to_schema_13_and_its_notes_stay_as_they_were(tmp
     c.post("/login", data=dict(email="owner@example.com", password=U.PASSWORD), environ_base=E)
     r = c.post("/login/2fa", data=dict(code=auth.totp(U.TOTP_SECRET, at=time.time() + 30)), environ_base=E)
     assert r.status_code == 302
-    assert U._sql(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION == 13
+    assert U._sql(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION == 15
     logs = U._sql(A, "SELECT id, household_id, summary, private_text, erase_at_close FROM log ORDER BY id")
     assert logs and all(r_[3] is None and not r_[4] and r_[2] != HIDDEN for r_ in logs)
     assert all(r_[0] is None for r_ in U._sql(A, "SELECT notes_private FROM households"))

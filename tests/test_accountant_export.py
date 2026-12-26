@@ -55,12 +55,9 @@ def seed_year(A):
     A.apply_settings()
 
 def get_zip(c, year):
-    r = c.get(f"/money/accounts.zip?year={year}", environ_base=E)
-    assert r.status_code == 200
-    assert r.headers["Content-Disposition"] == f'attachment; filename="lumen-aureum-{year}-accounts.zip"'
-    assert r.mimetype == "application/zip"
-    z = zipfile.ZipFile(io.BytesIO(r.data))
-    return {n: list(csv.DictReader(io.StringIO(z.read(n).decode("utf-8-sig")))) for n in z.namelist()}
+
+    from helpers import accounts_csvs
+    return {n: list(csv.DictReader(io.StringIO(b.decode("utf-8-sig")))) for n, b in accounts_csvs(c, year).items()}
 
 def test_zip_holds_the_files_and_is_audited(env):
     A, c = env
@@ -68,10 +65,11 @@ def test_zip_holds_the_files_and_is_audited(env):
     files = get_zip(c, 2026)
     assert sorted(files) == ["expenses.csv", "mileage.csv", "payments.csv", "sales-tax.csv", "summary.csv", "write-offs.csv"]
     con = A.connect()
-    assert con.execute("SELECT COUNT(*) FROM audit WHERE action='Exported accounts for 2026'").fetchone()[0] == 1
+    assert con.execute("SELECT COUNT(*) FROM audit WHERE action LIKE 'Exported accounts for 2026 as a sealed file: "
+                       "fingerprint %'").fetchone()[0] == 1
     con.close()
     page = c.get("/money?year=2026", environ_base=E).get_data(as_text=True)
-    assert "Details (CSV)" in page and "/money/accounts.zip" in page
+    assert "Details (CSV)" in page and 'formaction="/money/accounts"' in page
     assert '<option value="2026" selected>' in page and '<option value="2025"' in page
 
 def test_totals_match_finances(env):
@@ -176,10 +174,11 @@ def test_year_runs_in_the_app_time_zone(env, monkeypatch):
         assert A.today().isoformat() == "2026-12-31"
     c.post("/session/1/money", data={"what": "payment", "kind": "deposit", "amount": "250", "method": "cash"},
            environ_base=E)
-    r = c.get("/money/accounts.zip", environ_base=E)
-    assert 'filename="lumen-aureum-2026-accounts.zip"' in r.headers["Content-Disposition"]
-    z = zipfile.ZipFile(io.BytesIO(r.data))
-    pays = list(csv.DictReader(io.StringIO(z.read("payments.csv").decode("utf-8-sig"))))
+    from helpers import accounts_csvs
+    r = c.get("/money/accounts", environ_base=E)
+    assert '<option value="2026" selected>' in r.get_data(as_text=True)
+    z = accounts_csvs(c)
+    pays = list(csv.DictReader(io.StringIO(z["payments.csv"].decode("utf-8-sig"))))
     assert [(p["date received"], p["amount"]) for p in pays] == [("2026-12-31", "250.00")]
     assert not get_zip(c, 2027)["payments.csv"]
 

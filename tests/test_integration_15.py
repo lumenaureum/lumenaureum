@@ -92,7 +92,7 @@ def test_delivery_while_owed_reads_collect_first_on_today(env):
 
 def test_the_update_note_names_the_sessions_the_stage_rules_moved(env):
     A, c = env
-    words = "Moved on under the new stage rules: Reyes. Each one's History says what changed."
+    words = "Moved on under the new stage rules: Reyes. See what changed in each one's History."
     _sql(A, "INSERT OR REPLACE INTO settings (key, value) VALUES ('update_notice', ?)",
          (json.dumps(dict(version="1.5.0", backup=True, changed=True, stages=words)),))
     page = _today(c)

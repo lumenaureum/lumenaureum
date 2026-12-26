@@ -1256,6 +1256,7 @@ ul.ui-todos { list-style: none; margin: 0; padding: 0; }
 .ui-late { color: var(--crit); font-weight: 600; }
 .ui-todo-act { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .ui-todo-act .ui-btn { min-width: 132px; }
+.ui-todo > .ui-note { grid-column: 2 / -1; justify-self: start; }   
 @media (max-width: 640px) {
   .ui-todo { grid-template-columns: 38px minmax(0, 1fr); }
   .ui-todo-icon, .ui-todo-icon .ms { font-size: 28px; }
@@ -2214,4 +2215,12 @@ ul.ui-notes small { display: block; color: var(--mute); font-size: 13px; }
 .ui-item-main > .qh { margin-left: 4px; }
 .ui-store-checked { margin: 0 0 14px; }
 .ui-store-checked .ui-action button { font-size: inherit; }
+
+
+.legal { font-size: 16px; line-height: 1.55; max-width: 72ch; margin: 0 0 18px; overflow-wrap: anywhere; }
+.legal p { margin: 0 0 14px; text-wrap: wrap; }
+.legal ul { list-style: none; margin: 0 0 14px; padding: 0 0 0 1.6em; }
+.legal li { margin: 0 0 8px; padding-left: 2.15em; text-indent: -2.15em; text-wrap: wrap; }
+.legal-mark { display: inline-block; min-width: 1.9em; text-indent: 0; }
+.legal-as-written { white-space: pre-wrap; }
 

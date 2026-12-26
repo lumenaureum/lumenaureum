@@ -63,7 +63,7 @@ def _finances(A, c, year):
         A.render_template = real
     return dict(total=round(seen["total"], 2), refunds=round(seen["refunds"], 2), tax_due=round(seen["tax_due"], 2),
                 received={r["type"]: round(r["v"], 2) for r in seen["received"]},
-                by_month={r["mo"]: round(r["v"], 2) for r in seen["by_month"]},
+                by_month={r["mo"]: round(r["v"] - r["prints"], 2) for r in seen["by_month"]},
                 outstanding={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["outstanding"] + seen.get("to_invoice", [])},
                 upcoming={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["upcoming"]})
 

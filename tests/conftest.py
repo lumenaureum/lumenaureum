@@ -8,9 +8,11 @@ os.environ["CRM_TESTING"] = "1"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import flask
+import latens_arca
 from helpers import HttpsClient
 
 flask.Flask.test_client_class = HttpsClient
+os.environ["LATENS_ARCA_ASSETS"] = os.path.join(os.path.dirname(latens_arca.__file__), "assets")
 
 def _prime_cryptography_clock():
 

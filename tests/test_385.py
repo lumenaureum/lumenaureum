@@ -21,6 +21,7 @@ E = K.E
 MOVED = ("equipment", "crew", "calendar_send", "prints")
 TOOL = b'''from pathlib import Path
 
+
 def register(ctx):
     ctx.switchable(default=False, label="Sample tool", about="A plugin for the tests.")
 
@@ -102,7 +103,7 @@ def test_the_four_plugins_are_not_in_the_image_and_the_server_switch_is_gone():
 def test_a_new_studio_offers_adding_and_shows_no_dead_end_into_a_moved_plugin(shop, tmp_path, monkeypatch):
     A, c = studio(tmp_path, monkeypatch)
     p = page(c)
-    assert 'id="browse"' in p and "Browse plugins" in p and "Add from the link" in p and "Add from the file" in p
+    assert 'id="browse"' in p and "Browse plugins" in p and "Add from a link" in p and "Or add from a file" in p
     assert "plugin key" in p
     nav = page(c, "/settings?tab=profile")
     assert "/settings/plugin/prints" not in nav and "/settings/plugin/calendar_send" not in nav
@@ -126,13 +127,13 @@ def test_the_list_is_fetched_only_on_the_press_and_kept_for_the_page(shop, tmp_p
     assert [q["path"] for q in shop.requests] == [K.FIRST]
     assert all(set(q["headers"]) & {"cookie", "authorization"} == set() for q in shop.requests)
     p = text(c.get("/settings/plugins", environ_base=E))
-    assert "Sample tool" in p and "Add Sample tool" in p and "Version 1.0.0. Adding restarts the studio, so you sign in again." in p
+    assert "Sample tool" in p and "Add Sample tool" in p and "Version 1.0.0. Adding restarts Lumen Aureum, so you sign in again." in p
     raw = c.get("/settings/plugins", environ_base=E).get_data(as_text=True)
-    assert "Add sample_tool? The studio restarts, so you'll sign in again." in raw
+    assert "Add sample_tool?" not in raw
     assert 'name="turn_on" value="1" checked' in raw.split('id="get-sample_tool-says"', 1)[1].split("</form>", 1)[0]
     assert tile(c, "sample_tool")[0] == "Free" and "Get" in tile(c, "sample_tool")[1]
     assert "Paid Tool" not in p
-    assert setting(A, "plugin_catalog_serial") == "3"
+    assert setting(A, "plugin_catalog_serial_2") == "3"
     con = A.connect()
     assert con.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()[0] == \
         "Checked Lumen Aureum's plugin list"
@@ -170,14 +171,14 @@ def test_a_list_signed_wrongly_or_older_than_one_seen_is_refused(shop, tmp_path,
     e = shop.offer("sample_tool", TOOL_FILES)
     shop.publish(K.catalog([e], serial=5))
     K.browse(c)
-    assert setting(A, "plugin_catalog_serial") == "5"
+    assert setting(A, "plugin_catalog_serial_2") == "5"
     shop.publish(K.catalog([e], serial=4))
     K.browse(c)
-    assert K.notice(c) == PC.OLDER and setting(A, "plugin_catalog_serial") == "5"
+    assert K.notice(c) == PC.OLDER and setting(A, "plugin_catalog_serial_2") == "5"
     other, _pub = K.new_key()
     shop.publish(K.catalog([e], serial=9, key=other))
     K.browse(c)
-    assert K.notice(c) == PC.BAD_SIG and setting(A, "plugin_catalog_serial") == "5"
+    assert K.notice(c) == PC.BAD_SIG and setting(A, "plugin_catalog_serial_2") == "5"
 
     cat = K.catalog([e], serial=9)
     cat["signature_mldsa87"] = base64.b64encode(K.KEY.sign(PC.canonical(cat), P.MLDSA_CONTEXT)).decode()
@@ -193,14 +194,14 @@ def test_a_list_signed_wrongly_or_older_than_one_seen_is_refused(shop, tmp_path,
     assert PC.CONTEXT != P.MLDSA_CONTEXT
     shop.routes[K.FIRST] = b'{"format": "something else"}'
     K.browse(c)
-    assert K.notice(c) == PC.NOT_LIST and setting(A, "plugin_catalog_serial") == "5"
+    assert K.notice(c) == PC.NOT_LIST and setting(A, "plugin_catalog_serial_2") == "5"
 
 def test_the_signed_bytes_are_the_canonical_json_without_the_signature():
     import plugin_catalog as PC
     c = {"serial": 2, "format": PC.FORMAT, "plugins": [{"z": 1, "a": "é"}], "signature_mldsa87": "x"}
     assert PC.canonical(c) == b'{"format":"lumenaureum-catalog/1","plugins":[{"a":"\\u00e9","z":1}],"serial":2}'
-    assert PC.CATALOG_URLS == ("https://github.com/lumenaureum/plugins/releases/latest/download/catalog.json",
-                               "https://lumenaureum.org/plugins/catalog.json")
+    assert PC.CATALOG_URLS == ("https://github.com/lumenaureum/plugins/releases/latest/download/catalog-2.json",
+                               "https://lumenaureum.org/plugins/catalog-2.json")
     assert PC.default_expiry("2026-12-09T00:00:00Z") == "2027-12-09T00:00:00Z"
 
 def test_an_expired_list_still_lists_and_says_it_is_out_of_date(shop, tmp_path, monkeypatch):
@@ -217,7 +218,7 @@ def test_add_then_update_from_the_list_through_the_add_from_link_checks(shop, tm
     shop.publish(K.catalog([e], serial=1))
     K.browse(c)
     K.add_listed(A, c, "sample_tool", password="wrong password")
-    assert "Your current password, please." in K.notice(c) and recorded(A) == []
+    assert "That password isn't right." in K.notice(c) and recorded(A) == []
     K.add_listed(A, c, "sample_tool")
     assert "Added sample_tool 1.0.0. It stays off until you turn it on." in K.notice(c)
     assert recorded(A) == ["plugin_package_sample_tool"] and setting(A, "plugin_label_sample_tool") == "Sample tool"
@@ -278,7 +279,8 @@ def test_discover_is_a_store_of_cards_and_each_plugin_has_its_own_page(shop, tmp
     p = page(c)
     assert 'id="tab-discover" href="/settings/plugins" aria-current="page"' in p and 'id="browse-first"' in p
     assert "<details" not in main(p) and "Featured" not in p
-    assert "Add features to your studio. Every plugin is signed by Walk Up Web LLC and checked before it runs, every time." in text(p)
+    assert "Add features to your studio. Every plugin from Lumen Aureum is signed by Walk Up Web LLC and checked before it runs." in text(p)
+    assert "See the plugins Lumen Aureum publishes." in text(p) and "free to add" not in p
     assert text(main(p)).count("Walk Up Web") == 1
     K.browse(c)
     p = page(c)
@@ -290,10 +292,10 @@ def test_discover_is_a_store_of_cards_and_each_plugin_has_its_own_page(shop, tmp
     assert chip == "Free" and "Sample tool A plugin for the tests. Free Get" in words
     assert tile(c, "later_tool")[0] == "Needs 9.0" and "Get" not in tile(c, "later_tool")[1]
     assert re.search(r"Checked today · Check again", text(p))
-    assert "No internet on this computer? Add a plugin from a file" in text(p)
+    assert "Have a plugin file or a link from a seller? Add a plugin" in text(p)
 
     dlg = text(re.search(r'<dialog[^>]*id="get-sample_tool-dlg".*?</dialog>', p, re.S).group(0))
-    for words_ in ("Add Sample tool", "Version 1.0.0. Adding restarts the studio, so you sign in again.",
+    for words_ in ("Add Sample tool", "Version 1.0.0. Adding restarts Lumen Aureum, so you sign in again.",
                    "Current password", "Two-factor code", "Cancel", "Add"):
         assert words_ in dlg, words_
     assert "sign" not in dlg.replace("sign in", "").lower()
@@ -329,9 +331,10 @@ def test_installed_lists_built_in_and_added_plugins_each_on_one_line(shop, tmp_p
     assert 'id="tab-installed" href="/settings/plugins?tab=installed" aria-current="page"' in p and "<details" not in main(p)
     assert p.index('id="added"') < p.index('id="built-in"')
     row = re.search(r'<li class="ui-item" id="plg-sample_tool">.*?</li>', p, re.S).group(0)
-    assert "Added from Lumen Aureum. Version 1.0.0." in text(row) and "Turn on" in row and "Remove" in row
+    assert "From Lumen Aureum (signed)" in text(row) and "Version 1.0.0." in text(row) and "Turn on" in row
+    assert "Remove" in row
     built = p[p.index('id="built-in"'):]
-    assert "Online galleries" in built and "Built into Lumen Aureum." not in built and "sample_tool" not in built
+    assert "Online galleries" in built and "From Lumen Aureum (signed)" not in built and "sample_tool" not in built
     assert 'id="rm-sample_tool-dlg"' in p
 
 def test_pictures_are_fetched_only_when_a_store_page_shows_them_and_only_if_signed(shop, tmp_path, monkeypatch):
@@ -388,7 +391,7 @@ def test_a_list_whose_store_fields_are_the_wrong_shape_is_refused(shop, tmp_path
     A, c = studio(tmp_path, monkeypatch)
     shop.publish(K.catalog([_store_entry(shop, **{field: value})]))
     K.browse(c)
-    assert K.notice(c) == PC.NOT_LIST and setting(A, "plugin_catalog_serial") is None
+    assert K.notice(c) == PC.NOT_LIST and setting(A, "plugin_catalog_serial_2") is None
 
 def test_a_withdrawn_version_is_refused_at_add_and_stops_loading(shop, tmp_path, monkeypatch):
     import io

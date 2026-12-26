@@ -212,14 +212,14 @@ def seal(key, picks, purpose="picks", dev=None, rp=None, at="2026-11-20T15:00:00
     import base64
     import json
     import secrets
-    import sealed
+    from latens_arca import signata
     body = {"v": 1, "id": item or secrets.token_hex(16), "at": at}
     if dev is not None:
         body["d"] = dev
     if rp is not None:
         body["rp"] = rp
     body["picks"] = picks
-    return sealed.seal_link(purpose, GID, base64.urlsafe_b64decode(key + "=" * (-len(key) % 4)), json.dumps(body).encode())
+    return signata.seal_link(purpose, GID, base64.urlsafe_b64decode(key + "=" * (-len(key) % 4)), json.dumps(body).encode())
 
 def put(folder, key, plain, blob):
 

@@ -5,6 +5,7 @@ import sys
 from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import client_export_data
 from test_client_page_141 import BASE, E, _tab, browser, env
 from test_today_15 import _day, _studio, _sync, _today, _x
 
@@ -112,7 +113,7 @@ def test_labels_are_the_photographers_own_words_filterable_exported_and_never_on
     assert _rows(c.get("/clients?q=slow", environ_base=E).get_data(as_text=True)) == ["5", "2"] or \
         sorted(_rows(c.get("/clients?q=slow", environ_base=E).get_data(as_text=True))) == ["2", "5"]
 
-    exp = json.loads(c.get("/client/5/export.json", environ_base=E).get_data(as_text=True))
+    exp = client_export_data(c, 5, environ_base=E)
     assert sorted(r_["label"] for r_ in exp["client_labels"]) == ["Big project", "Slow to pay"]
 
     for path in ("/session/16/invoice", "/client/5/statement"):

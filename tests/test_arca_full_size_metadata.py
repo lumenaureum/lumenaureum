@@ -3,6 +3,7 @@ import os
 import sys
 
 import pytest
+from latens_arca import absoluta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -133,7 +134,6 @@ def studio(tmp_path, monkeypatch):
 @pytest.mark.parametrize("size", ["full", "delivery"])
 def test_through_the_app(studio, tmp_path, monkeypatch, size):
 
-    import arca
     A, c = studio
     _hid, sid = H.new_arca_session(A, c)
     raw = camera_jpeg(size=(1200, 900))
@@ -146,7 +146,7 @@ def test_through_the_app(studio, tmp_path, monkeypatch, size):
     assert r.status_code == 200
     import hashlib
     assert hashlib.sha384(r.get_data()).hexdigest() == row["fingerprint"]
-    (photo,) = arca.open_arca(r.get_data(), H.word(A, sid))[1]
+    (photo,) = absoluta.open(r.get_data(), H.word(A, sid))[1]
     for s in SECRETS:
         assert s not in photo, s
     ex, sub = exif_of(photo)
@@ -176,7 +176,6 @@ def test_keep_photo_location_keeps_gps_and_still_takes_out_the_rest():
 @pytest.mark.parametrize("size,tick", [("full", False), ("full", True), ("delivery", True)])
 def test_keep_photo_location_through_the_app(studio, size, tick):
 
-    import arca
     A, c = studio
     _hid, sid = H.new_arca_session(A, c)
     raw = camera_jpeg(size=(1200, 900))
@@ -192,7 +191,7 @@ def test_keep_photo_location_through_the_app(studio, size, tick):
     (row,) = H.rows(A, sid)
     r = c.post(f"/session/{sid}/sealed-file/{row['set_id']}/download", data={"separate": "1", "part": "1"},
                environ_base=H.E)
-    (photo,) = arca.open_arca(r.get_data(), H.word(A, sid))[1]
+    (photo,) = absoluta.open(r.get_data(), H.word(A, sid))[1]
     ex, sub = exif_of(photo)
     assert not any(t in sub for t in SERIALS) and 0xC62F not in ex
     kept = size == "full" and tick

@@ -151,12 +151,12 @@ def test_edited_exports_refuse_a_file_that_is_not_an_image(env):
     run(A, "INSERT INTO households (id, name) VALUES (1, 'Lane')")
     run(A, "INSERT INTO sessions (id, household_id, type, stage) VALUES (1, 1, 'portrait', 'shot')")
     r = _upload(c, 1, "notes.jpg", b"These are my notes, not a photo." * 40, "export")
-    assert r.status_code == 400 and "isn't a JPEG or PNG image" in r.get_json()["message"]
+    assert r.status_code == 400 and "couldn't be opened as a JPEG or PNG" in r.get_json()["message"]
     b = io.BytesIO()
     Image.new("RGB", (64, 48), (90, 120, 30)).save(b, "JPEG")
     cut = b.getvalue()[:-200]
     r = _upload(c, 1, "cut.jpg", cut, "export")
-    assert r.status_code == 400 and "isn't a JPEG or PNG image" in r.get_json()["message"]
+    assert r.status_code == 400 and "couldn't be opened as a JPEG or PNG" in r.get_json()["message"]
     assert not one(A, "SELECT COUNT(*) FROM photo_files")[0]
     r = _upload(c, 1, "good.jpg", b.getvalue(), "export")
     assert r.status_code == 200 and r.get_json()["done"]

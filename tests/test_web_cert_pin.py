@@ -520,7 +520,7 @@ def test_setup_shows_the_certificate_and_pins_it_once_confirmed(app_, certs, tmp
             with pytest.raises(webtls.CertProblem):
                 hostcheck._http("GET", f"https://{addr}/g/x")
         today = c.get("/alerts", environ_base=E).get_data(as_text=True)
-        assert "The web host&#39;s certificate isn&#39;t trusted. Check it in Setup." in today
+        assert "The web host&#39;s certificate isn&#39;t trusted. Check it in Settings, Online galleries." in today
         assert "cannot be reached" not in today and "/setup/galleries#webcert" in today
         page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
         fp = webtls.colon_hex(sha_of(certs["self"][0]))
@@ -562,7 +562,7 @@ def test_a_changed_certificate_stops_and_setup_shows_both(app_, certs, tmp_path)
                 hostcheck._http("GET", f"https://{addr}/g/x")
         assert e.value.kind == "changed"
         today = c.get("/alerts", environ_base=E).get_data(as_text=True)
-        assert "The web host&#39;s certificate changed. Check it in Setup." in today
+        assert "The web host&#39;s certificate changed. Check it in Settings, Online galleries." in today
         page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
         old, new = webtls.colon_hex(sha_of(certs["self"][0])), webtls.colon_hex(sha_of(certs["other"][0]))
         assert old in page and new in page and "Trust the new certificate" in page and "Keep the old one" in page
@@ -601,7 +601,7 @@ def test_an_expired_pinned_certificate_is_noted_in_the_alert_bell(app_, certs, t
         today = c.get("/alerts", environ_base=E).get_data(as_text=True)
         assert f"The web host&#39;s certificate expired on {end.strftime('%B')} {end.day}, {end.year}." in today
         assert "isn&#39;t trusted" not in today
-        assert f"It expired on {end.isoformat()}" in c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
+        assert f"It expired on {end.strftime('%a %b')} {end.day}" in c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
     finally:
         f.close()
 
@@ -640,8 +640,7 @@ def test_the_host_check_panel_shows_the_certificate(app_, certs, tmp_path):
         _set_base(A, f"https://{addr}/g/", tmp_path / "web" / "g")
         c.post("/setup/host-check", environ_base=E)
         page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
-        assert "Its certificate isn't trusted yet: check it below." in page
-        assert "its certificate must be checked first" in page
+        assert ">Trust this certificate</button>" in page and 'id="hostcaps"' not in page
         c.post("/setup/web-cert/trust", data={"cert": f"{addr} {sha_of(certs['self'][0])}"}, environ_base=E)
         page = c.get("/setup/galleries", environ_base=E).get_data(as_text=True)
         assert "Its certificate is the one you confirmed below." in page
@@ -685,7 +684,7 @@ def test_the_move_waits_for_the_certificate_then_completes_once_confirmed(site, 
         assert (state(s).get("waits") or {}).get(GID, {}).get("why") == "cert-untrusted"
         today = s.c.get("/", environ_base=E).get_data(as_text=True)
         assert "Updating galleries: 0 of 1 done." in today
-        assert "The web host&#39;s certificate isn&#39;t trusted. Check it in Setup." in today
+        assert "The web host&#39;s certificate isn&#39;t trusted. Check it in Settings, Online galleries." in today
         assert "cannot be reached" not in today
         assert today.count("certificate isn&#39;t trusted") == 1
 
@@ -704,7 +703,7 @@ def test_the_move_waits_for_the_certificate_then_completes_once_confirmed(site, 
         f.use(certs["other"][2], certs["other"][3])
         p = hostcheck.probe(_Nowhere(), base)
         assert p.kind == "unreachable" and hostcheck.why(p) == "cert-changed"
-        assert "The web host&#39;s certificate changed. Check it in Setup." in s.c.get("/alerts", environ_base=E).get_data(as_text=True)
+        assert "The web host&#39;s certificate changed. Check it in Settings, Online galleries." in s.c.get("/alerts", environ_base=E).get_data(as_text=True)
     finally:
         f.close()
 
@@ -715,7 +714,7 @@ def test_the_studio_page_form_waits_with_the_certificate_named(monkeypatch):
     monkeypatch.setattr(upgrade_140, "online_rows", lambda q_: [])
     lines = upgrade_140.status_line(None, None)
     assert lines == ["Updating the studio page's inquiry form: it waits for its web host. The web host's certificate "
-                     "isn't trusted. Check it in Setup."]
+                     "isn't trusted. Check it in Settings, Online galleries."]
 
 def test_setup_says_plainly_when_a_certificate_names_another_host_and_never_pins_it(app_, certs, tmp_path):
     import webtls

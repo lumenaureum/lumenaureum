@@ -1,0 +1,9 @@
+
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}
+{% block title %}Opening the store - Lumen Aureum{% endblock %}{% block body %}
+<header class="ui-head" id="ui-head"><div class="ui-head-text"><h1>Opening the store</h1>
+<p class="ui-mute" id="store-says" role="status" data-late="The store didn't open. Check your internet connection, then press the button. Nothing was ordered.">{{ title }} is sold at {{ host }}. Taking you there now.</p></div></header>
+<p>{{ ui.button_link(go, 'Go to ' ~ host, kind='primary', attrs='id="store-go" rel="noopener noreferrer" data-unopened="' ~ back ~ '"') }}</p>
+<script src="{{ url_for('static', filename='store.js', v=static_v('store.js')) }}"></script>
+{% endblock %}
+

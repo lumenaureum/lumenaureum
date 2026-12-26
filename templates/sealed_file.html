@@ -12,7 +12,7 @@
     letter's passphrase doesn't open it.</p>
   {% if running %}{{ ui.job_watch(job_key) }}<p id="sealed-making">Making the sealed file now. This page shows it when it is ready.</p>
   {% elif not s.arca_word_ref %}<p id="sealed-no-word">The sealed file passphrase was removed with the original photos, so no new sealed file can be made.</p>
-  {% elif not files %}<p id="sealed-no-photos">There are no photos in the selection yet. Upload the finished photos on the client page first.</p>
+  {% elif not files %}<p id="sealed-no-photos">There are no photos in the selection yet. Upload the edited photos on the client page first.</p>
   {% else %}
   <form method="post" action="{{ url_for('sealed_file_make', sid=s.id) }}" id="sealed-make">
     <fieldset class="ui-form-row"><legend class="ui-label">Photos</legend>
@@ -33,7 +33,7 @@
       {% if collect_ok %}<label class="ui-check" id="sealed-separate"><input type="checkbox" name="separate_letter" value="1" checked> {{ A.SEPARATE_LABEL }}</label>
       <p class="ui-mute">Collect link only. {{ A.SEPARATE_TRADE }}</p>{% endif %}
       <label class="ui-check"><input type="radio" name="route" value="drive"{{ ' checked' if not collect_ok }}> Deliver on a USB drive: you download the file here and copy it to a drive</label></fieldset>
-    {% if sets|selectattr('live')|list %}<p class="ui-mute">Making a new sealed file replaces the one still on its way below: it is taken off the web host, or its files for the drive are deleted here. The new one has a new passphrase, so the earlier letter no longer applies.</p>{% endif %}
+    {% if sets|selectattr('live')|list %}<p class="ui-mute">Making a new sealed file replaces the one below that hasn't been delivered yet: it is taken off the web host, or its files for the drive are deleted here. The new one has a new passphrase, so the earlier letter no longer applies.</p>{% endif %}
     <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Make a sealed file</button></div>
   </form>
   {% endif %}
@@ -45,7 +45,7 @@
     <p class="ui-factrow-text"><b>{{ A.ROUTE_WORDS[st.route] }}</b>, made {{ nice(st.made_at[:10]) }}: {{ st.photos }} photo{{ '' if st.photos == 1 else 's' }}, {{ A.mb(st.bytes) }}{% if st.parts|length > 1 %}, in {{ st.parts|length }} parts{% endif %}.</p>
     <ul>{% for p in st.parts %}<li>{% if st.parts|length > 1 %}Part {{ p.part }} of {{ p.parts }}: {% endif %}fingerprint <b class="sealed-fp" title="{{ p.fingerprint }}">{{ p.short }}</b> &middot; {{ p.state_words }}{% if p.at and p.state in ('collected', 'delivered', 'lost') %} {{ nice(p.at[:10]) }}{% endif %}</li>{% endfor %}</ul>
     {% if st.folder and st.folder in away %}<p class="ui-mute sealed-held">Still on your previous web host {{ away[st.folder].host_words }}: Lumen Aureum can't remove it from the web host set up now. Remove it there, or reconnect that host. <a href="{{ url_for('sealed_file_elsewhere') }}">Confirm you removed it by hand</a>.</p>
-    {% elif st.folder and st.folder in held %}<p class="ui-mute sealed-held">Still being taken off the web host: it could not be removed yet. Lumen Aureum tries again at every check, and History says when it is gone.</p>{% endif %}
+    {% elif st.folder and st.folder in held %}<p class="ui-mute sealed-held">Still being taken off the web host: it could not be removed yet. Lumen Aureum tries again at every check. You'll see it in History when it's gone.</p>{% endif %}
     {% if loop.first and st.state not in ('replaced',) and st.separate %}<div class="ui-btnrow"><a class="ui-btn ui-btn-quiet" href="{{ url_for('letter_sealed', sid=s.id, set=st.set_id, letter=1) }}" target="_blank">Letter 1: the link and fingerprints</a>
       <a class="ui-btn ui-btn-quiet" href="{{ url_for('letter_sealed', sid=s.id, set=st.set_id, letter=2) }}" target="_blank">Letter 2: the passphrase</a></div>
     <p class="ui-mute sealed-two-letters">Mail the two letters on different days, never in one envelope.</p>

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_ui.html" as ui with context %}{% import "_steps.html" as sw %}{% import "_settings_ui.html" as sui with context %}
+{% extends "base.html" %}{% from "_macros.html" import help, day_unit, unsigned_note with context %}{% import "_ui.html" as ui with context %}{% import "_steps.html" as sw %}{% import "_settings_ui.html" as sui with context %}
 {% block title %}{{ t.label }} - Lumen Aureum{% endblock %}
 {% block body %}
 {{ ui.page_head(t.label, kicker='Session type', face=ui.type_mark(t.key, 'ui-type-face')) }}
@@ -15,9 +15,9 @@
     {% for r in rows %}{% set st = r.step %}{% set k = stage ~ '_' ~ loop.index0 %}
     <tr class="{{ 'step-off' if r.off }}">{% if st[0] == 'auto' %}
       <td><input type="hidden" name="{{ k }}_kind" value="auto"><input type="hidden" name="{{ k }}_key" value="{{ st[1] }}">
-        <span class="mute step-name">{{ r.label }}</span> <small class="mute">(automatic)</small> {{ help(r.help) }}</td><td></td>
+        <span class="mute step-name">{{ r.label|todo }}</span> <small class="mute">(automatic)</small> {{ help(r.help) }}</td><td></td>
     {% else %}
-      <td><input type="hidden" name="{{ k }}_kind" value="{{ st[0] }}">{% if st[1] in C.BUILTIN_STEPS %}<input type="hidden" name="{{ k }}_label" value="{{ st[1] }}"><span class="step-name">{{ st[1] }}</span> <small class="mute">(built in)</small> {{ help(r.help ~ " The app knows this step by name, so its wording can't be changed.") }}{% else %}<input name="{{ k }}_label" value="{{ st[1] }}" maxlength="80" aria-label="Step" class="step-name">{% if not r.own %} {{ help(r.help) }}{% endif %}{% endif %}</td>
+      <td><input type="hidden" name="{{ k }}_kind" value="{{ st[0] }}">{% if st[1] in C.BUILTIN_STEPS %}<input type="hidden" name="{{ k }}_label" value="{{ st[1] }}"><span class="step-name">{{ st[1]|todo }}</span> <small class="mute">(built in)</small> {{ help(r.help ~ " This step is built in, so its wording can't be changed.") }}{% else %}<input name="{{ k }}_label" value="{{ st[1] }}" maxlength="80" aria-label="Step" class="step-name">{% if not r.own %} {{ help(r.help) }}{% endif %}{% endif %}</td>
       <td style="width:90px"><input type="number" name="{{ k }}_days" value="{{ st[2] if st[2] is not none }}" placeholder="Day"></td>
     {% endif %}
       <td class="step-sw-cell" style="width:110px">{{ sw.switch(k, r) }}</td></tr>
@@ -29,15 +29,15 @@
     <input name="{{ stage }}_new" placeholder="New step" maxlength="80" aria-label="New step in {{ stage_label[stage] }}" class="ui-grow">
     <input type="number" name="{{ stage }}_new_days" placeholder="Day" aria-label="Day" style="width:90px">
     <select name="{{ stage }}_auto" aria-label="Add an automatic step to {{ stage_label[stage] }}" style="width:auto"><option value="">or an automatic step</option>
-      {% for ak, al in auto_label.items() if ak not in have %}<option value="{{ ak }}">{{ al }}</option>{% endfor %}</select></div>{% endcall %}
+      {% for ak, al in auto_label.items() if ak not in have %}<option value="{{ ak }}">{{ al|todo }}</option>{% endfor %}</select></div>{% endcall %}
   {% endfor %}
   <div class="ui-btnrow" style="margin-top:10px"><button class="ui-btn ui-btn-quiet" formaction="{{ url_for('type_steps_reset', key=t.key) }}" formnovalidate
-    data-confirm="Put {{ t.label }}'s steps back to the defaults? Steps you added are removed, names and days go back to the defaults, and every step is on again. Open sessions of this type change too.">Reset steps to the defaults</button></div>
+    data-confirm="Put the {{ t.label }} steps back to the defaults? Steps you added are removed, names and days go back to the defaults, and every step is on again. Open sessions of this type change too.">Reset steps to the defaults</button></div>
 
   {% endcall %}
 
   <h2 class="ui-sec-title" style="margin-top:20px">Intake questions</h2>
-  <p class="mute" style="margin:0 0 6px;font-size:13px">One per line, asked of every client of this type. Answers stay with a question while its words stay the same.</p>
+  <p class="mute" style="margin:0 0 6px;font-size:13px">One per line, asked of every client of this type. If you reword a question, answers already given to it don't carry over.</p>
   <textarea name="questions" aria-label="Intake questions" rows="{{ [questions.count('\n') + 2, 12]|min }}" maxlength="3000">{{ questions }}</textarea>
 
   <h2 class="ui-sec-title" style="margin-top:20px">Terms</h2>
@@ -50,20 +50,25 @@
   <label class="row" style="gap:6px;flex-wrap:wrap">{{ before }}<input name="{{ k }}" maxlength="200" value="{{ policy.get(k) or '' }}" placeholder="{{ blank|lower }}" class="grow" style="width:auto;min-width:240px;margin:0">{{ after }}</label>
   {{ sw.reuse_lines(reuse(k)) }}
   {% else %}<input type="hidden" name="{{ k }}" value="{{ policy.get(k) or '' }}">{% endif %}{% endfor %}
-  <label class="row" style="gap:6px;flex-wrap:wrap" id="keep-originals">I keep the originals (every file from the shoot) for <input type="number" name="keep_originals_days" min="1" max="3650" value="{{ C.originals_keep_days(t.key) }}" style="width:90px;display:inline;margin:0"> days after delivery, then delete them.{{ help("Originals is every file from the shoot, used or not: a complete backup of the shoot. The agreement prints this number, and the originals are deleted on that day (Today warns a week ahead). 365 is a year; 730 two years.") }}</label>
+  <label class="row" style="gap:6px;flex-wrap:wrap" id="keep-originals">I keep the originals (every file from the shoot) for <input type="number" name="keep_originals_days" min="1" max="3650" value="{{ C.originals_keep_days(t.key) }}" style="width:90px;display:inline;margin:0"> days after delivery, then delete them.{{ help("Originals is every file from the shoot, used or not: a complete backup of the shoot. The agreement prints this number, and the originals are deleted on that day (you're warned a week ahead). 365 is a year; 730 two years.") }}</label>
   {{ sw.reuse_lines(reuse('keep_raw')) }}
-  <label class="row" style="gap:6px;flex-wrap:wrap" id="keep-selection">I keep my copies of the selection (the photos the client sees) for <input type="number" name="keep_selection_days" min="1" max="3650" value="{{ C.selection_keep_days(t.key) }}" style="width:90px;display:inline;margin:0"> days after delivery, then delete them.{{ help("The agreement prints this number too, and the selection is deleted at home on that day (Today warns a week ahead). The client keeps their own copies.") }}</label>
+  <label class="row" style="gap:6px;flex-wrap:wrap" id="keep-selection">I keep my copies of the selection (the photos the client sees) for <input type="number" name="keep_selection_days" min="1" max="3650" value="{{ C.selection_keep_days(t.key) }}" style="width:90px;display:inline;margin:0"> days after delivery, then delete them.{{ help("The agreement prints this number too, and the selection is deleted at home on that day (you're warned a week ahead). The client keeps their own copies.") }}</label>
   {{ sw.reuse_lines(reuse('keep_selection')) }}
   <label class="row" style="gap:6px;flex-wrap:wrap">Files are delivered by default
-    <select name="delivery_method" style="width:auto;display:inline;margin:0">{% for k_, v_ in C.DELIVERY_METHODS.items() %}<option value="{{ k_ }}"{{ ' selected' if k_ == C.delivery_method(t.key) }}>{{ v_[0] }}</option>{% endfor %}</select>
+    <select name="delivery_method" style="width:auto;display:inline;margin:0">{% for k_, v_ in C.DELIVERY_METHODS.items() %}<option value="{{ k_ }}"{{ ' selected' if k_ == C.delivery_default(t.key) }}>{{ v_[0] }}</option>{% endfor %}</select>
     {{ help("Each session can choose another way; its agreement says which. A download link is one you send from your own service.") }}</label>
   {{ sw.reuse_lines(reuse('method')) }}
-  <label class="row" style="gap:6px;flex-wrap:wrap">Photos ready within <input type="number" name="delivery_days" min="1" max="365" value="{{ C.delivery_days(t.key) }}" style="width:90px;display:inline;margin:0"> days of the session.</label>
+  <label class="row" style="gap:6px;flex-wrap:wrap">Photos ready within <input type="number" name="delivery_days" min="1" max="365" value="{{ C.delivery_days(t.key) }}" style="width:90px;display:inline;margin:0">{{ day_unit('delivery_unit', C.delivery_promise(t.key)[1], 'Photos ready within') }} of the session.{% if C.home_type(t.key) %}{{ help("Real estate is usually the next business day.") }}{% endif %}</label>
+  {{ unsigned_note(t.key) }}
   {{ sw.reuse_lines(reuse('delivery_days')) }}
-  <label class="row" style="gap:6px;flex-wrap:wrap">The gallery stays up for <input type="number" name="gallery_days" min="1" max="3650" value="{{ C.gallery_days(t.key) }}" style="width:90px;display:inline;margin:0"> days after the client first opens it.{{ help("Blank or the general number (Online galleries) follows the general setting.") }}</label>
+  <label class="row" style="gap:6px;flex-wrap:wrap">The gallery stays up for <input type="number" name="gallery_days" min="1" max="3650" value="{{ C.gallery_days(t.key) }}" style="width:90px;display:inline;margin:0"> days after the client first opens it.{{ help("Leave it blank to use the number in Settings, Online galleries.") }}</label>
   {{ sw.reuse_lines(reuse('gallery_days')) }}
-  <label class="row" style="gap:6px"><input type="checkbox" name="outfits" value="1"{{ ' checked' if policy.outfits }} style="width:auto;margin:0">Outfits and props lines</label>
-  <label class="row" style="gap:6px;flex-wrap:wrap">What to wear and bring: "You plan the look: <input name="wear" maxlength="200" value="{{ policy.wear or C.DEFAULT_WEAR }}" class="grow" style="width:auto;min-width:240px;margin:0">, and any props."</label>
+  <input type="hidden" name="link_alone_shown" value="1">
+  <label class="row" style="gap:6px;flex-wrap:wrap" id="link-alone"><input type="checkbox" name="link_alone" value="1"{{ ' checked' if t.link_alone is sameas true }} style="width:auto;margin:0">Open with the link alone (anyone with the link can see it)</label>
+  <p class="ui-mute" style="margin:0 0 8px 0">When this is off, each gallery asks for its passphrase, which you send separately from the link. When it's on, galleries of this type built from now on open from the link alone: anyone the link reaches, by a forwarded email or a shared post, can see and download the photos. Galleries already online don't change.</p>
+  {% if C.home_type(t.key) %}<label class="row" style="gap:6px;flex-wrap:wrap">Getting the home ready: "<input name="wear" maxlength="200" value="{{ C.wear_text(t.key) }}" class="grow" style="width:auto;min-width:240px;margin:0">."</label>
+  {% else %}<label class="row" style="gap:6px"><input type="checkbox" name="outfits" value="1"{{ ' checked' if policy.outfits }} style="width:auto;margin:0">Outfits and props lines</label>
+  <label class="row" style="gap:6px;flex-wrap:wrap">What to wear and bring: "You plan the look: <input name="wear" maxlength="200" value="{{ policy.wear or C.DEFAULT_WEAR }}" class="grow" style="width:auto;min-width:240px;margin:0">, and any props."</label>{% endif %}
   {{ sw.reuse_lines(reuse('wear')) }}
   <div class="ui-btnrow">{{ ui.go(url_for('wording_edit', doc='agreement', type=t.key), 'Agreement wording for ' ~ t.label) }}{{ ui.go(url_for('wording_edit', doc='release', type=t.key), 'Release wording for ' ~ t.label) }}</div>
   <div class="row" style="gap:8px;flex-wrap:wrap"><span id="dep-l">Deposit for this type</span>
@@ -71,7 +76,7 @@
     <select name="deposit_mode" aria-label="Deposit in" style="width:auto"><option value="amt"{{ ' selected' if t.get('deposit_amount') is not none }}>dollars</option><option value="pct"{{ ' selected' if t.get('deposit_pct') is not none }}>% of the price</option></select>
     <span class="mute" style="font-size:12px">Blank uses your answer in Payments and terms.</span></div>
   {{ sw.reuse_lines(reuse('deposit')) }}
-  <label class="row" style="gap:6px;flex-wrap:wrap">{{ 'The balance after the deposit'|dep }} in <input type="number" name="installments" min="1" max="{{ [C.INSTALLMENTS_MAX, t.get('installments') or 1]|max }}" value="{{ t.get('installments') or 1 }}" style="width:90px;display:inline;margin:0"> payments{{ help("1 is one payment, when the Terms say the balance is due. More splits it into equal payments, one a month on the booking's day of the month; the last is due when the whole balance would be. With fewer months than payments, they are spread evenly instead. At most " ~ C.INSTALLMENTS_MAX ~ " payments. The quote, the agreement, and the invoice list the dated amounts. A session can have its own plan, on its Billing.") }}</label>
+  <label class="row" style="gap:6px;flex-wrap:wrap">{{ 'The balance after the deposit'|dep }} in <input type="number" name="installments" min="1" max="{{ [C.INSTALLMENTS_MAX, t.get('installments') or 1]|max }}" value="{{ t.get('installments') or 1 }}" style="width:90px;display:inline;margin:0"> payments{{ help("With 1, the client pays the balance when your terms say it is due. With 2 to " ~ C.INSTALLMENTS_MAX ~ ", the balance is split into equal monthly payments, and the last is due when the balance is due. With fewer months than payments, they are spread evenly instead. The quote, the agreement, and the invoice list the dated amounts. A session can have its own plan, on its Billing.") }}</label>
   {% if (t.get('installments') or 0) > C.INSTALLMENTS_MAX %}<p class="mute" style="font-size:12px">This type splits the balance into {{ t.installments }} payments, set before plans were limited to {{ C.INSTALLMENTS_MAX }}. It stays as it is. A new or changed number is at most {{ C.INSTALLMENTS_MAX }}.</p>{% endif %}
   <div class="row" style="gap:8px;flex-wrap:wrap"><span id="folio-l">Portfolio permission discount</span>
     <input type="number" name="portfolio_value" aria-labelledby="folio-l" min="0" value="{{ t.portfolio_pct or t.portfolio_amount or '' }}" placeholder="none" style="width:110px">
@@ -85,11 +90,12 @@
 {% for p_ in type_panels %}{{ p_ }}{% endfor %}
 <div class="ui-sec" id="terms" style="max-width:720px"><h2 class="ui-sec-title">Terms as clients read them</h2>
   <p class="ui-mute" style="margin:0 0 8px">On quotes, invoices, and session sheets for {{ t.label }}. Built from the settings above and in Payments and terms.</p>
-  {% for head, txt in C.build_terms(t.key, setting('business_name')) %}{{ ui.fact(head, txt) }}{% endfor %}
+  {% for head, txt in printed_terms(t.key) %}{{ ui.fact(head, txt) }}{% endfor %}
   {% set rs = review_state('terms', t.key) %}
+  {% if terms_note %}<p class="ui-note" role="status" id="terms-note">{{ terms_note[0] }} {{ ui.go(terms_note[1], 'Go to this quote') }}</p>{% endif %}
   <form method="post" action="{{ url_for('doc_review', doc='terms') }}" class="reviewbox {{ 'ok' if rs.reviewed }}"><input type="hidden" name="type" value="{{ t.key }}"><input type="hidden" name="back" value="{{ url_for('type_edit', key=t.key) }}#terms">
-  {% if rs.reviewed %}<span class="grow"><b>Reviewed {{ rs.when }}.</b> Changes you make later keep it reviewed.</span><button class="ui-btn ui-btn-quiet" name="revert" value="1" data-confirm="Put {{ t.label }}'s terms back to the shipped defaults (reschedule, no-show, fill-ins, deposit) and mark them SAMPLE again?">Revert to default</button>
-  {% else %}<span class="grow"><b>These terms print as SAMPLE</b> until you review them here. Saving does not count.</span><button class="ui-btn ui-btn-quiet" name="revert" value="1" data-confirm="Put {{ t.label }}'s terms back to the shipped defaults and keep them marked SAMPLE?">Revert to default</button><button class="ui-btn ui-btn-primary">Reviewed - remove SAMPLE</button>{% endif %}</form></div>
+  {% if rs.reviewed %}<span class="grow"><b>Reviewed {{ rs.when }}.</b> {{ rs.later }}</span><button class="ui-btn ui-btn-quiet" name="revert" value="1" data-confirm="Put the {{ t.label }} terms back to the shipped defaults (reschedule, no-show, fill-ins, deposit) and mark them SAMPLE again?">Revert to default</button>
+  {% else %}<span class="grow"><b>These terms print as SAMPLE</b> until you review them here. Saving does not count.</span><button class="ui-btn ui-btn-quiet" name="revert" value="1" data-confirm="Put the {{ t.label }} terms back to the shipped defaults and keep them marked SAMPLE?">Revert to default</button><button class="ui-btn ui-btn-primary">Reviewed - remove SAMPLE</button>{% endif %}</form></div>
 <script src="{{ url_for('static', filename='typesteps.js', v=static_v('typesteps.js')) }}"></script>
 {% endblock %}
 

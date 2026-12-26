@@ -30,6 +30,9 @@ def _open(tmp_path, monkeypatch):
     monkeypatch.delenv("CRM_PHOTO_FOLDERS", raising=False)
     fresh_modules()
     import app as A
+    import photostore
+    monkeypatch.setattr(photostore, "PHOTOS_ROOT", tmp_path / "photos")
+    monkeypatch.setattr(photostore, "ROOT", tmp_path / "photos" / "sealed")
     freeze_clock(monkeypatch)
     from vault import backup as B
     monkeypatch.setattr(B, "sealed_backup", lambda *a, **kw: None)
@@ -93,7 +96,11 @@ def test_the_sealed_selection_can_be_dropped_back_as_a_readable_copy(tmp_path, m
     Image.new("RGB", (65, 48), (30, 90, 160)).save(b, "JPEG")
     data = b.getvalue()
     name = before[0][1]
-    st = c.get(f"/session/{sid}/photos/status?kind=export&size={len(data)}", headers={"X-File-Name": name}, environ_base=E)
+    url = f"/session/{sid}/photos/status?kind=export&size={len(data)}"
+
+    assert c.get(url, headers={"X-File-Name": name}, environ_base=E).status_code == 409
+    c.post("/photos-folder/right", environ_base=E)
+    st = c.get(url, headers={"X-File-Name": name}, environ_base=E)
     assert st.status_code == 200, st.get_data(as_text=True)
     r = c.post(f"/session/{sid}/photos/upload?kind=export&size={len(data)}&offset=0", data=data,
                headers={"X-File-Name": name}, environ_base=E)

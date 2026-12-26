@@ -12,7 +12,7 @@
 {% set events_ = hits|selectattr('kind', 'equalto', 'event')|list %}
 {% if clients_ %}{% call ui.section('Clients', id='hits') %}
 {% for x in clients_ %}
-  {%- set sub_ %}{% for p in x.people %}{{ p.name }}{% if p.phone %} {{ p.phone }}{% endif %}{{ ', ' if not loop.last }}{% endfor %}
+  {%- set sub_ %}{% for p in x.people %}{{ p.name }}{% if p.phone %} {{ p.phone|phone }}{% endif %}{{ ', ' if not loop.last }}{% endfor %}
     {%- for m in x.matched %}{{ ' · ' if loop.first and x.people }}<mark>{{ m }}</mark>{{ ' · ' if not loop.last }}{% endfor %}{% endset -%}
   {{ ui.list_row(url_for('client_stage', hid=x.h.id), x.h.name, sub_, ui.chip(x.sessions|length ~ (' session' if x.sessions|length == 1 else ' sessions')) if x.sessions else '') }}
 {% endfor %}

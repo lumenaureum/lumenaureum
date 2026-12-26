@@ -1,4 +1,5 @@
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -11,14 +12,15 @@ from helpers_tools import need_tool
 
 SCRIPTS = [ROOT / "plugins" / "gallery_assets" / n for n in ("gate.php", "picks.php", "seen.php", "orders.php", "close.php")] + \
           [ROOT / "plugins" / "studio_assets" / "inquiry.php"]
-SEALED = ROOT / "plugins" / "sealed_assets" / "sealed.php"
+SEALED = Path(os.environ["LATENS_ARCA_ASSETS"], "sealed.php")
 
 PINNED = {"1.4.0": "47418e23c3ed3b83b83655caa7e850ebaedd3d0ed8569397d6c288af07ef7a9d",
           "1.5.0": "341d40ad949622e658f925078fdc52325703dd5df303c717518bc57ecdea7cca",
           "1.6.0": "db26e5a8debf2050797e96be37506350bf4f447ab63020d3f340f18875b17f06",
           "1.6.7": "47b9885ee98f00ef06eb710d7c80c41364fa6a615c3bcb93c0b30e6d4bd453bf",
           "1.8.0": "60d0f206a2ed2312429270fc02fd0dda1340a6b5c457beeca11b01b21027dd95",
-          "1.9.0": "f05b6b5a1a78ab2a19b5b7d638c657b2542ce0765118d6c2800738251b8f64ad"}
+          "1.9.0": "f05b6b5a1a78ab2a19b5b7d638c657b2542ce0765118d6c2800738251b8f64ad",
+          "2.0.0": "ab62a1ad6879de984e1d8063d24b37793c1c3f4b5ae30bcaf1071c2003e58d9f"}
 
 def _set_version():
     src = (ROOT / "plugins" / "gallery.py").read_text()

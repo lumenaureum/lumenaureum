@@ -4,9 +4,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = (ROOT / "Dockerfile").read_text()
 INSTRUCTIONS = re.sub(r"\\\n", " ", "\n".join(l for l in DOCKERFILE.splitlines() if not l.lstrip().startswith("#")))
+IMAGE = INSTRUCTIONS[INSTRUCTIONS.rindex("\nFROM "):]
+SQLCIPHER = INSTRUCTIONS[INSTRUCTIONS.index(" AS sqlcipher\n"):INSTRUCTIONS.rindex("\nFROM ")]
 
-def _apt_install():
-    m = re.search(r"apt-get install -y --no-install-recommends ([^&]+)", INSTRUCTIONS)
+def _apt_install(stage=IMAGE):
+    m = re.search(r"apt-get install -y --no-install-recommends ([^&]+)", stage)
     assert m
     return set(m.group(1).split())
 
@@ -20,9 +22,14 @@ def test_no_other_network_tool_reaches_the_image():
         assert not re.search(rf"\b{tool}\b", INSTRUCTIONS), tool
 
 def test_every_published_debian_fix_is_taken_at_build_and_the_lists_are_dropped():
-    run = INSTRUCTIONS[INSTRUCTIONS.index("apt-get update"):]
-    run = run[:run.index("\n")]
-    assert "apt-get upgrade -y" in run and "rm -rf /var/lib/apt/lists/*" in run
+    for stage in (IMAGE, SQLCIPHER):
+        run = stage[stage.index("apt-get update"):]
+        run = run[:run.index("\n")]
+        assert "apt-get upgrade -y" in run and "rm -rf /var/lib/apt/lists/*" in run
+
+def test_the_compiler_stays_in_its_build_stage():
+    assert _apt_install(SQLCIPHER) == {"gcc", "libc6-dev", "libssl-dev"}
+    assert re.findall(r"^COPY --from=sqlcipher (.*)$", IMAGE, re.M) == ["/wheels/ /tmp/wheels/"]
 
 def test_the_base_image_stays_pinned_by_digest():
     assert re.search(r"^FROM python:3\.13-slim-trixie@sha256:[0-9a-f]{64}$", INSTRUCTIONS, re.M)

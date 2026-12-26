@@ -115,7 +115,7 @@ def _password_and_code():
 def test_studio_key_writes_the_key_that_opens_an_inquiry_without_the_app(install, monkeypatch, tmp_path):
 
     import importlib.util
-    import sealed
+    from latens_arca import signata
     import studiokey
     A, cli, datakey, secret, store = install
     monkeypatch.setattr(cli.getpass, "getpass", _password_and_code())
@@ -143,7 +143,7 @@ def test_studio_key_writes_the_key_that_opens_an_inquiry_without_the_app(install
         _run(cli, ["studio-key", str(out_file)])
     with pytest.raises(SystemExit):
         _run(cli, ["studio-key", str(tmp_path / "old.pem"), "--older"])
-    env = sealed.seal_studio("inquiry", studiokey.public_raw(pem), b'{"v":1,"id":"' + b"ab" * 16 + b'"}')
+    env = signata.seal_studio("inquiry", studiokey.public_raw(pem), b'{"v":1,"id":"' + b"ab" * 16 + b'"}')
     spec = importlib.util.spec_from_file_location("la_decode", os.path.join(ROOT, "reference", "la_decode.py"))
     la = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(la)

@@ -68,7 +68,7 @@ def test_the_main_navigation_is_on_every_page_and_marks_where_you_are(tmp_path, 
     A, c, sid = _studio(tmp_path, monkeypatch)
     for url, here in dict(SECTION, **{f"/session/{sid}/edit": "Sessions"}).items():
         nav = _nav(_page(c, url))
-        assert [x for x in re.findall(r">([^<]+)</a>", nav)] == ["Today", "Clients", "Sessions", "Calendar", "Finances"]
+        assert [x for x in re.findall(r">([^<]+)</a>", nav)] == ["Today", "Clients", "Sessions", "Documents", "Calendar", "Finances"]
         current = re.findall(r'aria-current="page">([^<]+)</a>', nav)
         assert current == [here], (url, current)
         assert len(re.findall(r'class="on"', nav)) == 1

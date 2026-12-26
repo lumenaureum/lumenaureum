@@ -5,7 +5,7 @@ it. It is updated with every release. "Post-quantum" means designed to resist at
 we do about quantum computers, what we require, and where you have a choice is in
 [security.md](security.md#post-quantum-readiness).
 
-A test (`tests/test_crypto_inventory.py`) reads the app's code and fails the build when the code uses an algorithm this
+A test (`tests/test_crypto_inventory.py`) reads the code of the app and of Latens Arca and fails the build when the code uses an algorithm this
 page does not name. Lumen Aureum has no cryptography of its own making: every row below is a standard algorithm from
 one of the libraries listed at the end.
 
@@ -13,15 +13,15 @@ one of the libraries listed at the end.
 
 | What | Protected with | Library | Post-quantum |
 |---|---|---|---|
-| The database | SQLCipher 4: AES-256-CBC with an HMAC-SHA-512 check on every page, under a raw 256-bit key made from the data key (HKDF-SHA-256, salt `lumen-aureum`, info `sqlcipher`) | SQLCipher, with its own built-in OpenSSL | Yes (symmetric) |
+| The database | SQLCipher 4: AES-256-CBC with an HMAC-SHA-512 check on every page, under a raw 256-bit key made from the data key (HKDF-SHA-256, salt `lumen-aureum`, info `sqlcipher`) | SQLCipher, on the system's OpenSSL (built in the image) | Yes (symmetric) |
 | The data key | 256 random bits; never written in the clear (see the next two rows) | Python `secrets` | Yes (symmetric) |
-| The data key, wrapped by your sign-in password | age passphrase mode (scrypt, about one second of work); unwrapping it is the password check | pyrage | Yes (symmetric) |
+| The data key, wrapped by your sign-in password | age passphrase mode (scrypt, about one second of work); unwrapping it is the password check | made by pyrage; opened with Python's own scrypt (hashlib), and ChaCha20-Poly1305 and HKDF-SHA-256 from cryptography (age's format) | Yes (symmetric) |
 | The data key, wrapped by your master key | age, sealed to the master key: ML-KEM-768 + X25519 hybrid (`mlkem768x25519`) | age v1.4.0, built from its release source, pinned by SHA-256 | Yes |
 | The keyring's check value, and the keyed hash of your email in it | HMAC-SHA-256 under subkeys of the data key (HKDF-SHA-256) | cryptography (pyca) | Yes (symmetric) |
 | Face photos, storage settings, calendar sign-ins | AES-256-GCM under subkeys of the data key (HKDF-SHA-256), each with its own label | cryptography (pyca) | Yes (symmetric) |
-| Your photos | AES-256-GCM in 1 MiB records, one random 256-bit key per photo ([photo-format.md](photo-format.md)) | cryptography (pyca) | Yes (symmetric) |
+| Your photos | AES-256-GCM in 1 MiB records, one random 256-bit key per photo (Perennis, LAP1: [photo-format.md](photo-format.md)) | Latens Arca, on cryptography (pyca) | Yes (symmetric) |
 | Each photo's key record (beside the photo, its copy on the backup location, and in the vault for a photo sealed there) | age, sealed to your master key: ML-KEM-768 + X25519 hybrid | age v1.4.0 | Yes |
-| Each session's own key pair (it seals that session's plain-folder archives), and its secret | an ML-KEM-768 + X25519 key pair; the secret sealed to your master key (in the database, and in the key file beside each archive) | age v1.4.0 | Yes. A pair made before 1.8 (X25519) is replaced by the upgrade: its archives are sealed again to the new pair, then the old pair is deleted. Exception: when an archive can't be moved (missing, damaged, or on a location not set up here), the session takes the new pair at once (new seals use it) and keeps the old pair only for that archive, wrapped to the master key like the new one (both move with a new master key, both go with Purge); Today names the session until the archive is repaired or removed (`python -m vault.cli remove-archive`) and the move finished |
+| Each session's own key pair (it seals that session's plain-folder archives), and its secret | an ML-KEM-768 + X25519 key pair; the secret sealed to your master key (in the database, and in the key file beside each archive) | age v1.4.0 | Yes. A pair made before 1.8 (X25519) is replaced by the upgrade: its archives are sealed again to the new pair, then the old pair is deleted. Exception: when an archive can't be moved (missing, damaged, or on a location not set up here), the session takes the new pair at once (new seals use it) and keeps the old pair only for that archive, wrapped to the master key like the new one (both move with a new master key, both go with Purge); the session is named on the Today page until the archive is repaired or removed (`python -m vault.cli remove-archive`) and the move finished |
 | A photo's key trail (proof that whoever wrote a key record held that photo's key) | HMAC-SHA-256 under the photo's key | Python standard library | Yes (symmetric) |
 | Backups (at home and off-site), plain-folder session archives in the vault | age, sealed to your master key (backups) or the session's key (archives): ML-KEM-768 + X25519 hybrid | age v1.4.0 | Yes |
 | Photos sealed into the vault (delivered sessions) | the same AES-256-GCM file as on upload, under its own 256-bit key; that key only in the vault's key record (row above) | cryptography (pyca) | Yes (symmetric). The 1.8 upgrade gives each one a new key, so a key record or database backup from before it opens none of the current copies, with these exceptions, each named in the upgrade's summary: a photo the owner chose to keep on its old key (it didn't check out under a new one), a photo left on the old master key because that key wasn't given ("left"), a missing or damaged one, and a copy on a second vault location the upgrade couldn't bring onto the new key (a copy finished from the checked new copy beside it is not one) |
@@ -58,6 +58,7 @@ What stays on the older X25519 kind after the upgrade, and why:
 | What | Protected with | Where it runs | Post-quantum |
 |---|---|---|---|
 | Online galleries | AES-256-GCM, each file bound to its name. Key: PBKDF2-SHA-256 (600,000 rounds) of the passphrase (five words from 1,054), salted with the link's 256-bit secret and the gallery's ID | your web host keeps only ciphertext; the client's browser decrypts (WebCrypto) | Yes (symmetric) |
+| A receipt a plugin's host script may seal to the studio key (Latens Arca's `signata-receipt.php`; the app's own host scripts seal nothing) | Signata: ECDH on P-384 with a one-time key, HKDF-SHA-384, AES-256-GCM, with PHP's own functions (PHP openssl_pkey_new, PHP openssl_pkey_get_public, PHP openssl_pkey_get_details, PHP openssl_pkey_derive, PHP openssl_encrypt, PHP openssl_get_cipher_methods) | the web host (PHP) | No: elliptic-curve |
 | The key proof a gallery page sends its web host | the first 32 hex characters of SHA-256 of the link key; the host keeps only SHA-256 of the proof | the browser and the web host (PHP) | Not applicable |
 | File names on the web host | SHA-256 of the plain name and the key proof | the app, the browser and the web host (PHP) | Not applicable |
 | Proofs of work (after wrong guesses at a gallery; on every inquiry and print order) | SHA-256, 16 to 20 zero bits | the browser and the web host (PHP) | Not applicable |
@@ -74,7 +75,7 @@ check, not security.
 
 ## Sent back from browsers (sealed messages, LAS2)
 
-The format is in [sealed-format.md](sealed-format.md). All use AES-256-GCM; the key comes from HKDF-SHA-384.
+The format is Signata, one of Latens Arca's ([sealed-format.md](sealed-format.md)). All use AES-256-GCM; the key comes from HKDF-SHA-384.
 
 | What | Protected with | Post-quantum |
 |---|---|---|
@@ -86,8 +87,8 @@ The format is in [sealed-format.md](sealed-format.md). All use AES-256-GCM; the 
 | Inquiry rate limits on your web host | each sender kept only as HMAC-SHA-256 of its network, under a random key per install | Not applicable |
 
 Your studio key is a P-384 key pair; the app keeps its private half only in the encrypted database (you can write
-it out to a file of your own with `python -m vault.cli studio-key`, after the password and the two-factor code; History
-says so). Its key ID is the first 8
+it out to a file of your own with `python -m vault.cli studio-key`, after the password and the two-factor code; it's
+recorded in History). Its key ID is the first 8
 bytes of its SHA-384. The older P-256 key is kept only to open LAS1 messages.
 
 ## Signing
@@ -97,6 +98,7 @@ bytes of its SHA-384. The older P-256 key is kept only to open LAS1 messages.
 | Plugin packages | ML-DSA-87 (FIPS 204), the only signature checked; every file listed by size and SHA-256 | Yes (ML-DSA) |
 | The plugin list (Browse plugins) | ML-DSA-87 (FIPS 204) over its JSON in one fixed form (sorted keys, no spaces), its own context string; each package by SHA-256 | Yes (ML-DSA) |
 | Release images | cosign keyless signatures and GitHub build attestations (Sigstore, ECDSA) | No: Sigstore's to upgrade |
+| Release image digests (in the plugin list) | ML-DSA-87 (FIPS 204), the plugin list's signature over each release's index and platform digests (SHA-256); checked outside the app by `tools/verify_image.py` | Yes (ML-DSA) |
 
 ## Connections
 
@@ -129,10 +131,11 @@ program's own. Passphrases are drawn word by word with `secrets`, never typed or
 
 | Library | Version in 1.8.0 | Used for |
 |---|---|---|
+| Latens Arca | 1.1.0 (from 2.0) | the sealed formats: photos at rest (Perennis), sealed messages (Signata), gallery files and passphrases (link files), sealed files (Absoluta). It has no cryptography of its own making either: in Python it uses cryptography (pyca) and `hashlib`, in browsers WebCrypto, on the web host PHP's own functions. The test above reads its code too |
 | cryptography (pyca) | 50.0.2, with its own built-in OpenSSL 4.0.3 | AES-256-GCM, HKDF, ECDH P-384 and P-256, ECDSA P-384 certificates, ML-DSA-87, Ed25519, RSA (calendar tokens), and ML-KEM inside SSH |
-| SQLCipher (the `sqlcipher3` package) | 0.6.5 (SQLCipher 4), with its own built-in OpenSSL 3.6.0 | the database |
+| SQLCipher (the `sqlcipher3` package) | 0.6.5 (SQLCipher 4), built in the image from its source without library loading, on the system's OpenSSL | the database |
 | age (the Go program) | v1.4.0, from the release commit, built with the age project's release recipe and Go 1.27.5 (reproducible: Go 1.27.0 gives the official programs byte for byte, and those carry Sigsum transparency-log proofs); checked by SHA-256 at build and before first use | ML-KEM-768 + X25519 keys and files, and the older X25519 ones |
-| pyrage | 1.4.0 | the password wrap (scrypt) only |
+| pyrage | 1.4.0 | making the password wrap (scrypt) only |
 | paramiko | 5.1.0 | SFTP (SSH) |
 | Python's `ssl`, `hashlib`, `hmac`, `secrets` | Python 3.13, with Debian's OpenSSL 3.5 | TLS, SHA-256/384/512, PBKDF2, HMAC, random numbers |
 | Werkzeug | 3.1.9 | recovery code hashes |
@@ -140,14 +143,12 @@ program's own. Passphrases are drawn word by word with `secrets`, never typed or
 | Browsers' WebCrypto | the client's browser | everything a gallery page, sealed file or inquiry form does |
 | PHP's `hash`, `hash_hmac`, `random_bytes` | the web host's PHP, 7.4 or later | the web host's checks |
 
-Three copies of OpenSSL are in the image, and each is tracked:
-- **Debian's** (used by Python's `ssl`) is updated with every image build, and the image scans read it.
-- **SQLCipher's** is built into the `sqlcipher3` package. The image scans don't see it, so a test
-  (`tests/test_sqlcipher_openssl.py`, every build) fails if it is older than a pinned minimum, and every release checks
-  for a newer `sqlcipher3`.
+Two copies of OpenSSL are in the image, and each is tracked:
+- **Debian's** (used by Python's `ssl`, and by SQLCipher, which the image builds from source on it) is updated with every
+  image build, and the image scans read it. A test (`tests/test_sqlcipher_openssl.py`, every build) checks that SQLCipher
+  uses it and that it is no older than a pinned minimum.
 - **cryptography's** is built into the `cryptography` package. It is checked through that package: pip-audit reports
-  advisories against `cryptography`, and its makers publish one when their built-in OpenSSL needs a fix. As with
-  SQLCipher's, a test (`tests/test_cryptography_openssl.py`, every build) fails if it is older than a pinned minimum.
+  advisories against `cryptography`, and its makers publish one when their built-in OpenSSL needs a fix. A test (`tests/test_cryptography_openssl.py`, every build) fails if it is older than a pinned minimum.
 
 ## Not used
 

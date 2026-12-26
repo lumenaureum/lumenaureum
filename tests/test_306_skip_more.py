@@ -62,16 +62,16 @@ def test_skip_is_one_tap_and_undo_brings_it_back(studio):
 
     assert any("Agreement" in li.words() and "Skipped" in li.words() and "Undo" in li.words()
                and "The client said no" in li.words() and "Client didn't want it" not in li.words() for li in skipped)
-    assert "Skipped 'Agreement signed'" in history(A, sid)
+    assert "Skipped 'Get the agreement signed'" in history(A, sid)
 
     c.post("/close", data={"sid": sid, "step": "agreement_signed", "outcome": "declined"}, environ_base=E)
-    assert "Skipped 'Agreement signed': the client didn't want it" in history(A, sid)
+    assert "Skipped 'Get the agreement signed': the client didn't want it" in history(A, sid)
     assert "Client didn&#39;t want it" in page(c, sid) or "Client didn't want it" in page(c, sid)
 
     c.post("/step/reopen", data={"sid": sid, "step": "agreement_signed"}, environ_base=E)
     assert one(A, "SELECT 1 FROM step_closes WHERE session_id=? AND step='agreement_signed'", (sid,)) is None
     assert row_of(page(c, sid), "Send the agreement") is not None
-    assert "Brought back 'Agreement signed'" in history(A, sid)
+    assert "Brought back 'Get the agreement signed'" in history(A, sid)
 
 def test_a_task_step_skips_and_comes_back_too(studio):
     A, c = studio
@@ -152,7 +152,7 @@ def test_the_steps_list_is_on_the_client_page_at_booking_and_after(studio):
     assert "Steps for this session" in quote_box and f'href="/session/{sid}/steps"' in quote_box
     c.post(f"/session/{sid}/quick", data={"act": "book", "final_shown": "1", "final": "1"}, environ_base=E)
     p = page(c, sid)
-    assert "Not every client needs every step." in p and f'href="/session/{sid}/steps"' in p
+    assert "Some clients don't need every step." in p and f'href="/session/{sid}/steps"' in p
     steps = c.get(f"/session/{sid}/steps", environ_base=E)
     assert steps.status_code == 200 and 'name="keep"' in steps.get_data(as_text=True)
 
@@ -174,18 +174,18 @@ def test_upgrade_keeps_every_step_of_a_session_in_progress(studio):
     c.get(f"/session/{sid}/steps", environ_base=E)
     run(A, lambda: A.sync_workflow_tasks(sid))
     assert one(A, "SELECT COUNT(*) FROM tasks WHERE session_id=?", (sid,))[0] == before
-    li = next(li for li in parse(p).iter() if "ui-past-skipped" in li.cls() and "session sheet" in li.words())
+    li = next(li for li in parse(p).iter() if "ui-past-skipped" in li.cls() and "Session sheet" in li.words())
     assert "Undo" in li.words()
 
 TOPIC_ACTIONS = {
-    "session": ["Edit all session details", "Change the date, time, or place", "Change how the files go", "Shoot done",
+    "session": ["Edit all session details", "Change the date, time, or place", "Change how the files are delivered",
                 "Mark shot", "Book without a quote", "Do not book", "Cancel the booking", "Reopen at Delivered", "Edit client details",
                 "Move to another client", "Timeline", "People"],
     "tasks": ["Steps for this session", "Add a step"],
     "payments": ["Record payment", "Replace the quote", "Pay in installments", "Invoice", "Waive the balance"],
     "paperwork": ["Open the agreement", "Who signs, and add a release", "Send the session sheet"],
     "notes": ["Studio history, all clients"],
-    "delivery": ["Record the handover", "Change how the files go", "The gallery"],
+    "delivery": ["Record the handover", "Change how the files are delivered", "The gallery"],
     "gallery": ["Build the gallery", "Put it online", "Preview the gallery", "Email the link", "Replace this link",
                 "Change the closing day", "Close it now", "Put it back online", "Check what the client did"],
 }
@@ -232,12 +232,11 @@ def test_every_topic_menu_lists_its_actions_and_says_why_one_is_grayed(studio):
                 target = a.attrs["data-ui-open"]
                 assert any(n.attrs.get("id") == target for n in root.iter()), f"{st}: {a.words()} opens #{target}, not on the page"
 
-def test_the_more_menu_names_a_reason_for_shoot_done_before_the_shoot(studio):
+def test_the_more_menu_has_one_line_for_the_shoot(studio):
     A, c = studio
     sid = booked(A, c)
     items = {lab: (on, why) for lab, on, why in menu_items(page(c, sid), "session")}
-    on, why = items["Shoot done"]
-    assert not on and "From the morning of the shoot date" in why and "Mark shot" in why
+    assert "Shoot done" not in items
     assert items["Mark shot"][0]
     on, why = items["Reopen at Delivered"]
     assert not on and why == "Only a closed session reopens"

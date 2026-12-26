@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from datetime import date, timedelta
 
@@ -120,8 +121,10 @@ def test_a_mistyped_date_or_clock_jump_never_deletes_at_once(env):
     con.commit(); con.close()
     with A.app.app_context():
         assert not A.app.config["clock_ok"]()
-    assert "Automatic deletions are paused" in c.get("/", environ_base=E).get_data(as_text=True)
-    c.post("/clock/confirm", environ_base=E)
+    assert "What goes by the date is paused" in c.get("/", environ_base=E).get_data(as_text=True)
+    page = c.get("/", environ_base=E).get_data(as_text=True)
+    form = page[page.index('action="/clock/confirm"'):].split("</form>", 1)[0]
+    c.post("/clock/confirm", data=dict(re.findall(r'name="(on|asked)" value="([^"]+)"', form)), environ_base=E)
     with A.app.app_context():
         assert A.app.config["clock_ok"]()
 

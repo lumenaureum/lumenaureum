@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from latens_arca import asset
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -191,7 +192,7 @@ def test_inquiry_rate_list_prints_nothing_and_a_proxy_turns_nobody_away(tmp_path
     _priv, pub_b64 = S.new_inquiry_key()
     site = tmp_path / "site"
     (site / "inquiries").mkdir(parents=True)
-    shutil.copyfile(ROOT / "plugins" / "sealed_assets" / "sealed.php", site / "sealed.php")
+    (site / "sealed.php").write_bytes(asset("sealed.php"))
     src = S.inquiry_php_source("ab" * 16, 8, S.kid_hex(pub_b64), shared=True).replace("$WORK_SHARED = 20;", "$WORK_SHARED = 12;")
     (site / "inquiry.php").write_text(src)
     srv, base = _serve(php, site)
@@ -250,7 +251,7 @@ def _inquiry_site(tmp_path, shared):
     _priv, pub_b64 = S.new_inquiry_key()
     site = tmp_path / "site"
     (site / "inquiries").mkdir(parents=True)
-    shutil.copyfile(ROOT / "plugins" / "sealed_assets" / "sealed.php", site / "sealed.php")
+    (site / "sealed.php").write_bytes(asset("sealed.php"))
     src = S.inquiry_php_source("ab" * 16, 8, S.kid_hex(pub_b64), shared=shared)
     (site / "inquiry.php").write_text(src.replace("$WORK_SHARED = 20;", "$WORK_SHARED = 12;"))
     (site / "_t.php").write_text("<?php $_SERVER['REMOTE_ADDR'] = $_SERVER['HTTP_X_T_ADDR'] ?? $_SERVER['REMOTE_ADDR'];"

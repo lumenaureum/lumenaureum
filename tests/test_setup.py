@@ -136,7 +136,7 @@ def test_finish_setting_up_list_is_in_the_alert_bell(env):
     post(c, "/setup/business", business_name="B", photographer_name="P", timezone="UTC")
     today = c.get("/", environ_base=E).get_data(as_text=True)
     assert "Setting up" not in today and "starter prices" not in today
-    assert "Finish your studio: contact details" in today and "Finish your studio: online galleries" in today
+    assert ">Profile</a>" in today and ">Online galleries</a>" in today
     page = c.get("/alerts", environ_base=E).get_data(as_text=True)
     for line in ("approve each where you use it", "starter prices", "second backup location"):
         assert line in page, line
@@ -206,13 +206,13 @@ def test_storage_errors_in_plain_words():
     msg = setup.plain_error(FileNotFoundError(2, "No such file", "/data/.ssh/known_hosts"), cfg)
     assert "hasn't connected to files.example.com" in msg and "known_hosts" not in msg
     assert setup.plain_error(FileNotFoundError(2, "No such file", "/keys/id"), cfg) == "The private key file isn't there."
-    assert setup.plain_error(ValueError("odd"), cfg) == "ValueError: odd"
+    assert setup.plain_error(ValueError("odd"), cfg) == "odd"
 
 def test_balance_due_before_the_session():
     import config as C
     C.apply({"BEFORE_TYPES": ["portrait"], "BALANCE_BEFORE_DAYS": 10})
     try:
-        assert C.balance_text("portrait") == "due 10 days before the session"
+        assert C.balance_text("portrait") == "due 10 days before the session, or when you sign if that is later"
         assert "due 10 days before the session" in dict(C.build_terms("portrait"))["Booking"]
     finally:
         C.apply({})
@@ -285,9 +285,9 @@ def test_intake_questions_are_editable_per_type(tmp_path, monkeypatch):
     import config as C
     key = next(iter(C.SESSION_TYPES))
     page = c.get(f"/settings/type/{key}", environ_base=E).get_data(as_text=True)
-    assert "Intake questions" in page and "Who is coming" in page
+    assert "Intake questions" in page and "Interests" in page
     before = dict((v, k) for k, v in C.INTAKE[key])
-    form = {"questions": "Who is coming\nVenue for the shoot\n  Favorite <b>color</b>  \n\nFavorite <b>color</b>",
+    form = {"questions": "Interests\nVenue for the shoot\n  Favorite <b>color</b>  \n\nFavorite <b>color</b>",
             "notice_hours": "48", "late_minutes": "30", "free_reschedule": "1", "outfits": "1"}
     form.update({f"{st}_{i}_kind": s_[0] for st in C.STEP_STAGES for i, s_ in enumerate(C.WORKFLOW[key].get(st, []))})
     form.update({f"{st}_{i}_key": s_[1] for st in C.STEP_STAGES for i, s_ in enumerate(C.WORKFLOW[key].get(st, []))
@@ -296,13 +296,13 @@ def test_intake_questions_are_editable_per_type(tmp_path, monkeypatch):
                  if s_[0] != "auto"})
     c.post(f"/settings/type/{key}", data=form, environ_base=E)
     qs = C.INTAKE[key]
-    assert qs[0] == (before["Who is coming"], "Who is coming")
+    assert qs[0] == (before["Interests"], "Interests")
     assert qs[1][0] == "venue"
     assert len(qs) == 4 and qs[2][0] != qs[3][0] and qs[2][1] == "Favorite <b>color</b>"
     assert "Favorite &lt;b&gt;color" in c.get(f"/settings/type/{key}", environ_base=E).get_data(as_text=True)
     data = c.get("/settings/export.json", environ_base=E).get_json()
     t = next(t_ for t_ in data["rules"]["TYPES"] if t_["key"] == key)
-    assert [q[1] for q in t["questions"]][:2] == ["Who is coming", "Venue for the shoot"]
+    assert [q[1] for q in t["questions"]][:2] == ["Interests", "Venue for the shoot"]
     import settings_io
     with pytest.raises(settings_io.ImportProblem):
         settings_io._questions([["a", "x"], ["a", "y"]], "q")

@@ -4,6 +4,7 @@ import sys
 from datetime import date, timedelta
 
 import pytest
+from latens_arca import perennis
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -157,7 +158,7 @@ def test_archives_and_photos_open_after_restoring_an_older_database(env):
     assert any(out.rglob("a.nef"))
     m = json.loads(pyrage.decrypt(photostore.key_path(row["id"]).read_bytes(), [VK.parse_secret(c.master_secret)]))
     buf = io.BytesIO()
-    photostore.read_file_plain(photostore.path_of(row["id"]), m["id"], m["fkey"], buf)
+    perennis.read_file_plain(photostore.path_of(row["id"]), m["id"], m["fkey"], buf)
     assert buf.getvalue() == b"L" * 5000 and m["name"] == "late.NEF"
 
 def test_sealed_photos_reprint_one_file_and_purge_from_the_vault(env):

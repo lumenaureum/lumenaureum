@@ -1,0 +1,103 @@
+{% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_ui.html" as ui with context %}
+{% block title %}{{ title }} - Lumen Aureum{% endblock %}
+
+{% block body %}
+{% set here = url_for('sdoc_page', did=d.id) %}
+{% set signed_ = d.status == 'signed' %}
+{% set who_ = signers|map(attribute='name')|join(', ') %}
+<div class="ui-page" data-ui-layout="studio-doc">
+{{ ui.page_head(heading ~ (' - ' ~ who_ if who_ else ''), kicker=(s.household ~ ', ' ~ (s.title or type_label[s.type])) if s else 'Not tied to a session',
+   status=('Signed ' ~ nice(d.signed) ~ (', ' ~ d.signed_source|lower if d.signed_source == 'On paper' else ' (' ~ d.signed_source ~ ')' if d.signed_source else '')) if signed_ else ('Sent ' ~ nice(d.sent)) if d.sent else 'Not sent yet',
+   sub=ui.go(back, 'Back to ' ~ (s.household if s else 'Documents'))) }}
+
+
+{% if not signed_ %}{% call ui.needs('Needs you', id='needs-you') %}
+  {% if waiting %}<p class="ui-needs-line">{{ waiting }}</p>
+    {% if k.key == 'custom' and (waiting.startswith('[') or waiting.startswith('Write ')) %}<div class="ui-btnrow">{{ ui.button_link(url_for('sdoc_wording', did=d.id), 'Write the text', 'primary') }}</div>{% endif %}
+    {% if studio_signs and not d.studio_signed and waiting.startswith('Sign it for the studio') %}
+    <form method="post" action="{{ url_for('sdoc_studio_sign', did=d.id) }}" class="ui-form-row" data-confirm="Sign this {{ title|lower }} for the studio? Your typed name and the time are printed on it and recorded in History.">
+      <input type="hidden" name="back" value="{{ here }}"><label><span class="ui-label">Your name</span><input name="studio_name" maxlength="120" required value="{{ studio_default }}"></label>
+      <button class="ui-btn ui-btn-primary">Sign for the studio</button></form>{% endif %}
+  {% elif k.signs == 'studio' %}<p class="ui-needs-line">Signed for the studio. Print it, sign the paper copy, give it to the client with the photos, and mark it signed.</p>
+    <form method="post" action="{{ url_for('sdoc_signed', did=d.id) }}" class="ui-form-row" data-confirm="Mark this {{ title|lower }} signed? Do this once the paper copy is signed.">
+      <input type="hidden" name="back" value="{{ here }}"><label class="ui-check">Signed on <input type="date" name="signed_on" value="{{ iso_today() }}" max="{{ iso_today() }}" class="ui-input-date"></label>
+      <button class="ui-btn ui-btn-primary">Mark signed</button></form>
+  {% elif not d.sent %}<p class="ui-needs-line">Send it to {{ who_ or 'whoever signs it' }}, then mark it sent.</p>
+    <div class="ui-btnrow">{{ ui.button_link(url_for('sdoc_doc', did=d.id), 'Open the ' ~ title|lower ~ ' to send', 'primary', blank=true) }}{{ ui.action(url_for('sdoc_sent', did=d.id), 'Mark sent', {}, here, inplace=false) }}</div>
+  {% else %}<p class="ui-needs-line">Waiting for {{ who_ or 'the signature' }} to sign it.</p>
+    <form method="post" action="{{ url_for('sdoc_signed', did=d.id) }}" class="ui-form-row" data-confirm="Mark this {{ title|lower }} signed? Do this once you have the signed copy back.{{ online_link_note(d.id) }}">
+      <input type="hidden" name="back" value="{{ here }}"><label class="ui-check">Signed on <input type="date" name="signed_on" value="{{ iso_today() }}" max="{{ iso_today() }}" class="ui-input-date"></label>
+      <button class="ui-btn ui-btn-primary">Mark signed</button></form>{% endif %}
+  
+  {% if online %}<div class="ui-form-row" id="doc-check"><span class="ui-grow ui-mute">Waiting online for {{ who_ or 'the signer' }}.</span>{{ ui.action(url_for('sdoc_check', did=d.id), 'Check now', {}, here, inplace=false) }}</div>{% endif %}
+{% endcall %}{% endif %}
+
+
+{% set open_ = addendum_open(d).open if s else [] %}
+{% if open_ %}{% call ui.needs('Needs you', id='addendum-match') %}
+  <p class="ui-needs-line"><b id="addendum-left">{{ addendum_left(d) }}</b> {{ ADDENDUM_MATCH }}</p>
+  <div class="ui-btnrow">{% if 'new_date' in open_ or 'new_time' in open_ or 'new_place' in open_ %}{{ ui.button_link(url_for('session_edit', sid=s.id) ~ ('#f-stops' if 'new_date' not in open_ and 'new_time' not in open_ else '#f-shoot_date'), 'Change the session') }}{% endif %}
+    {% if 'price_change' in open_ or 'hours' in open_ %}{{ ui.button_link(back.split('#')[0] ~ '#billing', 'Open the quote') }}{{ help("To change a booked quote, press Replace the quote under Payments, More, on the client page. The agreement then needs a new signature for the new quote.") }}{% endif %}</div>
+{% endcall %}{% endif %}
+
+
+{% call ui.section('The document', id='document', icon='documents') %}
+  {% if ref and not signed_ %}{{ ui.fact('Changes', ref.words[:1]|upper ~ ref.words[1:]) }}{% if (vals.agreement or {}).words_mark and vals.agreement.fingerprint %}{{ ui.fact("The agreement's fingerprint", vals.agreement.fingerprint) }}{% endif %}
+    {% if stale %}{{ ui.fact('Since it was made', "The agreement's wording, price, date, or place has changed. Save the " ~ title|lower ~ ' so it refers to the current agreement.') }}{% endif %}{% endif %}
+  {% if studio_signs %}{{ ui.fact('The studio', ('Signed by ' ~ d.studio_name ~ ', ' ~ studio_when) if d.studio_signed else 'Not signed yet') }}{% endif %}
+  {% if about %}{{ ui.fact('About', about.name) }}{% endif %}
+  {% if k.key == 'waiver' %}{{ ui.fact('Before you use it', waiver_note) }}{% endif %}
+  {% if k.key in ('license', 'transfer') and not signed_ %}{{ ui.fact('Wording', "The session type's " ~ k.name|lower ~ ' wording, filled from the session' ~ (': what it covers, and the term, territory and exclusivity set with the quote' if k.key == 'license' else '')) }}{% endif %}
+  {{ ui.fact('Who signs', 'The studio alone, as the copyright owner' if k.signs == 'studio' else who_ or 'Not named yet') }}
+  <div class="ui-btnrow">{{ ui.button_link(url_for('sdoc_doc', did=d.id), 'Open the ' ~ title|lower, blank=true) }}{{ ui.button_link(url_for('sdoc_pdf', did=d.id), 'Download PDF', attrs='download') }}
+    {% if signed_ %}{{ ui.action(url_for('sdoc_unsign', did=d.id), 'Mark not signed', {}, here, inplace=false, confirm='Mark this ' ~ title|lower ~ ' not signed? It stays marked sent, and its signed copy is kept. Mark it signed again once the new signed copy is back.') }}
+    {% elif studio_signs and d.studio_signed %}{{ ui.action(url_for('sdoc_studio_unsign', did=d.id), "Remove the studio's signature", {}, here, inplace=false, confirm="Remove the studio's signature? Sign it again before it goes out.") }}{% endif %}
+    {% for a_ in document_actions(d) %}{{ ui.button_link(a_.href, a_.verb) }}{% endfor %}</div>
+  
+  {% if signed_ and not signed_online(d) %}{% set pc_ = paper_copy(d.id) %}<div class="ui-btnrow">{% if pc_ %}{{ ui.button_link(url_for('paper_copy_file', did=d.id), 'Signed copy') }}{% endif %}
+    <form method="post" action="{{ url_for('paper_copy_add', did=d.id) }}" enctype="multipart/form-data" class="ui-inline" id="paper-copy-{{ d.id }}"><input type="hidden" name="back" value="{{ here }}"><label class="ui-check">{{ 'Replace the signed copy' if pc_ else 'Add the signed copy' }}{{ help("A PDF or a photo of the copy signed on paper, kept with this document as a record. It is encrypted with your photos and backed up with them.") }} <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.heic,application/pdf,image/jpeg,image/png,image/heic" data-autosubmit></label></form></div>{% endif %}
+{% endcall %}
+
+
+{% if k.key == 'custom' %}{% call ui.section('Wording', id='words') %}
+  <p class="ui-mute">{{ vals.text.split('\n')|select|first|replace('# ', '') if vals.text else 'Nothing written yet.' }}</p>
+  <div class="ui-btnrow">{{ ui.button_link(url_for('sdoc_wording', did=d.id), 'Read it' if signed_ else 'Edit the wording') }}</div>
+{% endcall %}{% endif %}
+
+
+{% if not signed_ and (fields or named or k.signs == 'subject') %}{% call ui.section('What it says', id='fields') %}
+  <form method="post" action="{{ url_for('sdoc_save', did=d.id) }}"{% if d.studio_signed or d.sent %} data-confirm="Save the changes? {{ "The studio's signature comes off, and " if d.studio_signed else '' }}{{ 'it' if d.studio_signed else 'It' }} needs sending again."{% endif %}><input type="hidden" name="back" value="{{ here }}">
+    {% if k.signs == 'subject' %}<h3 class="ui-sub-title">Who signs</h3>
+    <div class="ui-form-grid">
+      <label><span>Signed by (optional){{ help("Leave it empty: " ~ (about.name if about else 'the person') ~ " signs, or for a minor the first parent or guardian on the client's record.") }}</span><input name="signer_name" maxlength="200" value="{{ d.signer }}"></label>
+      <label><span>Their email (optional)</span><input type="email" name="signer_email" maxlength="200" value="{{ d.signer_email }}"></label>
+    </div>
+    <h3 class="ui-sub-title">{{ 'The session and its risks' if k.key == 'waiver' else 'Where the photos may be shown' }}</h3>{% endif %}
+    {% if named %}<h3 class="ui-sub-title">Who signs</h3>
+    <div class="ui-form-grid">
+      <label><span>From your contacts (optional){{ help("Pick someone on file, or type a name and email below.") }}</span><select name="person"><option value="">Nobody on file</option>{% for p_ in people %}<option value="{{ p_.id }}"{{ ' selected' if p_.id == d.about_person }}>{{ p_.name }}{% if p_.household != p_.name %} ({{ p_.household }}){% endif %}</option>{% endfor %}</select></label>
+      <label><span>Name</span><input name="signer_name" maxlength="200" value="{{ d.signer }}"></label>
+      <label><span>Email (optional)</span><input type="email" name="signer_email" maxlength="200" value="{{ d.signer_email }}"></label>
+    </div>{% endif %}
+    <div class="ui-form-grid">{% for f_ in fields %}{% set v_ = vals.get(f_.key) %}
+      {%- if f_.input == 'check' %}<label class="ui-check"><input type="checkbox" name="{{ f_.key }}" value="1"{{ ' checked' if v_ }}>{{ f_.label }}{% if f_.help %}{{ help(f_.help) }}{% endif %}</label>
+      {%- else %}
+      <label{% if f_.input == 'textarea' %} class="ui-span-all"{% endif %}><span>{{ f_.label }}{% if f_.help %}{{ help(f_.help) }}{% endif %}</span>
+      {%- if f_.input == 'textarea' %}<textarea name="{{ f_.key }}" rows="3" maxlength="2000">{{ v_ or '' }}</textarea>
+      {%- elif f_.input == 'select' %}<select name="{{ f_.key }}">{% for o_ in f_.options %}<option value="{{ o_ }}"{{ ' selected' if o_ == v_ }}>{{ f_.labels[loop.index0] if f_.labels else o_[:1]|upper ~ o_[1:] }}</option>{% endfor %}</select>
+      {%- elif f_.input == 'date' %}<input type="date" name="{{ f_.key }}" value="{{ v_ or '' }}" class="ui-input-date">
+      {%- elif f_.input == 'time' %}<input type="time" name="{{ f_.key }}" value="{{ v_ or '' }}" class="ui-input-date">
+      {%- elif f_.input == 'money' %}<input type="number" step="0.01" name="{{ f_.key }}" value="{{ '%.2f'|format(v_) if v_ is not none else '' }}"{% if not f_.signed %} min="0"{% endif %} class="ui-input-money">
+      {%- elif f_.input == 'number' %}<input type="number" step="any" name="{{ f_.key }}" value="{{ v_ if v_ is not none else '' }}"{% if f_.lo is not none %} min="{{ f_.lo }}"{% endif %}{% if f_.hi is not none %} max="{{ f_.hi }}"{% endif %} class="ui-input-qty">
+      {%- else %}<input name="{{ f_.key }}" maxlength="200" value="{{ v_ or '' }}">{% endif %}</label>{% endif %}{% endfor %}
+    </div>
+    <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save {{ title|lower }}</button></div>
+  </form>
+{% endcall %}{% endif %}
+
+{% if not signed_ %}{% call ui.section('Remove', id='remove') %}
+  {{ ui.action(url_for('sdoc_delete', did=d.id), 'Remove this ' ~ title|lower, {}, here, inplace=false, confirm='Remove this ' ~ title|lower ~ '? It was never signed, so nothing is kept.' ~ online_link_note(d.id)) }}
+{% endcall %}{% endif %}
+</div>
+{% endblock %}
+

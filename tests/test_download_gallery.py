@@ -287,7 +287,7 @@ def test_a_type_with_no_picking_round_builds_a_download_gallery(env):
     sid = session(A, "realestate")
     page = c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
 
-    assert "Add photos to the selection first, on the Upload edited photos step" in page
+    assert "Upload the edited photos first, on the Upload edited photos step" in page
     build(c, sid, src)
     gid = row(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))[0]
     g = row(A, "SELECT key, ekey, proof FROM galleries WHERE session_id=?", (sid,))
@@ -367,11 +367,14 @@ def test_portrait_proofs_first_then_the_download_gallery_in_their_place(env):
                 (sid, date.today().isoformat()))
     con.commit(); con.close()
     page = c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
-    assert "Upload puts the download gallery in its place" in page
+    assert "Press Upload to replace it with the download gallery" in page
     c.post(f"/session/{sid}/gallery/upload", environ_base=E)
     join("gal-up", sid)
     assert row(A, "SELECT upload_state FROM galleries WHERE session_id=?", (sid,))[0] == "up"
     assert G.online_download(gid)
+    to_send = "SELECT due, own FROM tasks WHERE session_id=? AND title='Send the client the download link'"
+    assert tuple(row(A, to_send, (sid,))) == (date.today().isoformat(), 1)
+    assert "Send the client the download link" in c.get("/", environ_base=E).get_data(as_text=True)
     assert not host_has(host / gid, "seen.txt") and not host_has(host / gid, "draft.las")
     m = json.loads(opened(G, k[1] or k[0], host_bytes(host / gid, "manifest.bin", k[1] or k[0]), "manifest.bin"))
     assert m["dl"] == 1
@@ -409,7 +412,7 @@ def test_deliver_without_picks(env):
     assert row(A, "SELECT COUNT(*) FROM audit WHERE session_id=? AND action LIKE 'Deliver without picks%'", (sid,))[0] == 1
     build(c, sid, src)
     assert G.is_download(gid) and not G.online_download(gid)
-    assert "Upload puts the download gallery in its place" in c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
+    assert "Press Upload to replace it with the download gallery" in c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
     c.post(f"/session/{sid}/gallery/upload", environ_base=E)
     join("gal-up", sid)
     assert G.online_download(gid)
@@ -446,7 +449,9 @@ def test_after_proofs_the_download_gallery_is_built_from_the_retouched_finals(en
         upload(c, sid, n_, b_.getvalue(), "final")
     p = c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True)
     assert "3 retouched versions in the selection" in p and ">Use the selection as it is</button>" not in p
-    c.post(f"/session/{sid}/gallery/build", data={"from": "finals"}, environ_base=E)
+    r = c.post(f"/session/{sid}/gallery/build", data={"from": "finals"}, environ_base=E)
+    assert "1 of 1 photo isn&#39;t retouched yet" in r.get_data(as_text=True) and "Kitchen.jpg" in r.get_data(as_text=True)
+    c.post(f"/session/{sid}/gallery/build", data={"from": "finals", "as_is": "1"}, environ_base=E)
     join("gallery", sid)
     gid, = row(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))
     k = row(A, "SELECT key, ekey FROM galleries WHERE session_id=?", (sid,))
@@ -523,6 +528,42 @@ def test_the_download_gallery_after_picks_holds_every_photo_with_the_retouched_o
     assert "13 photos to download · made" in html.unescape(c.get(f"/c/1?s={sid}", environ_base=E).get_data(as_text=True))
     with A.app.app_context():
         assert [n_ for n_, _ in A.app.config["gallery_delivery_set"](sid)][1:3] == ["IMG_1.jpg", "IMG_2-Edit.jpg"]
+
+def test_send_retouched_photos_is_done_once_the_download_gallery_holding_them_is_online(env):
+
+    A, c, G, tmp, src, host = env
+    import io as _io
+    from PIL import Image
+
+    def jpeg(color):
+        b_ = _io.BytesIO()
+        Image.new("RGB", (200, 150), color).save(b_, "JPEG")
+        return b_.getvalue()
+    sid = session(A, "family", delivery_method="link", retouch_picks="IMG_1.jpg: warmer\nIMG_2.jpg: crop")
+    con = A.connect()
+    con.execute("INSERT INTO tasks (id, session_id, stage, title, sort) VALUES (9101, ?, 'shot', 'Send retouched photos', 1)", (sid,))
+    con.commit(); con.close()
+    for i in range(1, 4):
+        upload(c, sid, f"IMG_{i}.jpg", jpeg("black"), "export")
+    upload(c, sid, "IMG_1-Edit.jpg", jpeg("white"), "final")
+    c.post(f"/session/{sid}/gallery/build", data={"from": "finals", "as_is": "1"}, environ_base=E)
+    join("gallery", sid)
+    c.post(f"/session/{sid}/gallery/upload", environ_base=E)
+    join("gal-up", sid)
+    assert row(A, "SELECT upload_state FROM galleries WHERE session_id=?", (sid,))[0] == "up"
+    gid, = row(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))
+    assert G.is_download(gid)
+    assert not row(A, "SELECT done FROM tasks WHERE id=9101")[0]
+    upload(c, sid, "IMG_2-Edit.jpg", jpeg("white"), "final")
+    assert not row(A, "SELECT done FROM tasks WHERE id=9101")[0]
+    c.post(f"/session/{sid}/gallery/build", data={"from": "finals"}, environ_base=E)
+    join("gallery", sid)
+    c.post(f"/session/{sid}/gallery/upload", environ_base=E)
+    join("gal-up", sid)
+    assert tuple(row(A, "SELECT upload_state, upload_error FROM galleries WHERE session_id=?", (sid,))) == ("up", "")
+    assert row(A, "SELECT done FROM tasks WHERE id=9101")[0], A.retouch_state(dict(id=sid, retouch_picks="IMG_1.jpg: warmer\nIMG_2.jpg: crop"))
+    assert row(A, "SELECT COUNT(*) FROM audit WHERE session_id=? AND action=?",
+               (sid, "Send retouched photos done: the download gallery online holds the 2 retouched versions"))[0] == 1
 
 def test_usb_delivery_keeps_proofing(env):
     A, c, G, tmp, src, host = env

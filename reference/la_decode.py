@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-DESCRIPTION = "Reference decoder for the three Lumen Aureum file formats (release 1.8)."
+DESCRIPTION = "Reference decoder for the three Latens Arca file formats."
 NOT_AUTHENTICITY = "a structural check cannot prove authenticity; only the key can (use verify)"
 
 class FormatError(Exception):
@@ -62,7 +62,7 @@ def lap_records(f):
         raise FormatError("E_MAGIC", "not a LAP1 file")
     head, i, total = f.read(4), 0, 0
     if len(head) == 0:
-        raise FormatError("E_SHORT", "no records (a photo is at least 1 byte)")
+        raise FormatError("E_SHORT", "no records (a file is at least 1 byte)")
     while head:
         if len(head) != 4:
             raise FormatError("E_SHORT", f"record {i}: length field cut short")
@@ -129,7 +129,7 @@ def lap_check(path, size=None):
 LAS_PURPOSES = {
     "picks": (1, 1, 262144, "g"), "draft": (2, 1, 262144, "g"), "inquiry": (3, 2, 16384, ""),
     "print-order": (4, 3, 65536, "g"), "plugin": (5, 2, 25165824, ""), "close": (6, 1, 1024, "g"),
-    "reply": (7, 3, 16384, "s"), "receipt": (8, 2, 2048, ""),
+    "reply": (7, 3, 16384, "s"), "receipt": (8, 2, 2048, ""), "order": (9, 2, 2048, ""),
 }
 LAS_LABEL = b"lumen-aureum sealed\x00"
 LINK_ID_CHARS = re.compile(rb"[A-Za-z0-9_-]{25}")
@@ -255,6 +255,12 @@ LAA_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-in
            "font-src data:; base-uri 'none'; form-action 'none'")
 LAA_HEAD_FIELDS = ["laa", "part", "parts", "id", "salt", "kdf", "rounds", "count"]
 LAA_ITEM_FIELDS = ["n", "s", "w", "h", "sha"]
+LAA2_HEAD_FIELDS = ["laa", "kind", "id", "salt", "kdf", "rounds", "count"]
+LAA2_MANIFEST_FIELDS = ["v", "kind", "title", "items"]
+LAA2_ITEM_FIELDS = ["n", "t", "s", "sha"]
+LAA2_TYPES = {"text/csv": ".csv", "application/json": ".json"}
+LAA_AD = {1: b"lumen-aureum-gallery:", 2: b"lumen-aureum-files:"}
+LAA_TITLE = {1: "Sealed photos", 2: "Sealed file"}
 LAA_ROUNDS = 600000
 B64U = re.compile(r"[A-Za-z0-9_-]+")
 LINE = re.compile(r'<script id="(laa-[a-z0-9-]+)" type="application/(json|octet-stream)">([^<]*)</script>')
@@ -291,10 +297,10 @@ def laa_parse(data):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise FormatError("E_FORMAT", "not UTF-8") from None
-    at = text.find('</script>\n<script id="laa-head" ')
+    at = text.find('<script id="laa-head"')
     if at < 0:
         raise FormatError("E_FORMAT", "no header line after the fixed page")
-    page, lines = text[:at + 10], text[at + 10:].split("\n")
+    page, lines = text[:at], text[at:].split("\n")
     if lines[-1] != "":
         raise FormatError("E_FORMAT", "the file does not end with the last photo's line")
     lines = lines[:-1]
@@ -307,24 +313,32 @@ def laa_parse(data):
     if json.dumps(head, separators=(",", ":")) != parsed[0].group(3):
         raise FormatError("E_HEADER", "the header is not in its compact form")
 
-    if order != LAA_HEAD_FIELDS:
+    if order == LAA_HEAD_FIELDS:
+        ints = [head[k] for k in ("laa", "part", "parts", "rounds", "count")]
+        if any(type(x) is not int for x in ints) or head["laa"] != 1:
+            raise FormatError("E_VERSION" if head["laa"] != 1 else "E_HEADER", "header values")
+    elif order == LAA2_HEAD_FIELDS:
+        if head["laa"] != 2 or head["kind"] != "files":
+            raise FormatError("E_VERSION", "a version or kind this reader does not know")
+        if any(type(head[k]) is not int for k in ("laa", "rounds", "count")):
+            raise FormatError("E_HEADER", "header values")
+    else:
         raise FormatError("E_HEADER", "header fields differ from the spec")
-    ints = [head[k] for k in ("laa", "part", "parts", "rounds", "count")]
-    if any(type(x) is not int for x in ints) or head["laa"] != 1:
-        raise FormatError("E_VERSION" if head["laa"] != 1 else "E_HEADER", "header values")
     if head["kdf"] != "pbkdf2-sha512" or head["rounds"] != LAA_ROUNDS:
         raise FormatError("E_KDF", "unknown key derivation")
-    if not (1 <= head["part"] <= head["parts"] <= 9999) or not 1 <= head["count"] <= 9999999:
+    if head["laa"] == 1 and (not (1 <= head["part"] <= head["parts"] <= 9999) or not 1 <= head["count"] <= 9999999):
         raise FormatError("E_HEADER", "part, parts or count out of range")
+    if head["laa"] == 2 and not 1 <= head["count"] <= 999:
+        raise FormatError("E_HEADER", "count out of range")
     for k, n, size in (("id", 22, 16), ("salt", 43, 32)):
         if not (isinstance(head[k], str) and len(head[k]) == n and B64U.fullmatch(head[k])
                 and len(base64.urlsafe_b64decode(head[k] + "==")) == size):
             raise FormatError("E_HEADER", f"{k} is not {n} base64url characters")
-    names = ["laa-m"] + [f"laa-{i}" for i in range(head["count"])]
-    if len(lines) != 1 + len(names):
-        raise FormatError("E_FORMAT", f"{len(lines) - 1} blocks, the header says {len(names)}")
+    if len(lines) != 2 + head["count"]:
+        raise FormatError("E_FORMAT", f"{len(lines) - 1} blocks, the header says {head['count'] + 1}")
     blocks = []
-    for name, m in zip(names, parsed[1:]):
+    for k, m in enumerate(parsed[1:]):
+        name = "laa-m" if k == 0 else f"laa-{k - 1}"
         if not m or m.group(1, 2) != (name, "octet-stream"):
             raise FormatError("E_FORMAT", f"expected block {name}")
         raw = _b64_strict(m.group(3))
@@ -333,19 +347,72 @@ def laa_parse(data):
         blocks.append((name, raw))
     return page, head, blocks
 
+def laa_whole(x):
+
+    return type(x) is int and 1 <= x < 1 << 53
+
+LAA_NAME_BAD = re.compile("[\x00-\x1f\x7f/\\\\\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+
+def laa_name_ok(n):
+
+    return isinstance(n, str) and 1 <= len(n) <= 255 and not LAA_NAME_BAD.search(n) and not n.startswith(".")
+
+def _laa_manifest_json(raw):
+
+    try:
+        man = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise FormatError("E_MANIFEST", "the manifest is not JSON in UTF-8") from None
+    if not isinstance(man, dict) or json.dumps(man, separators=(",", ":")).encode() != raw:
+        raise FormatError("E_MANIFEST", "the manifest is not in its written form")
+    return man
+
+def _laa2_manifest(raw, head):
+
+    man = _laa_manifest_json(raw)
+    if (not isinstance(man, dict) or list(man) != LAA2_MANIFEST_FIELDS or not laa_whole(man["v"]) or man["v"] != 2 or man["kind"] != "files"
+            or not isinstance(man["title"], str) or not isinstance(man["items"], list)
+            or len(man["items"]) != head["count"]):
+        raise FormatError("E_MANIFEST", "manifest does not match the header")
+    for it in man["items"]:
+        if (not isinstance(it, dict) or list(it) != LAA2_ITEM_FIELDS or it["t"] not in LAA2_TYPES
+                or not laa_name_ok(it["n"]) or not it["n"].lower().endswith(LAA2_TYPES[it["t"]])
+                or len(it["n"]) <= len(LAA2_TYPES[it["t"]]) or not laa_whole(it["s"])
+                or not isinstance(it["sha"], str) or not re.fullmatch(r"[0-9a-f]{96}", it["sha"])):
+            raise FormatError("E_MANIFEST", "an item's fields differ from the spec")
+    if len({it["n"].lower() for it in man["items"]}) != len(man["items"]):
+        raise FormatError("E_MANIFEST", "two names differ only by case")
+    return man
+
 def laa_open(data, passphrase=None, key=None):
 
     _, head, blocks = laa_parse(data)
     key = key or laa_key(passphrase, head)
+    ad = LAA_AD[head["laa"]]
 
     def block(name, raw):
-        return gcm_open(key, raw[:12], raw[12:], b"lumen-aureum-gallery:" + name.encode())
+        return gcm_open(key, raw[:12], raw[12:], ad + name.encode())
 
-    man = json.loads(block(*blocks[0]))
-    if (man.get("v") != 1 or man.get("part") != head["part"] or man.get("parts") != head["parts"]
-            or len(man.get("items", ())) != head["count"]):
+    if head["laa"] == 2:
+        man = _laa2_manifest(block(*blocks[0]), head)
+        yield man
+        for item, (name, raw) in zip(man["items"], blocks[1:]):
+            got = block(name, raw)
+            if len(got) != item["s"] or hashlib.sha384(got).hexdigest() != item["sha"]:
+                raise FormatError("E_FILE", f"{name}: size or SHA-384 differs from the manifest")
+            yield item, got
+        return
+    man = _laa_manifest_json(block(*blocks[0]))
+    if (list(man) != ["v", "part", "parts", "set", "title", "items"]
+            or not all(laa_whole(man[k]) for k in ("v", "part", "parts")) or man["v"] != 1
+            or man["part"] != head["part"] or man["parts"] != head["parts"]
+            or not isinstance(man["set"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{22}", man["set"])
+            or not isinstance(man["title"], str) or not isinstance(man["items"], list)
+            or len(man["items"]) != head["count"]):
         raise FormatError("E_MANIFEST", "manifest does not match the header")
-    if any(not isinstance(it, dict) or list(it) != LAA_ITEM_FIELDS for it in man["items"]):
+    if any(not isinstance(it, dict) or list(it) != LAA_ITEM_FIELDS or not laa_name_ok(it["n"])
+           or not all(laa_whole(it[k]) for k in ("s", "w", "h"))
+           or not isinstance(it["sha"], str) or not re.fullmatch(r"[0-9a-f]{96}", it["sha"]) for it in man["items"]):
         raise FormatError("E_MANIFEST", "an item's fields differ from the spec")
     yield man
     for item, (name, raw) in zip(man["items"], blocks[1:]):
@@ -365,12 +432,28 @@ def laa_check(data, fingerprint=None):
     except (FormatError, ValueError) as e:
         return res + [("layout, header line and blocks", False, str(e))]
     res.append(("layout, header line and blocks", True, f"part {head['part']} of {head['parts']}, "
-                f"{head['count']} photos"))
+                f"{head['count']} photos" if head["laa"] == 1 else f"{head['count']} files to save"))
     res.append(("fixed page starts <!DOCTYPE html>", page.startswith("<!DOCTYPE html>"), ""))
-    res.append(("title is 'Sealed photos'", "<title>Sealed photos</title>" in page, ""))
+    title = LAA_TITLE[head["laa"]]
+    res.append((f"title is '{title}'", f"<title>{title}</title>" in page, ""))
 
-    res.append(("Content-Security-Policy meta tag, exactly the spec's policy",
-                f'<meta http-equiv="Content-Security-Policy" content="{LAA_CSP}">' in page, ""))
+    tag = f'<meta http-equiv="Content-Security-Policy" content="{LAA_CSP}">'
+    res.append(("Content-Security-Policy meta tag, exactly the spec's policy", tag in page, ""))
+
+    script_at = page.rfind("<script>")
+    markup = page[:script_at] if script_at >= 0 else page
+    res.append(("no HTML comment in the page", "<!--" not in page, ""))
+    res.append(("one script, ending the page", script_at >= 0 and page.lower().count("<script") == 1
+                and page.endswith("</script>\n"), ""))
+    start = re.match(r"<!DOCTYPE html>\s*<html(?:\s[^<>]*)?>\s*<head>\s*(?:<meta (?:charset|name)=[^<>]*>\s*)*", markup)
+    res.append(("the policy's tag in <head>, only <meta charset> and <meta name> before it, no other http-equiv",
+                bool(start) and markup.startswith(tag, start.end()) and markup.lower().count("http-equiv") == 1, ""))
+    loads = re.search(r"<(?:link|base|iframe|frame|object|embed|form|portal)\b", markup, re.I)
+    urls = [next(g for g in m.groups() if g is not None).strip().lower() for m in re.finditer(
+        r"[\s/\"'](?:src|href|action|formaction|srcset|poster|data|background|ping|xlink:href)\s*=\s*"
+        r"(?:\"([^\"]*)\"|'([^']*)'|([^\s>]*))", markup, re.I)]
+    res.append(("the markup loads nothing and points nowhere",
+                not loads and all(u.startswith(("blob:", "data:", "#")) for u in urls), ""))
     return res
 
 def report(results):
@@ -383,7 +466,7 @@ def read_file(path):
     with open(path, "rb") as f:
         return f.read()
 
-def run_perpetuum(a):
+def run_perennis(a):
     size, file_id, key = a.size, a.file_id, None
     if a.mode != "check":
         if a.key_record:
@@ -392,7 +475,7 @@ def run_perpetuum(a):
         elif a.key and a.file_id:
             key = parse_key_bytes(a.key, 32)
         else:
-            raise SystemExit("perpetuum: give --key-record (with --identity), or --key and --file-id")
+            raise SystemExit("perennis: give --key-record (with --identity), or --key and --file-id")
     if a.mode == "check":
         return report(lap_check(a.file, size))
     to_file = a.mode == "decode" and a.out not in (None, "-")
@@ -412,13 +495,13 @@ def run_perpetuum(a):
     print(f"OK: every record authenticated ({a.mode})", file=sys.stderr)
     return 0
 
-def run_sigillum(a):
+def run_signata(a):
     env = las_from_transport(a.file, a.purpose or "picks") if a.transport else read_file(a.file)
     kid = bytes.fromhex(a.kid) if a.kid else None
     if a.mode == "check":
         return report(las_check_report(env, a.purpose, a.link_id, kid))
     if not a.purpose:
-        raise SystemExit("sigillum: give --purpose")
+        raise SystemExit("signata: give --purpose")
     keys = [k for p in a.studio_key for k in load_studio_keys(read_file(p).decode())]
     link_key = parse_key_bytes(a.link_key, 32) if a.link_key else None
     pt = las_open(env, a.purpose, a.link_id or "", link_key, keys, kid)
@@ -427,7 +510,30 @@ def run_sigillum(a):
     print(f"OK: envelope authenticated ({a.mode})", file=sys.stderr)
     return 0
 
-def run_arca(a):
+LAA_SAVE_DROP = re.compile("[\\\\/:*?\"<>|\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f"
+                           "\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]")
+LAA_RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)", re.I)
+
+def laa_save_name(n, i, end, used):
+
+    n = LAA_SAVE_DROP.sub("", n if isinstance(n, str) else "").strip(" .")
+    if end == ".jpg" and n.lower().endswith(".jpeg"):
+        n, end = n[:-5], n[-5:]
+    elif n.lower().endswith(end):
+        n = n[:-len(end)]
+    n = n.strip(" .")[:120 - len(end) - 8].encode("utf-8")[:200].decode("utf-8", "ignore").rstrip(" .")
+    if not n:
+        n = ("photo-%d" if end in (".jpg", ".jpeg") else "file-%d") % (i + 1)
+    if LAA_RESERVED.fullmatch(n.split(".")[0].strip()):
+        n = "_" + n
+    out, k = n + end, 1
+    while out.lower() in used:
+        k += 1
+        out = "%s (%d)%s" % (n, k, end)
+    used.add(out.lower())
+    return out
+
+def run_absoluta(a):
     data = read_file(a.file)
     print(f"fingerprint: {' '.join(re.findall('.{8}', laa_fingerprint(data)))}", file=sys.stderr)
     if a.mode == "check":
@@ -441,37 +547,40 @@ def run_arca(a):
         passphrase = getpass.getpass("Passphrase: ")
     it = laa_open(data, passphrase)
     man, used = next(it), set()
+    files = man.get("kind") == "files"
+    out_dir = a.out or ("absoluta-files" if files else "absoluta-photos")
     if a.mode == "decode":
-        os.makedirs(a.out, exist_ok=True)
-    for i, (item, photo) in enumerate(it):
+        os.makedirs(out_dir, exist_ok=True)
+    for i, (item, got) in enumerate(it):
         if a.mode != "decode":
             continue
 
-        name = item["n"] if isinstance(item["n"], str) and not re.search(r"[/\\\x00]|^\.", item["n"]) else ""
-        name = name if name and name not in used else f"{i:04d} {name or 'photo.jpg'}"
-        used.add(name)
-        write_out(os.path.join(a.out, name), photo)
-    print(f"OK: manifest and {len(man['items'])} photos authenticated, every SHA-384 matches ({a.mode})",
-          file=sys.stderr)
+        name = laa_save_name(item["n"], i, LAA2_TYPES[item["t"]] if files else ".jpg", used)
+        dest = os.path.join(out_dir, name)
+        if os.path.dirname(os.path.realpath(dest)) != os.path.realpath(out_dir):
+            raise FormatError("E_NAME", "a name that would leave the output folder")
+        write_out(dest, got)
+    print(f"OK: manifest and {len(man['items'])} {'files' if files else 'photos'} authenticated, every SHA-384 matches "
+          f"({a.mode})", file=sys.stderr)
     return 0
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=DESCRIPTION, epilog=NOT_AUTHENTICITY)
     fmt = ap.add_subparsers(dest="format", required=True)
 
-    p = fmt.add_parser("perpetuum", help="LAP1, photos at rest (docs/photo-format.md)")
+    p = fmt.add_parser("perennis", help="LAP1, files kept at rest (docs/perennis.md)")
     p.add_argument("mode", choices=["decode", "verify", "check"])
     p.add_argument("file")
     p.add_argument("--key-record", help="<file id>.key; opened with `age -d -i IDENTITY` (or already-opened JSON)")
     p.add_argument("--identity", help="age identity file (the master secret) for --key-record")
     p.add_argument("--age", default=os.environ.get("AGE", "age"), help="the age program (1.3.0 or later)")
-    p.add_argument("--key", help="the photo's 32-byte key, hex or base64 (instead of --key-record)")
-    p.add_argument("--file-id", help="the photo's file id, 32 lowercase hex")
+    p.add_argument("--key", help="the file's 32-byte key, hex or base64 (instead of --key-record)")
+    p.add_argument("--file-id", help="the file's file id, 32 lowercase hex")
     p.add_argument("--size", type=int, help="the recorded file size (checked against the plaintext)")
     p.add_argument("--out", help="output file (default stdout)")
-    p.set_defaults(run=run_perpetuum)
+    p.set_defaults(run=run_perennis)
 
-    p = fmt.add_parser("sigillum", help="LAS2 / LAS1, small sealed messages")
+    p = fmt.add_parser("signata", help="LAS2 / LAS1, small sealed messages (docs/signata.md)")
     p.add_argument("mode", choices=["decode", "verify", "check"])
     p.add_argument("file", help="a .las file (raw bytes), or with --transport the `d` string itself")
     p.add_argument("--transport", action="store_true", help="FILE is the base64url form field `d`")
@@ -481,15 +590,16 @@ def main(argv=None):
     p.add_argument("--studio-key", action="append", default=[], help="file: studio private key (modes 02, 03)")
     p.add_argument("--kid", help="the key ID expected, 16 hex (optional)")
     p.add_argument("--out", help="output file (default stdout)")
-    p.set_defaults(run=run_sigillum)
+    p.set_defaults(run=run_signata)
 
-    p = fmt.add_parser("arca", help="LAA, one sealed HTML file opened offline")
+    p = fmt.add_parser("absoluta", help="LAA, one sealed HTML file opened offline (docs/absoluta.md)")
     p.add_argument("mode", choices=["decode", "verify", "check"])
     p.add_argument("file")
     p.add_argument("--passphrase-file", help="file holding the passphrase (else it is asked for)")
     p.add_argument("--fingerprint", help="the 96 hex printed on the letter (spaces allowed)")
-    p.add_argument("--out", default="arca-photos", help="folder for the photos (decode)")
-    p.set_defaults(run=run_arca)
+    p.add_argument("--out", default=None, help="folder for the photos or files (decode; default absoluta-photos, or "
+                                              "absoluta-files for a file of files to save)")
+    p.set_defaults(run=run_absoluta)
 
     a = ap.parse_args(argv)
     try:

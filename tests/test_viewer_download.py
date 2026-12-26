@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from latens_arca import linkfiles
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -183,8 +184,7 @@ class Rebuilt(Host):
         return super().handle(route)
 
 def _rebuilt(G, folder, key, m, after):
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    blob = G.seal(AESGCM(G.key_bytes(key)), json.dumps(dict(m, title="The Sample Family, updated")).encode(), "manifest.bin")
+    blob = linkfiles.seal_file(G.key_bytes(key), "manifest.bin", json.dumps(dict(m, title="The Sample Family, updated")).encode())
     return Rebuilt(folder, set(m["zips"][0]["parts"][-1:]) | {m["items"][0]["o"]}, blob, after)
 
 @pytest.mark.parametrize("which", ["all", "one"])
@@ -352,5 +352,61 @@ def test_a_failed_piece_says_try_again(built, browser):
     with page.expect_download() as d:
         page.locator("#dlall button").click()
     assert zipfile.ZipFile(io.BytesIO(Path(d.value.path()).read_bytes())).testzip() is None
+    ctx.close()
+
+AFTER = "Check your Downloads folder. If the photos aren't there, open this link in Safari or Chrome."
+BEFORE = "This app's browser may not keep downloads. Open this link in Safari or Chrome first."
+STOPPED = "The download stopped. Try again: it starts over."
+
+def test_after_a_download_a_line_says_where_to_look_and_never_that_it_was_saved(built, browser):
+
+    G, out = built
+    folder, key, m = out["one"]
+    ctx, page = _page(browser, Host(folder), key)
+    assert page.locator("#dlsay").is_hidden() and page.locator("#dlsay1").is_hidden()
+    with page.expect_download():
+        page.locator("#dlall button").click()
+    page.locator("#dlsay", has_text=AFTER).wait_for()
+    page.locator(".cell").first.click()
+    page.wait_for_selector("#dl:not([disabled])")
+    with page.expect_download():
+        page.locator("#dl").click()
+    page.locator("#dlsay1", has_text=AFTER).wait_for()
+    assert page.locator("#dl").inner_text() == "Download"
+    ctx.close()
+
+@pytest.mark.parametrize("ua", [
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+    "Mozilla/5.0 (Linux; Android 15; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0 Mobile Safari/537.36 [FBAN/FB4A]",
+    None, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"])
+def test_in_an_apps_own_browser_the_advice_comes_before_the_download(built, browser, ua):
+    G, out = built
+    folder, key, m = out["one"]
+    ctx = browser.new_context(bypass_csp=True, **(dict(user_agent=ua) if ua else {}))
+    ctx.route("https://gallery.test/**", Host(folder).handle)
+    page = ctx.new_page()
+    page.goto(BASE + "#k=" + key)
+    page.wait_for_selector(".cell")
+    inside = bool(ua) and ("Instagram" in ua or "wv" in ua or "Safari" not in ua)
+    assert page.locator("#dlsay").is_visible() == inside
+    assert page.locator("#dlsay").inner_text() == (BEFORE if inside else "")
+    ctx.close()
+
+def test_a_download_that_stopped_says_so_beside_try_again(built, browser):
+    G, out = built
+    folder, key, m = out["one"]
+    host, n = Host(folder), []
+    ctx, page = _page(browser, host, key)
+    part = m["zips"][0]["parts"][-1]
+
+    def cut(route):
+        n.append(1)
+        route.abort()
+    ctx.route(lambda u: part in u, cut)
+    page.locator("#dlall button", has_text="Download all").click()
+    page.wait_for_function("document.querySelector('#dlall button').textContent === 'Try again'")
+    assert n and page.locator("#dlsay").inner_text() == STOPPED
     ctx.close()
 

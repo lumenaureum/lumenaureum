@@ -76,7 +76,8 @@ r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, '
 print('bad code', r.status_code, 'two-factor code didn' in r.get_data(as_text=True), sql("SELECT COUNT(*) FROM households")[0][0])
 r = c.post('/vault/restore', data={'go': 'restore', 'password': TEST_PASSWORD, 'code': __import__('helpers').fresh_code(A)}, **ip())
 d = r.get_data(as_text=True)
-print('done', r.status_code, 'Sign in to the restored studio' in d, 'Sign in with your password, as before.' in d)
+print('done', r.status_code, 'Sign in to the restored studio' in d, 'Sign in with your password, as before.' in d,
+      'Restarting Lumen Aureum' in d and 'data-restarting' in d and 'data-health="/healthz"' in d)
 print('locked', not datakey.is_unlocked(), c.get('/').status_code, '/login' in c.get('/').headers.get('Location', ''))
 aside = R.set_aside_copies()
 print('aside', len(aside), sorted(os.listdir(aside[0]['path'])))
@@ -111,7 +112,7 @@ print('faces back', sorted(os.listdir(A.FACES)))
     assert "faces note True" in out, out
     assert "bad pw 400 True 3" in out, out
     assert "bad code 400 True 3" in out, out
-    assert "done 200 True True" in out and "locked True 302 True" in out, out
+    assert "done 200 True True True" in out and "locked True 302 True" in out, out
     assert "aside 1 ['README.txt', 'crm.db', 'deletions.json', 'doc-numbers.json', 'faces', 'keyring.json', 'storage.json']" in out \
         or "aside 1 ['README.txt', 'crm.db', 'faces', 'keyring.json', 'storage.json']" in out, out
     assert "scratch gone True" in out, out
@@ -197,7 +198,8 @@ rv = c.get('/setup/restore?step=review').get_data(as_text=True)
 t = ' '.join(re.sub(r'<[^>]+>', ' ', rv).split())
 print('review', 'restore-unchecked' in rv, 'Clients 1' in t, 'Now' not in t.split('What changes')[1][:40])
 r = c.post('/setup/restore', data={'go': 'restore'}, **ip())
-print('done', r.status_code, 'Sign in to the restored studio' in r.get_data(as_text=True))
+d = r.get_data(as_text=True)
+print('done', r.status_code, 'Sign in to the restored studio' in d, 'Restarting Lumen Aureum' in d)
 print('owned', datakey.exists(), c.get('/setup/restore').status_code, c.get('/').headers.get('Location'))
 print('no aside', not R.aside_root().exists(), 'claim gone', not netsec.code_file().exists())
 datakey.set_unlocked(datakey.unwrap_password(TEST_PASSWORD)); A.on_unlock()
@@ -209,7 +211,7 @@ print('new faces', sorted(os.listdir(A.FACES)))
     assert "found 2" in out and out.count("skipped True") == 1 and "one backup 1" in out, out
     assert "claim 400 True" in out, out
     assert "review True True True" in out, out
-    assert "done 200 True" in out and "owned True 404 /login" in out, out
+    assert "done 200 True True" in out and "owned True 404 /login" in out, out
     assert "no aside True" in out and "claim gone True" in out, out
     assert "restored ['Client A']" in out and "new faces ['7.jpg']" in out, out
 

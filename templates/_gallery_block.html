@@ -1,12 +1,24 @@
 
 {% import "_ui.html" as ui with context %}{% import "_ui_photos.html" as ph with context %}{% from "_macros.html" import help with context %}
+
+{% set said_ = namespace(resaved=false) %}
+{% macro resaved_() %}{% if setting('deliver_originals') != '1' and not said_.resaved %}{% set said_.resaved = true %}<p class="ui-mute" id="gal-resaved">Each photo the client downloads is saved again in standard color, with your studio name and copyright notice inside the file. To deliver your files exactly as you exported them, change it in {{ ui.go(url_for('settings_view', tab='branding') ~ '#originals', 'Settings, Branding, Delivered photos') }}.</p>{% endif %}{% endmacro %}
 <div id="gallery" class="ui-gal" data-ui-part>
 
-{% if offer_only is defined and offer_only %}{% call ph.fact_row('No gallery: the files go ' ~ C.DELIVERY_METHODS[C.delivery_method(s.type, s.delivery_method)][1] ~ '.') %}{{ ui.action(share.post, share.label, {'go': '1'}, None, 'primary', inplace=false, confirm=share.confirm) }}{% endcall %}
+{% if offer_only is defined and offer_only %}{% call ph.fact_row('No gallery: the files are delivered ' ~ C.DELIVERY_METHODS[C.delivery_method(s.type, s.delivery_method)][1] ~ '.') %}{{ ui.action(share.post, share.label, {'go': '1'}, None, 'primary', inplace=false, confirm=share.confirm) }}{% endcall %}
+{{ resaved_() }}
 {% else %}
 {% set us = (g.upload_state or '') if g else '' %}
 
 {% set build_ok = s.stage != 'closed' or dl_chosen %}
+
+{% set old_n_ = n_old ~ ' photo' ~ ('' if n_old == 1 else 's') if n_old else '' %}
+{% set old_ask_ = old_n_ ~ ' changed since this gallery was built, and your client would get ' ~ ('it' if n_old == 1 else 'them') ~ ' as before. ' if n_old else '' %}
+{% set early_ = dict(early='1', as_is='1') if n_old else dict(early='1') %}
+{% macro up_now(label) -%}
+{%- if n_old %}{{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload it as it was', {'as_is': '1'}, None, 'quiet', inplace=false, dirty='Save and put online as it was', confirm=old_ask_ ~ 'Put it online anyway?') }}
+{%- else %}{{ ui.action(url_for('upload_gallery_req', sid=s.id), label, {}, None, 'primary', inplace=false, dirty='Save and put online') }}{% endif -%}
+{%- endmacro %}
 
 {% set merge_ = share and share.merge and not (g and g.built_at) and s.stage != 'closed' and n_up and not use_fin %}
 
@@ -28,12 +40,14 @@
       {% if not n_fin and n_up %}{{ ui.action(url_for('build_gallery', sid=s.id), 'Use the selection as it is', {'from': 'uploads', 'proofs_ok': '1'}, None, 'quiet', inplace=false,
            confirm='Build the download gallery from the ' ~ n_up ~ ' photos in the selection as they are? None has a retouched version yet.') }}{% endif %}
     {% endcall %}
+    {% if n_fin or n_up or folders %}{{ resaved_() }}{% endif %}
   {% else %}
-    {% call ph.fact_row(((n_up ~ ' photo' ~ ('' if n_up == 1 else 's') ~ ' in the selection') if n_up else ('Add photos to the selection to share' if s.stage == 'closed' else 'Add photos to the selection first, on the Upload edited photos step'))) %}
+    {% call ph.fact_row(((n_up ~ ' photo' ~ ('' if n_up == 1 else 's') ~ ' in the selection') if n_up else ('Upload the edited photos to share' if s.stage == 'closed' else 'Upload the edited photos first, on the Upload edited photos step'))) %}
       {% if n_up and merge_ %}{{ ui.action(share.post, share.label, {'go': '1'}, None, 'primary', inplace=false, dirty='Save and share the gallery') }}
       {% elif n_up and dl_next %}{{ ui.action(url_for('build_gallery', sid=s.id), dl_build_[0], dl_build_[1], None, 'primary', inplace=false, dirty='Save and build the gallery') }}
       {% elif n_up %}{{ ui.action(url_for('build_gallery', sid=s.id), 'Build gallery', {'from': 'uploads'}, None, 'primary', inplace=false, dirty='Save and build the gallery') }}{% endif %}
     {% endcall %}
+    {% if (n_up and (dl_next or merge_)) or (folders and dl_next) %}{{ resaved_() }}{% endif %}
     
     {% if s.stage == 'closed' and not n_up %}{{ ph.drop_zone(s.id, 'export', 'gal-drop-' ~ s.id) }}{% endif %}
   {% endif %}
@@ -50,6 +64,7 @@
 {% if built_skipped and not (job and job.state == 'running') %}{% call ph.fact_row(built_skipped|length ~ ' file' ~ ('' if built_skipped|length == 1 else 's') ~ ' left out of this gallery, ' ~ skipped_words ~ ': ' ~ built_skipped_list, tone='attention', id='gal-skipped') %}{% endcall %}{% endif %}
 
 {% if share and s.stage != 'closed' and not merge_ %}<div class="ui-btnrow" id="gal-share">{{ ui.action(share.post, share.label, {'go': '1'} if share.merge else {}, None, 'quiet', inplace=false, confirm=share.confirm) }}</div>{% endif %}
+{% if share and share.merge and not merge_ %}{{ resaved_() }}{% endif %}
 
 {% set rl_letter_ = C.delivery_method(s.type, s.delivery_method) == 'link' or s.letter_mailed %}
 {% set rl_confirm_ = "Replace this gallery's link? The old link stops working for good (what the client sent is collected first). The gallery is built again at a new link; you put it online and send the client " ~ ('a new QR letter.' if rl_letter_ else 'the new link.') %}
@@ -59,10 +74,12 @@
 {% if off %}{% call ph.fact_row('No passphrase: removed on purpose. Anyone with the link can open this gallery.', id='gal-word-off') %}{{ ui.action(url_for('gallery_add_word', sid=s.id), 'Add a passphrase', {}, None, 'quiet', inplace=false) }}{% endcall %}{% endif %}
 {% if cw_new_ %}{% call ph.fact_row(('Passphrase: ' ~ s.gallery_codeword) if s.gallery_codeword else 'The passphrase is made when the gallery is built', id='gal-word') %}{{ ui.action(url_for('session_codeword', sid=s.id), 'New passphrase', {}, url_for('client_stage', hid=s.household_id, s=s.id), 'quiet') }}{{ help("Five words the app makes, hard to guess even for someone who has the link. The gallery asks for them. Tell the client in person, on the phone, or in a message of their own: they are never printed on the letter or put into the email with the link.") }}{% endcall %}{% endif %}
 
+{% if not cw_new_ and not redo and not off and s.gallery_codeword %}{% call ph.fact_row('Passphrase: ' ~ s.gallery_codeword, id='gal-word') %}{{ help("The gallery asks for this passphrase. Tell the client in person, on the phone, or in a message of their own: they are never printed on the letter or put into the email with the link. Online, the passphrase stays as it is.") }}{% endcall %}{% endif %}
+
 
 {% if not off and not redo and s.gallery_codeword %}{% call ui.inline_form('gal-noword-' ~ s.id, 'Remove the passphrase') %}<form method="post" action="{{ url_for('gallery_remove_word', sid=s.id) }}" class="ui-form-row"
     data-confirm="Remove this gallery's passphrase? The gallery is built again at the same link, and anyone with the link opens it without a passphrase.">
-    <input name="note" required maxlength="300" class="ui-grow" placeholder="Why it comes off (goes into History)" aria-label="Why the passphrase comes off">
+    <input name="note" required maxlength="300" class="ui-grow" placeholder="Why you're removing it (kept in History)" aria-label="Why you're removing the passphrase">
     <button class="ui-btn ui-btn-primary">Remove the passphrase</button></form>{% endcall %}{% endif %}
 {% if redo %}{% call ph.fact_row("This gallery went online without a passphrase the app made. It keeps working as it is, but it can't be updated, extended or moved until it has a new one.", tone='attention', id='gal-redo') %}
   {{ ui.button_link(url_for('gallery_new_word', sid=s.id), 'Give it a new passphrase', 'primary') }}{% endcall %}{% endif %}
@@ -77,7 +94,7 @@
   {{ ui.action(url_for('build_gallery', sid=s.id), 'Rebuild with the proof mark', {'source_dir': src} if (g.source_dir and src) else {'from': 'uploads'}, None, 'quiet', inplace=false) }}{% endcall %}{% endif %}
 
 {% if rh and (rh.owed or (rh.choice == 'release' and (rh.if_released or rh.if_held))) %}
-  {% call ph.fact_row(('Held after refund until paid again: ' ~ money(rh.owed) ~ ' to pay.') if rh.choice == 'hold' else 'After the refund, the gallery releases once nothing is owed.') %}
+  {% call ph.fact_row(('Held after refund until paid again: ' ~ money(rh.owed) ~ ' to pay.') if rh.choice == 'hold' else 'After the refund, the gallery is released once nothing is owed.') %}
     {{ ui.action(url_for('session_after_refund', sid=s.id), 'Hold again' if rh.choice != 'hold' else 'Release now' if not rh.if_released else 'Release once nothing is owed',
                  dict(choice='release' if rh.choice == 'hold' else 'hold'), back, 'quiet', inplace=false) }}
   {% endcall %}
@@ -89,7 +106,7 @@
   {% if adopted_old %}
     
     {% call ph.fact_row((who ~ ' can download ' ~ ph_n if us == 'up' else ph_n ~ ' to download') ~ ' · adopted ' ~ nice(g.adopted), id='gal-photos') %}{% endcall %}
-    {% if us == 'up' and not (job and job.state == 'running') %}{% call ph.fact_row('Built in the format from before 1.4: the old page, no closing notice' if g.adopted_fmt == 'pre-1.4' else 'Made outside this app (on another install, or by an earlier release): its page is as it came, and this app does not run its closing', tone='attention', id='gal-adopted') %}
+    {% if us == 'up' and not (job and job.state == 'running') %}{% call ph.fact_row('Built in the format from before 1.4: the old page, no closing notice' if g.adopted_fmt == 'pre-1.4' else 'Made outside this app (on another install, or by an earlier release): its page hasn\'t been changed, and this app doesn\'t run its closing', tone='attention', id='gal-adopted') %}
       {{ ui.action(url_for('gallery_bring_up_to_date', sid=s.id), 'Bring this gallery up to date', {}, None, 'primary', inplace=false,
            confirm='Rebuild this gallery with the current page, sealed format, credit, Download all, and closing notice, from ' ~ adopted_from.words ~ '? The link stays the same, so the link the families have keeps working. The gallery online is read and checked first; it changes only once the new build is complete.') }}
     {% endcall %}{% endif %}
@@ -98,8 +115,8 @@
   {% call ph.fact_row(photos_line, id='gal-photos') %}{{ ui.button_link(preview, 'Preview the gallery', 'quiet', blank=true, attrs='rel="noopener"') }}{% endcall %}
   {% endif %}
   {% if n_new and not (job and job.state == 'running') and build_ok %}
-    {% call ph.fact_row(n_new ~ ' new photo' ~ (' since the gallery was made' if n_new == 1 else 's since the gallery was made'), tone='attention') %}
-      {{ ui.action(url_for('build_gallery', sid=s.id), 'Add them', {'from': 'finals' if use_fin else 'uploads'}, None, 'primary', inplace=false) }}
+    {% call ph.fact_row(old_build_words.format(photos=n_old ~ ' photo' ~ ('' if n_old == 1 else 's')) if n_old else n_new ~ ' new photo' ~ (' since the gallery was made' if n_new == 1 else 's since the gallery was made'), tone='attention', id='gal-old' if n_old else '') %}
+      {{ ui.action(url_for('build_gallery', sid=s.id), 'Build it again' if n_old else 'Add to the gallery', {'from': 'finals' if use_fin else 'uploads'}, None, 'primary', inplace=false) }}
     {% endcall %}
   {% endif %}
 
@@ -120,36 +137,37 @@
   {% elif owed and proof %}{% call ph.fact_row('Collect the ' ~ money(owed) ~ (' deposit first: the proofs go online once it is in.'|dep)) %}
       {{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Put the proofs online now', dict(early='1'), None, 'quiet', inplace=false, dirty='Save and put the proofs online',
            confirm='Put the proof gallery online now, before the deposit is paid? The client can open it and pick from the proofs.'|dep) }}{% endcall %}
-  {% elif owed and not proof %}{% call ph.fact_row(money(owed) ~ ' still due. Your terms release the gallery on payment.') %}
-      {{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload before payment', dict(early='1'), None, 'quiet', inplace=false, dirty='Save and put online before payment',
-           confirm=('Put the download gallery online before the balance is paid? The client can download the full-size photos right away.' if dl else 'Put the gallery online before the balance is paid? Use this for a proofing gallery the client picks from.')) }}{% endcall %}
-  {% else %}{% set up_words %}{% if us == 'error' and not (g.upload_error or '').startswith(('balance', 'deposit')) %}Upload failed: {{ g.upload_error }}{% elif owed and proof %}These proofs carry your mark, so they can go online before payment{% elif not us and g.upload_error %}{{ g.upload_error }}{% else %}Ready to upload{% endif %}{% endset %}
-    {% call ph.fact_row(up_words, tone='late' if us == 'error' else '') %}{{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload', {}, None, 'primary', inplace=false, dirty='Save and put online') }}{% endcall %}
+  {% elif owed and not proof %}{% call ph.fact_row(money(owed) ~ ' still due. Your terms release the gallery on payment.' ~ (' To let the client pick first, press Upload before payment, then send the link.' if proof_how and not dl else '')) %}
+      {{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload before payment', early_, None, 'quiet', inplace=false, dirty='Save and put online before payment',
+           confirm=old_ask_ ~ ('Put the download gallery online before the balance is paid? The client can download the full-size photos right away.' if dl else 'Put the gallery online before the balance is paid? The client can see every photo in it.')) }}{% endcall %}
+  {% else %}{% set up_words %}{% if us == 'error' and (g.upload_error or '').startswith("Couldn't reach your web host") %}{{ g.upload_error }}{% elif us == 'error' and not (g.upload_error or '').startswith(('balance', 'deposit')) %}Upload failed: {{ g.upload_error }}{% elif owed and proof %}These proofs can go online before payment{% elif not us and g.upload_error %}{{ g.upload_error }}{% else %}Ready to upload{% endif %}{% endset %}
+    {% call ph.fact_row(up_words, tone='late' if us == 'error' else '') %}{{ up_now('Upload') }}{% endcall %}
   {% endif %}
 
   
   {% if us == 'up' %}
     
-    {% set act_ %}{% if opened %}Opened {{ nice(opened) }}{% elif checked is none %}Not checked yet{% else %}Not opened yet{% endif %}{% if opened and checked is not none %} &middot; last checked {% if checked < 1 %}just now{% elif checked == 1 %}1 min ago{% elif checked < 120 %}{{ checked }} min ago{% else %}{{ checked // 60 }} hours ago{% endif %}{% endif %}{% endset %}
+    {% set act_ %}{% if unread %}
+      {% if opened %}Opened {{ nice(opened) }} &middot; {{ unread }}{% else %}{{ unread[:1]|upper }}{{ unread[1:] }}{% endif %}{% elif opened %}Opened {{ nice(opened) }}{% elif checked is none %}Not checked yet{% else %}Not opened yet{% endif %}{% if (opened or unread) and checked is not none %} &middot; last checked {% if checked < 1 %}just now{% elif checked == 1 %}1 min ago{% elif checked < 120 %}{{ checked }} min ago{% else %}{{ checked // 60 }} hours ago{% endif %}{% endif %}{% endset %}
     
     {% call ph.fact_row(act_, id='gal-activity') %}{% endcall %}
   {% endif %}
   
   {% if picks_mail %}
-    {% call ph.fact_row('Their picks come back by email: none pasted yet', id='gal-picks') %}{{ ui.opener('gal-paste-' ~ s.id, 'Paste their picks email') }}{% endcall %}
+    {% call ph.fact_row('Their picks arrive by email: none pasted yet', id='gal-picks') %}{{ ui.opener('gal-paste-' ~ s.id, 'Paste their picks email') }}{% endcall %}
     {% call ui.inline_form('gal-paste-' ~ s.id, 'Paste their picks email') %}<form method="post" action="{{ url_for('picks_paste', sid=s.id) }}" data-ui-inplace><input type="hidden" name="back" value="{{ back }}">
       <textarea name="text" rows="6" maxlength="20000" required aria-label="Their picks email"></textarea>
       <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Check and record their picks</button>{{ help("Paste the whole email the client sent from the gallery. Its fingerprint line shows whether the list is what they picked in the gallery. If they changed it while writing, the picks are still recorded and a to-do reminds you to ask which are final.") }}</div></form>{% endcall %}
   {% endif %}
 
   
-  {% if photos_home and not (job and job.state == 'running') %}{% call ph.fact_row('Its photos are only in the gallery, not in this session yet') %}{{ ui.action(url_for('gallery_photos_home', sid=s.id), 'Bring the photos home', {}, None, 'quiet', inplace=false,
+  {% if photos_home and not (job and job.state == 'running') %}{% call ph.fact_row('Its photos are only in the gallery, not in this session yet') %}{{ ui.action(url_for('gallery_photos_home', sid=s.id), 'Copy the photos back', {}, None, 'quiet', inplace=false,
        confirm="Save the gallery's full-size photos as this session's edited photos? They are the gallery's copies (camera details removed), under the names they had; your original exports are better if you still have them. They are backed up like any upload.") }}{% endcall %}{% endif %}
   
   {% if us == 'removed' %}
     
     {% set by_client = g.client_closed_at if 'client_closed_at' in g.keys() else none %}
-    {% call ph.fact_row(('The client closed it ' ~ nice(by_client[:10]) if by_client else 'Closed ' ~ nice(g.removed_at)) ~ ', off the web', id='gal-phase') %}{% if can_restore and by_client %}{{ ui.action(url_for('gallery_reopen', sid=s.id), 'Reopen', {}, None, 'quiet', inplace=false,
+    {% call ph.fact_row(('The client closed it ' ~ nice(by_client[:10]) if by_client else 'Closed ' ~ nice(g.removed_at)) ~ ('. ' ~ still_open if still_open else ', off the web'), id='gal-phase') %}{% if can_restore and by_client %}{{ ui.action(url_for('gallery_reopen', sid=s.id), 'Reopen', {}, None, 'quiet', inplace=false,
        confirm="Put this gallery back online? Do this only if the client asked: its link works again for everyone who has it, for the days it had left (at least a week).") }}{% endif %}{% if can_restore and not by_client %}{{ ui.opener('gal-back-' ~ s.id, 'Put back online') }}{% endif %}{% endcall %}
     
     {% if can_restore and not by_client %}{% call ui.inline_form('gal-back-' ~ s.id, 'Put back online') %}<div class="ui-btnrow">
@@ -186,12 +204,15 @@
     <span hidden data-poll="{{ url_for('gallery_status', sid=s.id) }}" data-label="gal-up-what"></span>{% endif %}
   {% elif us == 'up' and stale and dl != dl_online %}
     {% if owed and not proof %}{% call ph.fact_row(money(owed) ~ ' still due. Your terms release the download gallery on payment.') %}
-      {{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload before payment', dict(early='1'), None, 'quiet', inplace=false, dirty='Save and put online before payment',
-           confirm='Put the download gallery online before the balance is paid? The client can download the full-size photos right away.') }}{% endcall %}
-    {% else %}{% call ph.fact_row('The proofing gallery is online. Upload puts the download gallery in its place.' if dl else 'The download gallery is online. Upload puts this build in its place.') %}
-      {{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload', {}, None, 'primary', inplace=false, dirty='Save and put online') }}{% endcall %}{% endif %}
+      {{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload before payment', early_, None, 'quiet', inplace=false, dirty='Save and put online before payment',
+           confirm=old_ask_ ~ 'Put the download gallery online before the balance is paid? The client can download the full-size photos right away.') }}{% endcall %}
+    {% else %}{% call ph.fact_row('The proofing gallery is online. Press Upload to replace it with the download gallery.' if dl else 'The download gallery is online. Press Upload to replace it with this build.') %}
+      {{ up_now('Upload') }}{% endcall %}{% endif %}
+  {% elif us == 'up' and stale and final_owed %}{% call ph.fact_row(money(final_owed) ~ ' still due. The client keeps seeing the gallery they picked from. Your terms release these photos on payment.') %}
+      {{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload before payment', early_, None, 'quiet', inplace=false, dirty='Save and put online before payment',
+           confirm=old_ask_ ~ 'Put these photos online before the balance is paid? They take the place of the gallery the client picked from.') }}{% endcall %}
   {% elif us == 'up' and stale %}{% call ph.fact_row('The copy online is older than this build' ~ ('. The upload did not finish: ' ~ g.upload_error if g.upload_error else ''), tone='attention') %}
-      {{ ui.action(url_for('upload_gallery_req', sid=s.id), 'Upload the new build', {}, None, 'primary', inplace=false, dirty='Save and put online') }}{% endcall %}{% endif %}
+      {{ up_now('Upload the new build') }}{% endcall %}{% endif %}
   {% if refit_wait and us == 'up' %}{% call ph.fact_row('Waiting to update this gallery while the client is picking') %}
       {{ ui.action(url_for('gallery_refit_now', sid=s.id), 'Update it now', {}, None, 'quiet', inplace=false,
            confirm="Update this gallery's page now? If the client is picking right now, their next Send may fail once; a reload fixes it, and their choices stay on their device.") }}{% endcall %}{% endif %}
@@ -201,7 +222,7 @@
 
 {% if prints and prints.can_switch %}<form method="post" action="{{ url_for('prints_gallery_switch', sid=s.id) }}" class="ui-form-row" data-ui-autosave><input type="hidden" name="back" value="{{ back }}">
   <label class="ui-check"><input type="checkbox" id="gal-prints-{{ s.id }}" name="offer" value="1" data-no-keep {{ 'checked' if prints.switch }}>{{ 'Offer prints from these proofs' if prints.proofs else 'Offer prints from this gallery' }}</label>{% if prints.proofs %}{{ help("Visitors see only the proofs, as this gallery shows them now, with your proof mark if it is on. The full-size files are kept on this computer, never put online, and used only when you prepare an order for the lab. A gallery built before you turn this on needs building again.") }}{% endif %}
-  <noscript><button class="ui-btn ui-btn-quiet">Save the prints choice</button></noscript>{% if prints.note %}<span class="ui-mute">{{ prints.note }}</span>{% endif %}</form>{% endif %}
+  <noscript><button class="ui-btn ui-btn-quiet">Save</button></noscript>{% if prints.note %}<span class="ui-mute">{{ prints.note }}</span>{% endif %}</form>{% endif %}
 
 {% if prints and prints.can_switch and prints.rebuild and rebuild_from and not (job and job.state == 'running') %}<div class="ui-btnrow" id="gal-prints-rebuild">
   {{ ui.action(url_for('build_gallery', sid=s.id), 'Rebuild to offer prints', rebuild_from, None, 'primary', inplace=false,
@@ -214,7 +235,7 @@
 {% set bfrom_ = {'from': 'finals'} if use_fin and n_fin else {'from': 'uploads'} %}
 <div class="ui-sec-head ui-sec-head-bare ui-gal-more">{{ ui.topic_more('gallery', 'Gallery', [
     dict(label=share.label, post=share.post, fields={'go': '1'} if share.merge else {}, inplace=false, confirm=share.confirm) if share else
-      dict(label='Share a gallery', why='Building now' if running_ else 'This session has its gallery already' if built_ else 'Not yet: the gallery comes after the shoot' if s.stage not in ('shot', 'delivered', 'closed') else 'Already chosen: upload the photos, then build the gallery'),
+      dict(label='Share a gallery', why='Building now' if running_ else 'This session has its gallery already' if built_ else 'The gallery comes after the shoot' if s.stage not in ('shot', 'delivered', 'closed') else 'Already chosen: upload the photos, then build the gallery'),
     dict(label='Build the gallery' if not built_ else 'Build it again', post=url_for('build_gallery', sid=s.id), fields=bfrom_, inplace=false) if build_ok and not running_ and not adopted_old and (n_up or n_fin) and not (offer_only is defined and offer_only) else
       dict(label='Build the gallery', why='Building now' if running_ else 'Upload the edited photos first' if build_ok else (share.label if share else 'Share a gallery') ~ ' first'),
     dict(label='Put it online', post=url_for('upload_gallery_req', sid=s.id), inplace=false) if built_ and has_host and not up_ and not running_ else

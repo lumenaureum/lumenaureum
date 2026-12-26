@@ -1,0 +1,57 @@
+
+{% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_ui.html" as ui with context %}{% import "_plugin_parts.html" as pp with context %}
+{% block title %}Messages from {{ seller.name }} - Lumen Aureum{% endblock %}{% block body %}
+{{ ui.crumbs([('Settings', url_for('settings_view', tab='profile')), ('Plugins', url_for('plugins_settings')), ('Messages from ' ~ seller.name, '')]) }}
+<header class="ui-head" id="ui-head"><div class="ui-head-text"><h1>Messages from {{ seller.name }}</h1>
+<p class="ui-mute">Your questions about the plugins you bought, and {{ seller.name }}'s answers.</p></div></header>
+{% if updates %}
+{% call ui.section('Updates', id='updates') %}
+{% for u_ in updates %}
+<div class="ui-form-row" id="upd-{{ u_.name }}"><span class="ui-grow">{{ u_.title }} {{ u_.version }} is ready. You have {{ u_.have }}.{% if u_.notes %}<span class="ui-item-sub seller-notes" style="display:block">What's new: {{ u_.notes }}</span>{% endif %}</span>{{ ui.dialog_button('upd-' ~ u_.name, 'Update', kind='primary') }}</div>
+{% call ui.dialog('upd-' ~ u_.name, 'Update ' ~ u_.title) %}
+<form method="post" action="{{ url_for('plugin_add') }}" class="f sui-form" autocomplete="off" data-busy-says="Updating...">
+  <input type="hidden" name="how" value="seller"><input type="hidden" name="seller" value="{{ seller.id }}"><input type="hidden" name="name" value="{{ u_.name }}">
+  <p class="sub">Version {{ u_.version }}, from {{ seller.name }}. Lumen Aureum downloads it now and checks it before anything changes. Updating restarts Lumen Aureum, so you sign in again.</p>
+  {% if u_.notes %}<p class="sub seller-notes" id="upd-{{ u_.name }}-notes">What's new: {{ u_.notes }}</p>{% endif %}
+  {{ pp.owner_check('upd-' ~ u_.name) }}
+  {{ pp.buttons('Update', 'upd-' ~ u_.name) }}
+</form>
+{% endcall %}
+{% endfor %}
+{% endcall %}
+{% endif %}
+{% call ui.section('', id='thread') %}
+{% if thread %}
+<ol class="seller-thread" style="list-style:none;padding:0;margin:0">
+  {% for m_ in thread %}
+  <li id="m-{{ m_.h }}" style="margin:0 0 14px"><p class="ui-mute" style="margin:0 0 2px"><b>{{ 'You asked' if m_.who == 'you' else seller.name ~ ' answered' }}</b>{% if m_.when %} &middot; {{ m_.when }}{% endif %}{% if m_.new %} &middot; <b>New</b>{% endif %}</p>
+  <p style="margin:0;white-space:pre-wrap">{{ m_.text }}</p></li>
+  {% endfor %}
+</ol>
+{% else %}
+<p>Nothing here yet. {{ seller.name }}'s answers show here, and on your Today page, when they arrive.</p>
+{% endif %}
+{% if error %}<p class="ui-mute" id="seller-error">The last check didn't work: {{ error }}. It tries again on its own.</p>{% endif %}
+{% if checked %}<p class="ui-mute" id="seller-checked">Last checked {{ checked }}.</p>{% endif %}
+{% endcall %}
+{% call ui.section('Ask a question', id='ask') %}
+<p>Questions are asked on {{ seller.name }}'s page. Open it, then enter your passphrase for it.
+{{ help("Your studio works out this passphrase from its own key, so it is never emailed. Only this studio and " ~ seller.name ~ " can work it out.") }}</p>
+{% if words %}
+<p id="seller-words" style="font-size:18px;margin:6px 0 10px"><b>{{ words }}</b></p>
+<p class="ui-mute">It hides again when you leave or reload this page.</p>
+{% else %}
+<p id="seller-hidden">Your passphrase for {{ seller.name }}'s page is hidden. {{ ui.dialog_button('show-words', 'Show passphrase') }}</p>
+{% if refused %}<p class="sui-bad" id="show-refused" role="alert">{{ refused }}</p>{% endif %}
+{% call ui.dialog('show-words', 'Show passphrase', open=refused != '') %}
+<form method="post" action="{{ url_for('seller_messages_show', sid=seller.id) }}" class="f sui-form" autocomplete="off">
+  <p class="sub">To show it, enter your password and a two-factor code.</p>
+  {{ pp.owner_check('show-words') }}
+  {{ pp.buttons('Show passphrase', 'show-words') }}
+</form>
+{% endcall %}
+{% endif %}
+<p>{{ ui.button_link(page_link, 'Open ' ~ seller.name ~ "'s page", kind='primary', blank=true, attrs='rel="noopener noreferrer"') }}</p>
+{% endcall %}
+{% endblock %}
+

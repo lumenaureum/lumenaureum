@@ -18,7 +18,7 @@ SERVER, TOPIC, TOKEN = "https://ntfy.example.net", "studio-k7Qx2", "tk_secret_to
 CLIENT_NAME = "Zebediah Quillfeather"
 MESSAGE = re.compile(r"^Your studio restarted and has been locked since (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:\d{2} [ap]m\. "
                      r"Backups and gallery closings are waiting until you sign in\.$")
-REMOVED_SAY = ("Since 1.5 the studio always starts locked. You can delete the old unlock key file, and remove the "
+REMOVED_SAY = ("Since 1.5 Lumen Aureum always starts locked. You can delete the old unlock key file, and remove the "
                "<code>CRM_UNLOCK_KEY_FILE</code> and <code>/unlock</code> lines from compose.yaml (on TrueNAS, from the "
                "app's Edit screen).")
 
@@ -153,7 +153,7 @@ def test_off_by_default_and_set_up_in_security(env, sent):
     assert 'id="notice"' in page and "Send a test notice" in page
     assert re.search(r'<input type="checkbox" disabled>Studio locked after a restart', page)
     assert not locknotice.config_path().exists()
-    assert "ntfy.json" in page
+    assert "kept unencrypted on this computer" in page
 
     r = c.post("/security/notice", data=dict(act="save", server="http://ntfy.example.net", topic=TOPIC), environ_base=E)
     assert r.status_code == 302 and not locknotice.config_path().exists()
@@ -317,7 +317,7 @@ def test_today_says_once_what_waited_and_suggests_the_notice_once(env):
     page = c.get("/", environ_base=E).get_data(as_text=True)
     m = re.search(r'id="locked-waited">([^<]*)<', page)
     assert m and m.group(1) == (f"Locked from {locknotice.when(since, A.TZ.key)} until you signed in. "
-                                "Backups and gallery closings that waited are catching up now.")
+                                "Delayed backups and gallery closings are running now.")
     assert 'id="ntfy-suggest"' in page and "locked-studio notice" in page
     page = c.get("/", environ_base=E).get_data(as_text=True)
     assert 'id="locked-waited"' not in page and 'id="ntfy-suggest"' not in page

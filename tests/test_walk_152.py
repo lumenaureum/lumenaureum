@@ -24,7 +24,7 @@ def test_three_ways_on_and_accept_all_defaults_grays_out_after_a_change(tmp_path
     import config as C
     ids = _ids(C)
     page = c.get("/settings/type/wedding/walk/1", environ_base=E).get_data(as_text=True)
-    assert ">Next<" in page and "Accept all defaults" in page and "Keep as it is" not in page and "Skip for now" not in page
+    assert ">Next<" in page and "Keep the rest as it is" in page and "Keep as it is" not in page and "Skip for now" not in page
     assert 'id="walk-defaults" disabled' not in page
     n = ids.index("delivery_days")
     c.post(f"/settings/type/wedding/walk/{n}", data={"act": "save", "delivery_days": str(C.delivery_days("wedding") + 3)},
@@ -54,6 +54,8 @@ def test_the_walk_through_asks_about_every_setting_on_the_type_page(tmp_path, mo
     form = page.split('method="post"', 1)[1]
     names = set(re.findall(r'name="([a-z_]+)"', form))
     names -= {"back", "type", "revert", "once"}
+
+    names -= {"link_alone", "link_alone_shown"}
     names = {n for n in names if not re.match(r"(booked|inquiry|quoted|shot|delivered|closed)_", n)}
     t = next(t_ for t_ in C.TYPES if t_["key"] == key)
     asked = set()
@@ -64,6 +66,7 @@ def test_the_walk_through_asks_about_every_setting_on_the_type_page(tmp_path, mo
         asked |= {"deposit_value", "deposit_mode"} if st["id"] == "deposit" else set()
         asked |= {"portfolio_value", "portfolio_mode"} if st["id"] == "portfolio" else set()
         asked |= {"delivery_method"} if st["id"] == "method" else set()
+        asked |= {"delivery_unit"} if st["id"] == "delivery_days" else set()
     missing = sorted(n for n in names if n not in asked and not n.startswith("step"))
     assert not missing, f"type page settings the walk-through never asks about: {missing}"
 

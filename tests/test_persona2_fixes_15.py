@@ -148,7 +148,7 @@ def test_an_engagement_on_the_signed_wedding_quote_shares_its_signature_and_not_
     assert sql(A, "SELECT status FROM documents WHERE session_id=1 AND kind='agreement'")[0][0] == "signed"
     assert not sql(A, "SELECT 1 FROM tasks WHERE title LIKE 'Have the plan%'")
     page = html.unescape(c.get("/c/1?s=2", environ_base=E).get_data(as_text=True))
-    assert "agreement still open" not in page and "Agreement signed (waiting on the client)" not in page
+    assert "agreement still open" not in page and "Get the agreement signed (waiting on the client)" not in page
     assert "On the quote of Wedding" in page and "Billing: no quote yet" not in page, re.findall(r"Booked</span>.{0,200}", page)
 
     sql(A, "INSERT INTO sessions (household_id, type, stage, shoot_date) VALUES (1, 'portrait', 'booked', ?)", (later(50),))
@@ -208,8 +208,8 @@ def test_setup_names_the_types_whose_own_ready_days_print(env):
     A, c = env
     c.post("/setup/shoot", data={"preset_weddings": "1"}, environ_base=E)
     page = html.unescape(c.get("/setup/money", environ_base=E).get_data(as_text=True))
-    assert "Not for Weddings (60 days): that type has its own number, set on its page under What you shoot." in page
-    assert A.C.delivery_days("wedding") == 60
+    assert "Weddings (40 business days): this type has its own number, set on its page under What you shoot." in page and "Not for" not in page
+    assert A.C.delivery_days("wedding") == 40
 
 def test_finances_and_the_year_summary_agree_on_print_orders(env):
 

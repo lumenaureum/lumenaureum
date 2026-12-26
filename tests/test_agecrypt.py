@@ -223,6 +223,40 @@ def test_nothing_else_uses_pyrage_or_an_age_program():
             bad.append(f"{p.relative_to(ROOT)}: runs an age program")
     assert not bad, bad
 
+def test_the_password_wrap_opens_as_pyrage_opens_it_and_other_threads_go_on_meanwhile(monkeypatch):
+
+    import threading
+    import time
+    from pyrage import passphrase as P
+    for data, pw in ((os.urandom(32), "a long studio password"), (os.urandom(32), "contraseña ñandú 密码"), (b"", "x")):
+        w = AC.passphrase_encrypt(data, pw)
+        assert AC._WRAP.fullmatch(w)
+        assert AC.passphrase_decrypt(w, pw) == P.decrypt(w, pw) == data
+    head = w.index(b"\n---")
+    for i in (30, head - 5, head + 10, len(w) - 20, len(w) - 1):
+        bad = bytearray(w)
+        bad[i] = ord("A") if bad[i] != ord("A") else ord("B")
+        for f in (AC.passphrase_decrypt, P.decrypt):
+            with pytest.raises(Exception):
+                f(bytes(bad), "x")
+    with pytest.raises(AC.DecryptError):
+        AC.passphrase_decrypt(w, "y")
+    ticks, stop = [], threading.Event()
+
+    def tick():
+        while not stop.is_set():
+            ticks.append(time.monotonic())
+            time.sleep(0.005)
+    t = threading.Thread(target=tick)
+    t.start()
+    t0 = time.monotonic()
+    AC.passphrase_decrypt(w, "x")
+    took = time.monotonic() - t0
+    stop.set()
+    t.join()
+    worst = max(b - a for a, b in zip(ticks, ticks[1:]))
+    assert worst < took / 2, (worst, took)
+
 def test_a_wrong_key_is_told_from_a_damaged_file():
 
     s, p = AC.generate_pq()

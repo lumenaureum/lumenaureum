@@ -96,4 +96,15 @@ def test_a_price_must_be_positive(env):
     assert "positive amount" in text(r.get_data(as_text=True))
     assert sql(A, "SELECT org_price FROM events WHERE id=1") == [(None,)]
 
+def test_someone_added_late_is_on_the_organizers_new_quote(env):
+
+    A, c = env
+    ps = _company_day(A, c)
+    counted = lambda: sql(A, "SELECT amount, qty FROM lines WHERE session_id=? AND fee_key='event_org'", (ps,))
+    c.post(f"/session/{ps}/quick", data={"act": "book"}, environ_base=E)
+    c.post("/event/1/family", data={"household_name": "Dana Late", "email": "dana@example.com"}, environ_base=E)
+    assert counted() == [(225.0, 3)]
+    r = c.post(f"/session/{ps}/quote/replace", environ_base=E, follow_redirects=True)
+    assert counted() == [(300.0, 4)]
+    assert "it counts everyone coming to the event" in text(r.get_data(as_text=True))
 

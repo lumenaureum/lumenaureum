@@ -2,6 +2,8 @@ from datetime import datetime
 
 import arca
 
+from latens_arca import absoluta
+
 DELIVERY = "arca"
 OPEN_SQL = "s.delivery IS NULL"
 
@@ -96,7 +98,7 @@ def shown_elsewhere(con, sid):
 def set_arca(con, sid):
 
     r = _one(con, "SELECT value FROM settings WHERE key='arca_words'")
-    word = arca.new_passphrase(arca.words_setting(r[0] if r else None))
+    word = absoluta.new_passphrase(arca.words_setting(r[0] if r else None))
     con.execute("UPDATE sessions SET delivery=?, arca_since=?, arca_word_ref=? WHERE id=? AND delivery IS NULL",
                 (DELIVERY, datetime.now().astimezone().isoformat(timespec="seconds"), word, sid))
     return word
@@ -133,7 +135,8 @@ HOW_TO_OPEN_NAME = "How to open.txt"
 HOW_TO_OPEN = "\r\n".join((
     "How to open your sealed photos",
     "",
-    "1. Open this drive on a Windows or Mac computer. Phones and tablets cannot open the sealed file.",
+    "1. Open this drive on a Windows or Mac computer. Save the file to your computer first, then open it.",
+    "   It may not open on a phone.",
     "2. Double-click the file whose name starts with \"Sealed photos\" (if there are several parts, open each one).",
     "   It opens in your web browser. No internet is needed, and nothing is installed.",
     "3. Check the file's fingerprint, as shown under Check your file below.",
@@ -143,8 +146,8 @@ HOW_TO_OPEN = "\r\n".join((
     "   If Safari asks whether to allow downloads, choose Allow.",
     "",
     "Check your file",
-    "This fingerprint proves the file is exactly the one we made. If it doesn't match, the file may have been",
-    "replaced on the way to you. STOP: do not type your passphrase. Contact us for a replacement.",
+    "The fingerprint in your letter proves the file is exactly the one we made. If it doesn't match, the file may",
+    "have been replaced on the way to you. STOP: do not type your passphrase. Contact us for a replacement.",
     "To see the file's fingerprint, on Windows open Terminal (or PowerShell) in the folder with the file and type:",
     "  Get-FileHash -Algorithm SHA384 \"Sealed photos.html\" | Format-List",
     "On a Mac, open Terminal in the folder with the file and type:",
@@ -221,7 +224,7 @@ def next_passphrase(con, sid):
     if not _one(con, "SELECT 1 FROM arca_files WHERE session_id=? LIMIT 1", (sid,)):
         return None
     r = _one(con, "SELECT value FROM settings WHERE key='arca_words'")
-    return arca.new_passphrase(arca.words_setting(r[0] if r else None))
+    return absoluta.new_passphrase(arca.words_setting(r[0] if r else None))
 
 def use_passphrase(con, sid, word):
 
@@ -257,10 +260,10 @@ def make_parts(con, sid, file_ids, full, progress=lambda done, total: None, ceil
     sizes = [p if isinstance(p, int) else len(p[1]) for p in photos]
     groups = arca.split_parts(sizes, ceiling)
 
-    names = G.zip_names([arca.item_name(str(loaders[i]["name"]) if loaders[i] is not None else photos[i][0], i)
+    names = G.zip_names([absoluta.item_name(str(loaders[i]["name"]) if loaders[i] is not None else photos[i][0], i)
                          for i in range(len(photos))])
     import secrets as _s
-    set_id = arca._b64url(_s.token_bytes(16))
+    set_id = _s.token_urlsafe(16)
     folder = sealed_root() / str(int(sid)) / set_id
     folder.mkdir(parents=True, exist_ok=True)
     out, done = [], len(rows)
@@ -344,7 +347,7 @@ def sets(con, sid):
         if r[9] in ("drive", "delivered", "lost"):
             d["route"] = DRIVE
         d["parts"].append(dict(id=r[0], part=r[1], parts=r[2], photos=r[5], bytes=r[6], fingerprint=r[7],
-                               short=arca.fp_short(r[7]) if r[7] else "",
+                               short=absoluta.fp_short(r[7]) if r[7] else "",
                                state=r[9], state_words=STATE_WORDS.get(r[9], r[9]), at=r[10]))
     out = sorted(by.values(), key=lambda d: (d["made_at"] or "", d["parts"][0]["id"]), reverse=True)
     for d in out:

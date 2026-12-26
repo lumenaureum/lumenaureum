@@ -3,7 +3,10 @@ import importlib
 import re
 from pathlib import Path
 
+import latens_arca
+
 ROOT = Path(__file__).resolve().parent.parent
+LIBRARY = Path(latens_arca.__file__).resolve().parent
 DOC = ROOT / "docs" / "crypto-inventory.md"
 SKIP_TOP = {"tests", "docs", ".git", ".github", "data", "brand", ".venv", "node_modules", ".pytest_cache"}
 
@@ -15,6 +18,7 @@ def shipped(suffixes):
         if rel.parts[0] in SKIP_TOP or (rel.parts[0] == "tools" and rel.name != "fetch_age.py"):
             continue
         yield p
+    yield from (p for p in sorted(LIBRARY.rglob("*")) if p.is_file() and p.suffix in suffixes)
 
 PY_RULES = [
     (r"cryptography\.hazmat\.primitives\.ciphers\.aead\.AESGCM", "AES-256-GCM"),
@@ -166,11 +170,14 @@ def page_names(path):
 def _doc():
     return DOC.read_text(encoding="utf-8")
 
+def _name(p):
+    return p.relative_to(ROOT if ROOT in p.parents else LIBRARY.parent).as_posix()
+
 def _found():
 
     found, unknown = {}, []
     for p in shipped({".py"}):
-        rel = p.relative_to(ROOT).as_posix()
+        rel = _name(p)
         for name in python_names(p):
             try:
                 term = classify(name)
@@ -183,7 +190,7 @@ def _found():
             found.setdefault(term, []).append(rel)
     for p in shipped({".js", ".mjs", ".html", ".php"}):
         for term in page_names(p):
-            found.setdefault(term, []).append(p.relative_to(ROOT).as_posix())
+            found.setdefault(term, []).append(_name(p))
     return found, unknown
 
 def test_every_algorithm_the_code_uses_is_in_the_inventory():
@@ -221,7 +228,7 @@ def test_the_rules_catch_a_new_primitive(tmp_path):
     assert page_names(php) == {"MD5", "PHP openssl_encrypt"}
 
 def _locked(pkg):
-    m = re.search(rf"^{re.escape(pkg)}==([0-9][^ \\\n]*)", (ROOT / "requirements.lock").read_text(), re.M)
+    m = re.search(rf"^{re.escape(pkg)}(?:==| @ https://\S+/v)([0-9][^ /\\\n]*)", (ROOT / "requirements.lock").read_text(), re.M)
     assert m, pkg
     return m.group(1)
 
@@ -229,7 +236,7 @@ def test_the_library_versions_are_the_ones_the_image_pins():
     doc = _doc()
     age = re.search(r'^AGE_VERSION = "([^"]+)"', (ROOT / "agecrypt.py").read_text(), re.M).group(1)
     assert age in doc, f"docs/crypto-inventory.md should give age {age} (agecrypt.py)"
-    for pkg in ("cryptography", "sqlcipher3", "pyrage", "paramiko"):
+    for pkg in ("latens-arca", "cryptography", "sqlcipher3", "pyrage", "paramiko"):
         v = _locked(pkg)
         assert v in doc, f"docs/crypto-inventory.md should give {pkg} {v} (requirements.lock)"
 

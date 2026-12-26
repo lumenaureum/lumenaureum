@@ -102,7 +102,7 @@ def test_the_gallery_step_cannot_be_turned_off_and_the_money_steps_ask_first(tmp
     c.post(f"/settings/type/{key}", data=f, environ_base=E)
     assert ("auto", "gallery_built") in C.WORKFLOW[key]["shot"]
     page = c.get(f"/settings/type/{key}", environ_base=E).get_data(as_text=True)
-    assert "The Gallery panel needs this step." in page and f'name="shot_{g}_on"' not in page
+    assert "Galleries need this step, so it can" in page and f'name="shot_{g}_on"' not in page
     assert 'data-warn="Sessions of this type will move past Booked without a signed agreement."' in page
     assert "Sessions of this type will move past Booked without a deposit." in page
     assert "without waiting for the client to say yes" in page
@@ -127,7 +127,7 @@ def test_another_types_answer_is_offered_under_each_field(tmp_path, monkeypatch)
     assert not [x for x in W.reuse("portrait", "weather") if x["words"].startswith("Family")]
     assert [x["words"] for x in W.reuse("portrait", "reschedule")] == [
         "Weddings: no free reschedule, no no-show rule"]
-    assert W.reuse("portrait", "delivery_days")[0]["fill"] == {"delivery_days": 60}
+    assert W.reuse("portrait", "delivery_days")[0]["fill"] == {"delivery_days": 40, "delivery_unit": "business"}
     page = c.get("/settings/type/wedding", environ_base=E).get_data(as_text=True)
     assert "Match Portraits and Family: we reschedule at no charge" in page
     assert 'data-fill="{&#34;weather&#34;: &#34;we reschedule at no charge&#34;}"' in page
@@ -153,7 +153,7 @@ def test_the_walk_through_has_a_steps_screen(tmp_path, monkeypatch):
     assert n == 1
     page = c.get(f"/settings/type/{key}/walk/{n}", environ_base=E).get_data(as_text=True)
     assert "Your steps" in page and "Steps on" in page and "Turn off" in page
-    assert "The Gallery panel needs this step." in page
+    assert "Galleries need this step, so it can" in page
     assert "Ticks itself once every agreement for the session is signed." in page
     assert 'data-warn="Sessions of this type will move past Booked without a signed agreement."' in page
     total = sum(len(v) for v in C.type_steps_all(_type(C, key)).values())
@@ -181,12 +181,12 @@ def test_the_walk_through_ends_on_approving_the_terms(tmp_path, monkeypatch):
     key = "family"
     ids = [s["id"] for s in W.steps_for(dict(_type(C, key)))]
     last = c.get(f"/settings/type/{key}/walk/{len(ids) - 1}", environ_base=E).get_data(as_text=True)
-    assert ">Next<" in last and "Accept all defaults" in last
+    assert ">Next<" in last and "Keep the rest as it is" in last
     n = ids.index("delivery_days")
     c.post(f"/settings/type/{key}/walk/{n}", data={"act": "save", "delivery_days": "33"}, environ_base=E)
     doc = c.get(f"/settings/type/{key}/walk/{len(ids)}", environ_base=E).get_data(as_text=True)
     assert "Approve this document" in doc and "Not now" in doc and "SAMPLE" in doc
-    assert "Your photos are ready within 33 days of the session" in doc
+    assert "Your photos are ready within 33 business days (Monday to Friday) of the session" in doc
     with A.app.test_request_context():
         A.db()
         assert not A.doc_reviewed("terms", key)

@@ -80,7 +80,7 @@ def test_hold_until_a_day_picked_and_never_a_past_day(env):
     assert _until(A) == later
     r = _pencil(c, "until", until=(A.today() - timedelta(days=1)).isoformat())
     assert r.status_code == 302 and _until(A) == later
-    assert "Not saved: pick a day from today on." in _page(c)
+    assert "Pick a day from today on. Nothing was saved." in _page(c)
 
 def test_only_a_lead_with_a_date_is_penciled(env):
     A, c = env

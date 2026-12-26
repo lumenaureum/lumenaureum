@@ -76,9 +76,9 @@ def test_saving_the_names_opens_today_with_backups_on(env):
     assert not os.path.exists(tmp / "vault" / "db")
     page = _today(c)
     assert "Finish your studio" in page
-    for words in ("contact details and home location", "what you shoot", "payments and terms", "taxes", "documents",
+    for words in ("profile", "what you shoot", "payments and terms", "taxes", "ownership and law",
                   "online galleries"):
-        assert f"Finish your studio: {words}" in page, words
+        assert f">{words[:1].upper() + words[1:]}</a>" in page, words
     assert "Your backups are on the same disk as your studio. Move them somewhere safer." in page
     assert "Move your backups" in page
     alerts = c.get("/alerts", environ_base=E).get_data(as_text=True)
@@ -93,9 +93,9 @@ def test_each_item_goes_once_saved_or_skipped_and_backups_only_when_safer(env, m
     r = c.post("/setup/later/tax", environ_base=E)
     assert r.status_code == 302
     page = _today(c)
-    assert "Finish your studio: taxes" not in page and "Finish your studio: payments and terms" in page
+    assert ">Taxes</a>" not in page and ">Payments and terms</a>" in page
     c.post("/setup/shoot", data={"preset_portrait": "1"}, environ_base=E)
-    assert "Finish your studio: what you shoot" not in _today(c)
+    assert ">What you shoot</a>" not in _today(c)
     _set(A, "business_email", "studio@example.com")
     assert "contact details" not in _today(c)
     import setup
@@ -158,7 +158,7 @@ def test_a_studio_part_way_through_the_older_walk_lands_on_today(env):
     _set(A, "setup_done", json.dumps(["business", "storage", "shoot"]))
     page = _today(c)
     assert _setting(A, "setup_complete") == "1"
-    assert "Finish your studio: payments and terms" in page and "Finish your studio: what you shoot" not in page
+    assert ">Payments and terms</a>" in page and ">What you shoot</a>" not in page
     c2 = signed_in_client(A, setup_done=False)
     assert c2.get("/setup/tax", environ_base=E).status_code == 200
 

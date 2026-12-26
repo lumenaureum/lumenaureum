@@ -3,7 +3,7 @@
 A small public website for your studio, made from what Lumen Aureum already has, in the same look as your client
 galleries. It is one fixed design, not a website builder: a home page with a few photos you pick, shown one after
 another; an About page; a Contact page with an inquiry form, which also tells clients their gallery opens from its private
-link; a "not found" page; and the small files search engines, modern search tools, and browsers look for (robots.txt,
+link; a "not found" page; and the small files search engines, AI assistants, and browsers look for (robots.txt,
 sitemap.xml, llms.txt, and an icon).
 
 It is off until you switch it on in **Settings, Studio page**.
@@ -19,13 +19,13 @@ says so and nothing is uploaded.
 
 ## Setting it up
 1. **Settings, Studio page**: tick **Use the studio page**.
-2. **Words**: the name at the top (your brand name by default), a line under it (for example
+2. **Text**: the name at the top (your brand name by default), a line under it (for example
    `Photographer · Your town`), one line about your work, a short description for search results and link previews, and
    your About text. In the About text, a blank line starts a new paragraph (the first one is shown larger), a line
-   starting with `## ` is a small heading, and `[words](https://example.com)` is a link. Leave it empty for no About
+   starting with `## ` is a small heading, and `[text](https://example.com)` is a link. Leave it empty for no About
    page.
-3. **Contact**: your email, phone, and mailing address come from Settings, Profile. You can leave the phone or the
-   address off the site.
+3. **Contact**: your email and phone come from Settings, Profile. You can leave the phone off the site. Your mailing
+   address is left off unless you tick "Show the mailing address".
 4. **Look**: the font and colors follow your client galleries' look. The background can be the galleries' own or any
    of the four swatches. To use your own font (one you already use for your brand), add its file in Settings,
    Client galleries; the site and your galleries then both use it, and carry the file with them. A variable font
@@ -38,7 +38,7 @@ says so and nothing is uploaded.
    - **From a client session**: only sessions whose client allows portfolio use are offered. A photo on the client's
      "Please don't show" list is never offered, and never more photos from one session than your agreement allows
      (2 by default). If the client later declines portfolio use, or asks you not to show a photo, the next build leaves
-     it out, and Today reminds you while it is still on your host, whether the page is switched on or not.
+     it out, and you're reminded while it is still on your host, whether the page is switched on or not.
    - **How the Don't show list is read**: one entry per line or after a comma, and each entry must be exactly one
      file name of that session, as the gallery sends it (`IMG_0042.jpg`, or `IMG_0042.jpg (photo 4)`), with or without
      the extension, in any case. A name also holds back every version of the photo whose name starts with it and goes
@@ -54,7 +54,7 @@ says so and nothing is uploaded.
 7. **Copyright mark**: on by default. A small `© <year> <your name>` in the bottom-left corner of each photo, in
    near-white letters with a dark outline, sized to the photo. The year is the year the photo first went online.
 
-8. **A summary for modern search tools (llms.txt)**: on by default. A short text file that modern search tools read: the studio's
+8. **A summary for AI assistants (llms.txt)**: on by default. A short text file that AI assistants read: the studio's
    name, the line under it, the line about your work, the first paragraph of About, the address the site shows, and
    the site's pages with how to send an inquiry. It holds only what the site already shows, and never a gallery.
    Untick the box to leave it out; the next upload removes it.
@@ -73,12 +73,13 @@ preview is removed when you upload, take the site down, or the app locks or rest
 removed once it has gone up. The
 inquiry form in the preview shows, but sends nothing.
 
-What goes online is what is on the screen. The words save when you press **Save the words** (the page says
+What goes online is what is on the screen. The text saves when you press **Save** (the page says
 "Unsaved changes" until then, with **Discard changes**, and asks before you leave); the ticks save as you tick them,
-with **Undo** for a few seconds. While there are unsaved words or photo descriptions, Upload says **Save and put
+with **Undo** for a few seconds. While there are unsaved text or photo descriptions, Upload says **Save and put
 online**: it saves them first, then uploads. Preview asks you to save first.
 
-**Upload** builds the site fresh and puts it on your web host. A `gallery_upload` guard also applies to the studio page
+**Upload** builds the site fresh and puts it on your web host. After an update of Lumen Aureum that changes the
+page's own scripts, you'll see a reminder on the Studio page and in Alerts to press Upload again. A `gallery_upload` guard also applies to the studio page
 (see plugins/README.md). It never happens on its own. When it goes ahead, every photo is checked again against what its client allows now: if a client declined portfolio use, or
 asked you not to show a photo, while the upload waited, the site is built again without it before anything is sent.
 Before the site is built, and again when the upload goes ahead, the client's latest picks (their Don't show list
@@ -97,12 +98,15 @@ What it writes, and what it never touches:
   earlier web host settings that couldn't be confirmed to reach this same folder (recognized by its fingerprint);
   and the page names first, on their own, any client photos on your host that their client no longer allows.
 - It never writes into, or removes anything from, your galleries' folder.
+  (The galleries themselves put an empty `index.html` and an `.htaccess` (`Options -Indexes`, no dotfiles served) into that folder, never
+  overwriting one already there, and the host check reports when the folder still lists its galleries.)
 - It keeps a list of every file it uploaded, with a fingerprint (SHA-256) of each. Only those are ever replaced or
   removed, and only while the host's copy still matches its fingerprint: a file someone edited on the host since,
   even by one letter, is never written over or removed, and the page names it.
 - A client's photo is the exception that stays on the list: if its client no longer allows it and its copy on the host
-  was changed there (your host recompressed it, say), Upload and Take the site down leave it, so Today keeps reminding
-  until it is gone from the host, and the Studio page offers **Remove it anyway** for that file (through the same
+  was changed there (your host recompressed it, say), Upload and Take the site down leave it, so you keep getting a
+  reminder until it is gone from the host, and the Studio page offers **Remove it anyway** for that file (through the
+  same
   guard). Deleting it on the host yourself works too; the next upload notices it has gone.
 - When the web host settings change (another SFTP user name, port, or root, the server's name written another way,
   another path to the same folder), the app tells whether it is still the same place: the same server, port, user name,
@@ -110,7 +114,8 @@ What it writes, and what it never touches:
   its id), and otherwise a small probe file written through the new settings
   and looked for through the earlier ones tells (it is removed right away). The same place keeps its list. Another
   place never makes the app forget what it put on the earlier one: those files stay listed as **left on an earlier
-  host**, Today keeps reminding while a client photo there is no longer allowed, and the Studio page offers **Take down
+  host**, you keep getting a reminder while a client photo there is no longer allowed, and the Studio page offers **Take
+  down
   there** (through the same guard; never the folder in use, which a probe checks first) and, for a host that is gone
   for good, **Gone for good**, which forgets it without touching anything.
 - An `.htaccess` file already at the top of your site is left as it is. For the site's own "not found" page, it then
@@ -123,15 +128,16 @@ keep it closed to the web; an inquiry that couldn't be collected is left too, an
 form switched off does the same.
 
 **Switching the page off** in Settings doesn't take the site down. While its files are still on your host, the Studio
-page keeps showing **Take the site down** and any photo a client no longer allows; Today keeps its reminders; and
-inquiries sent through the form still online are still collected and wait on Today.
+page keeps showing **Take the site down** and any photo a client no longer allows; you still get the reminders; and
+inquiries sent through the form still online are still collected and wait on your Today page.
 
 ## The inquiry form
 On the Contact page. A visitor gives a name, an email or a phone number, the kind of session, a preferred date, and a
 message. What they type is sealed in their browser to your studio's own key ([Sealed format](sealed-format.md), purpose
 inquiry), so only this app can read it: the web
 host keeps a sealed file it can't open, until Lumen Aureum collects it (every 15 minutes, or **Check for inquiries**).
-Collected inquiries wait in the Inbox on Today, one line each, bold while new; tap one to open it. Press **Add as a client** to make it a new client
+Collected inquiries wait in the Inbox on your Today page, one line each, bold while new; tap one to open it. Press **Add
+as a client** to make it a new client
 with an Inquiry session, with "Inquiry from your website" in its History; **Spam** removes it. Nothing from the form becomes a client record until you add it. The file
 is removed from the host only once the inquiry is saved here.
 
@@ -147,7 +153,7 @@ The review list helps with the rest:
 - A message longer than 4000 characters is kept to its first 4000, and the list says so.
 - **Add all** asks first, and adds only the inquiries on the list as you saw it that match no client (those wait for
   your choice). **Spam all** asks first and removes only those shown, never one that arrived since.
-- Each Spam writes one line in History; the names in spam are never written there.
+- Each Spam writes one entry in History; the names in spam are never written there.
 
 Details:
 - The key is made the first time the site is built. Its private half stays in this app's encrypted database (unless you write it out
@@ -168,7 +174,7 @@ Details:
   inquiries in bulk takes real time.
 - Up to 200 inquiries are collected at each check (the host's whole folder), with no daily limit: they wait on the
   review list, sealed in the encrypted database, and none becomes a client until you add it. When more than 10 arrive
-  in a day, Today says "Many website inquiries at once; check for spam".
+  in a day, you'll see "Many website inquiries at once; check for spam" on your Today page.
 - The inquiries folder keeps nothing readable, on any web server: the inquiries are sealed, the rate list
   (`.rate.php`: hashed addresses and times) begins with a PHP exit line so fetching it shows nothing, and an empty
   `index.html` keeps a web server that lists folders from listing it. Its `.htaccess` closes it once more where the
@@ -184,18 +190,19 @@ Details:
 - No captcha, nothing from other sites.
 
 ## The inquiry form on another website
-Made your main website elsewhere (Squarespace, WordPress, Showit, and the like)? Under **Use the inquiry form on another
+Made your main website elsewhere (Squarespace, WordPress, Showit, and the like)? Under **Inquiry form on another
 website**, turn on **Show the inquiry form on another website**, list that website's address (up to 5; the www. version
-of each is allowed too; https:// only), press **Save the addresses**, then **Copy the code**. Paste it into that website where it takes HTML code
+of each is allowed too; https:// only), press **Save addresses**, then **Copy the code**. Paste it into that website where it takes HTML code
 (in Squarespace an Embed or Code block, in WordPress a Custom HTML block). It goes online with the next **Upload**.
 - The code is one `<iframe>` of `inquiry-form.php`, a page on your own web host: the same form, the same sealing in the
-  visitor's browser, and the same `inquiry.php` as the Contact page. Inquiries arrive in the Inbox on Today like any
+  visitor's browser, and the same `inquiry.php` as the Contact page. Inquiries arrive in the Inbox on your Today page
+  like any
   other. The code holds only the page's address: nothing secret, no script.
 - Only the websites you list can show it in a frame; anywhere else, browsers refuse.
-- Tick **Show a Book a session button instead of the whole form** for a button that opens the form in a tab of its
+- Tick **Show a "Book a session" button instead of the whole form** for a button that opens the form in a tab of its
   own, on your web host. No addresses are needed then, and no website can show the form in a frame.
-  The button takes your Accent color, with white or dark words, whichever reads clearly on it (4.5 to 1 or better).
-- It needs what the form needs: the inquiry form ticked under Words, and a host that runs PHP. The preview and a draft
+  The button takes your Accent color, with white or dark text, whichever reads clearly on it (4.5 to 1 or better).
+- It needs what the form needs: the inquiry form ticked under Text, and a host that runs PHP. The preview and a draft
   don't build it.
 
 ## What it doesn't do

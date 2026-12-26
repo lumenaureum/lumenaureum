@@ -291,6 +291,38 @@ def test_setup_saves_a_password_web_host_sealed_and_never_shows_it_back(env, sft
                                      primary_keymode="password", primary_password="x"), "primary_", {})
     assert "password" not in f and f.get("auth") != "password"
 
+def test_n4_replace_starts_with_the_host_user_and_folder_and_asks_for_the_password_again(env, sftpd, monkeypatch):
+
+    A, c, tmp = env
+    import html as html_
+    import setup
+    monkeypatch.setattr(setup.B, "fetch_host_key", lambda host, port=22, **kw: (sftpd["line"], setup.B.host_key_fingerprint(sftpd["line"])))
+    r = c.post("/setup/galleries", data=_gallery_form(sftpd, gallery_trust="1", gallery_host_key=sftpd["line"]), environ_base=E)
+    assert r.status_code == 302, r.get_data(as_text=True)
+    con = A.connect()
+    con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('setup_complete', '1')")
+    con.commit()
+    con.close()
+    page = html_.unescape(c.get("/setup/galleries?replace=gallery", environ_base=E).get_data(as_text=True))
+    for name_, want in (("gallery_host", "127.0.0.1"), ("gallery_user", "studio"), ("gallery_root", "g"),
+                        ("gallery_port", str(sftpd["port"]))):
+        assert re.search(rf'name="{name_}"[^>]*value="{re.escape(want)}"', page), name_
+
+    con = A.connect()
+    url_ = con.execute("SELECT value FROM settings WHERE key='gallery_base_url'").fetchone()[0]
+    con.close()
+    assert url_.startswith("https://") and re.search(rf'name="gallery_base_url"[^>]*value="{re.escape(url_)}"', page)
+    assert "Filled in with the address you use now." in page
+    i_ = page.find(PASSWORD); assert i_ < 0, page[i_ - 400:i_ + 100]
+    assert "Password · saved" not in page and "keep the saved password" not in page
+    assert re.search(r'<input type="password" id="f-gallery_password" name="gallery_password"[^>]*value=""', page)
+    assert "Type the password again. Replacing the web host never reuses the saved one." in page
+    sent = len(sftpd["passwords"])
+    page = html_.unescape(c.post("/setup/galleries?replace=gallery", data=_gallery_form(sftpd, gallery_password=""),
+                                 environ_base=E).get_data(as_text=True))
+    assert "Type the password your web host gave you for this user." in page
+    assert len(sftpd["passwords"]) == sent
+
 def test_an_imported_file_keeps_the_saved_password_only_for_the_same_account(tmp_path, monkeypatch):
     monkeypatch.setenv("CRM_DB", str(tmp_path / "crm.db"))
     fresh_modules()

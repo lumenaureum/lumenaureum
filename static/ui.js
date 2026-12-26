@@ -212,16 +212,26 @@ root.querySelectorAll('.intake-note[data-need]').forEach(note => {
 root.querySelectorAll('input[data-age]').forEach(age => {
   const f = age.form; if (!f) return;
   const box = f.elements[age.dataset.minor], ap = f.elements[age.dataset.approx], maj = +age.dataset.majority || 18;
-  if (!box) return;
-  const fill = () => { const n = parseInt(age.value, 10); if (isNaN(n)) return;
-    if (ap && ap.checked && Math.abs(n - maj) <= 2) return; box.checked = n < maj; };
-  age.addEventListener('change', fill); ap && ap.addEventListener('change', fill); });
+  if (!box || !box.closest) return;
+  const lab = box.closest('label') || box;
+  let note = null;
+  const say = t => { if (!note) { note = document.createElement('span'); note.className = 'ui-mute'; note.dataset.minorNote = '';
+      note.setAttribute('role', 'status'); note.style.display = 'block'; lab.after(note); } note.textContent = t; };
+  const decides = () => { const n = parseInt(age.value, 10); if (isNaN(n)) return null;
+    if (ap && ap.checked && Math.abs(n - maj) <= 2) return null; return n; };
+  const fill = () => { const n = decides(); if (n === null) { note && say(''); return; } box.checked = n < maj; note && say(''); };
+  box.addEventListener('change', () => { const n = decides();
+    if (n !== null && n < maj && !box.checked) { box.checked = true; say('Age ' + n + ' is under ' + maj + ', so Minor stays ticked. Change the age to change it.'); } });
+  age.addEventListener('input', fill); age.addEventListener('change', fill); ap && ap.addEventListener('change', fill); });
 root.querySelectorAll('[data-poll-up]:not([data-poll-up-done])').forEach(el => {
   el.dataset.pollUpDone = '1';
   const t = setInterval(async () => {
     if (!el.isConnected) { clearInterval(t); return; }
     try { const r = await (await fetch(el.dataset.pollUp, { credentials: 'same-origin' })).json();
-      if (r.upload !== 'uploading') { clearInterval(t); refreshParts(); return; }
+      if (r.upload !== 'uploading') { clearInterval(t);
+        const a = document.activeElement, box = el.closest('[data-refresh]');     // a button holding the focus doesn't keep the old part
+        if (box && a && box.contains(a) && !a.matches('input, textarea, select')) a.blur();
+        refreshParts(); return; }
       const lab = el.dataset.label && document.getElementById(el.dataset.label);   // "Uploading: file N of M"
       if (lab && r.up_label && lab.textContent !== r.up_label) lab.textContent = r.up_label; } catch (_) {} }, 2000); });
 root.querySelectorAll('[data-ui-job]:not([data-ui-job-on])').forEach(el => {
@@ -232,6 +242,19 @@ root.querySelectorAll('[data-ui-job]:not([data-ui-job-on])').forEach(el => {
       if (r.state !== 'running') { clearInterval(t); refreshParts(); } } catch (_) {} }, 1500); });
 }
 wire(document);
+
+document.querySelectorAll('[data-show-pw]').forEach(sh => sh.addEventListener('change', () =>
+  sh.dataset.showPw.split(' ').forEach(id => { const i = document.getElementById(id); if (i) i.type = sh.checked ? 'text' : 'password'; })));
+document.querySelectorAll('a[data-suggest-pw]').forEach(a => a.addEventListener('click', e => {
+  const w = a.dataset.suggestPw; if (!w) return;
+  e.preventDefault();
+  let say = a.parentElement.querySelector('[data-suggest-say]');
+  if (!say) { say = document.createElement('span'); say.dataset.suggestSay = '';
+    say.append('A strong passphrase you could use: ', Object.assign(document.createElement('b'), { className: 'mono pw-words' }),
+      '. Save it in your password manager or write it down somewhere safe. ');
+    a.before(say); }
+  say.querySelector('b').textContent = w;
+}));
 
 document.addEventListener('submit', e => {
   const f = e.target; if (f.dataset && f.dataset.confirm && !('noConfirm' in f.dataset) && !confirm(f.dataset.confirm)) { e.preventDefault(); return; }
@@ -321,6 +344,19 @@ try { const s = JSON.parse(sessionStorage.getItem('scrollAt') || 'null'); sessio
         scrollTo({ top: Math.max(0, scrollY + note.getBoundingClientRect().top - 80), behavior: 'instant' }); };
     show(); addEventListener('load', () => setTimeout(show, 0), { once: true });
   } } catch (_) {}
+const personAdd = document.querySelector('[data-person-add]'), personRow = n => {
+  const old = document.querySelector('[name="subject_name_' + n + '"]'); if (old) return old.closest('[data-person]');
+  const box = document.createElement('div'); box.innerHTML = document.getElementById('person-row').innerHTML.replaceAll('_N"', '_' + n + '"');
+  const row = box.firstElementChild; row.setAttribute('aria-label', 'Person ' + n); personAdd.parentElement.before(row); wire(row); return row; };
+const personSync = () => { personAdd.hidden = document.querySelectorAll('[data-person]').length >= +personAdd.dataset.personAdd - 1; };
+const laPeople = window.laPeople = names => { if (!personAdd) return;
+  names.map(n => /^subject_name_(\d+)$/.exec(n)).filter(m => m && +m[1] >= 2 && +m[1] <= +personAdd.dataset.personAdd).forEach(m => personRow(+m[1])); personSync(); };
+if (personAdd) { personAdd.hidden = false;
+  personAdd.addEventListener('click', () => { let n = 2; while (document.querySelector('[name="subject_name_' + n + '"]')) n++;
+    const row = personRow(n); personSync(); row.querySelector('input').focus(); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-person-off]'); if (!b) return;
+    const f = b.form; b.closest('[data-person]').remove(); personSync(); personAdd.focus();
+    f.elements.subject_name.dispatchEvent(new Event('input', {bubbles: true})); }); }
 const keptKinds = el => el.name && !['hidden', 'password', 'file', 'submit', 'button', 'reset'].includes(el.type);
 document.addEventListener('submit', e => {
   const f = e.target; if ((f.getAttribute('method') || '').toLowerCase() !== 'post' || f.target === '_blank') return;
@@ -329,6 +365,7 @@ document.addEventListener('submit', e => {
 try { const k = JSON.parse(sessionStorage.getItem('la-form') || 'null'); sessionStorage.removeItem('la-form');
   const at = (document.querySelector('.toast[data-refill]') || {dataset: {}}).dataset.refill;
   if (k && at && k.a === at && Date.now() - k.t < 60 * 1000) {
+    laPeople(k.v.map(([n]) => n));
     const f = [...document.querySelectorAll('form')].find(f_ => new URL(f_.action, location.href).pathname === at
       && k.v.every(([n]) => f_.elements[n]));
     if (f) {
@@ -442,7 +479,9 @@ const uiNote = (where, msg, bad, after) => {
   document.querySelectorAll('.ui-note[data-ui-note]').forEach(n => n.remove());
   const n = document.createElement('span'); n.className = 'ui-note' + (bad ? ' ui-note-error' : ' ui-note-ok'); n.dataset.uiNote = '';
   n.setAttribute('role', bad ? 'alert' : 'status');
-  n.textContent = msg; if (after) where.after(n); else where.appendChild(n);
+  n.textContent = msg;
+  const act = where.closest && where.closest('.ui-todo > .ui-todo-act');
+  if (act) act.after(n); else if (after) where.after(n); else where.appendChild(n);
   uiLive(msg);
   if (!bad) setTimeout(() => { n.classList.add('ui-fade'); setTimeout(() => n.remove(), 700); }, 4000);
   return n;
@@ -496,12 +535,16 @@ document.addEventListener('submit', async e => {
   const html = /html/.test(r.headers.get('content-type') || '');
   const doc = html ? new DOMParser().parseFromString(text, 'text/html') : null;
   const main = document.querySelector('main'), nmain = doc && doc.querySelector('main');
+  const restarting = r.ok && doc && doc.querySelector('[data-restarting]');    // the studio restarts: nothing else matters now
+  if (restarting) { const n = document.importNode(restarting, true); document.body.appendChild(n); laRestart(n); return; }
   if (r.ok && r.redirected && new URL(r.url).pathname !== location.pathname) { location.assign(r.url); return; }   // it lives elsewhere now
   const toast = nmain && nmain.querySelector(':scope > .toast');
   let msg = '';
   if (toast) { const c = toast.cloneNode(true); c.querySelectorAll('button').forEach(b => b.remove()); msg = c.textContent.trim(); toast.remove(); }
   const refused = !r.ok || !!(toast && toast.hasAttribute('data-refused'));
   const clash = !!(doc && doc.getElementById('edit-clash'));      // changed in another tab: the latest version, with what was typed
+  const errPage = !r.ok && doc && doc.querySelector('[data-error-page] p');          // the app's error page says why (a full disk)
+  if (!msg && errPage) msg = errPage.textContent.trim();
   if (!r.ok && !msg) msg = (nmain ? '' : (doc && doc.body ? doc.body.textContent : text)).trim().slice(0, 240) || ('Not saved (the app answered ' + r.status + ').');
   if (nmain && document.querySelector('[data-ui-part]')) {
     if (uiLayout(nmain) !== uiLayout(main) && r.ok) {           // the stage moved: the page shows other things now
@@ -581,8 +624,12 @@ document.addEventListener('submit', e => {
 }, true);
 
 (() => {
-  const KEY = 'la-keep:' + location.pathname + location.search, SENT = 'la-keep-sent';
+  const KEY = 'la-keep:' + location.pathname + location.search, SENT = 'la-keep-sent', OUT = 'la-keep-out';
+  const out = () => { try { return JSON.parse(sessionStorage.getItem(OUT) || '{}') || {}; } catch (_) { return {}; } };
+  const mark = (k, tok) => { const o = out(); if (tok === null) delete o[k]; else o[k] = tok;
+    try { Object.keys(o).length ? sessionStorage.setItem(OUT, JSON.stringify(o)) : sessionStorage.removeItem(OUT); } catch (_) {} };
   try { const sent = JSON.parse(sessionStorage.getItem(SENT) || 'null'); sessionStorage.removeItem(SENT);
+    if (sent && sent.k && !document.querySelector('[data-keep-typing]')) mark(sent.k + '|' + sent.f, null);     // its answer came
     if (sent && sent.k && !document.querySelector('[data-refused], [data-keep-typing]')) {
       const s = JSON.parse(sessionStorage.getItem(sent.k) || '{}'); delete s[sent.f];
       Object.keys(s).length ? sessionStorage.setItem(sent.k, JSON.stringify(s)) : sessionStorage.removeItem(sent.k); } } catch (_) {}
@@ -591,7 +638,7 @@ document.addEventListener('submit', e => {
     return a + '#' + posts().filter(o => new URL(o.action, location.href).pathname === a).indexOf(f); };
   const kinds = el => !['hidden', 'password', 'file', 'submit', 'button', 'reset', 'image'].includes(el.type);
   const keepable = el => el.name && kinds(el) && !el.disabled && !el.closest('[data-no-keep]')
-    && !['off', 'one-time-code', 'new-password', 'current-password'].includes((el.getAttribute('autocomplete') || '').toLowerCase());
+    && ('keep' in el.dataset || !['off', 'one-time-code', 'new-password', 'current-password'].includes((el.getAttribute('autocomplete') || '').toLowerCase()));
   const base = new WeakMap(), now_ = el => el.type === 'checkbox' || el.type === 'radio' ? el.checked
     : el.tagName === 'SELECT' ? [...el.options].map(o => o.selected).join() : el.value;
   const dflt = el => el.type === 'checkbox' || el.type === 'radio' ? el.defaultChecked
@@ -615,6 +662,7 @@ document.addEventListener('submit', e => {
     if (f.closest('[data-inplace]')) { delete s[fid(f)]; write(s); return; }
     save(f);                           // what is sent is what is kept, until the next page says the save worked
     try { sessionStorage.setItem(SENT, JSON.stringify({k: KEY, f: fid(f)})); } catch (_) {}
+    mark(KEY + '|' + fid(f), f.elements.once && f.elements.once.value || '');
     leaving = true; });
   window.addEventListener('beforeunload', e => {
     if (leaving || window.laSignedOut) return;
@@ -625,17 +673,26 @@ document.addEventListener('submit', e => {
       const n = document.createElement('small'); n.className = 'ui-note ui-note-error ui-unsaved'; n.textContent = 'Not saved yet'; at.after(n); });
     e.preventDefault(); e.returnValue = ''; });
   posts().forEach(f => [...f.elements].forEach(el => base.set(el, now_(el))));
-  const s = read(); let first = null;
-  posts().forEach(f => { const v = s[fid(f)]; if (!v) return;
+  const s = read(), sent_ = out();
+  const say = (f, words) => { const n = document.createElement('p'); n.className = 'ui-note'; n.setAttribute('role', 'status'); n.dataset.kept = '1';
+    n.textContent = words; f.parentNode.insertBefore(n, f); };
+  const put = (f, v) => { let did = false; window.laPeople && window.laPeople(v.map(([n]) => n));
     v.forEach(([n, val, now]) => { const els = f.elements[n] instanceof RadioNodeList ? [...f.elements[n]] : [f.elements[n]];
       els.filter(el => el && keepable(el)).forEach(el => {
         const was = now_(el);
         touch(el);                     // put back from what was typed before: it still counts as unsaved typing
         if (el.type === 'checkbox' || el.type === 'radio') { if (el.value === val) el.checked = now; } else el.value = now;
-        if (now_(el) !== was) { el.dispatchEvent(new Event('input', {bubbles: true})); if (!first) first = f; } }); }); });
-  if (first) { const n = document.createElement('p'); n.className = 'ui-note'; n.setAttribute('role', 'status'); n.dataset.kept = '1';
-    n.textContent = 'What you typed before the page reloaded is back. It is not saved yet.';
-    first.parentNode.insertBefore(n, first); }
+        if (now_(el) !== was) { el.dispatchEvent(new Event('input', {bubbles: true})); did = true; } }); });
+    return did; };
+  const NOT_YET = 'What you typed before the page reloaded is back. It is not saved yet.';
+  let first = null;
+  posts().forEach(async f => { const id = fid(f), v = s[id], tok = sent_[KEY + '|' + id]; if (!v) return;
+    if (tok === undefined) { if (put(f, v) && !first) { first = f; say(f, NOT_YET); } return; }       // typed, never sent
+    let saved = null;
+    if (tok) { try { saved = (await (await fetch('/saved-once?once=' + encodeURIComponent(tok), { credentials: 'same-origin' })).json()).saved; } catch (_) {} }
+    if (saved) { const k = read(); delete k[id]; write(k); mark(KEY + '|' + id, null); say(f, 'This was saved before the page reloaded.'); return; }
+    if (tok && f.elements.once) f.elements.once.value = tok;                 // sent again as it is, it is the same entry
+    if (put(f, v)) say(f, saved === false ? NOT_YET : 'What you sent before the page reloaded is back. Look on this page whether it was saved before you send it again.'); });
 })();
 
 (() => {
@@ -688,7 +745,7 @@ document.addEventListener('submit', e => {
     if (!r.ok || toast || bad) return 'Not saved, so nothing was sent' + ((toast || bad) ? ': ' + words(toast || bad) : '.');
     const anchor = o.closest('[data-ui-part][id]') || o.closest('[id]') || o;
     if ((r.redirected && new URL(r.url, location.href).pathname !== location.pathname) || !doc || (anchor.id && !doc.getElementById(anchor.id)))
-      return 'Save your changes first: they need a look of their own before anything goes out.';
+      return 'Save your changes first, and check them before anything is sent.';
     [...o.elements].forEach(el => { if (el.type === 'checkbox' || el.type === 'radio') el.defaultChecked = el.checked;
       else if (el.tagName === 'SELECT') [...el.options].forEach(x => { x.defaultSelected = x.selected; });
       else if ('defaultValue' in el && !skip.includes(el.type)) el.defaultValue = el.value; });
@@ -1042,4 +1099,27 @@ function uiSepFit() {
     });
   }, secs * 1000);
 })();
+
+function laRestart(box) {
+  if (!box || box.dataset.restartOn) return;
+  box.dataset.restartOn = '1';
+  const fallback = box.querySelector('[data-restart-fallback]'), late = box.querySelector('[data-restart-late]');
+  if (fallback) fallback.hidden = true;
+  try { if (box.open) box.close(); box.showModal(); } catch (_) { box.setAttribute('open', ''); }
+  box.addEventListener('cancel', e => e.preventDefault());     // Escape never hides it: the studio is going away
+  const t0 = Date.now(), signin = box.dataset.signin;
+  const poll = async () => {
+    const gone = Date.now() - t0;
+    if (fallback && gone > 20000) fallback.hidden = false;
+    if (late && gone > 120000) late.hidden = false;
+    let back = false;
+    try { const r = await fetch(box.dataset.health, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-LA-Background': '1' } });
+      if (r.ok) { const j = await r.json(); back = !!(j && j.locked); } } catch (_) {}
+    if (back) { location.replace(signin); return; }
+    setTimeout(poll, 1500);
+  };
+  setTimeout(poll, 2500);                // the restart begins a moment after the answer that started it
+}
+window.laRestart = laRestart;
+laRestart(document.querySelector('[data-restarting]'));
 

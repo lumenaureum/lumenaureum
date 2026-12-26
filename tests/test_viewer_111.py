@@ -56,8 +56,8 @@ def browser():
 def seal(G, key, obj, name, gid=GID):
 
     if name in ("picks.las", "draft.las"):
-        import sealed
-        return sealed.seal_link(name[:-4], gid, G.key_bytes(key), json.dumps(obj).encode())
+        from latens_arca import signata
+        return signata.seal_link(name[:-4], gid, G.key_bytes(key), json.dumps(obj).encode())
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     iv = secrets.token_bytes(12)
     return iv + AESGCM(G.key_bytes(key)).encrypt(iv, json.dumps(obj).encode(), f"lumen-aureum-gallery:{name}".encode())
@@ -80,7 +80,7 @@ class Host:
         name = self.plain.get(name, name)
         if name.startswith("picks.php"):
             self.files["draft.las" if "kind=draft" in name else "picks.las"] = posted_envelope(route.request.post_data_buffer)
-            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "1.9.0"})
+            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "2.0.0"})
         if name == "seen.php":
             return route.fulfill(status=204, body=b"")
         if name in self.gone:

@@ -54,6 +54,12 @@ def _fetch_missing_photos(old):
         con.close()
     if not rows:
         return 0
+    con = D.connect(key=old)
+    try:
+        if photostore.folder_state(con) == "lost":
+            raise RuntimeError("The photos folder looks empty or not connected. Nothing was changed. Connect it, then rotate again.")
+    finally:
+        con.close()
     failed = []
     try:
         from vault import backends as VB
@@ -98,7 +104,7 @@ def stage(old, new, password, photos=True):
         except Exception:
             owner = None
         try:
-            chk.execute("DELETE FROM settings WHERE key='rotate_due'")
+            chk.execute("DELETE FROM settings WHERE key IN ('rotate_due', 'rotate_why')")
             chk.commit()
         except Exception:
             pass
@@ -135,7 +141,20 @@ def _stage_photos(db_new, new):
         photostore.ensure_trail(con)
         for r in con.execute("SELECT * FROM photo_files").fetchall():
             src = photostore.path_of(r["id"])
-            if not src.exists() or r["records"] == 0:
+            if not src.exists():
+                continue
+            r = photostore.keep_whole(con, r)
+            if r is None or r["state"] == "aside":
+                continue
+            if r["state"] == "partial" and src.stat().st_size != r["ct_len"]:
+
+                Path(str(src) + STAGED).write_bytes(b"")
+                r = dict(dict(r), fkey=secrets.token_bytes(32).hex())
+                con.execute("UPDATE photo_files SET fkey=?, received=0, ct_len=0, records=0 WHERE id=?", (r["fkey"], r["id"]))
+                photostore.write_key(r, datakey.master_pub(), photostore.label_of(con, r),
+                                     path=Path(str(photostore.key_path(r["id"])) + STAGED))
+                continue
+            if r["records"] == 0:
                 continue
             fkey, ct_len = photostore.rekey(r, Path(str(src) + STAGED))
 

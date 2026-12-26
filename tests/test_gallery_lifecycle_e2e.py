@@ -424,3 +424,26 @@ def test_the_same_folder_with_a_trailing_slash_is_not_a_new_host(site):
     site.c.post("/galleries/clear-old", environ_base=E)
     assert host_has(site.host / gid, "manifest.bin")
 
+def test_n24_the_passphrase_box_has_show_passphrase(site, browser):
+
+    sid = site.gallery("Lane")
+    ctx = browser.new_context(**DESK)
+    page = ctx.new_page()
+    page.goto(site.link(sid))
+    box = page.locator('input[aria-label="Gallery passphrase"]')
+    box.wait_for()
+    box.fill("abc")
+    assert box.get_attribute("type") == "password"
+    page.get_by_label("Show passphrase").check()
+    assert box.get_attribute("type") == "text"
+    ctx.close()
+
+def test_a_link_cut_short_asks_for_the_whole_link(site, browser):
+
+    sid = site.gallery("Lane")
+    ctx = browser.new_context(**DESK)
+    page = ctx.new_page()
+    page.goto(site.link(sid).split("#")[0])
+    page.get_by_text("Open the whole link your photographer sent you, or the code in your letter.").wait_for()
+    ctx.close()
+

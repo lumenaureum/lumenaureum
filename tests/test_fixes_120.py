@@ -63,9 +63,9 @@ def shoot_form(A, c, sid, **over):
 
 def test_delivery_method_is_chosen_on_the_shoot_form_from_the_quote_on(app_):
     A, c = app_
-    sid = new_session(A, "family")
+    sid = new_session(A, "family", delivery_method="usb")
     p = page(c, f"/session/{sid}/edit")
-    assert '<span>How the files go</span><select name="delivery_method" id="f-delivery_method-early">' in p and '<option value="link"' in p
+    assert '<span>How the files are delivered</span><select name="delivery_method" id="f-delivery_method-early">' in p and '<option value="link"' in p
     shoot_form(A, c, sid, delivery_method="link")
     assert q1(A, "SELECT delivery_method FROM sessions WHERE id=?", (sid,))[0] == "link"
     assert q1(A, "SELECT 1 FROM audit WHERE session_id=? AND action='Delivery changed from USB drive to Download link'", (sid,))
@@ -74,7 +74,7 @@ def test_delivery_method_is_chosen_on_the_shoot_form_from_the_quote_on(app_):
 
 def test_a_change_after_signing_warns_that_the_agreement_says_otherwise(app_):
     A, c = app_
-    sid = new_session(A, "family", stage="booked")
+    sid = new_session(A, "family", stage="booked", delivery_method="usb")
     page(c, f"/session/{sid}/edit")
     con = A.connect()
     con.execute("UPDATE documents SET status='signed', signed=? WHERE session_id=? AND kind='agreement'",
@@ -206,8 +206,8 @@ def test_email_link_wording(app_, tmp_path):
     assert "subject=Your gallery link: Fall minis" in p and "Thank you for your picks. Here is your gallery link again:" in p
     assert "pick your favorites" not in p
 
-@pytest.mark.parametrize("value,says", [("http://example.com", "it must start with https://"),
-                                        ("not a website", "that isn")])
+@pytest.mark.parametrize("value,says", [("http://example.com", "starting with https://"),
+                                        ("not a website", "starting with https://")])
 def test_a_refused_website_says_why(app_, value, says):
     A, c = app_
     r = c.post("/settings", data={"business_website": value}, environ_base=E)
@@ -226,12 +226,12 @@ def test_the_backups_page_counts_the_update_backup(app_):
                 (date.today().isoformat() + "T23:29:00",))
     con.commit(); con.close()
     p = page(c, "/vault")
-    i = p.index("Last database backup")
-    assert "<td>-</td>" not in p[i:i + 120]
+    i = p.index("Last backup")
+    assert " at 11:29 pm" in p[i:i + 120] and "None yet" not in p
 
 def test_the_working_page_also_says_the_signed_agreement_differs(app_):
     A, c = app_
-    sid = new_session(A, "family", stage="booked")
+    sid = new_session(A, "family", stage="booked", delivery_method="usb")
     page(c, f"/session/{sid}/edit")
     con = A.connect()
     con.execute("UPDATE documents SET status='signed', signed=? WHERE session_id=? AND kind='agreement'",

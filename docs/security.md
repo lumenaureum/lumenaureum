@@ -43,7 +43,7 @@ every other device, so a sign-in started before the change can't finish after it
 password. `/healthz` reports `"locked": true` so a NAS can show it, and still answers healthy: a NAS that restarted a
 locked studio would only lock it again, in a loop. `/healthz` needs no sign-in on purpose (the container's own probe
 and your monitor ask it). It says whether the studio is locked and, when the database, the data or photos folder, or
-background work is in trouble, which of those, in plain words; never a path, an error, or anything about a client. A
+background work is in trouble, which of those; never a path, an error, or anything about a client. A
 failing check never makes the container unhealthy: the alert bell tells you instead.
 
 **A wrong email answers like a wrong password, in the same time.** If the sign-in page checked the email by opening
@@ -79,15 +79,16 @@ name. At first setup the studio's name is usually not known yet (it is asked for
 At sign-in the database stays closed until the two-factor code is accepted, so the studio-name rule is checked right
 after it (the password's letters wait in memory beside the data key until then, and go with it). An owner whose
 password was set before these rules, or whose password holds the studio's name, is asked to set a new one at that
-sign-in, before anything else. Settings > Security shows the work factor
-your wrap has, and says when it is below 18, the setting the standard `age` tool uses on every machine.
+sign-in, before anything else.
 
-To strengthen a wrap a slow machine made: stop the app, copy `keyring.json` to a faster computer with Lumen Aureum's
-code, run `python -m vault.cli rewrap-password <path to the copy>` there and enter your password, then put the copy
-back in the data folder and start the app. The password stays the same. The command changes nothing when the faster
-computer is no faster, or when it is so much faster (more than 3 above the current work factor) that the slower
-machine might be unable to check the password: `age` refuses a work factor more than 4 above the one it would choose
-itself. If that ever happens, the sign-in page says so, and Forgot your password sets the password again.
+The password wraps the data key with `age`, whose work factor follows the speed of the machine that set the password. A
+slow machine gives it a lower one than the 18 the standard `age` tool uses. To strengthen such a wrap: stop the app,
+copy `keyring.json` to a faster computer with Lumen Aureum's code, run `python -m vault.cli rewrap-password <path to the
+copy>` there and enter your password, then put the copy back in the data folder and start the app. The password stays
+the same. The command changes nothing when the faster computer is no faster, or when it is so much faster (more than 3
+above the current work factor) that the slower machine might be unable to check the password: `age` refuses a work
+factor more than 4 above the one it would choose itself. If that ever happens, the sign-in page says so, and Forgot your
+password sets the password again.
 
 **Forgot your password?** "Forgot your password?" on the sign-in page takes your master key plus a one-time code it
 writes to `RECOVERY-CODE.txt` in your data folder (it lasts 15 minutes), and lets you set a new one. The master key
@@ -126,11 +127,12 @@ new master key asked for without the old one does not take effect for 48 hours:
   The secret half was shown once and has left memory; nothing on disk can open anything with it.
 - Until then the current key keeps working: backups, sealed sessions, and photo keys are still sealed to it, and it
   still opens the keyring.
-- Settings > Security, the alert bell, and Today show "A new master key takes effect on ..." with
-  **Cancel the new master key**. Any signed-in device can cancel it, without the password, since canceling only keeps the key in use.
+- You'll see "A new master key takes effect on ..." in Settings > Security, in the alert bell, and on your Today page,
+  with **Cancel the new master key**. Any signed-in device can cancel it, without the password, since canceling only
+  keeps the key in use.
   Every sign-in says so too. When phone notices are set up, the phone gets "A new master key was asked for. It takes
   effect in 48 hours. If it wasn't you, sign in and cancel it in Settings, Security." (title "Studio master key"),
-  once per request, in those words only. This one is always on, with no box to untick (Settings, Notifications lists
+  once per request, in those words only. This one is always on, with no box to untick (Settings, Phone notices lists
   it, ticked and grayed out): it goes whenever a notice server is set up, so someone with your password and a code
   can't turn it off before asking. Removing or replacing the server doesn't stop it either: for 30 days the first
   server removed or replaced keeps getting this one notice, and nothing else, as well as any server set up now.
@@ -203,13 +205,13 @@ though the upgrade gives them new keys (below).
   - Until it is done, nothing new is sealed to the pre-1.8 key either (below), and the studio's pages lead to the
     upgrade. While it waits for a backup that checks out, only Backups, the backup location's settings, the upgrade
     page and signing out open; an upload or anything else that would seal is refused with "Finish the master key
-    upgrade first". (Before 1.8.0's second review, a blocked upgrade left the studio running as before, sealing new
+    upgrade first". (Before 1.8.0's second review, a blocked upgrade left Lumen Aureum running as before, sealing new
     uploads and backups to the pre-1.8 key.)
   - Free space is checked before it starts and before each heavy stage, on every folder and backup location it writes
     a temporary copy to (S3 and SFTP servers that can't say are skipped): too little refuses up front, naming how much
     is needed and where, rather than stopping part way through a stage.
   - Each key record is opened with the new key before it replaces the old one, and everything is checked again at the end.
-  - A crash part way is carried on from where it stopped, and every record opens with one of the two keys meanwhile.
+  - A crash part way continues from where it stopped, and every record opens with one of the two keys meanwhile.
   - Moving the key records rewrites no photo; replacing the data key (below) then encrypts each photo again, one at a
     time, each new copy checked against the original before it takes its place.
 - **Nothing new is sealed to the old kind, before the upgrade or after.** The one module that seals (`agecrypt.py`)
@@ -238,7 +240,7 @@ though the upgrade gives them new keys (below).
   all of a session's archives are moved, the old session key is deleted from the database and from the key file
   beside each archive. Each photo sealed into the vault gets a new file key, rewritten, opened and compared, then
   swapped in with its new key file, so a key file or database backup from before the upgrade opens none of the
-  current copies. Both happen on the vault and its second location, and carry on from where they stopped after a
+  current copies. Both happen on the vault and its second location, and continue from where they stopped after a
   crash. A session whose seal never finished before the update gets a post-quantum key pair and can be sealed again.
 - **A stop part way through replacing a file loses nothing.** A checked new copy (a backup, a session archive, a vault
   photo or its key file) replaces its original only after its size and SHA-256 are recorded in the encrypted database.
@@ -270,16 +272,16 @@ though the upgrade gives them new keys (below).
 ## Notices while locked
 While the app is locked, backups and gallery checks wait, so a restart while you are away (a power cut, a NAS update)
 can go unnoticed for days. The locked-studio notice sends a message to your phone when that happens. It is optional and off until you set it up in Settings,
-Notifications: the address of an ntfy server, a topic, and an access token if the server needs one. **Send a test
+Phone notices: the address of an ntfy server, a topic, and an access token if the server needs one. **Send a test
 notice** checks it. Once ntfy is set up, **Studio locked after a restart** shows as a ticked box that stays on. The
-first time the studio restarts locked without it, Today suggests it once.
+first time Lumen Aureum restarts locked without it, the app suggests it once.
 
-When the studio starts locked, the app sends a notice, then one a day until you sign in: "Your studio restarted and
+When Lumen Aureum starts locked, it sends a notice, then one a day until you sign in: "Your studio restarted and
 has been locked since <day and time>. Backups and gallery closings are waiting until you sign in." The notice never
 carries a link, a client's name, a count, an amount, or anything else from your data. Sign in from the app's own
 address as usual. It goes over HTTPS only. A notice that fails is written to the app's log and tried again an hour
 later at the soonest. A restart while the studio is still locked keeps the time it first locked and sends nothing
-more than the one a day. When you sign in after 15 minutes or more locked, Today says once since when the studio was
+more than the one a day. When you sign in after 15 minutes or more locked, you're told once since when the studio was
 locked; the backups and gallery closings that waited catch up then.
 
 ## The studio inbox notice
@@ -299,7 +301,7 @@ soonest; counting never holds up or breaks taking in the inquiry, picks, or orde
 notice was turned on or off.
 
 **A backup failed or is late** is a third optional box, off until you tick it. It sends "The last backup failed" or
-"No backup has been made in over a day", with nothing else: never the error's own words, a folder, or a server. It is
+"No backup has been made in over a day", with nothing else: never the error message, a folder, or a server. It is
 sent when backups go wrong, then at most once a day while they stay that way; once a backup works again, the next
 problem is told at once. Like the inbox notice, it runs only while the studio is unlocked.
 
@@ -312,11 +314,13 @@ is set up (an install that turned it off keeps it off). What each one sends is t
 - **A gallery closes tomorrow** ("Gallery closing"): "One or more galleries close tomorrow." Never how many, which
   gallery or whose. Once a day, between 9 in the morning, and 9 at night, never at midnight.
 - **An update was installed** ("Studio updated"): the studio was updated to a new version. Not the version number:
-  the topic is readable by anyone who knows it, and a version tells a stranger which known weaknesses to try. Today and
-  About say which version and what changed. Ticking the box after an update doesn't send a notice for that update.
+  the topic is readable by anyone who knows it, and a version tells a stranger which known weaknesses to try. You'll see
+  which version and what changed on your Today page and in About. Ticking the box after an update doesn't send a notice
+  for that update.
 - **A gallery page on your web host changed** ("Gallery page changed"): the served-page check found a gallery's page or
   scripts on the web host differ from what the app put there, at two checks in a row. Never how many or which.
-  Today and the gallery's panel say which, with Take down now. At most once a day while it lasts, and at once when
+  You'll see which on your Today page and in the gallery's panel, with Take down now. At most once a day while it lasts,
+  and at once when
   another gallery is found.
 - **Your password, master key, or recovery codes changed** ("Studio sign-in changed"): "A way into your studio was
   changed. If it wasn't you, sign in and look at Account activity." Sent when the password is changed (in Settings, or
@@ -345,7 +349,7 @@ token where the server takes one.
 
 Use a private ntfy server: one you run yourself (it is also in the TrueNAS app catalog) or one you trust, with a
 private topic and a token. On the public server, ntfy.sh, a topic is open to anyone who learns or guesses its name, and
-the notices pass through a service you don't control. Settings, Notifications says so beside a saved ntfy.sh address.
+the notices pass through a service you don't control. Settings, Phone notices says so beside a saved ntfy.sh address.
 The notices are written so that even a stranger reading them learns little: no counts, names, amounts, dates, or links,
 only that something of a kind happened. With your own server, your phone must be able to reach it when you are away
 from home, over a VPN for example, or notices arrive only at home.
@@ -398,7 +402,7 @@ from home, over a VPN for example, or notices arrive only at home.
   on it is encrypted, and the connection is HTTPS.
 - **Visits, in your web host's own logs.** Like any web server, your web host's ordinary access logs record each
   visitor's IP address, the time, and the files fetched (their names and sizes, never their content, which is
-  encrypted). That covers gallery visits and sealed file collects alike, and those logs are kept by the host, outside
+  encrypted). That covers gallery visits and collecting sealed files alike, and those logs are kept by the host, outside
   Lumen Aureum's control.
 - **Photos a client has saved, to their own cloud.** Once a client saves their photos, their own phone or computer may
   upload them automatically to iCloud Photos, Google Photos or OneDrive, outside the photographer's control.
@@ -409,7 +413,8 @@ from home, over a VPN for example, or notices arrive only at home.
   Delivered photos; a sealed card; a sealed file at Full size), the picture is untouched and the camera, lens, exposure
   and date stay, but the camera's and lens's serial numbers, the owner's name and the maker's notes are taken out, and
   so is the GPS position unless you tick **Keep photo location (GPS)** (off by default). Galleries online whose photos
-  still carry location or serial numbers (your own files, delivered before 1.8) are listed on Today with Rebuild.
+  still carry location or serial numbers (your own files, delivered before 1.8) are listed on your Today page with
+  Rebuild.
 - **Your studio's name in delivered photos.** Each delivered photo names your studio as its creator (and carries your
   copyright notice when you keep the copyright), so a photo that is passed around still says where it came from. That
   is intended.
@@ -429,7 +434,7 @@ The client's name and the photos are never on it.
 gallery's key and bound to the gallery, like picks, 1024 bytes at most, through the same key proof and guess limit as
 picks. Someone without the link can't send one. The host closes the gallery at once on the key proof alone, but the app
 takes it down only when the sealed request opens with the gallery's key; one that doesn't is removed and the gallery
-opens again, with a History line. The request names the gallery's generation (a random value in its window file, which
+opens again, with a History entry. The request names the gallery's generation (a random value in its window file, which
 changes whenever the gallery goes back online), so a close sent before you reopened it, or sent again later, never
 closes it again. Closing only takes the copy on the web host down: the photos and the build in the app are kept. The
 closed state is kept in a file that begins with a PHP exit line, like the gallery's other state.
@@ -454,12 +459,14 @@ owner's choice.
 Deleting a session or client takes its gallery down from the host in use (the delete stops if that fails) and from any
 earlier web host that still holds a copy. A copy that can't be removed then (the host can't be reached) is kept in
 a list of gallery folders still to come down, tried again by the regular check (an unreachable host once a day) and by
-Take the old copies down; Today mentions it until it is down. While a delete runs, the session's gallery can't be put
+Take the old copies down; it is noted on your Today page until it is down. While a delete runs, the session's gallery
+can't be put
 back online, uploaded, or rebuilt, and the delete checks once more, just before the records go, that it is down.
 
 What a gallery link can and can't protect:
-- **The link is the key, and every gallery has a passphrase.** Since 1.7 every gallery asks for a passphrase, and the
-  app always makes it: five words drawn at random (Python's `secrets`) from a public list of 1,054, about 50 bits.
+- **The link is the key, and a gallery has a passphrase unless you turned that off.** Every gallery asks for a
+  passphrase, except those of a kind of session you set to open with the link alone: anyone who has such a link can
+  open the gallery. The app always makes the passphrase: five words drawn at random (Python's `secrets`) from a public list of 1,054, about 50 bits.
   Nobody types their own, so there are no short or guessable ones; New passphrase draws another until one reads well,
   and only before the gallery first goes online (after that, the link and letter already sent must keep opening it).
   The gallery key is PBKDF2-SHA256 of the passphrase, salted with the link's 32-byte secret and the gallery's ID, at
@@ -479,13 +486,14 @@ What a gallery link can and can't protect:
   **Where no gate runs, there is no guess limit.** On a host with PHP turned off, on galleries still on S3 storage from
   before 1.9, and on a host whose web server hands gallery files out without asking for the key (Setup's host check tests a real gallery for this), nothing
   counts or slows wrong guesses. Galleries go there anyway: the generated passphrase under PBKDF2's 600,000 rounds is
-  what protects a leaked link, and Setup says plainly that such a host doesn't limit guesses. Before 1.7 the app
+  what protects a leaked link, and Setup says that such a host doesn't limit guesses. Before 1.7 the app
   refused passphrase galleries on these hosts and let the owner turn passphrases off there instead; with a generated
   50-bit passphrase that trade no longer makes sense, so both are gone.
   **Galleries from before 1.7.** A gallery online at the update with no passphrase, or one that is not five words from
   today's list (typed by hand, or made by the old 64-word generator, about 30 bits), is flagged. It stays online and
-  keeps working as it is, with no deadline and nothing taken down; Today lists it as "Give <client>'s gallery a new
-  passphrase" until it has one, and meanwhile it can't be updated, extended (or given a later closing day), moved, or
+  keeps working as it is, with no deadline and nothing taken down; it is on your Today page as "Give <client>'s gallery
+  a new passphrase" until it has one, and meanwhile it can't be updated, extended (or given a later closing day), moved,
+  or
   put back online. Give it a new passphrase draws one (with New passphrase to draw again), builds the gallery again
   with it at the same link, updates the copy online, and then drafts an email to the client with the new passphrase
   and without the link (the client opens it from the link they already have; a link sent before the gallery had a
@@ -496,7 +504,8 @@ What a gallery link can and can't protect:
   is a limit of encryption delivered by a web page, not something a setting or a choice of host protects against.
   What the app does: about once an hour, at the regular gallery check, it fetches each online gallery's page from its
   public address and reads the page and the gallery's scripts back from the host, and compares every byte with what it
-  put there. A difference seen at two checks in a row shows on Today and in the Gallery block on the client page, with Take down now
+  put there. A difference seen at two checks in a row shows on your Today page and in the Gallery block on the client
+  page, with Take down now
   and Put the published page back. This finds a change after it happens; it can't stop a client opening a changed
   page before the next check.
 - **Expiry needs the host's help.** The window is kept in two small files on the host (the first-visit stamp and the
@@ -505,11 +514,11 @@ What a gallery link can and can't protect:
   Nothing a visitor writes to the gallery folder (picks, a draft) can stop that check. The first-visit stamp is never
   trusted to start the photo deletion clock: delivery is recorded on the host's day only when that day falls after
   the gallery went up and within two days of the check that saw it, and otherwise on the day the app saw it, with a
-  History line. A one-time download's end time from the host is believed only between the day it was put back and now.
+  History entry. A one-time download's end time from the host is believed only between the day it was put back and now.
 - **Known limits on the web host (by design).** Wrong key proofs are counted for the gallery as a whole, so anyone who
   has a gallery's address (not its key) can send wrong proofs and make real visitors do the proof of work (16 to 20
   bits, about a second in a browser, once an hour) for that hour. It slows them, never locks them out, and reveals
-  nothing. The proof of work is a speed bump, not a wall: it is cheap on purpose-built hardware, so a passphrase's
+  nothing. The proof of work only slows guessing: it is cheap on purpose-built hardware, so a passphrase's
   strength still rests on its own 600,000 rounds. On a web server that ignores `.htaccess`, a gallery's expiry is
   advisory between the app's checks: someone holding the link can fetch its sealed files by name after its last day
   until the app's next check takes the folder down. Neither limit lets someone without the key read anything.
@@ -577,7 +586,7 @@ ones running. What each does:
 
 | File | What it does |
 |---|---|
-| `limits.php` | The gallery's window: how many days after the first visit, and the date it closes if nobody opens it (with the exact instant that day ends in your time zone, written again when the time zone changes). The app writes it at upload and on every change. After Move galleries, the copy left on the earlier host is marked moved (with your email, which earlier copies didn't carry), and a page built before 1.3 there is replaced with this version's, which reads the same files and tells the client the gallery moved. It also says whether the gallery has a passphrase, and whether the host sits behind a proxy or CDN. Galleries from before 1.4 had it as `limits.txt`; the 1.4 update moves it. |
+| `limits.php` | The gallery's window: how many days after the first visit (whole days, counted in your time zone, which it names), its last day once the app knows it, and the date it closes if nobody opens it (with the exact instant that day ends in your time zone, written again when the time zone changes). The app writes it at upload and on every change. After Move galleries, the copy left on the earlier host is marked moved (with your email, which earlier copies didn't carry), and a page built before 1.3 there is replaced with this version's, which reads the same files and tells the client the gallery moved. It also says whether the gallery has a passphrase, and whether the host sits behind a proxy or CDN. Galleries from before 1.4 had it as `limits.txt`; the 1.4 update moves it. |
 | `seen-key.php` | The SHA-256 of the key proof (the proof is the first 32 hex characters of the SHA-256 of the link key). It starts with `<?php exit; ?>`, so fetching it shows nothing. |
 | `seen.php` | Records the first visit in `seen-at.php` (before 1.4, `seen.txt`), once, and only for a visitor who sends the key proof. A stamp left empty is replaced. |
 | `gate.php` | Serves the encrypted photo files, `manifest.bin`, `offer.bin` and the client's picks and drafts (each device's own, and `picks.las` and `draft.las` from before 1.6), and only while the window is open. A missing or unreadable `limits.php` counts as closed. It asks for the key proof for every file, and finds the sealed files by the names the proof gives. A one-time download's list and end go in `once.php` and `done.php`. It never serves anything else. |
@@ -613,12 +622,18 @@ web server that ignores `.htaccess` (nginx with PHP-FPM, LiteSpeed without rewri
 changes is only this: someone who has a gallery's link could fetch its files by their names without going through the
 gate, so the gate can't close the gallery on its last day by itself (the app takes it down at its next check), and
 could try passphrases without the gate's proof of work. So Setup's host check fetches a real gallery's manifest by its
-name without the proof: on a host that hands it out, Setup says so in plain words (and Today, if it starts later):
+name without the proof: on a host that hands it out, Setup says so (and you're told, if it starts later):
 galleries there don't close by themselves, and nothing there limits guesses at a passphrase. Galleries still go there,
 as to a host with PHP turned off: since 1.7 every passphrase is five words the app made, and its strength under 600,000 rounds of PBKDF2, not
 the gate, is what protects someone's leaked link. The 1.4 update and every
 later gallery update move each gallery's files to these names, and the refit's first check of each host tries it the
 same way.
+The app puts an empty `index.html` and an `.htaccess` (`Options -Indexes`, and no file whose name starts with a dot is
+served) into the galleries folder itself, never overwriting one already there (the one earlier releases wrote is
+brought up to date), and the host check reports when the folder still lists its galleries. On a web server at home,
+the galleries folder lets the web server's own user pass through it but not list it (0711), and its `.vault-root`
+marker is readable by the app's user alone, so no web server hands it out even without `.htaccess`. A studio set up
+before gets both at its next host check.
 
 ### The sealed card
 A session delivered on a "Sealed card (SD or USB)" gets its download gallery written onto the card (or into a zip to
@@ -649,7 +664,7 @@ yours to look after, under your lab's own terms.
 - **How long a ship-to is kept in full.** Only two kinds of address are ever reduced: an address a client sent prints
   to for someone else ("ship to someone else"), and the address on a guest order whose orderer was never accepted as a
   client. Each is kept in full until one year after its order closed (closed, canceled, or expired), then reduced to
-  city, state, and ZIP (the daily rules do it, and History says so). A client's own address is never reduced: that
+  city, state, and ZIP (the daily rules do it, and it's recorded in History). A client's own address is never reduced: that
   includes an orderer matched to a client by email, added to the client's family, or made a client of their own from
   the review list. Issued invoices are never changed: they keep the address they were issued with.
 - **What an order does not prove** is who typed it. Links get forwarded, and anyone holding the link can order in any
@@ -681,7 +696,7 @@ that opens them. The key comes from a passphrase of 10 words by default (about 1
 (Settings, Branding, **Passphrase length**; never fewer than 10), drawn by the app at random and never typed by
 anyone, through PBKDF2-HMAC-SHA-512 with 600,000 rounds. There is no public-key cryptography in a sealed file at all,
 so nothing in it is exposed to a future quantum computer: AES-256 and the passphrase's 100 bits or more stay out of reach (see
-[Sealed files](sealed-format.md#sealed-files-laa) for the exact construction). The file opens on the client's own
+[Sealed files](sealed-format.md#sealed-files-laa), and Latens Arca's `docs/absoluta.md` for the exact construction). The file opens on the client's own
 computer, without internet: the page's own policy forbids it to fetch or send anything at all. Nothing about the client
 is readable in the file without the passphrase: names, titles and dates are sealed with the photos. The passphrase
 reaches the client by letter and is never in a client export. With the collect route, that one letter carries the
@@ -700,7 +715,7 @@ metadata, exactly this is kept:
   aperture, ISO, program, bias, metering, flash, focal length, white balance and similar settings), the dates taken
   and digitized with their time offsets, orientation, resolution, color space, pixel size, and your Artist and
   Copyright. The GPS position stays only if you tick **Keep photo location (GPS)** for that sealed file (off by
-  default; History then says "location kept").
+  default; "location kept" is then recorded in History).
 - The color profile (ICC), bit for bit, once it checks out as one: its chunks numbered in order, its header's size
   within what is there, the `acsp` signature, its tag table and every tag inside the profile. Anything after the size
   its header declares is cut off. A profile that doesn't check out makes the whole photo go out made again with no
@@ -715,36 +730,37 @@ before the picture data or between the scans of a progressive JPEG. A photo whos
 safely loses all of it, and a JPEG with a part the app doesn't recognize is made again with no metadata at all. The
 same rule applies to your own JPEG files in a download gallery (Settings, Branding, Delivered photos).
 
-**What it protects.** Your web host, honest or not, only ever holds the sealed file and the collect's state: without
+**What it protects.** Your web host, honest or not, only ever holds the sealed file and the record of what was collected: without
 the passphrase it can open nothing, and unlike an online gallery it never serves the page that does the opening, so it
 can't change that page to capture what the client types. Someone who obtains the file later (a lost drive, a copied
 download) has to guess a passphrase of at least ten words; at 600,000 rounds per guess that is far beyond any plausible attacker. Someone who
-intercepts a collect link can collect the file first, but then the client's own collect fails and they tell you: that
-is a signal, not a silent loss, and the passphrase still protects the file.
+intercepts a collect link can collect the file first, but then the client can't, and they tell you.
+The passphrase still protects the file.
 
 **What it does not protect.**
 - **The fingerprint check is part of the instructions.** The letter prints the SHA-384 of each file and, as a step
   before typing the passphrase, the commands that compute it on Windows (`Get-FileHash -Algorithm SHA384 ... |
   Format-List`) and a Mac (`shasum -a 384`), both built in. A client who runs them knows the file is the one you
-  made; the app can't make anyone run them, and a client who doesn't is trusting the file. The one-time collect is a
-  second signal: a file someone else collected first makes the client's own collect fail. The file itself shows no fingerprint, since a forged file
+  made; the app can't make anyone run them, and a client who doesn't is trusting the file. That a file can be
+  collected only once is a second signal: if someone else collected it first, the client can't. The file itself shows no fingerprint, since a forged file
   could show any.
 - **A dishonest web host can keep a copy** of the sealed file, or serve it again. It still can't open it without the
   passphrase.
-- **The one-time collect is a tripwire, not a lock, and only the client sees it.** If someone else collects first,
-  the client's own collect is refused, but nothing tells the photographer: History says "collected" either way. You
+- **That a file can be collected only once shows that someone else got it, and only the client sees that.** If someone else
+  collects it first, the client is refused, but nothing tells the photographer: either way you'll see "collected" in History. You
   learn of it only if the client tells you, or if they say they never got the file while the app shows it as
-  collected. It can't stop the web host itself, and a forged file swapped in on the way could ask for the passphrase. The collect
-  is HTTPS only (as the web server reports it, never a header a client can send), so nobody on the network can take
+  collected. It can't stop the web host itself, and a forged file swapped in on the way could ask for the passphrase. Collecting is
+  HTTPS only (as the web server reports it, never a header a client can send), so nobody on the network can take
   it on the way. "Collected" means the host sent every byte once: behind a buffering proxy or CDN a client may not
-  have received it all, and can resume in the same browser while the collect lasts ([The collect on the web
-  host](sealed-format.md#the-collect-on-the-web-host)).
+  have received it all, and can resume in the same browser for a while ([Collecting from the web
+  host](sealed-format.md#collecting-from-the-web-host)).
 - **Taken off the web host means checked, on the host it was put on.** A replaced, ended or purged set is deleted
   parts first and `.htaccess` last, then the folder is listed and every name checked again. A listing that fails is
-  an error, never an empty folder. History says it was taken off only once it is proved gone; until then the app tries
-  again at every check, and Today says so if it keeps failing. Each set records the web host it went on, and removal
-  is tried and proved only there. After you move to another web host in Setup, a set still on the earlier one is
-  never called removed on the strength of the new host's listing: Setup warns when you change hosts, and Today says
+  an error, never an empty folder. It's recorded in History as taken off only once it is proved gone; until then the app tries
+  again at every check, and you'll see a note on your Today page if it keeps failing. Each set records the web host it
+  went on, and removal
+  is tried and proved only there. After you move to another web host in Settings, Online galleries, a set still on the earlier one is
+  never called removed on the strength of the new host's listing: that page warns when you change hosts, and you're told
   the file is still on your previous host until you remove it there (and confirm it in the app, which History records
   as your confirmation, not a check) or set that host up again so the app removes it. Its collect link keeps working
   there meanwhile. Your web host or its backups may still keep copies the app can't see, which the passphrase still
@@ -761,7 +777,7 @@ is a signal, not a silent loss, and the passphrase still protects the file.
 
 ## The calendar link
 An optional, private address a phone's calendar app subscribes to (Settings, Calendar link). One-way and read-only:
-the calendar app asks, the studio answers with a standard calendar file, and nothing comes back.
+the calendar app asks, the studio answers with a standard calendar file, and the calendar app sends nothing back.
 
 - **What it carries.** Each session as "Session" with its day, start time, and length (never its type); a penciled date marked tentative; a
   group event as one entry a day. Never a client's name, contact details, a place, a note, a session title, an event's
@@ -823,7 +839,7 @@ or Fastmail), sending only "Session" and each session's day, start time, and len
   deleted 30 minutes after the setup started, or at once with Cancel.
 - **When it sends.** In the background, never inside a page: after a change is saved, every 15 minutes, and after the
   studio is unlocked following a restart. Nothing is sent while the studio is locked. A failure shows on its settings
-  page in plain words, on Today after an hour, and as a phone notice if you tick that one. After a failure the studio
+  page, on your Today page after an hour, and as a phone notice if you tick that one. After a failure the app
   waits before trying again by itself: longer after each failure in a row, and at least as long as the service asks.
   Send now tries at once. Setting up and Send a test event talk to the service while you wait, without holding up
   saves anywhere else in the studio.
@@ -837,7 +853,7 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
   photo is saved again from its pixels, so no camera data or location goes up.
 - **Its files on the host.** Only files it put there, and only while each still matches the SHA-256 recorded when it
   went up. Anything edited there since is left. A client's photo its client no longer allows stays on the list while
-  it is on the host, edited or not: Today reminds (with the page switched off too), and Remove it anyway deletes it.
+  it is on the host, edited or not: you're reminded (with the page switched off too), and Remove it anyway deletes it.
 - **Inquiries.** Sealed in the visitor's browser to the studio's key (the sealed format LAS2, purpose inquiry: ECDH
   P-384, HKDF-SHA384, AES-256-GCM, with the studio key's ID in the header; LAS1 and P-256 before 1.8, and a short-term
   measure, see "Post-quantum readiness" below); the host keeps `.las` files it can't open,
@@ -854,7 +870,7 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
   more rather than drop one already kept. Senders are kept only as an HMAC keyed
   with a random value per install, written into `inquiry.php` (PHP source is never served). The app collects up to
   200 per check with no daily cap, holds them in the encrypted database for you to Add or mark as Spam (none becomes a
-  client record by itself), and Today flags more than 10 in a day.
+  client record by itself), and you're warned about more than 10 in a day.
 - **The inquiry form on another website** (`inquiry-form.php`). The threat: a page built elsewhere (a site builder,
   its plugins, its analytics) runs scripts the photographer doesn't control; a form placed inside that page with a
   script tag would let every one of them read what visitors type, or swap the key the form seals to. The fix: the form
@@ -891,7 +907,7 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
   hands the list to the same OpenSSL its `ssl` module uses (`gunicorn_tls.py`). That needs a pointer read at a known
   place inside Python's own structures, so at every start a self-test in a separate process confirms the reading on a
   real handshake first. With an OpenSSL older than 3.5, or when the self-test fails, it keeps OpenSSL's defaults and
-  says so in the log, Require post-quantum connections can't be turned on, and Settings says it can't be enforced. Where the app is the
+  says so in the log, Require post-quantum connections can't be turned on, and you'll see in Settings that it can't be enforced. Where the app is the
   client over HTTPS (the web host's checks, S3, calendar services), it offers X25519MLKEM768 first (OpenSSL 3.5's
   default) and still accepts what the other side supports. Over SFTP it offers the post-quantum SSH key exchange
   `mlkem768x25519-sha256` first, and likewise accepts what the server supports.
@@ -899,8 +915,8 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
 - Forwarded headers are believed only from `CRM_TRUSTED_PROXIES` and refused from anyone else; the Docker gateway is
   refused unless listed, so a proxy can never silently pass the allow-list. The proxy must replace those headers, never
   add to what the visitor sent ([why, and how](operations.md#behind-a-reverse-proxy)).
-- Another website can't make the app save something, or download something that leaves a History line (a client
-  export, the accounts download), through your signed-in browser. The browser says where each request came from
+- Another website can't make the app save something, or download something that leaves a History entry (a client
+  export, the sealed exports), through your signed-in browser. The browser says where each request came from
   (`Sec-Fetch-Site`, or on an older browser `Origin` or `Referer`); a save or one of those downloads is accepted only
   from the app's own pages, or from an address you typed or bookmarked. One that says nothing about where it came
   from is refused too, so an older browser following a link that hides where it came from can't slip through. Every
@@ -909,12 +925,12 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
 - A new install can only be claimed with the one-time setup code written to `SETUP-CODE.txt` in the data folder (and
   the log); the file is deleted once the owner account exists.
 - Failed sign-ins: five wrong tries from one address within 15 minutes lock that address out for 15 minutes, and no
-  sender gets more than 20 wrong tries an hour. At most two password checks run at once, and the owner is told of
+  sender gets more than 20 wrong tries an hour. One password check runs at a time, and the owner is told of
   failed attempts, with the exact address of each, at the next sign-in. The 15-minute lock lands on the exact address
   only, so a device on the same network never puts the owner's own devices behind it. The hourly count is kept per
   sender: an IPv4 address, or an IPv6 /64. One IPv6 device is handed a whole /64 and can take a new address from it
-  for every try; counted by exact address, it would get a fresh allowance each time and could keep both password
-  checks busy so the owner's own sign-in waits. Counting the /64 holds it to 20 an hour. The threat that leaves: on
+  for every try; counted by exact address, it would get a fresh allowance each time and could keep the password
+  check busy so the owner's own sign-in waits. Counting the /64 holds it to 20 an hour. The threat that leaves: on
   IPv6, every device on a home network usually shares one /64, so a device on the owner's own network (a compromised
   smart TV, a guest's laptop) that keeps sending 20 or more wrong passwords an hour would keep every other device on
   that network waiting. The fix: a browser that has signed in fully (password and two-factor code) in the last 30 days
@@ -947,7 +963,7 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
   limits still hold then.
 - From the 10th wrong code the owner is told, at most once an hour: on the phone when the locked-studio notice (ntfy)
   is set up, and in History while the data is unlocked (or from the command line); the next sign-in also lists each
-  failed try as before. A code is only asked for after the right password, so the notice says plainly that the
+  failed try as before. A code is only asked for after the right password, so the notice says that the
   password has likely been compromised and to change it. From then on, the next sign-in goes to Settings > Security
   and asks for a new password before anything else (signing out still works); setting one, there or with the master
   key, ends that.
@@ -956,7 +972,10 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
 - A sign-in turned away because both password checks are already running ("Busy checking other sign-ins") does
   not count as a failed try. No password was checked, so nothing was guessed; counting it meant an owner who kept
   trying while someone flooded the sign-in page could lock their own address out. The flood itself is still counted:
-  every password that is actually checked and wrong counts against the address that sent it.
+  every password that is actually checked and wrong counts against the address that sent it. Tries sent at the same
+  moment get no more checks than the same tries sent one after another.
+- Checking a password holds up nothing else: no save and no page waits for it, and while someone floods the sign-in
+  page, a browser that signed in before (below) and the owner's own pages get the next free check before any stranger.
 - Pages carry a Content Security Policy (no framing; scripts and connections only from the app itself; no inline
   script without the page's own nonce), nosniff and no-framing headers. Inline styles are still allowed.
 - Galleries: client galleries are linked over https only; the viewer refuses to open on an insecure page. The gallery
@@ -965,23 +984,23 @@ The studio page is public and unencrypted, like any website; see [Studio page](s
   page at the app's next gallery update, like any change to the gallery page; nothing needs rebuilding.
 - Web host certificates: the app checks the web host over its https address with the system's normal certificate
   checks (the authority and the name). A certificate that isn't publicly trusted (self-signed, or from your own
-  authority) is shown in Setup with its SHA-256 fingerprint and accepted only once you confirm it; from then on only
+  authority) is shown in Settings, Online galleries with its SHA-256 fingerprint and accepted only once you confirm it; from then on only
   its public key (SHA-256 of the SubjectPublicKeyInfo) is accepted at that address, in a certificate that still names
   the address, checked before anything is sent. A certificate for another name is never offered or accepted. A new
-  key stops every check of the host until you confirm or refuse it in Setup; it is never accepted by itself. The
+  key stops every check of the host until you confirm or refuse it there; it is never accepted by itself. The
   checks never follow a redirect, and every connection and read has a time limit. The confirmed
   certificate is kept with your storage settings, encrypted like the SFTP host key. Certificate checks are never
   simply turned off: there is no setting for it. See [Where it runs](where-it-runs.md#the-web-hosts-certificate).
 - Addresses only this machine reaches: a gallery address that leads to loopback (`localhost`, 127.0.0.0/8, ::1), to
   "this host" (0.0.0.0/8 and `::`, which a connection sends to this machine; a name that resolves to 0.0.0.0 too) or a
   link-local address (169.254.0.0/16, fe80::/10, where cloud servers keep their own settings service) is saved with a
-  warning, on the save and on the web host's card in Setup. Clients can never open such an address, and the app's
+  warning, on the save and on the web host's card in Settings, Online galleries. Clients can never open such an address, and the app's
   own checks of the host (its certificate, what the host can do) would be sent to this machine instead. Only the
   owner can set it, so it is a warning, not a refusal. Private network ranges (192.168.x.x and the like) get no
   warning. Storage and S3 endpoints get none either: only the app talks to them, a test checks each one before it
   is saved, and storage on the same machine is a real choice.
 - S3 storage: every request is signed (AWS Signature Version 4, the content's hash included), and the secret key never
-  crosses the network. A self-signed certificate is trusted the same way as the web host's: shown in Setup, accepted
+  crosses the network. A self-signed certificate is trusted the same way as the web host's: shown in Settings, Backups, accepted
   only once you confirm it, and only its key from then on; a new key stops backups there until you decide. Plain
   `http://` is accepted only to an address on your own network (checked against the address actually reached, on
   every connection), never to one on the internet. See [Where it runs](where-it-runs.md#s3-storage).
@@ -1003,7 +1022,7 @@ photos. Each way of reaching the host is judged by what it does with that sign-i
   signature, never the key, and a copied signature is useless. The app's own key is kept encrypted with your data.
 - **SFTP with a password**, for a web host whose control panel has no way to add a key. The password crosses the
   network inside the SSH connection, encrypted, and only after the server has proved it holds the key you trusted
-  in Setup (first contact shows its fingerprint; a changed key is refused until you trust it again), so it can't be
+  in Settings (first contact shows its fingerprint; a changed key is refused until you trust it again), so it can't be
   handed to a server pretending to be yours. It is kept with your storage settings, encrypted with your data key,
   never shown again (the field reads "saved"), never written to a log, a settings file, or an error, and dropped from
   memory when the studio locks. A saved password is only ever sent to the server, port, and user it was typed for:
@@ -1029,22 +1048,25 @@ photos. Each way of reaching the host is judged by what it does with that sign-i
   always offers SFTP with a password as well.
 
 ## Deleting a session, and purging a client
-Delete on a session never destroys anything official. A session with an issued invoice or receipt, a signed agreement
+Delete on a session never destroys records you have to keep. A session with an issued invoice or receipt, a signed agreement
 or release, or any payment ever recorded (voided ones too) is archived instead: kept whole and read only, left off the
-client page's list, Today and the session lists, its documents still found by number in Search, and brought back with
-one click on Unarchive. A session with nothing official is deleted with its own History lines (one line without a name
+client page's list, your Today page and the session lists, its documents still found by number in Search, and brought
+back with
+one click on Unarchive. A session with none of these is deleted with its own History entries (one entry without a name
 stays, listing any issued document numbers), but kept aside under Recently deleted on Edit client details for 7 days,
 where Bring back restores all of it. Only after those days are its photos, gallery files and sealed archive destroyed.
 
-Reset client deletes every session of a client under the same rules (official ones are archived, and the confirm lists
-them) and keeps the client and their contact details. Remove History of deleted sessions removes only the History lines
-of sessions that no longer exist, leaving one line without a name.
+Reset client deletes every session of a client under the same rules (those with an invoice, a signature, or a payment are archived, and the confirm lists
+them) and keeps the client and their contact details. Remove History of deleted sessions removes only the History entries
+of sessions that no longer exist, leaving one entry without a name.
 
 Purge this client is the one path past the archive: for a client who asks that everything about them be removed. There is no undo: their
-galleries come down, their photos and archives are destroyed, and every session, document, record and history line
-about them is removed. What stays has no name on it: the money they paid as lines in your yearly totals (date, amount,
+galleries come down, their photos and archives are destroyed, and every session, document, record and History entry
+about them is removed. One thing stays with their name: what they signed on another client's session (a second
+shooter's agreement, say) is that client's record too, and one signed online keeps their email as well. The form lists each one before you
+confirm. Nothing else that stays has a name on it: the money they paid as lines in your yearly totals (date, amount,
 tax, session type), their session expenses as overhead, the numbers of their issued documents (never used again), and
-one History line saying a client was purged. Sealed daily backups still contain the record until they age out (the 30 most recent daily backups are kept, and the
+one History entry saying a client was purged. Sealed daily backups still contain the record until they age out (the 30 most recent daily backups are kept, and the
 second location's copies on the same schedule). A small list of deletions, `deletions.json`, is kept outside the
 database: if an older backup is ever restored, those clients are purged again at the next sign-in. Deleted sessions
 are on the same list once their 7 days are up, and are deleted again the same way. The
@@ -1055,9 +1077,14 @@ is also inside each database backup made before the delete (sealed to your maste
 copy of an archive kept somewhere else (a versioned bucket, a snapshot of the vault disk) could still be opened with
 the master key and one of those backups. After that, the app holds no key that opens them.
 
+A purge can't take everything off a web host by itself in two cases. If your web host can't be reached, a link you sent
+for signing still opens until the app reaches it again. If the plugin that made the link is off or removed, it stays up until
+you turn the plugin on again or take the link down yourself: Settings, Online galleries, **Signing links still online**. The
+app says so when you purge.
+
 Each entry in that list is signed with a key kept inside the encrypted database, so someone who can write to the data
 folder but has no key cannot add an entry and have a client deleted at the next sign-in. An entry whose signature does
-not check is never applied: it is moved to `deletions.unverified.json` and a line in the history says how many were
+not check is never applied: it is moved to `deletions.unverified.json` and an entry in History says how many were
 set aside. The key outlives a data-key rotation and comes back with any backup, so a restored backup still honors
 deletions made after it (a backup from before 1.0.1, restored after a key rotation, cannot check them; those entries
 are set aside the same way, not applied). Lists written by 1.0.0 carry no signatures: at the first sign-in on 1.0.1,
@@ -1067,7 +1094,8 @@ you asked for it.
 
 Nothing set aside is ever applied on its own, but it isn't forgotten either. If a set-aside entry names a client who is
 still here (for example after restoring a backup from before 1.0.1 following a key rotation, where genuine deletions
-can't be checked), Today says so and links to a page listing those clients by name, with the date each was deleted
+can't be checked), you'll see a note on your Today page, with a link to a page listing those clients by name, with the
+date each was deleted
 when it is known. **Apply these deletions** deletes them through the normal Delete, so each deletion is recorded again,
 signed with the current key. **Keep them** leaves the clients as they are and marks those entries dismissed in
 `deletions.unverified.json`, so the notice doesn't come back. Both are ordinary signed-in forms.
@@ -1086,27 +1114,29 @@ out), and the next sign-in reports them. Showing private notes is recorded under
 
 How it is hidden everywhere: the note's text leaves the place the rest of the app reads. The note itself holds only
 the words "Private note, hidden", and the text sits in a column only the show path reads. So search, History, printed
-documents and PDFs, letters, Today and every plugin see the placeholder, without each needing its own check. Search
-never matches a private note's words, even while they show. A History line that quoted a logged call or text when it
+documents and PDFs, letters, the Today page and every plugin see the placeholder, without each needing its own check.
+Search
+never matches a private note's words, even while they show. A History entry that quoted a logged call or text when it
 was written stops quoting it once the note is private. The one place the text goes is the client's own data export
-(Edit client details), which holds everything kept about that client.
+(Export everything about them, on the client's page), which holds everything kept about that client: from 2.0 it is
+one sealed file, made only after your studio password.
 
 Erase when the session ends (for a private note on a session, such as a lockbox or gate code; off unless ticked):
 when the session is closed, canceled, or not booked, the note is deleted, and the database overwrites what it
 deletes. Never without a warning first: moving a session to one of those by hand stops and says how many private notes
 will be erased, with Erase them and continue, Keep them and continue (the marks come off, the notes stay private), or
 leaving the session where it is. A session that ends with no one there to ask (it closes by itself once delivered and
-paid, or moves with its event) erases nothing: its page then asks, Erase them now or Keep them. History says how many
-were erased, never what they said.
+paid, or moves with its event) erases nothing: its page then asks, Erase them now or Keep them. The number erased
+is recorded in History, never what they said.
 
-What it is not:
-- Not more encryption. A private note is in the same encrypted database as every other note, under the same key. Anyone
+Its limits:
+- It adds no encryption. A private note is in the same encrypted database as every other note, under the same key. Anyone
   who can open the database (your password, or the master key with a backup) can read it. Encrypting it again to a key
   only the password opens would add nothing against the person at the open screen, who still needs the password, and
   would put the notes at risk of loss if the password is reset through the master key.
-- Not removed from backups. Backups made while a note was there still hold it until they age out, as for any deleted
+- It isn't removed from backups. Backups made while a note was there still hold it until they age out, as for any deleted
   record.
-- Not hidden from the person who types the password. Once shown, the text is on the page for those minutes, and in
+- The person who types the password can read it. Once shown, the text is on the page for those minutes, and in
   anything they copy from it.
 - Only the notes you mark. Other text (the place of the shoot, intake answers, a call sheet's notes for the crew) is
   never private.
@@ -1124,6 +1154,22 @@ shares never writes one partner's email or birth date over the other's (the new 
 are added to, never replaced. **Remove this import** takes back the clients an import added that you have not worked
 with since (a session, note, label, or event among them); each one is recorded on the deletions list like any other
 deleted client.
+
+**Export clients** (on Clients, beside Import) never hands out a bare spreadsheet: it asks for your studio password
+(a wrong one counts as a wrong sign-in) and makes one sealed file holding `clients.csv`, in exactly the columns Import
+reads, so the list can be imported again. The sealed file opens offline in a browser with a passphrase made for that
+export alone (10 words or more from the letters' word list), shown once and kept nowhere; it is not your studio key or
+your master key. Private notes stay out. The list is built, sealed, and kept until you save it in the app's memory
+only, never on disk; History records the export with the file's short fingerprint. Finances' **Details (CSV)** for
+your accountant works the same way, and so does **Export everything about them** on a client's page (for a client
+who asks what you keep): one sealed file holding `client-N.json`, under its own passphrase, which you give the client
+apart from the file. Keys, passphrases, and codes that open something stay out of it: a sealed memory card's code, the
+keys of a session in the vault, and any such column of a plugin's own records. The page that shows the passphrase also
+shows the file's fingerprint, and how to check it on Windows and a Mac, as the letter for a sealed photo file does: give
+both to whoever gets the file, apart from it. If the fingerprint doesn't match, the file was replaced on the way, and the
+passphrase must not be typed into it. The format is in [sealed-format.md](sealed-format.md),
+"Files to save (LAA 2)".
+Once you save a CSV file from the sealed file, that copy is no longer sealed.
 
 A file's **Minor** column never quietly turns a child into an adult. Minor status protects children (a parent or
 guardian signs for them, and agreements keep the clause about a child turning 18), so the app reads a Minor value the
@@ -1197,11 +1243,24 @@ and a few more, because a page can be reached by anyone on your network while a 
   listed only once the setup code is given with it, and only its own `db` folder is ever read, never anything under
   or beside it.
 - The backup is opened in a scratch folder inside the data folder; nothing live changes until you confirm. The plain
-  copy of your settings that each backup holds is deleted from that folder at once (the database already holds them).
+  copy of your settings that each backup holds is never written to disk there (the database already holds them), nor
+  while a backup is made or checked. Only the command line's `restore` writes it, into the folder you name.
+- Every name inside a file is checked before anything in it is written. A backup holds a few files by fixed names, and
+  a face photos file holds only face photos: any other name, a path that leads out, or a link refuses the whole file. A
+  session's archive (which holds your folders, by their own names) is unpacked apart and moved in only once all of it
+  passed. The threat: sealing takes only the master key's public half, so a face photos file made by someone else could
+  replace the restored studio's storage settings.
+- The restore itself is a few renames, written down in `restore.pending` in the data folder before the first. If the
+  machine stops in the middle, the next start finishes the restore, or takes it back when it can't be finished, and the
+  sign-in page says which. It never starts half restored.
+- If the data key was changed after the backup was made (a rotation, or the 1.8 upgrade), the review page says so: the
+  restore brings the earlier key back, and the password that opened it then. Afterwards the alert bell and Settings,
+  Security ask you to rotate again, with the steps. On a new machine there is no key in use to compare with, so nothing
+  can be said there: if you rotated because something was seen, rotate again after restoring an older backup.
 - The data it replaces is moved, whole and still encrypted, into `set-aside` in the data folder, so a wrong restore
   can be undone (choose it under Data set aside at an earlier restore). Like a backup, each one keeps clients you have
   since deleted, so the app removes it 30 days after it was made (never while the clock check has paused automatic
-  deletions), and Today says so five days before.
+  deletions), and you'll get a reminder five days before.
 - The face photos are encrypted under the data key, so they come back from the faces file made with the backup (its
   fingerprint checked like the backup's), and the ones here are set aside with the rest.
 - A new master key waiting out its 48 hours refuses a restore: the restored keyring and session keys belong to the
@@ -1214,7 +1273,8 @@ Opening with the master key proves a backup was sealed to it, not who sealed it:
 sealing takes only the master key's public half, which the app and its database hold. So when a backup is made, its
 fingerprint (SHA-256 of the sealed file) is recorded, and `restore` on this install refuses a backup whose bytes differ
 (swapped, rolled back, or altered). Where there is no record to compare with (a new machine restoring with `--from`, a
-backup the restored database never heard of, a file chosen from your computer in the app, or an archive opened with
+backup the restored database never heard of, a file found in the backup folder that the app has no record of making
+(it is kept and listed, with a fingerprint taken when it was found, which says nothing about who made it), a file chosen from your computer in the app, or an archive opened with
 `open-orphan`), the command and the app's review screen say first that it was not checked; use it only if it came from your own vault folder, and check its date and contents.
 
 If the data key was rotated after the backup was made, `python -m vault.cli relink-photos` puts each photo's current
@@ -1238,30 +1298,38 @@ keys. So adding one is held to these rules:
   says who published a plugin; it can't make a plugin harmless.
 - **Owner only, and confirmed.** Adding or removing a plugin asks for your current password and a two-factor code, as
   a new master key does, and wrong ones count toward the sign-in limits.
-- **One download, nothing about you.** Add from the link fetches the link's small manifest, checks its signature, and
+- **One download, nothing about you.** Adding from a link fetches the link's small manifest, checks its signature, and
   then fetches the package it names: over HTTPS only (a redirect to anything else is refused), each with a size cap,
   a timeout on every read, and one deadline for the whole add. Those two requests are the only traffic, and they carry
-  nothing about your clients or your studio. Add from the file downloads nothing. A package is read with limits on its
+  nothing about your clients or your studio. Adding from a file downloads nothing. A package is read with limits on its
   size, the number of files, and each file's unpacked size, and a file that would land outside the plugin's own
   folder, or a link, is refused.
 - **Kept only in the encrypted database, checked again at every sign-in.** An added plugin's package is kept in the
   encrypted database and nowhere else, so every backup carries it, a restore brings it back, and its code is never on
-  disk in the clear. The studio starts locked, so added plugins wait: at sign-in, each one is checked again from the
+  disk in the clear. Lumen Aureum starts locked, so added plugins wait: at sign-in, each one is checked again from the
   database's copy (the signature, every file's size and SHA-256, nothing the signature doesn't list, its name, the
   app version it needs), and its code runs from memory, the very bytes that were checked. Its files that are not code
   are written to a folder only the running app can read (see [What is not encrypted by the app](#what-is-not-encrypted-by-the-app)), so the
   plugin can serve them; a file ending in `.py` is never written. A plugin that fails isn't run: Settings, Plugins
   says it didn't load. Up to 1.8.2, a plain copy of each added plugin was kept in `plugins/` in the data folder so it
   could be checked before sign-in; from 1.8.3 nothing there is read, and that folder is removed at the first sign-in.
-- **No updates on their own.** The studio never fetches a plugin by itself or looks for a newer one. A newer signed
-  version replaces the one you have only when you add it; an older one is refused.
-- **Browse plugins asks only when you press it, and only two places.** The list of plugins Lumen Aureum publishes is
-  fetched only when the owner presses Browse plugins: never at start, never on a page load, never in the background,
-  and never retried by itself. That press contacts
-  `https://github.com/lumenaureum/plugins/releases/latest/download/catalog.json` (GitHub's release download, which sends
-  the studio on to GitHub's file host), and only if that fails, `https://lumenaureum.org/plugins/catalog.json`: no
-  other address, no setting to change them. The request carries nothing about your clients or your studio, over HTTPS
-  only, with the same size cap, timeouts, deadline and redirect rules as Add from the link. Adding a plugin from the
+- **No updates on their own.** The studio never fetches a plugin by itself. (It learns of a newer version of a plugin
+  bought from a seller from that seller's page, but fetches it only when you press Update.) A newer signed
+  version replaces the one you have only when you add it; an older one is refused while a newer one is installed. (To go
+  back to an older version, remove the plugin first, then add that version from its file or link. A withdrawn version is
+  always refused.)
+- **The plugin list is asked for when you press, or weekly if you said yes, and at only two places.** The list of
+  plugins Lumen Aureum publishes is fetched when the owner presses Browse plugins (or Check now, to confirm the link a
+  plugin from a seller came with; see Messages from a seller). It is also fetched once a week in the background if you
+  said yes to weekly checks for new versions (off unless you did), and again the next day if that check failed. Never
+  otherwise: not at start, and not on a page load. Each time contacts
+  `https://github.com/lumenaureum/plugins/releases/latest/download/catalog-2.json` (GitHub's release download, which
+  sends the studio on to GitHub's file host), and only if that fails, `https://lumenaureum.org/plugins/catalog-2.json`:
+  no other address, no setting to change them. (1.9.0 reads `catalog.json` at the same two places. That list stays in
+  the shape 1.9.0 reads, free plugins only; from 2.0 the app reads its own list, which can also name paid plugins
+  and each release's image digests. Both are signed with the same key, and the list 2.0 reads says inside its signed
+  text which list it is, so neither can be served in place of the other.) The request carries nothing about your clients or your studio, over HTTPS
+  only, with the same size cap, timeouts, deadline and redirect rules as adding from a link. Adding a plugin from the
   list fetches its manifest and package from the addresses the list gives, in order (GitHub, then lumenaureum.org), and
   every check below is the same whichever host answers.
 - **Pictures in the store come from the same two places, and are checked too.** Discover and each plugin's page show
@@ -1277,13 +1345,64 @@ keys. So adding one is held to these rules:
   (`lumenaureum-catalog`, where a plugin's is `lumenaureum-plugin`; FIPS 204 domain separation). So a plugin's
   signature never checks out as a list, nor a list's as a plugin. A list whose signature does not check out is shown
   not at all.
-- **No going back, and an end date.** Each list has a serial number that grows with every publish; the studio keeps the
+- **No going back, and an end date.** Each list has a serial number that grows with every publish; the app keeps the
   highest one it has seen and refuses a list with a lower one, so an old list (with old versions in it) can't be
   served again in place of a newer one. Each list also has an expiry date, normally a year after it is issued: a list
   past it still shows, marked out of date, so a host that keeps serving a stale list is noticed.
 - **The list and the plugin must agree.** Add and Update from the list go through the same add as a link: the plugin's
   own signature, your password and two-factor code, History. On top of that, the manifest must name the plugin and
-  version the list names, and the package's SHA-256 must be the one the list gives.
+  version on the list, and the package's SHA-256 must be the one the list gives.
+- **Messages from a seller.** A plugin you bought may come sealed to your studio with a link to your own page at the
+  seller (Walk Up Web, for Lumen Aureum's paid plugins), where you ask questions in a browser. The app keeps that
+  link only if that seller is on Lumen Aureum's signed plugin list and the link is exactly under the seller's host and
+  folder (https only, no other port, no subdomain, nothing else in the address). If the seller isn't on the list
+  Lumen Aureum already has, adding the plugin fetches nothing: the app asks first ("One more thing"), and
+  checks the list once only if you press Check now (or later, Check now in Settings, Plugins, or Browse plugins). Until
+  then the link is kept aside and never used; a link the list doesn't confirm is dropped, and the plugin stays. The page is sealed under a passphrase
+  that your studio and the seller each work out from their own key and the other's public key (static ECDH on P-384,
+  then HKDF-SHA384), so it is never emailed or sent anywhere; Messages from the seller shows it, to open the page in a
+  browser. Every half hour, as the gallery check does, the app fetches that one page's sealed contents from the
+  seller's host and opens them itself; a new answer shows on your Today page until you read it. That request carries the
+  page's
+  ID and the key proof the page itself would send, and nothing about your studio, your clients or you. The seller's
+  host only ever holds and serves ciphertext. If the host refuses the proof, the app waits a day before asking
+  again. No other seller, host or address is ever asked. The same check reads which plugin versions your page lists:
+  when one is newer than the plugin you have from that seller, you're told it is ready, and nothing is downloaded until
+  you press Update (with your password and two-factor code); the sealed file then comes from your page's own folder
+  and goes through every check a sealed plugin gets, and must be the version the page named. When you remove the last
+  plugin you have from a seller, the app stops checking that seller and forgets the link and the messages. Before
+  the list confirms a link, the app names it only by its host, as written in the link (an international name shows
+  in its xn-- form, so no look-alike letters); after, by the name the signed list gives the seller. A link to your page
+  pasted into Add from a link is recognized from the link alone (its form, or a seller's folder in the list the studio
+  already has) and nothing is fetched. A seller's note on what changed in a version is shown as plain text, one line,
+  at most 300 characters, with control and text-direction characters removed.
+- **Buying a plugin.** Buy opens the seller's store page in your browser, with this studio's plugin key in the address
+  (a public key: it can only lock things to this studio). The app itself sends nothing. From then on it looks for the
+  order at the seller's host every half hour for two weeks. It asks for plain files (`pickup/<name>.bin`) whose names only
+  this studio and the seller can work out: one for each plugin it waits for, and one for its newest order from that seller.
+  An order finished by its Transaction ID names no plugin, so then it asks for each paid plugin the seller has on the list.
+  The requests carry nothing about you, but the names are the same each time, so the seller's host can tell that the same
+  studio is asking, and sees its internet address. A file found there is
+  checked like any sealed plugin, and is added only when you press Add.
+- **The paid note.** So that the studio can say an order was paid, the store link also carries a random number (192 bits,
+  a new one for each order), after the `#`, a part of the address that browsers don't send to any server. When the
+  checkout is complete, the store page sends that number to a small script on the seller's host. The script leaves an
+  empty file named by a SHA-256 hash of the number, and keeps nothing else: not the number, and nothing about you, the
+  order or the studio. While the app looks for its order, it looks for that file too. For the first half hour after the store
+  opened it also looks each time you come back to the Plugins page, at most once in ten seconds for each seller. Once it finds it, it shows
+  "Ordered, waiting for approval" and asks the host to delete the file. If it is never read, it goes after 30 days.
+  What the host can learn: at some moment a checkout was completed in a browser at one internet address, and a studio at
+  some address then asked about it, so it can connect the two. It can't tell from the note who you are or what you bought.
+  A host that wanted to keep the number could. The note only changes what this screen says. A forged or missing one never
+  makes, approves, matches or stops an order; without it, Buy stays, with **Already paid?** beside it.
+- **Finishing an order.** For an order paid without the studio's key (on a phone, say), Finish the order sends the seller
+  the Transaction ID on the receipt and this studio's plugin key, sealed so that only the seller can read them. The page
+  shown after paying has the same ID. It is long and random, so having it shows that the order is yours. An invoice
+  number counts up and could be guessed, so it is not accepted, and never gives an order to anyone.
+- **Signed copies.** A plugin that has documents signed hands the studio the signed copy and its record when it is
+  signed; the app keeps it in its encrypted database beside the document and deletes it with the document. While
+  that plugin is off or removed, the app serves it itself from the document's row, so a signed document never needs
+  the plugin's code to get out.
 - **Withdrawn versions.** Each release of Lumen Aureum carries a list of plugin versions Lumen Aureum withdrew
   (`plugin_withdrawn.json`). A withdrawn version is never added, and an added one stops loading at the next sign-in,
   with a line in Settings, Plugins saying to update it.
@@ -1293,14 +1412,16 @@ keys. So adding one is held to these rules:
   still could not add it to your studio by themselves: adding needs you, signed in, with your password and a two-factor
   code, and it is written to History. They could not change a plugin you already added (it is checked from the
   database's own copy at every sign-in), turn one on (the switch is in the encrypted database), or make the studio fetch
-  anything on its own (it never does). A forged list could only offer a plugin under a believable name, with the same
+  anything on its own but these: a seller's sealed page, at the address the signed list and your plugin's own link name;
+  for two weeks after you open the store or finish an order, the order's file at that same seller; and the plugin list
+  itself, weekly, if you said yes. A forged list could only offer a plugin under a believable name, with the same
   serial rules, at Lumen Aureum's own two addresses or one they control by other means. The answer to a stolen key is
   a release of Lumen Aureum with a new public key and the affected versions withdrawn.
 - **Off until you turn it on.** An added plugin stays off until you turn it on in Settings, Plugins, or tick Turn it on
   now as you add it (after your password and two-factor code, like the add itself). While it is off,
   none of it runs: the app doesn't execute its code at all, and none of its files are written out. The switch is kept
   only in the encrypted database, so nothing in the data folder can turn a plugin on. Turning a plugin on or off
-  restarts the studio.
+  restarts Lumen Aureum.
 - **Its name is its own.** An added plugin can't take the name of a plugin built into Lumen Aureum, or of one loaded
   from `CRM_PLUGIN_DIRS`.
 - `CRM_PLUGIN_DIRS` stays the developer's way in: plugins in those folders load unsigned, as before, because whoever
@@ -1313,7 +1434,7 @@ keys. So adding one is held to these rules:
 ## Post-quantum readiness
 Quantum computers able to break today's public-key encryption do not exist yet, but encrypted data can be copied now
 and kept until they do. So Lumen Aureum protects anything long-lived with post-quantum encryption where a standard,
-well-tested option exists, and says plainly where one does not yet. Every algorithm, where it is used and which
+well-tested option exists. The table below names the parts that are not post-quantum yet. Every algorithm, where it is used and which
 library does it is listed in [crypto-inventory.md](crypto-inventory.md).
 
 ### What we do
@@ -1358,17 +1479,18 @@ library does it is listed in [crypto-inventory.md](crypto-inventory.md).
 - **A photo that doesn't check out** at the end of the upgrade is named; you may finish the upgrade after saying you
   know it doesn't open, and every page names it until it does.
 
-### Where we stand (1.8)
+### Where we stand (2.0)
 
 | Area | What we use | Best standard option available today | Status |
 |---|---|---|---|
 | Photos, database, galleries | AES-256 | AES-256 | Up to date |
-| Sealed files | AES-256, PBKDF2-SHA-512, SHA-384; no public keys | same | Up to date |
+| Sealed files, and the sealed exports (client list, accountant files, one client's record) | AES-256, PBKDF2-SHA-512, SHA-384; no public keys | same | Up to date |
 | Master key, key records, backups | ML-KEM-768 + X25519 (`age`) | same | Up to date |
 | Picks, drafts, a client closing their gallery | the link key only (symmetric) | same | Up to date |
 | Plugin signatures | ML-DSA-87 | ML-DSA-87 | Up to date |
 | Connections to your studio | TLS 1.3, post-quantum key exchange preferred; ECDSA P-384 certificate | same; browsers do not accept post-quantum certificates yet | Key exchange up to date; certificate waiting on browsers |
 | Messages sealed to your studio key (inquiries, print orders, private plugins) | ECDH P-384 (print orders also mix in the link key) | browsers offer no post-quantum encryption in WebCrypto yet | Interim: waiting on browsers |
+| Your page at a plugin's seller, and orders finished from the studio | ECDH P-384 (the page's key comes from it, and its link travels inside the plugin sealed to your studio) | same as above | Interim, as above. Holds your name, order and questions, never client data |
 | SFTP to your web host | post-quantum key exchange offered first | same | Depends on your web host |
 | Your web host and storage provider | their own settings | varies | Outside our control; everything stored there is already encrypted |
 | Release image signatures | Sigstore (ECDSA) | not post-quantum yet | Waiting on Sigstore |
@@ -1451,8 +1573,8 @@ The data key lives in the memory of one process. Run the app as a single process
 processes would each need their own sign-in.
 
 Adding or removing a plugin restarts that process gracefully: the server starts a new one, then the old one finishes
-what it is doing and stops (the server itself keeps running). The new process holds no key, so the studio is locked
-until you sign in again. Where the app can't ask the server for this, Settings, Plugins says to restart the studio.
+what it is doing and stops (the server itself keeps running). The new process holds no key, so Lumen Aureum is locked
+until you sign in again. Where the app can't ask the server for this, Settings, Plugins says to restart Lumen Aureum.
 
 ## What is in the image
 Only what the app runs on: Python, the libraries PDFs are drawn with (Pango and the fonts), and time zone data. Each
@@ -1461,12 +1583,15 @@ LDAP, Kerberos, SSH, and RTMP libraries it pulls in, carried every critical know
 check is the app's own probe (`healthcheck.py`, standard library only), which asks `/healthz` on the container's own
 address and nothing else. Every image build takes the Debian security fixes published up to that day.
 
-**SQLCipher carries its own OpenSSL.** The database's encryption comes from the `sqlcipher3` package, which has its own
-copy of OpenSSL built in (3.6.0 in sqlcipher3 0.6.5), separate from the system's OpenSSL that HTTPS and everything else
-use. Debian's security updates never reach that copy, and the image scans, which read the system packages, don't see
-it. So it is tracked by hand: a test (`tests/test_sqlcipher_openssl.py`, run on every build) reads the OpenSSL
-version SQLCipher actually uses and fails if it is older than a pinned minimum, and every release checks sqlcipher3's
-releases and updates it when its OpenSSL has a security fix (then the minimum goes up with it).
+**SQLCipher is built in the image, without library loading.** The database's encryption comes from the `sqlcipher3`
+package. The image does not use its ready-made wheel: it builds it from the source package pinned (with its hash) in
+`requirements.lock`, with `SQLITE_OMIT_LOAD_EXTENSION`, so the database engine has no way to load a native library (no
+`enable_load_extension`, no SQL `load_extension()`, for any connection, a plugin's `ctx.connect()` included). The build
+stops unless the driver it made refuses. Built so, it uses the system's OpenSSL (`libcrypto`), the same Debian copy HTTPS
+uses: Debian's security updates reach it with every image build, and the image scans see it. A test
+(`tests/test_sqlcipher_openssl.py`, run on every build) checks that SQLCipher uses that copy and that it is no older than
+a pinned minimum. (The ready-made wheel a developer's virtualenv uses carries its own OpenSSL, 3.6.0 in sqlcipher3 0.6.5;
+there the same test pins that copy's minimum instead.)
 `cryptography` carries its own too (4.0.3 in 50.0.2), pinned the same way by `tests/test_cryptography_openssl.py`.
 
 **Release checks.** Every release image is scanned before it is published: Python packages with pip-audit, the image

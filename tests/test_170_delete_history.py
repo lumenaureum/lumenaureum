@@ -73,7 +73,7 @@ def test_the_client_page_shows_history_with_no_sessions(install):
     page = c.get(f"/client/{hid}", environ_base=E).get_data(as_text=True)
     assert 'id="history"' in page and "Asked about spring" in page and "Changed the address" in page
     assert f"/history?client={hid}" in page and "All history (2)" in page
-    assert "Remove History of deleted sessions" in page and "No History lines of deleted sessions" in page
+    assert "Remove History of deleted sessions" in page and "No History entries of deleted sessions" in page
 
 def test_a_plain_delete_takes_its_own_lines_leaves_one_nameless_line_and_can_be_brought_back(install):
     A, c = install
@@ -85,7 +85,7 @@ def test_a_plain_delete_takes_its_own_lines_leaves_one_nameless_line_and_can_be_
     _line(A, hid, None, "Changed the address")
     _run(A, "INSERT INTO log (household_id, session_id, at, channel, summary) VALUES (?,?, '2026-11-30 09:00:00', 'note', 'Wants snow')", (hid, sid))
     page = c.get(f"/session/{sid}/edit", environ_base=E).get_data(as_text=True)
-    assert "Delete this session? This goes:" in page and "its History lines" in page and "Recently deleted" in page
+    assert "Delete this session? This will be deleted:" in page and "its History entries" in page and "Recently deleted" in page
     assert "Issued documents are kept in History" not in page
     r = c.post(f"/session/{sid}/delete", environ_base=E)
     assert r.status_code == 302
@@ -198,16 +198,16 @@ def test_remove_history_of_deleted_sessions_takes_only_orphan_lines(install):
     _line(A, hid, 77, "Sent the quote")
     _line(A, hid, 77, "Deleted the Family session (Nov 1, 2026)", "Issued documents kept in History: INV-2026-0007")
     page = c.get(f"/client/{hid}", environ_base=E).get_data(as_text=True)
-    assert "Remove History of deleted sessions (2 lines)" in page
+    assert "Remove History of deleted sessions (2 entries)" in page
     c.post(f"/client/{hid}/history/deleted-sessions", data={"back": f"/client/{hid}"}, environ_base=E)
     assert _rows(A, "SELECT 1 FROM sessions WHERE id=?", (cur,))
     assert _rows(A, "SELECT 1 FROM audit WHERE session_id=? AND action='Booked it'", (cur,))
     assert _rows(A, "SELECT 1 FROM audit WHERE session_id IS NULL AND action='Changed the address'")
     assert not _rows(A, "SELECT 1 FROM audit WHERE session_id=77")
-    left = _rows(A, "SELECT * FROM audit WHERE action LIKE 'Removed 2 History lines%'")
+    left = _rows(A, "SELECT * FROM audit WHERE action LIKE 'Removed 2 History entries%'")
     assert len(left) == 1 and left[0]["session_id"] is None and "INV-2026-0007" in left[0]["note"]
     page = c.get(f"/client/{hid}", environ_base=E).get_data(as_text=True)
-    assert "No History lines of deleted sessions" in page
+    assert "No History entries of deleted sessions" in page
 
 def test_reset_client_archives_official_sessions_deletes_the_rest_and_keeps_the_client(install):
     A, c = install
@@ -219,7 +219,7 @@ def test_reset_client_archives_official_sessions_deletes_the_rest_and_keeps_the_
     _line(A, hid, 55, "Old line of a session deleted before")
     page = c.get(f"/client/{hid}", environ_base=E).get_data(as_text=True)
     lst = page[page.index('id="reset-list"'):]
-    assert "Paid one" in lst and "archived, not deleted" in lst and "Plain one" in lst and "1 History line" in lst
+    assert "Paid one" in lst and "archived, not deleted" in lst and "Plain one" in lst and "1 History entry" in lst
     c.post(f"/client/{hid}/reset", data={"confirm": "nope"}, environ_base=E)
     assert _rows(A, "SELECT 1 FROM sessions WHERE id=?", (plain,))
     c.post(f"/client/{hid}/reset", data={"confirm": "RESET"}, environ_base=E)

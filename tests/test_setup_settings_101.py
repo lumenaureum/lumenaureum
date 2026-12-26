@@ -186,7 +186,7 @@ def test_the_session_delivery_checklist_has_its_own_layout(done):
     sec = sec[:sec.index("</section>")]
 
     assert 'class="track"' not in sec and '<ul class="dtrack">' not in sec
-    assert '<label><span>How the files go</span><select name="delivery_method"' in sec
+    assert '<label><span>How the files are delivered</span><select name="delivery_method"' in sec
     assert '<label><span>Files delivered on</span><input type="date" name="sd_shipped"' in sec
     css = (Path(ROOT) / "static" / "style.css").read_text()
     assert ".dtrack li { display: flex" in css
@@ -300,7 +300,7 @@ def test_choosing_the_time_zone_is_not_a_clock_jump(tmp_path, monkeypatch, where
         assert A.app.config["clock_ok"]()
     have = _clock(A)
     assert not have.get("clock_paused") and have["clock_last"] == A.today().isoformat()
-    assert "Automatic deletions are paused" not in c.get("/", environ_base=E).get_data(as_text=True)
+    assert "What goes by the date is paused" not in c.get("/", environ_base=E).get_data(as_text=True)
 
 def test_choosing_the_time_zone_still_catches_a_real_jump(done):
 

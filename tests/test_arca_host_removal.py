@@ -4,6 +4,7 @@ import sys
 import time
 
 import pytest
+from latens_arca import absoluta
 
 pytestmark = pytest.mark.real_clock("sets carry epoch deadlines that the collect script and the app compare with the real time; no calendar date is read")
 
@@ -207,7 +208,6 @@ def test_purge_removes_a_set_still_being_put_on_the_web_host(studio, tmp_path, m
     assert not (host.root / folder).exists() and not _held(A)
 
 def test_each_new_sealed_file_has_a_new_passphrase_the_old_letter_does_not_open(studio, tmp_path, monkeypatch):
-    import arca
     A, c = studio
     monkeypatch.setattr(A, "html_pdf", lambda html, name: html)
     _hid, sid = H.new_arca_session(A, c)
@@ -217,16 +217,16 @@ def test_each_new_sealed_file_has_a_new_passphrase_the_old_letter_does_not_open(
     H.make(c, sid, "collect")
     assert H.word(A, sid) == first_word
     (one,) = H.rows(A, sid)
-    arca.open_arca((host.root / one["host_path"]).read_bytes(), first_word)
+    absoluta.open((host.root / one["host_path"]).read_bytes(), first_word)
     H.make(c, sid, "drive")
     old, new = H.rows(A, sid)
     second_word = H.word(A, sid)
     assert second_word != first_word and len(second_word.split(" ")) == len(first_word.split(" "))
     part = tmp_path / "sealed" / str(sid) / new["set_id"] / "part-1.html"
     data = part.read_bytes()
-    arca.open_arca(data, second_word)
+    absoluta.open(data, second_word)
     with pytest.raises(Exception):
-        arca.open_arca(data, first_word)
+        absoluta.open(data, first_word)
     lines = [a for a, _n, _w in H.history(A, sid)]
     assert ("Sealed file passphrase replaced: the newer sealed file has its own, and an earlier letter's passphrase "
             "does not open it") in lines

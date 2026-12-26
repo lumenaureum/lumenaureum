@@ -77,7 +77,7 @@ def test_today_has_no_setting_up_section(env):
     today = _page(c, "/")
     assert 'id="setup"' not in today and "Setting up" not in today and "Walk through your session types" not in today
     assert "Review your prices" not in today and "/today/setup-dismiss" not in today
-    assert "has not been walked through yet" in _look(c)
+    assert "gone through this session type&#39;s settings yet." in _look(c)
 
 def test_badge_counts_what_needs_fixing_and_a_dot_means_only_worth_a_look(env):
     A, c = env
@@ -186,7 +186,7 @@ def test_a_session_type_not_walked_through_links_to_its_walk_through(env):
     look = _look(c)
     key = next(k_ for k_ in A.C.SESSION_TYPES if k_ != A.C.PERSONAL_TYPE["key"])
     lab = A.C.SESSION_TYPES[key]
-    assert f"{lab}: this session type has not been walked through yet." in look
+    assert f"{lab}: you haven&#39;t gone through this session type&#39;s settings yet." in look
     assert f'href="/settings/type/{key}/walk/0"' in look
     _set(A, "walk", json.dumps({key: {"walked": "test"}}))
     assert f"{lab}: this session type" not in _look(c)

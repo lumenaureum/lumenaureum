@@ -59,7 +59,7 @@ def test_313a_a_refund_of_money_paid_toward_the_price_can_still_be_held(studio):
     refund(c, sid, 100, after="release")
     online_download_gallery(A, sid)
     t = parse(c.get(page_of(sid), environ_base=E).get_data(as_text=True)).words()
-    assert "After the refund, the gallery releases once nothing is owed." in t and "Hold again" in t
+    assert "After the refund, the gallery is released once nothing is owed." in t and "Hold again" in t
 
 def test_313a_a_refund_with_money_still_owed_still_says_so(studio):
     A, c = studio
@@ -71,7 +71,7 @@ def test_313a_a_refund_with_money_still_owed_still_says_so(studio):
     refund(c, sid, 50, after="release")
     online_download_gallery(A, sid)
     t = parse(c.get(page_of(sid), environ_base=E).get_data(as_text=True)).words()
-    assert "After the refund, the gallery releases once nothing is owed." in t and "Hold again" in t
+    assert "After the refund, the gallery is released once nothing is owed." in t and "Hold again" in t
     assert [h for h in refund_history(A, sid) if "After this refund, the gallery releases once nothing is owed" in h]
 
 def test_313b_a_session_with_no_gallery_says_the_photos(studio):

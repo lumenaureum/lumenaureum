@@ -13,10 +13,10 @@ def _link(url_for, ep, args, anchor):
         args = dict(args, tab="profile")
     return url_for(ep, **args) + (f"#{anchor}" if anchor else "")
 
-def entries(types, url_for, help_words=None):
+def entries(types, url_for, help_words=None, more=()):
 
     help_words = help_words or {}
-    out = []
+    out = [dict(e_, words=e_["words"].lower()) for e_ in more]
     for label, where, extra, ep, args, anchor in ENTRIES:
         try:
             link = _link(url_for, ep, args, anchor)
@@ -33,12 +33,12 @@ def entries(types, url_for, help_words=None):
                             words=f"{flabel} {label} {words} {help_words.get(anchor, '')}".lower()))
     return out
 
-def find(term, types, url_for, help_words=None):
+def find(term, types, url_for, help_words=None, more=()):
 
     words = [w for w in term.lower().split() if w]
     if not words:
         return []
-    hits = [e_ for e_ in entries(types, url_for, help_words) if all(w in e_["words"] for w in words)]
+    hits = [e_ for e_ in entries(types, url_for, help_words, more) if all(w in e_["words"] for w in words)]
 
     hits.sort(key=lambda e_: (not whole_words(e_["words"], words), not whole_words(e_["text"].lower(), words)))
     return [dict(text=e_["text"], sub=e_["sub"], link=e_["link"]) for e_ in hits[:20]]

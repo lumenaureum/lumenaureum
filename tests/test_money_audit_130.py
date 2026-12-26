@@ -75,16 +75,18 @@ def stmt(A, hid, month):
         return A.statement_ctx(hid, month)
 
 def get_zip(c, y, raw=False):
-    r = c.get(f"/money/accounts.zip?year={y}", environ_base=E)
-    assert r.status_code == 200
-    z = zipfile.ZipFile(io.BytesIO(r.data))
+
+    from helpers import accounts_csvs
+    z = accounts_csvs(c, y)
     if raw:
-        return {n: z.read(n) for n in z.namelist()}
-    return {n: list(csv.DictReader(io.StringIO(z.read(n).decode("utf-8-sig")))) for n in z.namelist()}
+        return z
+    return {n: list(csv.DictReader(io.StringIO(b.decode("utf-8-sig")))) for n, b in z.items()}
 
 def reconcile(A, c, y, cents=0.01):
 
-    ym, f = year(A, y), get_zip(c, y)
+    from helpers import before_prints
+    raw = {n: list(csv.reader(io.StringIO(b.decode("utf-8-sig")))) for n, b in get_zip(c, y, raw=True).items()}
+    ym, f = year(A, y), {n: [dict(zip(r_[0], v_)) for v_ in r_[1:]] for n, r_ in before_prints(raw).items()}
     total, months = f["summary.csv"][-1], f["summary.csv"][:-1]
     assert total["month"] == "Total"
 

@@ -22,13 +22,21 @@
 
 {% if rotate_due %}
 {% call ui.needs('Rotate the data key', id='rotate-due', part=false) %}
+  {% if rotate_why == 'restore' %}<p class="ui-needs-line" id="rotate-restored">On {{ rotate_due }} you restored data that has an earlier data key.
+    Until the data key is rotated, a password or key from that time can still open your data.{{ help("A backup holds the data key the studio had when it was made. Rotating makes a new one, so an old copy of your data and its password open nothing kept here from then on. Step 2 is for photos that were given a new key after the backup was made: it puts the right keys back first, and changes nothing else.") }}</p>
+  <ol id="rotate-steps">
+    <li>Stop Lumen Aureum.</li>
+    <li>Run <span class="mono">docker compose run --rm lumenaureum python -m vault.cli relink-photos</span> (it asks for your master key).</li>
+    <li>Run <span class="mono">docker compose run --rm lumenaureum python -m vault.cli rotate</span> (it asks for your password).</li>
+    <li>Start Lumen Aureum and sign in. This note goes away by itself.</li>
+  </ol>{% else %}
   <p class="ui-needs-line">Your master key was replaced on {{ rotate_due }}. Until the data key is rotated, the old key
     can still open your data through any earlier backup.{{ help("Replacing the master key re-wraps the same data key to the new one. Every keyring from before, including the one inside each backup, still opens that data key with the old master key. If the old key may have been found or seen, rotate the data key. Backups made before the rotation still open with the old key, holding the data as it was then.") }}</p>
   <ol id="rotate-steps">
     <li>Stop Lumen Aureum.</li>
     <li>Run <span class="mono">docker compose run --rm lumenaureum python -m vault.cli rotate</span> (it asks for your password).</li>
     <li>Start Lumen Aureum and sign in. This note goes away by itself.</li>
-  </ol>
+  </ol>{% endif %}
 {% endcall %}
 {% endif %}
 
@@ -37,15 +45,10 @@
   {% if must_change %}<p class="sui-err" role="alert" id="pw-must">{{ must_change }}</p>{% endif %}
   <form method="post" class="f" autocomplete="off"><input type="hidden" name="act" value="password">
     <div><label class="l" for="pw-current">Current password</label><input type="password" id="pw-current" name="current" autocomplete="current-password" required></div>
-    <p class="sui-hint" id="pw-suggest">{% if suggestion %}A strong passphrase you could use: <b class="mono pw-words">{{ suggestion }}</b>. Save it in your password manager or write it down somewhere safe. {% endif %}<a href="?suggest=1#pw-suggest">Suggest a strong passphrase</a></p>
+    {% from "_pw_suggest.html" import pw_suggest %}{{ pw_suggest(suggestion, suggest_words, 'pw-new pw-new2', 'sui-hint') }}
     <div><label class="l" for="pw-new">New password ({{ min_pw }}+ characters, not a common password)</label><input type="password" id="pw-new" name="password" autocomplete="new-password" minlength="{{ min_pw }}" required></div>
     <div><label class="l" for="pw-new2">New password again</label><input type="password" id="pw-new2" name="password2" autocomplete="new-password" required></div>
     <div class="sui-save"><button class="ui-btn ui-btn-primary">Change password</button></div></form>
-  {% if pw_work %}<p class="sui-hint" id="pw-strength">How costly each guess is, for someone with a stolen copy of your data, depends on this
-    computer's speed when the password was last set (scrypt work factor {{ pw_work }}{% if pw_work < std_work %}, below the
-    {{ std_work }} the standard age tool uses{% endif %}). A long password matters more on a slow machine.{% if pw_work < std_work %}
-    To strengthen it, run <span class="mono">python -m vault.cli rewrap-password</span> on a faster computer with a copy of
-    keyring.json, then put the copy back (see Security in the docs).{% endif %}</p>{% endif %}
 {% endcall %}
 
 {% set more_codes_ %}{% if not codes %}{{ ui.dialog_button('recovery', 'Make new codes') }}{% endif %}{% endset %}
@@ -67,13 +70,10 @@
   <div class="ui-btnrow">{{ ui.button_link(url_for('master_key_check'), 'Check your master key') }}{{ ui.dialog_button('new-master', 'Replace a lost master key') }}</div>
   
   {% call ui.dialog('new-master', 'Replace a lost master key', wide=true, open=(request.method == 'POST' and err and request.form.get('act') == "newmaster")) %}
-  <p>A new master key opens everything here once it takes effect, and your password keeps working. Without the old key,
-    it takes effect 48 hours after you confirm it, until then any signed-in device can cancel it, and when it does,
-    every device is signed out, this one too. It can't open what
-    was sealed with the lost key: sessions and photos already moved into the vault, and earlier backups. If you still
-    have the old key, type it below: the new key takes effect at once and those move to it. Either way, the old key
-    keeps opening those earlier backups, and through them your data today, until you also rotate the data key: the
-    steps show here afterwards.</p>
+  <p>Your password keeps working. If you still have the old key, type it below: the new key works at once, and everything
+    sealed with the old key moves to it. If the old key is lost, the new key starts working 48 hours after you confirm it.
+    Until then, any signed-in device can cancel it. When it starts, every device is signed out. Sessions and photos already
+    in the vault, and earlier backups, can then no longer be opened.</p>
   <form method="post" class="f" autocomplete="off"><input type="hidden" name="act" value="newmaster">
     <div><label class="l" for="cur-newmaster">Current password</label><input type="password" id="cur-newmaster" name="current" autocomplete="current-password" required></div>
     <div><label class="l" for="code-newmaster">Two-factor code{{ help("The code from your phone's authenticator app, or one of your recovery codes.") }}</label><input id="code-newmaster" name="code" inputmode="numeric" autocomplete="one-time-code" required></div>
@@ -89,7 +89,7 @@
   {% call ui.dialog('idle-edit', 'Sign out when idle') %}
   <form method="post" action="{{ url_for('settings_view') }}" class="f" id="idle"><input type="hidden" name="idle_posted" value="1"><input type="hidden" name="back" value="{{ url_for('security') }}#idle">
     {{ sui.field('idle_signout_hours', 'Sign out when idle', idle_hours(), type='number', unit='hours', width='90px', help="With no tap and no page opened for this long, the app signs out. A warning comes 2 minutes before, with Stay signed in. What you typed and did not save is kept.", attrs='min="1" max="72"') }}
-    <div class="sui-save"><button class="ui-btn ui-btn-primary">Save the idle time</button></div></form>
+    <div class="sui-save"><button class="ui-btn ui-btn-primary">Save idle time</button></div></form>
   {% endcall %}
   {% call ui.dialog('others', 'Sign out every other device', open=(request.method == 'POST' and err and request.form.get('act') == "others")) %}
   <form method="post" class="ui-form-row" autocomplete="off" style="align-items:end"><input type="hidden" name="act" value="others">

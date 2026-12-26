@@ -1,8 +1,10 @@
-SAY = {"database": "The database did not open at the last check. Restart the studio; if it stays, restore the "
-                   "latest backup.",
-       "data folder": "The data folder does not take new files: check its disk has room and the app may write to it.",
-       "photos folder": "The photos folder does not take new files: check its disk has room and the app may write to it.",
-       "background work stuck": "Background work looks stuck: nothing has moved on for a day. Restart the studio."}
+SAY = {"database": "The database did not open at the last check. Restart Lumen Aureum. If the problem "
+                   "continues, restore the latest backup.",
+       "data folder": "New files can't be saved in the data folder. Check that its disk has room and that the app is "
+                      "allowed to write to it.",
+       "photos folder": "New files can't be saved in the photos folder. Check that its disk has room and that the app is "
+                        "allowed to write to it.",
+       "background work stuck": "Background tasks look stuck: no progress for a day. Restart Lumen Aureum."}
 import os
 import secrets
 import threading

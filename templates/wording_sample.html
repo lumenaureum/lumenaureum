@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}
+{% block title %}The new sample agreement - Lumen Aureum{% endblock %}
+
+{% macro side(title, s, none_) -%}
+<div><div class="ui-mute">{{ title }}</div>
+{% if s %}{% if s.head %}<h3 style="margin:4px 0">{{ s.head }}</h3>{% endif %}<p style="white-space:pre-line;margin:4px 0 0">{% for t_, new_ in s.parts %}{% if new_ %}<mark style="font-weight:inherit">{{ t_ }}</mark>{% else %}{{ t_ }}{% endif %}{% endfor %}</p>
+{% else %}<p style="margin:4px 0 0">{{ none_ }}</p>{% endif %}</div>
+{%- endmacro %}
+{% block body %}
+<div class="ui-page" id="wording-sample">
+{{ ui.page_head('The new sample agreement', sub=ui.go(url_for('wording_edit', doc='agreement'), 'Agreement wording')) }}
+<p>Only the sections that differ are shown. Sentences that are different are highlighted. [FIELDS] are filled in for each session.</p>
+<p class="ui-mute">{{ DOC_DISCLAIMER }}</p>
+{% for c_ in changes %}{% call ui.section(c_.label, id='sample-' ~ (c_.type or 'all')) %}
+  {% for d_ in c_.sections %}<div class="f2 sample-diff" style="gap:14px 28px;padding:14px 0;border-top:1px solid var(--line)">
+    {{ side('Your wording', d_.own, 'Your wording has no section like this.') }}
+    {{ side('New sample', d_.sample, 'The sample has no section like this.') }}
+  </div>{% endfor %}
+  <p>If you use the new sample, it replaces your wording{{ ' for ' ~ c_.label if c_.type }} and prints as SAMPLE until you approve it. Agreements already sent or signed{{ ', and those of sessions added before version 2.0,' if before_20 }} keep your wording.</p>
+  <div class="ui-btnrow">{{ ui.action(url_for('wording_sample_choose'), 'Use the new sample', {'key': c_.key}, none, 'primary', inplace=false, name='do', value='use',
+      confirm='Replace your agreement wording' ~ (' for ' ~ c_.label if c_.type else '') ~ ' with the new sample? It prints as SAMPLE until you approve it.') }}{{ ui.action(url_for('wording_sample_choose'), 'Keep my wording', {'key': c_.key}, none, 'quiet', inplace=false, name='do', value='keep') }}</div>
+{% endcall %}{% endfor %}
+</div>
+{% endblock %}
+

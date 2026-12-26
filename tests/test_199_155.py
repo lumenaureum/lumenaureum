@@ -77,8 +77,9 @@ def test_a_web_host_that_cannot_be_read_is_said_plainly(e):
         said = check(e)
     finally:
         e.G.seen_at = was
-    assert said.startswith("Checked: nothing new from the client.")
-    assert "could not be reached for part of it" in said and "regular check" in said
+
+    assert said == ("This can't be checked right now: the web host could not be reached. The app tries again at its next "
+                    "regular check.")
 
 def test_collectors_plug_in_and_one_that_fails_does_not_stop_the_others(e):
 

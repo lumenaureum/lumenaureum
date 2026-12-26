@@ -14,6 +14,11 @@ def _sweep(now):
     while len(_STORE) > MAX_BROWSERS:
         _STORE.pop(min(_STORE, key=lambda t: _STORE[t]["at"]), None)
 
+def forget_all():
+
+    with _LOCK:
+        _STORE.clear()
+
 def put(name, value):
 
     from flask import session

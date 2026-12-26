@@ -76,7 +76,7 @@ def test_fees_discount_requote_and_send(tmp_path, monkeypatch):
     assert round(_tot(A, sid)["quoted"], 2) < q1
     c.post(f"/session/{sid}/quote/discount", data={"pct": "150"}, environ_base=E)
     con = A.connect()
-    assert con.execute("SELECT discount_pct FROM quotes WHERE session_id=?", (sid,)).fetchone()[0] == 100
+    assert con.execute("SELECT discount_pct FROM quotes WHERE session_id=?", (sid,)).fetchone()[0] == 10
     con.close()
     c.post(f"/session/{sid}/quote/discount", data={"pct": "10"}, environ_base=E)
     r = c.post(f"/session/{sid}/quote/send", environ_base=E)

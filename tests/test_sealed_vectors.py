@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-import sealed as S
+from latens_arca import signata as S
 from helpers_tools import need_tool
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,6 +17,8 @@ VECTORS_SHA256 = "0314bc2a64b107a6974e22e49fb45e519489237d281f5befad18bfe1e80b09
 
 CLOSE = json.loads((ROOT / "tests" / "vectors" / "sealed-v2.json").read_text())["purposes"]["close"]
 REPLY = json.loads((ROOT / "tests" / "vectors" / "sealed-v2-reply.json").read_text())["purposes"]
+ORDER = json.loads((ROOT / "tests" / "vectors" / "sealed-v2-order.json").read_text())["purposes"]
+UPLOAD = json.loads((ROOT / "tests" / "vectors" / "sealed-v2-upload.json").read_text())["purposes"]
 
 REF = {
     "picks": "4c415331010119672d67616c3132333435363738394142434445464748494a4ba0a1a2a3a4a5a6a7a8a9aaab5a5e0713644c68ec"
@@ -101,7 +103,7 @@ def test_worked_vectors_still_open_and_las1_is_never_sealed():
 def test_purpose_table_python():
 
     added = json.loads((ROOT / "tests" / "vectors" / "sealed-v1-plugin.json").read_text())["purposes"]
-    added = {**added, "close": CLOSE, **REPLY}
+    added = {**added, "close": CLOSE, **REPLY, **ORDER, **UPLOAD}
     assert {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()} == \
         {**V["purposes"], **added}
     assert S.KINDS == V["kinds"] and S.LINK_LEN == V["link_len"]
@@ -156,10 +158,10 @@ def _run(cmd):
 def test_vectors_javascript():
     res = _run([need_tool("node"), "tests/sealed_vectors.mjs", str(VFILE)])
     assert res["fail"] == [] and res["pass"] > 100
-    assert res["purposes"] == {**V["purposes"], "close": CLOSE, **REPLY}
+    assert res["purposes"] == {**V["purposes"], "close": CLOSE, **REPLY, **UPLOAD}
 
 def test_vectors_php():
     res = _run([need_tool("php"), "tests/sealed_vectors.php", str(VFILE)])
     assert res["fail"] == [] and res["pass"] > 100
-    assert res["purposes"] == {**V["purposes"], "close": CLOSE, **REPLY}
+    assert res["purposes"] == {**V["purposes"], "close": CLOSE, **REPLY, **UPLOAD}
 

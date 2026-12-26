@@ -30,7 +30,6 @@ def run(cases, spk):
     return json.loads(out.stdout)
 
 def opened(priv, d):
-    import sealed
     env = base64.urlsafe_b64decode(d + "=" * (-len(d) % 4))
     return env
 
@@ -50,7 +49,6 @@ def res():
     return r, priv, spk
 
 def payload_of(priv, spk, post):
-    import sealed
     from urllib.parse import parse_qs
     f = parse_qs(post["body"])
     d, w = f["d"][0], f["w"][0]
@@ -67,7 +65,7 @@ def test_sizes_fit_first_and_too_large_hidden(res):
 def test_the_order_is_sealed_padded_and_passes_the_app_rules(res, tmp_path):
     import hashlib
     import printorders as P
-    import sealed
+    from latens_arca import signata
     r, priv, spk = res
     out = r["pickup"]
     assert len(out["posts"]) == 1 and len(out["posts"][0]["proof"]) == 32
@@ -79,7 +77,7 @@ def test_the_order_is_sealed_padded_and_passes_the_app_rules(res, tmp_path):
     del key
 
     assert env[:7] == b"LAS2\x03\x04" + bytes([len(GID)]) and env[7:7 + len(GID)] == GID.encode()
-    assert env[7 + len(GID):15 + len(GID)] == sealed.kid_of(spk)
+    assert env[7 + len(GID):15 + len(GID)] == signata.kid_of(spk)
     assert b"Avery" not in env and b"avery@" not in env
     said = out["said"]
     assert "8x10 print, Lustre" in said[0] and "Drag the frame" in said[0]
@@ -103,7 +101,7 @@ def test_the_app_opens_what_the_page_sealed(tmp_path):
 
     need_tool("node")
     import printorders as P
-    import sealed
+    from latens_arca import signata
     priv, spk = keys()
     harness = open(os.path.join(ROOT, "tests", "viewer_prints_harness.js")).read()
     fixed = harness.replace('const key = globalThis.crypto.getRandomValues(new Uint8Array(32));',
@@ -118,7 +116,7 @@ def test_the_app_opens_what_the_page_sealed(tmp_path):
     from urllib.parse import parse_qs
     d = parse_qs(post["body"])["d"][0]
     env = base64.urlsafe_b64decode(d + "=" * (-len(d) % 4))
-    data = json.loads(sealed.open_studio("print-order", {sealed.kid_of(spk): priv}, env, gid=GID, link_key=bytes([7]) * 32))
+    data = json.loads(signata.open_studio("print-order", {signata.kid_of(spk): priv}, env, gid=GID, link_key=bytes([7]) * 32))
     clean = P.check_payload(data)
     assert clean["ship"] == dict(how="me", name="", addr1="12 Elm St", addr2="", city="Springfield", state="IL", zip="62704",
                                  country="US", phone="")

@@ -29,8 +29,9 @@ def test_skip_to_shot_says_why_before_the_shoot_date(env):
     assert '<section class="ui-needs" id="needs" data-ui-part>' in page
     row = _moves(page)
     assert re.search(r'aria-disabled="true"><span class="ui-topic-label">Skip to Shot</span>', row)
-    assert "Not before the shoot date, " in row and "Shot already? Use Mark shot." in row
-    assert '<span class="ui-topic-label">Mark shot</span></button>' in row
+    assert "You can do this from the shoot date, " in row and "Shot already? Use Mark shot." in row
+
+    assert 'data-ui-open="mark-shot-when"' in row and '<span class="ui-topic-label">Mark shot</span></a>' in row
     _sql(A, "UPDATE sessions SET shoot_date=NULL WHERE id=1")
     assert "Set the shoot date first." in _moves(_page(c))
     _sql(A, "UPDATE sessions SET shoot_date=?, date_tentative=1 WHERE id=1", (A.today().isoformat(),))
@@ -40,7 +41,7 @@ def test_skip_to_shot_is_offered_once_the_date_has_come(env):
     A, c = env
     _session(A, "booked", days=-1)
     row = _moves(_page(c))
-    assert "Skip to Shot</span></button>" in row and "Not before the shoot date" not in row
+    assert "Skip to Shot</span></button>" in row and "You can do this from the shoot date" not in row
 
 def test_a_step_the_edited_photos_ticked_says_why(env):
     A, c = env
@@ -49,7 +50,8 @@ def test_a_step_the_edited_photos_ticked_says_why(env):
     assert _in(A, lambda: A.settle_by_exports(1))
     note = _sql(A, "SELECT outcome_note FROM tasks WHERE session_id=1 AND title='Cull'")[0][0]
     assert note == "Settled: the edited photos were uploaded"
-    assert "Cull (done: the edited photos were uploaded)" in _page(c)
+    page = _page(c)
+    assert "Done: Cull, Edited photos uploaded" in page and "(done:" not in page
 
 def test_the_balance_comes_before_the_ways_to_deliver(env):
     A, c = env
@@ -71,7 +73,7 @@ def test_the_delivery_fold_says_each_state(env):
     _sql(A, "UPDATE sessions SET delivery_method='usb' WHERE id=1")
     fold = _page(c).split('id="delivery"', 1)[1].split("</ul>", 1)[0]
     assert "Client has not opened the gallery yet" in fold and "Client opened it" not in fold
-    assert "Final photos not delivered yet (USB drive)" in fold and "Gallery not built yet" in fold
+    assert "Edited photos not delivered yet (USB drive)" in fold and "Gallery not built yet" in fold
     _sql(A, "UPDATE sessions SET first_visit=? WHERE id=1", (A.today().isoformat(),))
     assert "Client opened the gallery " in _page(c).split('id="delivery"', 1)[1].split("</ul>", 1)[0]
 
@@ -104,7 +106,7 @@ def test_proofs_and_the_final_delivery_are_said_once(env):
     page = _page(c)
     how = re.findall(r'<p class="ui-mute" id="gal-how">([^<]*)</p>', page)
     assert how == ["First the proof gallery goes online, and the client picks their favorites from it. "
-                   "After that you deliver the final photos on a USB drive."], how
+                   "After that you deliver the edited photos on a USB drive."], how
     _sql(A, "UPDATE sessions SET favorites='IMG_1' WHERE id=1")
     assert 'id="gal-how"' not in _page(c)
 

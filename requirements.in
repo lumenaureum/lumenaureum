@@ -1,5 +1,6 @@
 flask>=3.1
 cryptography>=50.0.2
+latens-arca @ https://github.com/walkupweb/latens-arca/releases/download/v1.1.0/latens_arca-1.1.0-py3-none-any.whl
 pyrage>=1.2
 pillow>=11
 weasyprint>=65

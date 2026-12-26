@@ -1,0 +1,64 @@
+{
+ "about": "Seller code v1 (sellers.py code_words, the owner tool's seller_code): ECDH-P384 static-static, HKDF-SHA384 (no salt, info 'lumen-aureum seller code v1' 00 link ID 00 generation, 64 bytes), five words of codeword_words.txt by rejection sampling; then the page key (PBKDF2-SHA256, 600000 rounds, salt link secret || link ID) and its proof. Throwaway keys: private scalars are SHA-384 of the labels, mod (n - 1), plus 1.",
+ "words_sha256": "9aff046680fc0e4fee915c5b4684c6fbaf1ff73fd7b2700135d49d4f851e937a",
+ "studio": {
+  "label": "seller code vector: studio",
+  "private_hex": "6c756c68b565c883483729ee3b99c7cd4bf907726892e8c989e0b43a09b8bf0846212a1a53413c9148ef45f48cab56ce",
+  "public": "BBYve15pWBYL4PIyVzGJz8CT5vV6ygt36FpQZd8qkUhW9pH1f33q5oIC1u_PmH_1fbrFVcx9Y0HHUoB1L6Hfw9wRmgRhi2RKibbK3lx6a2gFWm55ApoaHanVyWYGDCL0oQ"
+ },
+ "seller": {
+  "label": "seller code vector: seller",
+  "private_hex": "0aa213636f4c3c2cb68bba81d0b95d5a3d90db2b4132fef919dc96e9c3f07eccbf8d92c9d49da85c1937f7bee790cfd7",
+  "public": "BFZpvIjBDFrNSIxrvh8hmzaSp-weZkJarZ6oRcoIfYHRHC8X3zu6o9dM1AyiglnqOyDztAHA__rrv11nLk1kkXwyOVd0YS5qQnJ5uK6dZnYKlB0hrb2ZRQDuRLpYl5PFwQ"
+ },
+ "cases": [
+  {
+   "link_id": "p-AAAAAAAAAAAAAAAAAAAAAAA",
+   "generation": 1,
+   "words": "trial shush taste gulf probe",
+   "link_key": "SG3zrejj4VCArbXWuDXGwEwiQPjneaxt5mBcCXTQ8wg",
+   "page_key_hex": "2894eb5cf9c78a07c7e4c7e37844b6586ce5f0d6680073b598006da689768250",
+   "proof": "f324e9b085d00845624a7b2cb9518c65"
+  },
+  {
+   "link_id": "p-AAAAAAAAAAAAAAAAAAAAAAA",
+   "generation": 2,
+   "words": "cramp craft ozone eaten wired",
+   "link_key": "SG3zrejj4VCArbXWuDXGwEwiQPjneaxt5mBcCXTQ8wg",
+   "page_key_hex": "8d6bedc6c2eadb01e5cd7e90f8cae10d4266b2f882cf5b271dc3f023c7d8c827",
+   "proof": "f2f22c77c157c5f01f20e2713b405385"
+  },
+  {
+   "link_id": "p-Zz9_-Zz9_-Zz9_-Zz9_-Zz9",
+   "generation": 1,
+   "words": "race stove foam chain plank",
+   "link_key": "B-t0JeinzpRmasB9G_7yLFH6_iPSAn5FrrGbk_I7pAg",
+   "page_key_hex": "faf68b2eb9ac76ea0f76845f2c1286ba3f581dc40b77c8e1b6424d01f72c23c8",
+   "proof": "c0e99fd68b0b0e126f5fc5a3a5a55009"
+  },
+  {
+   "link_id": "p-Zz9_-Zz9_-Zz9_-Zz9_-Zz9",
+   "generation": 10,
+   "words": "slick many quill trap lure",
+   "link_key": "B-t0JeinzpRmasB9G_7yLFH6_iPSAn5FrrGbk_I7pAg",
+   "page_key_hex": "da35509c090116ccc23d2224f2f1c255335e7537ce05c90529f84b9817e9b0ba",
+   "proof": "8c49ffd21c3d3537c4486372a01f6451"
+  }
+ ],
+ "sampling": {
+  "seed_hex": "fffffd1c0000041e041dfd1b12340000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+  "list_length": 1054,
+  "picks": [
+   "502",
+   "0",
+   "0",
+   "1053",
+   "501"
+  ]
+ },
+ "pickup_about": "The pickup file's name (sellers.py pickup_id, the owner tool's pickup_id): HKDF-SHA384 of the same ECDH secret, no salt, info 'lumen-aureum seller pickup v1', 16 bytes, as hex.",
+ "pickup_id": "bc9f968a6e6bb18d7af9d51300c3b8c6",
+ "pickup_plugin_about": "A plugin's own pickup file: the same, with info 'lumen-aureum seller pickup v1' 00 plugin name.",
+ "pickup_plugin": "sample_tool",
+ "pickup_plugin_id": "66d21fc8e106f1fd229dbf5db3cbb84e"
+}

@@ -7,9 +7,17 @@ import time
 import urllib.error
 import urllib.request
 
+from latens_arca import asset
+
 PHP_FLOOR = (7, 4)
 DOOR_LIMIT = 300
-SCRIPT_SET = "1.9.0"
+SCRIPT_SET = "2.0.0"
+
+def page_scripts():
+
+    return dict(sealed_js=asset("sealed.js").decode("utf-8"), passphrase_js=asset("passphrase.js").decode("utf-8"),
+                sealed_php=asset("sealed.php"), script_set=SCRIPT_SET)
+
 PROBE_PHP = """<?php
 header('Cache-Control: no-store');
 header('Content-Type: application/json');
@@ -31,7 +39,7 @@ def _http(method, url, headers=None, data=None, timeout=20):
     import webtls
     if os.environ.get("CRM_TESTING") and (urlsplit(url).hostname or "") not in ("127.0.0.1", "localhost", "::1"):
         raise OSError("tests reach only this machine")
-    req = urllib.request.Request(url, data=data, method=method, headers=dict(headers or {}, **{"User-Agent": "Lumen Aureum"}))
+    req = urllib.request.Request(url, data=data, method=method, headers=dict({"User-Agent": "Lumen Aureum"}, **(headers or {})))
     deadline = time.monotonic() + 2 * timeout
     try:
         with webtls.open_request(req, timeout=timeout) as r:
@@ -117,7 +125,13 @@ def probe(host, base_url):
     if st == 200 and (body.lstrip().startswith(b"<?php") or b"PHP_VERSION" in body):
         return Probe(kind="none", version="", wait=0, detail="it sends PHP files back as text: PHP does not run there")
     if st != 200:
-        return Probe(kind="unreachable", version="", wait=0, detail=f"its web address answered {st} for a file just put there")
+        red = None
+        if 300 <= st < 400:
+            red = redirect_of(base_url, name, st, _h)
+            if red is None and str((_h or {}).get("location") or "").strip():
+                red = dict(status=st, to="", same=False, bad=True)
+        return Probe(kind="unreachable", version="", wait=0, detail=f"its web address answered {st} for a file just put there",
+                     redirect=red)
     try:
         info = json.loads(body.decode("utf-8", "replace"))
         assert isinstance(info, dict) and info.get("la") == 1
@@ -134,6 +148,52 @@ def probe(host, base_url):
     elif out["kind"] == "old":
         out["detail"] = f"Your web host runs PHP {out['version']}; Lumen Aureum needs 7.4 or later"
     return out
+
+USER_IN_ADDRESS = "it can't have a user name in it (a name and @ before the host's name)"
+
+def address_problem(url):
+
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit((url or "").strip())
+        u.port
+    except ValueError:
+        return "it isn't a web address that can be read"
+    if "@" in u.netloc:
+        return USER_IN_ADDRESS
+    return ""
+
+def _site(host):
+    host = (host or "").lower().rstrip(".")
+    return host[4:] if host.startswith("www.") else host
+
+def redirect_of(base_url, name, status, headers):
+
+    from urllib.parse import urljoin, urlsplit
+    loc = str((headers or {}).get("location") or "").strip()
+    if not loc:
+        return None
+    asked = join(base_url, name)
+    try:
+        to = urljoin(asked, loc)
+        u, a = urlsplit(to), urlsplit(asked)
+        if u.scheme not in ("http", "https") or not u.hostname or "@" in u.netloc:
+            return None
+    except ValueError:
+        return None
+    keeps = u.path.endswith("/" + name) and not u.query and not u.fragment
+    new_base = to[:len(to) - len(name)] if keeps and to.endswith(name) else ""
+    try:
+        b = urlsplit(base_url)
+        ports = (u.port or (443 if u.scheme == "https" else 80), a.port or (443 if a.scheme == "https" else 80))
+
+        same = bool(new_base) and u.username is None and u.password is None and _site(u.hostname) == _site(a.hostname) and (
+            u.scheme == a.scheme or (a.scheme, u.scheme) == ("http", "https")) and (
+            ports[0] == ports[1] or (u.port is None and a.port is None)) and (
+            urlsplit(new_base).path.rstrip("/") == b.path.rstrip("/")) and new_base != join(base_url, "")
+    except ValueError:
+        return None
+    return dict(status=status, to=new_base if same else to, same=same)
 
 FORWARD_SAY = {"HTTP_X_FORWARDED_FOR": "X-Forwarded-For", "HTTP_FORWARDED": "Forwarded", "HTTP_CF_CONNECTING_IP": "CF-Connecting-IP",
                "HTTP_X_REAL_IP": "X-Real-IP", "HTTP_TRUE_CLIENT_IP": "True-Client-IP", "HTTP_FASTLY_CLIENT_IP": "Fastly-Client-IP",
@@ -277,7 +337,7 @@ def _drop(host, d, files):
             pass
 
 FEATURES = (("expiry", "Galleries close on their last day, even with Lumen Aureum switched off"),
-            ("picks", "Clients' picks come back by themselves (sealed)"),
+            ("picks", "Clients' picks are collected automatically (sealed)"),
             ("inquiry", "The studio page's inquiry form"),
             ("prints", "Print ordering from download galleries"),
             ("codeword", "Limits guesses at a gallery passphrase"))
@@ -285,17 +345,45 @@ GATE_NOTE = "its web server hands out gallery files without asking for the key"
 
 GATED = ("expiry", "codeword")
 
+def folder_lists(host, base_url):
+
+    d = f"la-list-{secrets.token_hex(6)}"
+    try:
+        host.put_stream(f"{d}/x.txt", io.BytesIO(b"lumen aureum check\n"), content_type="text/plain")
+    except Exception:
+        _drop(host, d, ["x.txt"])
+        return None
+    try:
+        st, body = fetch(join(base_url, ""))
+    finally:
+        _drop(host, d, ["x.txt"])
+    if st == 0:
+        return None
+    return st == 200 and d.encode() in body
+
+def not_checked(detail):
+
+    return dict(at=time.strftime("%Y-%m-%d %H:%M"), kind="unreachable", version="", detail=detail, htaccess=None,
+                features=[(k_, l_, False, "the host couldn't be checked") for k_, l_ in FEATURES])
+
 def capabilities(host, base_url, gallery=None):
 
+    import hostfiles
+    hostfiles.open_base(host)
     p = probe(host, base_url)
     ht = htaccess_honored(host, base_url) if p.kind in ("ok", "old", "none") else None
     gate = gate_holds(host, base_url, gallery) if p.kind in ("ok", "old", "none") else None
+    listing = None
+    if p.kind in ("ok", "old", "none"):
+        hostfiles.guard_base(host)
+        listing = folder_lists(host, base_url)
     works = p.kind == "ok"
     feats = []
     for key, label in FEATURES:
-        note = "" if works else ("needs PHP 7.4 or later" if p.kind == "old" else
-                                 "needs a host that runs PHP" if p.kind == "none" else
-                                 "its certificate must be checked first" if p.get("cert") else "the host couldn't be checked")
+
+        note = "" if works or p.kind in ("old", "none") else (
+            "its certificate must be checked first" if p.get("cert") else
+            "its web address sends visitors elsewhere" if p.get("redirect") else "the host couldn't be checked")
         ok = works
         if key in GATED and works and gate is False:
             ok, note = False, GATE_NOTE
@@ -303,9 +391,10 @@ def capabilities(host, base_url, gallery=None):
     arca = collect_check(host, base_url) if works else dict(ok=None if p.kind == "unreachable" else False, https=None,
                                                             detail=p.get("detail", "") or "PHP does not run there")
     return dict(at=time.strftime("%Y-%m-%d %H:%M"), kind=p.kind, version=p.get("version", ""), detail=p.get("detail", ""),
-                htaccess=ht, gate=gate, proxy=p.get("proxy", ""), features=feats, cert=cert_state(base_url, p), arca=arca)
+                htaccess=ht, gate=gate, proxy=p.get("proxy", ""), features=feats, cert=cert_state(base_url, p), arca=arca,
+                redirect=p.get("redirect") or None, listing=listing)
 
-ARCA_NO_PHP = "Sealed files need a web host that runs PHP."
+ARCA_NO_PHP = "Your web host can't carry sealed files (see Settings, Online galleries)."
 COLLECT_MARK = b'data-collect="1"'
 
 CLAIM_BARRIER = 10
@@ -378,11 +467,11 @@ def collect_check(host, base_url):
             return dict(ok=None, https=True, detail="its web address didn't answer in time")
         codes = sorted(a[0] for a in answers)
         if codes != [303, 410]:
-            return no("two collects at the same moment did not give exactly one file")
+            return no("collecting twice at the same moment did not give exactly one file")
         won = next(a for a in answers if a[0] == 303)
         m = re.search(r"(?:^|[;,\s])t1=([A-Za-z0-9_-]{43})", won[1].get("set-cookie", ""))
         if not m:
-            return no("the collect gave no secure cookie")
+            return no("collecting gave no secure cookie")
         tok = m.group(1)
         claimed.append(f"claimed-1-{hashlib.sha384(tok.encode()).hexdigest()[:16]}.bin")
         got = b""
@@ -436,20 +525,20 @@ def arca_verdict(caps):
 
     caps = caps or {}
     if not caps:
-        return False, "The web host hasn't been checked yet. Run the check in Setup, Online galleries."
+        return False, "The web host hasn't been checked yet. Run the check in Settings, Online galleries."
     if caps.get("kind") == "none":
         return False, ARCA_NO_PHP
     if caps.get("kind") == "old":
-        return False, f"Sealed files need PHP 7.4 or later on the web host; it runs PHP {caps.get('version') or 'below 7.4'}."
+        return False, ARCA_NO_PHP
     a = caps.get("arca") or {}
     if a.get("ok") is True:
         return True, ""
     if a.get("https") is False:
         return False, "Sealed files need a web host whose address starts with https."
     if not a:
-        return False, "The web host hasn't been checked for sealed files yet. Run the check in Setup, Online galleries."
+        return False, "The web host hasn't been checked for sealed files yet. Run the check in Settings, Online galleries."
     return False, ("The web host failed the check for sealed files: " + (a.get("detail") or "it could not be checked")
-                   + ". Run the check again in Setup, Online galleries.")
+                   + ". Run the check again in Settings, Online galleries.")
 
 def cert_state(base_url, p):
 
@@ -470,15 +559,14 @@ def worse(was, now):
     if not was or not now:
         return ""
     if was.get("kind") == "ok" and now.get("kind") == "none":
-        return ("Your web host no longer runs PHP: galleries there no longer close on their last day by themselves, "
-                "and clients' picks don't come back. Check the host's settings.")
+        return ("Your web host changed: galleries there no longer close on their last day by themselves, and clients' "
+                "picks don't come back. Settings, Online galleries says what it needs.")
     if was.get("kind") == "ok" and now.get("kind") == "old":
-        return (f"Your web host now runs PHP {now.get('version') or 'below 7.4'}; Lumen Aureum needs 7.4 or later. "
-                "Galleries there keep the scripts they have until it is 7.4 or later again.")
+        return ("Your web host changed. Galleries there still work, but get no updates until it's fixed. See what to "
+                "fix in Settings, Online galleries.")
     if was.get("gate") is not False and now.get("gate") is False and was.get("kind") == "ok":
-        return ("Your web host now hands out gallery files without asking for the key, so galleries there no longer "
-                "close on their last day by themselves (Lumen Aureum still takes each one down on its last day), and "
-                "nothing there limits guesses at a gallery's passphrase: its five words are what protect it. Check the "
-                "host's settings, or move to a web host that passes the check in Setup, Online galleries.")
+        return ("Your web host changed: galleries there no longer close on their last day by themselves (Lumen Aureum "
+                "still takes each one down that day), and nothing there limits guesses at a gallery's passphrase, so its "
+                "five words are what protect it. Settings, Online galleries says what it needs.")
     return ""
 

@@ -184,10 +184,12 @@ def test_the_document_bar_keeps_its_buttons_on_one_row_on_a_phone(browser, env):
         assert p.locator(".bar .ui-chip", has_text="Sent").count() == 1
         tops = p.evaluate("""() => [...document.querySelectorAll('.bar .ui-btn, .bar .ui-chip')]
             .filter(e => e.offsetParent && !e.closest('.ui-more-pop')).map(e => Math.round(e.getBoundingClientRect().top + e.offsetHeight / 2))""")
+        chip, tops = p.locator(".bar .ui-chip.sent").bounding_box()["y"], tops[:2] + tops[3:]
         assert len(tops) == 4 and max(tops) - min(tops) <= 4, tops
+        assert chip < min(tops) - 20
 
         spare = p.evaluate("""() => { const b = document.querySelector('body > .bar'), cs = getComputedStyle(b);
-            const items = [...b.querySelectorAll('.ui-btn, .ui-chip')].filter(e => e.offsetParent && !e.closest('.ui-more-pop'));
+            const items = [...b.querySelectorAll('.ui-btn')].filter(e => e.offsetParent && !e.closest('.ui-more-pop'));
             const used = items.reduce((n, e) => n + e.getBoundingClientRect().width, 0) + (items.length - 1) * parseFloat(cs.columnGap || 0);
             return b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - used; }""")
         assert spare >= 8, spare

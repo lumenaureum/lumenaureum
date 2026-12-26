@@ -175,8 +175,8 @@ def proof(s):
     return hashlib.sha256(s.G.key_bytes(s.key)).hexdigest()[:32]
 
 def payload(s, name, blob, gid=None):
-    import sealed
-    return sealed.open_link(name[:-4], gid or new_id(s), s.G.key_bytes(s.key), blob)
+    from latens_arca import signata
+    return signata.open_link(name[:-4], gid or new_id(s), s.G.key_bytes(s.key), blob)
 
 def same(a, b):
 
@@ -190,11 +190,11 @@ def legacy_payload(s, blob, name):
     return legacy_130.open_picks_payload(blob, s.key, name)
 
 def assert_done(s, picks_payload, draft_payload=None):
-    import sealed
+    from latens_arca import signata
     G = s.G
     assert state(s).get("finished"), state(s)
     new = new_id(s)
-    assert sealed.LINK_ID.fullmatch(new) and new.startswith("g-") and len(new) == 25
+    assert signata.LINK_ID.fullmatch(new) and new.startswith("g-") and len(new) == 25
     row = q(s, "SELECT s.gallery_id, g.link_was, g.was_open, g.sealed_gen, g.ekey, g.key FROM sessions s JOIN galleries g "
                "ON g.session_id=s.id WHERE s.id=1")[0]
     assert tuple(row[:4]) == (new, GID, 0, 1)
@@ -202,8 +202,8 @@ def assert_done(s, picks_payload, draft_payload=None):
     page = (nh / "index.html").read_text()
     assert page == G.viewer_page(new, gate=True, credit=False, cws=GID)
     assert f'data-cws="{GID}"' in page[:400]
-    for n, src in G.HOST_SCRIPTS.items():
-        assert (nh / n).read_bytes() == (G.ASSETS / src).read_bytes(), n
+    for n in G.HOST_SCRIPTS:
+        assert (nh / n).read_bytes() == G.host_script(n), n
     for p in s.photos:
         assert hosted(nh, p, row[4] or row[5]).read_bytes() == (G.OUT_ROOT / new / p).read_bytes(), p
     lim = host_bytes(nh, "limits.txt")
@@ -257,13 +257,13 @@ def test_the_upgrade_moves_the_gallery_and_carries_everything_over(site):
 
 def seal_picks_old(s):
 
-    import sealed
+    from latens_arca import signata
     body = json.dumps({"v": 1, "id": "0" * 32, "at": T3, "picks": DRAFT}).encode()
     g = GID.encode()
     binding = b"LAS1" + bytes([1, 1, len(g)]) + g
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     nonce = bytes(12)
-    return binding + nonce + AESGCM(sealed._key(s.G.key_bytes(s.key), b"", binding)).encrypt(nonce, body, binding)
+    return binding + nonce + AESGCM(signata._key(s.G.key_bytes(s.key), b"", binding)).encrypt(nonce, body, binding)
 
 def test_the_build_folder_and_kept_copies_move_to_the_link_id(site):
     s = site

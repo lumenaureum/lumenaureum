@@ -10,7 +10,7 @@ from test_decided_edge_cases import env, one
 
 E = {"REMOTE_ADDR": "127.0.0.1"}
 NONE = {"Sec-Fetch-Site": None}
-WRITING = ["/client/1/export.json", "/settings/export.json", "/money/accounts.zip"]
+WRITING = ["/client/1/export", "/settings/export.json", "/money/accounts"]
 
 def _audit(A):
     return one(A, "SELECT COUNT(*) FROM audit")[0]
@@ -47,7 +47,7 @@ def test_an_older_browser_save_with_a_same_site_origin_still_saves(env):
 def test_another_site_is_still_refused(env, hdrs):
     A, c = env
     assert c.post("/settings", data={"business_name": "x"}, headers=hdrs, environ_base=E).status_code == 403
-    assert c.get("/client/1/export.json", headers=hdrs, environ_base=E).status_code == 403
+    assert c.get("/client/1/export", headers=hdrs, environ_base=E).status_code == 403
 
 def test_plain_pages_sign_in_and_the_health_check_need_no_provenance(env):
     A, c = env

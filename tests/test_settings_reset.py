@@ -68,3 +68,24 @@ def test_reset_wipes_clients_and_keeps_settings(env):
     finally:
         con.close()
 
+def test_reset_keeps_plugin_uses_and_accepted_terms(env):
+
+    A, c = env
+    con = A.connect()
+    con.execute("INSERT INTO plugin_uses (plugin, key, at) VALUES ('sample_tool', 'job:1', '2026-12-01T10:00:00')")
+    con.execute("INSERT INTO plugin_uses (plugin, key, at) VALUES ('sample_tool', 'job:2', '2026-12-02T10:00:00')")
+    con.execute("INSERT INTO plugin_terms (plugin, version, title, sha256, text, accepted, who) VALUES "
+                "('sample_tool', '1.0.0', 'Sample License', ?, 'The terms.', '2026-12-01T09:00:00', 'owner')",
+                ("a" * 64,))
+    con.commit(); con.close()
+    r = c.post("/settings/reset", data=dict(confirm="RESET"), environ_base=E)
+    assert r.status_code == 302
+    assert households(A) == 0
+    con = A.connect()
+    try:
+        assert sorted(x[0] for x in con.execute("SELECT key FROM plugin_uses WHERE plugin='sample_tool'")) == \
+            ["job:1", "job:2"]
+        assert [tuple(x) for x in con.execute("SELECT title, version FROM plugin_terms")] == [("Sample License", "1.0.0")]
+    finally:
+        con.close()
+

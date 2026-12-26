@@ -142,7 +142,7 @@ def test_311b_the_balance_reminder_names_payments_since_the_invoice_was_issued(s
     body = reminder(A, sid)
     when = run(A, lambda: A.long_date(day(0)))
     assert f"Since invoice {num} was issued, I have received $100.00 (check, {when}). Thank you." in body, body
-    assert "the $200.00 balance" in body
+    assert "the $225.00 balance" in body
 
     inv = parse(c.get(f"/session/{sid}/invoice", environ_base=E).get_data(as_text=True)).words()
     assert "Payments None yet" in inv

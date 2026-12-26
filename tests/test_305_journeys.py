@@ -9,12 +9,13 @@ from journey_walker import Walker
 
 BUDGETS = {
     "j01_closed_usb_to_gallery": dict(taps=3, pages=2, dismissals=0, forced=0, opens=0, screens=1.0),
-    "j02_inquiry_to_quote_sent": dict(taps=10, pages=6, dismissals=0, forced=0, opens=0, screens=2.5),
+
+    "j02_inquiry_to_quote_sent": dict(taps=10, pages=6, dismissals=0, forced=0, opens=0, screens=3.0),
     "j03_book_signed_and_deposit": dict(taps=5, pages=0, dismissals=0, forced=0, opens=1, screens=1.0),
     "j04_shoot_day_to_shot": dict(taps=1, pages=0, dismissals=0, forced=0, opens=0, screens=0.5),
     "j05_usb_only_booking_to_closed": dict(taps=19, pages=5, dismissals=0, forced=0, opens=0, screens=2.0),
 
-    "j06_link_picks_to_finals": dict(taps=11, pages=5, dismissals=0, forced=1, opens=0, screens=5.0),
+    "j06_link_picks_to_finals": dict(taps=10, pages=5, dismissals=0, forced=0, opens=0, screens=5.0),
     "j07_chase_unpaid_balance": dict(taps=6, pages=2, dismissals=0, forced=0, opens=1, screens=1.0),
     "j08_change_shoot_date": dict(taps=2, pages=0, dismissals=0, forced=0, opens=0, screens=0.5),
     "j09_change_delivery_method": dict(taps=3, pages=0, dismissals=0, forced=0, opens=0, screens=1.0),
@@ -128,9 +129,9 @@ def test_j09_change_how_the_files_go_after_booking(studio):
     c.post(f"/session/{sid}/quick", data={"act": "book", "final_shown": "1", "final": "1"}, environ_base=E)
     w = Walker(A, c)
     w.open(page_of(sid))
-    w.tap("Change how the files go")
+    w.tap("Change how the files are delivered")
     w.choose("delivery_method", "link")
-    w.tap("Save how the files go")
+    w.tap("Save delivery method")
     assert one(A, "SELECT delivery_method FROM sessions WHERE id=?", (sid,))[0] == "link"
     check("j09_change_delivery_method", w)
 
@@ -201,7 +202,7 @@ def test_j05_usb_only_job_from_booking_to_closed(studio):
     for words in ("Get the intake answers", "Get the agreement signed", "Collect the deposit", "Send the session sheet",
                   "Upload original photos", "Cull", "Upload edited photos"):
         w.toggle(words)
-    w.tap("Save the steps")
+    w.tap("Save steps")
     sql(A, "UPDATE sessions SET shoot_date=? WHERE id=?", (day(-1), sid))
     w.reload()
     w.tap("Shoot done")
@@ -209,7 +210,7 @@ def test_j05_usb_only_job_from_booking_to_closed(studio):
     w.tap("Issue and email it")
     w.tap("Mark sent")
     w.open(page_of(sid))
-    pay(w, "Record payment ($300.00)")
+    pay(w, "Record payment ($325.00)")
     w.tap("Record the handover")
     assert stage(A, sid) == "closed", needs(w)[:600]
     check("j05_usb_only_booking_to_closed", w)
@@ -234,7 +235,7 @@ def test_j07_chase_an_unpaid_balance(studio):
     w.tap("The Hollis Family", exact=False)
     w.tap("Remind them by email")
 
-    pay(w, "Record payment ($200.00)")
+    pay(w, "Record payment ($225.00)")
     assert run(A, lambda: A.totals(sid)["due"]) <= 0.005
     check("j07_chase_unpaid_balance", w)
 
@@ -268,7 +269,6 @@ def test_j06_link_delivery_with_picks_to_retouched_finals_out(studio):
     join("gal-up", sid)
     w.reload()
     w.tap("Email link")
-    w.tap("Mark done", forced=True)
     from plugins import gallery as G
     assert G.online_download(one(A, "SELECT gallery_id FROM sessions WHERE id=?", (sid,))[0])
     assert one(A, "SELECT done FROM tasks WHERE session_id=? AND title='Send retouched photos'", (sid,))[0]

@@ -1,0 +1,142 @@
+"""How a studio learns it is out of date (backlog 390).
+
+Two ways, both quiet unless the owner wants them:
+
+1. Asking Lumen Aureum's signed list. The plugin list (plugin_catalog) also names the newest version of the app itself
+   ("core": its version, one line on what changed, the release page, and the versions withdrawn, each with why). It is
+   the same list from the same two addresses, with the same signature, serial and size checks, so a version line can
+   never come from anywhere a plugin list couldn't. The list is fetched only when the owner presses Browse plugins or
+   Check for updates, or once a week when the owner said yes to "Check for new versions once a week?" (asked once on
+   Today after the first sign-in, never in the demo; off unless they say yes; Settings, Updates changes it). Nothing
+   about the studio is sent: it is one download of a public file.
+2. The version's age, with no network at all. The image carries the day it was built (LUMENAUREUM_BUILT, set at build
+   time; a copy run from source reads its version's date from the CHANGELOG it ships with). About AGE_DAYS after it,
+   Today says how old this version is, until a check finds it current (quiet for QUIET_DAYS after that check).
+
+What Today shows (today_lines): a newer version (with What changed and How to update), or a red notice when the version
+running was withdrawn (with why), or the age line. How to update is a link to the docs (HOW_TO_URL), which describe
+each kind of install.
+
+No Flask here: the routes are in app.py (Settings, Updates)."""
+import json
+import os
+import re
+from datetime import date, datetime, timedelta, timezone
+
+ASK = "update_check"              # settings: "" not asked yet, "1" once a week, "0" no
+TRIED = "update_tried"            # settings: when the weekly check last ran (ISO UTC), whatever came of it
+WEEK = timedelta(days=7)
+RETRY = timedelta(days=1)         # a weekly check that failed tries again the next day
+AGE_DAYS = 120
+QUIET_DAYS = 60
+QUESTION = "Check for new versions once a week? This asks GitHub and nothing else."
+NOTES_PREFIXES = ("https://github.com/lumenaureum/", "https://lumenaureum.org/")
+# How to update: the Upgrading section of the docs, which describes each kind of install (TrueNAS app catalog, Docker
+# Desktop on Windows or Mac, Docker Compose on a server). A link, never steps in the app: the page can change without a
+# release. The same docs base as About's links (the source on GitHub).
+HOW_TO_URL = "https://github.com/lumenaureum/lumenaureum/blob/main/docs/operations.md#upgrading"
+
+
+def vtuple(v):
+    """A version as numbers, for comparing: "1.9.2" -> (1, 9, 2). None when it isn't one."""
+    if not isinstance(v, str) or not re.fullmatch(r"\d{1,6}(?:\.\d{1,6}){0,3}", v):
+        return None
+    t = tuple(int(x) for x in v.split("."))
+    return t + (0,) * (4 - len(t))
+
+
+def core_ok(v):
+    """The shape of the list's "core" part: {"version", "whatsnew" (one line), "notes" (the release page),
+    "withdrawn": [{"version", "why"}]}; whatsnew, notes and withdrawn are optional."""
+    def line(s, most):
+        return isinstance(s, str) and 0 < len(s.strip()) <= most and all(ch >= " " for ch in s)
+    if not isinstance(v, dict) or set(v) - {"version", "whatsnew", "notes", "withdrawn"}:
+        return False
+    if vtuple(v.get("version")) is None:
+        return False
+    if "whatsnew" in v and not line(v["whatsnew"], 200):
+        return False
+    if "notes" in v and not (isinstance(v["notes"], str) and len(v["notes"]) <= 300
+                             and v["notes"].startswith(NOTES_PREFIXES) and line(v["notes"], 300)
+                             and not re.search(r"[\s\"'<>\\]", v["notes"])):
+        return False
+    w = v.get("withdrawn", [])
+    return isinstance(w, list) and len(w) <= 100 and all(
+        isinstance(x, dict) and set(x) == {"version", "why"} and vtuple(x["version"]) is not None and line(x["why"], 300)
+        for x in w)
+
+
+def built_on(version, changelog_text=None):
+    """The day this version was built: LUMENAUREUM_BUILT (YYYY-MM-DD, set when the image is built), else the date on
+    its CHANGELOG heading. None when neither says."""
+    v = os.environ.get("LUMENAUREUM_BUILT", "")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v or ""):
+        v = ""
+        if changelog_text:
+            m = re.search(r"^## " + re.escape(version) + r" \((\d{4}-\d{2}-\d{2})\)", changelog_text, re.M)
+            v = m.group(1) if m else ""
+    try:
+        return date.fromisoformat(v) if v else None
+    except ValueError:
+        return None
+
+
+def _when(iso):
+    try:
+        return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def status(core, checked, running):
+    """What the last check found: dict(latest, whatsnew, notes, newer, withdrawn_why, checked) from the kept list's
+    core part (None when there is no kept list, or it names no version)."""
+    if not core:
+        return None
+    mine = vtuple(running)
+    latest = core["version"]
+    why = next((w["why"] for w in core.get("withdrawn", []) if mine is not None and vtuple(w["version"]) == mine), "")
+    return dict(latest=latest, whatsnew=core.get("whatsnew", ""), notes=core.get("notes", ""), checked=checked,
+                newer=mine is not None and vtuple(latest) > mine, withdrawn_why=why)
+
+
+def months_old(built, today):
+    """Whole months since the build, when it is AGE_DAYS or more; else 0."""
+    if not built:
+        return 0
+    days = (today - built).days
+    return days // 30 if days >= AGE_DAYS else 0
+
+
+def age_line(built, today, st, now=None):
+    """N (months) for "This version is N months old", or 0: none when it isn't old yet, or when a check in the last
+    QUIET_DAYS found this version current (it comes back after)."""
+    n = months_old(built, today)
+    if not n:
+        return 0
+    now = now or datetime.now(timezone.utc)
+    if st and not st["newer"]:
+        t = _when(st.get("checked"))
+        if t and now - t < timedelta(days=QUIET_DAYS):
+            return 0
+    return n
+
+
+def due(ask, tried, now=None):
+    """Is the weekly check due? Only when the owner said yes. tried: (iso, ok) of the last weekly check."""
+    if ask != "1":
+        return False
+    now = now or datetime.now(timezone.utc)
+    try:
+        r = json.loads(tried or "null") or {}
+    except ValueError:
+        r = {}
+    t = _when(r.get("at"))
+    if not t or t > now:
+        return True
+    return now - t >= (WEEK if r.get("ok") else RETRY)
+
+
+def tried_value(ok, now=None):
+    now = now or datetime.now(timezone.utc)
+    return json.dumps(dict(at=now.strftime("%Y-%m-%dT%H:%M:%SZ"), ok=bool(ok)))

@@ -52,21 +52,21 @@ def test_307d_a_step_switched_off_reads_not_needed_for_this_session(studio):
     tid = one(A, "SELECT id FROM tasks WHERE session_id=? AND title='Send session details'", (sid,))[0]
     c.post(f"/session/{sid}/steps", data={"shown": [f"t{tid}", "aagreement_signed"], "keep": []}, environ_base=E)
     lines = skipped_lines(page(c, sid))
-    for words in ("session sheet", "Agreement"):
+    for words in ("Session sheet", "Agreement"):
         li = next(li for li in lines if words in li.words())
         assert "Not needed for this session" in li.words() and "Client didn't want it" not in li.words(), li.words()
         assert "Undo" in li.words()
 
 def test_307e_mark_shot_is_on_the_tasks_before_the_shoot_date(studio):
     A, c = studio
-    sid = booked(A, c, when=14)
+    sid = booked(A, c, when=1)
     sql(A, "UPDATE sessions SET start_time='15:30', stops='Ridley Creek park' WHERE id=?", (sid,))
     root = parse(page(c, sid))
     row = by_id(root, "mark-shot")
     assert row is not None and any(a.get("id") == "needs" for a in row.ancestors()), "on the session's own tasks"
     btn = next(b for b in row.iter() if b.tag == "button" and b.words() == "Mark shot")
     form = next(a for a in btn.ancestors() if a.tag == "form")
-    when_ = run(A, lambda: A.nice(day(14)))
+    when_ = run(A, lambda: A.nice(day(1)))
     assert form.attrs.get("data-confirm") == f"The shoot date is {when_}. Mark shot anyway?"
     assert not any(a.tag == "details" for a in btn.ancestors()), "visible, not under a menu"
     c.post(f"/session/{sid}/quick", data={"act": "mark_shot"}, environ_base=E)
@@ -143,9 +143,9 @@ def test_307f_a_drive_only_agreement_promises_no_gallery_link(studio):
     A, c = studio
     retouch(c, False)
     usb = booked(A, c, delivery_method="usb")
-    assert "Your gallery link works for anyone who has it" not in agreement_text(c, usb)
+    assert "Keep your gallery link" not in agreement_text(c, usb)
     link = booked(A, c, delivery_method="link")
-    assert "Your gallery link works for anyone who has it" in agreement_text(c, link)
+    assert "Keep your gallery link" in agreement_text(c, link)
 
 def inquire(A, c, once, **ways):
     r = c.post("/inquiry", data=dict({"household_id": "1", "type": "family", "once": once, "deliver_shown": "1"}, **ways),
@@ -221,7 +221,7 @@ def test_307b_the_handover_undoes_from_any_later_stage(studio):
 
     root = parse(page(c, sid))
     form = next(f for f in root.iter() if f.tag == "form" and f.get("action") == f"/session/{sid}/deliver/undo")
-    assert "Undo the handover" in form.words() and "goes back to Shot" in form.get("data-confirm")
+    assert "Undo the delivery" in form.words() and "goes back to Shot" in form.get("data-confirm")
     c.post(f"/session/{sid}/deliver/undo", data={"back": f"/c/1?s={sid}"}, environ_base=E)
 
     assert stage(A, sid) == "shot"

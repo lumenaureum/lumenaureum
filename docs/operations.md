@@ -7,46 +7,54 @@ the last one) and that you have your master key. Then follow the steps for how y
 ### TrueNAS app catalog
 When the Apps screen shows an update for lumenaureum, press **Update**. Then open the app and sign in.
 The Update button usually appears a day or two after a release, once the TrueNAS catalog has run its own checks on
-the new version, so the app's "is out" note on Today may come first.
+the new version, so the app's "is out" note on your Today page may come first.
 
 ### Docker Desktop on Windows or Mac
 Nothing updates on its own. In the folder with `compose-desktop.yaml`:
-1. If the `image:` line ends in an exact version (`:1.9.0`), change it to the new version. If it ends in `:1`, leave it.
+1. If the `image:` line names an exact version, change it to the new one, pinned by its digest:
+   `ghcr.io/lumenaureum/lumenaureum:<version>@sha256:<digest>` ([Checking the image you pulled](verify-image.md) shows
+   how to get the digest and check it against the signed list). If it ends in `:2`, leave it. If it ends in `:1`, change it to `:2`.
 2. Run `docker compose pull`, then `docker compose up -d`.
 3. Open the app and sign in.
 
 ### Docker Compose on a server
 In the folder with `compose.yaml`:
-1. If the `image:` line ends in an exact version, change it to the new version. If it ends in `:1`, leave it.
+1. If the `image:` line names an exact version, change it to the new one, pinned by its digest:
+   `ghcr.io/lumenaureum/lumenaureum:<version>@sha256:<digest>` ([Checking the image you pulled](verify-image.md)).
+   If it ends in `:2`, leave it. If it ends in `:1`, change it to `:2`.
 2. Run `docker compose pull`, then `docker compose up -d`.
 3. Open the app and sign in.
 
-### Pinning a version, or following `:1`
-Each release is published under its exact version (`ghcr.io/lumenaureum/lumenaureum:1.9.0`) and, when it is the
-newest of its major version, also as `:1`; both name the same signed image. **An exact version is the careful
-choice:** nothing changes until you change the tag. With `:1`, updating is just `docker compose pull`, then
-`docker compose up -d`, and it never moves to 2.x on its own. Going back is a restore either way (Rolling back, below).
+### Pinning a version, or following `:2`
+Each release is published under its exact version (`ghcr.io/lumenaureum/lumenaureum:2.0.0`) and, when it is the
+newest of its major version, also as `:2`; both name the same signed image. **An exact version is the careful
+choice:** nothing changes until you change the tag, and with the digest beside it (`:<version>@sha256:<digest>`)
+Docker pulls exactly the image that was signed, whatever the registry says later. With `:2`, updating is just
+`docker compose pull`, then `docker compose up -d`, and it never moves to 3.x on its own. `:1` stays on the newest 1.x:
+to move from it to 2.0, change `:1` to `:2`. Going back is a restore either way (Rolling back, below).
 
 ### What happens at the first sign-in
 At the first sign-in after every update (any change of version, newer or older), the app makes an encrypted backup
 before it changes anything, listed under Settings, Backups as **Before the update**, with the version it came from (its
 kind is `upgrade`). If that backup can't be made, nothing is changed and sign-in says why. The database also records
-which version of its layout it has; when a new version needs to change it, the change runs right after that backup. The change runs all at once or not at all. After an update,
-Today shows a note with the new version number, a link to what's new (also on About), and which backup was made
+which version of its layout it has; when a new version needs to change it, the change runs right after that backup. The
+change runs all at once or not at all. After an update, you'll see a note on your Today page with the new version
+number, a link to what's new (also on About), and which backup was made
 before it. The note stays until you hide it or until the next day. An older
 version never opens a database whose layout number a newer one has moved on: it says so and points here.
 
 ### Knowing when a new version is out
-Settings, Updates shows your version, a **Check for updates** button, and a link to this page. After your first
-sign-in, Today asks once: "Check for new versions once a week? This asks GitHub and nothing else." It is off unless you
-say yes; change it in Settings, Updates. A check downloads Lumen Aureum's signed plugin list (the same one Browse
+Settings, Updates shows your version, a **Check for updates** button, and a link to this page. After your first sign-in,
+you're asked once: "Check for new versions once a week? This asks Lumen Aureum's public list (on GitHub, or
+lumenaureum.org if GitHub is down) and nothing else." It is off unless you say yes; change it in Settings, Updates.
+A check downloads Lumen Aureum's signed plugin list (the same one Browse
 plugins uses, from GitHub, or lumenaureum.org if GitHub doesn't answer), which also names the newest version of the
 app. Nothing about your studio is sent.
 
-- When a newer version is out, Today says so, with links to what changed and to this page.
-- When the list says the version you run was withdrawn, Today shows a red notice with the reason and a link here.
-- With no checking at all, Today says when your version is about four months old ("This version is 4 months old"),
-  from the build date inside the image. It goes quiet for two months after a check finds you current.
+- When a newer version is out, you'll see it on your Today page, with links to what changed and to this page.
+- When the list says the version you run was withdrawn, you'll see a red notice there with the reason and a link here.
+- With no checking at all, you're told when your version is about four months old ("This version is 4 months old"),
+  from the build date inside the image. After a check finds you're up to date, you won't be reminded for two months.
 
 ### The master key upgrade (1.8)
 Lumen Aureum 1.8 moves every studio to a new kind of master key, one that resists quantum computers (the official
@@ -67,7 +75,7 @@ after the update:
      refuses at once, naming how much is needed and where (for example "the backup location (/mnt/vault) needs 2.1
      GB free, and 900 MB is free there"). Each heavy stage checks again before it starts (the backup, the photos, the
      vault, the data key, the earlier backups), so a disk that fills meanwhile stops the upgrade between stages,
-     never in the middle of one. Free some space and carry on: it continues from where it stopped.
+     never in the middle of one. Free some space, then continue: it picks up from where it stopped.
    - The app opens that backup with the key in a scratch folder and checks it whole. If the backup can't be made or
      doesn't check out, nothing changes and the upgrade waits. Meanwhile still nothing new is sealed (uploads,
      backups and seals wait), and only **Backups**, its backup location settings, the upgrade page and signing out
@@ -106,24 +114,26 @@ after the update:
    file (a power cut, a kill), the next run checks that file whole and puts it back from the copy beside it if needed.
    History lists what moved. If a photo, an archive or a backup doesn't check out, it is kept exactly as it was, and
    named. A session with an archive that couldn't be moved (missing, damaged, or on a location not set up here) takes
-   its new key for everything else and new seals, and keeps its earlier key only for that archive; Today names it.
+   its new key for everything else and new seals, and keeps its earlier key only for that archive; the session is named
+   on your Today page.
    Repair the archive (put it back from a copy) or remove it with `python -m vault.cli remove-archive <archive>`
    (password and two-factor code; refused for an archive that is whole), then open Settings, Security, Upgrading your
-   master key, and Carry on with your master key: the move finishes and the earlier key goes. A copy of a vault photo
+   master key, and press **Continue** with your master key: the move finishes and the earlier key goes. A copy of a vault photo
    on a second vault location the upgrade couldn't bring onto its new key is named the same way.
 
 **A photo that doesn't check out.** If a photo here doesn't open with its key at the final check (or can't be given a
 new key), the upgrade stops and the page lists each one by name, with what to do: if you restored a backup made before
 a key change, run `python -m vault.cli relink-photos` with your master key; otherwise delete the photo and upload it
-again. **Carry on** tries again. If you tick "I know these photos don't open now. Finish the upgrade without them", the
-upgrade finishes, History records your choice, and every page (Today and History included) names those photos until
+again. Press **Continue** to try again. If you tick "I know these photos don't open now. Finish the upgrade without them", the
+upgrade finishes, History records your choice, and every page (your Today page and History included) names those photos
+until
 each opens or is deleted. A photo that couldn't be given a new key but still opens can be left on the key it has, the
 same way; the summary names it.
 
 If the app stops part way (a restart, a power cut), nothing is lost: everything opens with either master key, at
 most one photo here and one photo in the vault wait for their new keys (recorded in the encrypted database), and a
 session part way through has its new key recorded there too (opening it meanwhile tries both). At the next sign-in the
-page asks for your password, the new key, and the old one for whatever is still on it, and carries on from where it
+page asks for your password, the new key, and the old one for whatever is still on it, and continues from where it
 stopped. While the vault part runs, a seal, purge or gallery build of a session waits for that session's turn, and the
 nightly backup waits for the archive or photo being swapped.
 
@@ -165,9 +175,31 @@ new ones, one at a time, by itself (the photos are never touched). Before replac
 host runs PHP 7.4 or later, keeps the gallery's current page and scripts as a way back, and puts the scripts up before
 the page. It then proves the new scripts are the ones running, reads the new page back at its public address, and,
 for the first gallery on each host, opens it the way a client would. If that check fails, that gallery goes back to its
-previous page and scripts, the others on that host wait, and Today says why. A gallery whose client is picking right
+previous page and scripts, the others on that host wait, and you'll see why on your Today page. A gallery whose client
+is picking right
 now waits until they have been quiet for 6 hours (at most a week); its Gallery block says so, with **Update it now**. If a client
 says "Send" failed in that moment, ask them to reload the page: their choices are still on their device.
+
+### The 2.0 update
+2.0 changes the database's layout (number 13 in 1.9.0, 15 in 2.0), so 1.9.0 refuses the database afterwards. The first
+sign-in makes the Before the update backup first, as above. To go back to 1.9.0, restore that backup (see [Rolling
+back](#rolling-back)).
+
+Then, from the first sign-in:
+- **Plugins in a folder of your own** (`CRM_PLUGIN_DIRS`) are off. Turn on each one you trust in Settings, Plugins,
+  with your password and a two-factor code. Plugins added in Settings, Plugins stay as they were.
+- **Your studio page.** If it is online, press **Upload** on Settings, Studio page: its scripts changed. You'll see a reminder
+  on the Studio page and in Alerts until you do. A mailing address already online stays on it.
+- **Galleries.** Every gallery online gets 2.0's page and scripts the usual way (above). The folder that holds them on
+  your web host gets an empty page, so it can't be browsed.
+- **Your delivery time** (Photos ready within) stays what it was, in calendar days, and so does every agreement. New
+  studios start with 15 business days. To count in business days too, choose it in Settings, Payments and terms: your
+  agreements then say "15 business days (Monday to Friday)", also the ones that are out and not signed yet; the page
+  says how many those are. For sessions added before the update the days count from the session, as their agreement says.
+- **Your agreement.** Wording you approved is unchanged. You're told once that the sample agreement has improved, with
+  **See what's new** to compare the two. Sessions added before the update keep the wording they had.
+- **The to-do "Send retouched photos"** is now due when your agreement says the photos are ready. You can see in History how many
+  dates moved.
 
 ### The 1.6 update
 1.6 adds tables and columns to the database and changes nothing that was there, so the database's layout number stays
@@ -191,15 +223,15 @@ Then, from the first sign-in:
 1.4.1 refuses the database afterwards. Then, once:
 - **Stages.** The new stage rules are applied to every open session. A session that already qualifies moves or
   closes (picks already in move a session to Delivered; delivered and paid in full, with nothing owed either way,
-  closes it), each change is written in that session's History, and the note on Today lists them. Open
+  closes it), each change is written in that session's History, and they are listed in the note on your Today page. Open
   steps are dated from the shoot again, never from the update day. The clocks that delete photos after delivery
   start from the day the files were delivered.
 - **Prices.** A price list already used on a sent quote counts as approved. Any other prints SAMPLE until you
-  approve it, and Today shows **Review your prices** until you do.
+  approve it, and you'll see **Review your prices** until you do.
 - **Unattended unlock is removed.** An install that had it on starts locked, and the sign-in page says once why.
   The old key file is no longer used: delete it from its separate volume or USB key, and take the
   `CRM_UNLOCK_KEY_FILE` line and its volume line out of `compose.yaml` (1.5 ignores them). To hear about a locked restart instead, set up
-  the notice in Settings, Notifications (see [Notices while locked](security.md#notices-while-locked)).
+  the notice in Settings, Phone notices (see [Notices while locked](security.md#notices-while-locked)).
 - **Signing in.** The update signs every device out; each one asks you to sign in again.
 - **Galleries.** Every gallery online gets 1.5's page and scripts the usual way (above): print ordering now closes 24
   hours before a gallery does, and the gallery credit carries the Lumen Aureum mark, including on galleries built
@@ -208,7 +240,8 @@ Then, from the first sign-in:
 ### The 1.4 update
 1.4 gives every gallery a new address and seals the client's picks and drafts, and studio page inquiries, in one new
 format. Each gallery's folder on your web host gets a new name, its link ID (`g-` and 23 random characters). At the
-first sign-in after the update, a job (shown in the jobs panel, and on Today until it is done: "Updating galleries: 12
+first sign-in after the update, a job (shown in the jobs panel, and on your Today page until it is done: "Updating
+galleries: 12
 of 15 done") moves everything over:
 - A gallery not online (never uploaded, taken down, gone dark) just takes its new ID here. A gone-dark gallery's page
   stays at its old address and comes down with it.
@@ -223,11 +256,16 @@ of 15 done") moves everything over:
 - The studio page's form gets its 1.4 script; inquiries that were waiting are collected first, as usual.
 
 A gallery whose host can't be reached stays exactly as it was (the 1.3 page keeps working at its address, and the
-client's picks wait on the host, read at every check) and is tried again at each check; Today names the host. If that
+client's picks wait on the host, read at every check) and is tried again at each check; the host is named on your Today
+page. If that
 host is gone for good, say so on Move galleries. A host running PHP below 7.4 keeps its galleries on 1.3's page and
-scripts at their old addresses; Today names it and its version. A gallery whose client is picking right now waits until
+scripts at their old addresses; it is named there too, with its version. A gallery whose client is picking right now
+waits until
 they are done (its Gallery block says so, with Update it now). Going back to 1.3.1 after 1.4 has run is refused, as for every
 update; restore the upgrade backup instead.
+
+Each release's digests are also signed with Lumen Aureum's own offline key, in the plugin list: [Checking the image
+you pulled](verify-image.md) shows the check.
 
 Images are signed. To check one before running it:
 `cosign verify ghcr.io/lumenaureum/lumenaureum:<version> --certificate-identity-regexp 'https://github.com/lumenaureum/lumenaureum/' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
@@ -240,8 +278,8 @@ The release build also checks that list's system libraries (the Debian packages 
 ones PDFs are drawn with, and the Go program `age`) against known vulnerabilities, at every severity and whether or not
 a fix exists yet. The findings go in the release run's summary on GitHub, and from 1.8 any critical finding that
 already has a fix stops the release. The image scan before it also stops a release on any fixable critical or high
-finding. Python packages are checked on every change. SQLCipher's own copy of OpenSSL, which no scan sees, is checked
-by a test ([What is in the image](security.md#what-is-in-the-image)).
+finding. Python packages are checked on every change. SQLCipher uses Debian's OpenSSL in the image (it is built there
+from source), so the scans see it too ([What is in the image](security.md#what-is-in-the-image)).
 A build of your own takes the Debian fixes published up to the day its system-library step last ran. Docker reuses
 that step from an earlier build when nothing above it changed, so build with `docker build --no-cache` to pick up
 newer fixes.
@@ -253,7 +291,8 @@ catalog sets its own health check with curl, change it to `["CMD", "python", "/a
 
 ## Rolling back
 Going back to an earlier version is always a restore, never just setting the older tag: the app backs up at the first
-sign-in after every update, and going back means restoring that backup.
+sign-in after every update, and going back means restoring that backup. The app deletes a Before the update backup after 30 days. To be able to go back
+later than that, copy the file from your backup folder and keep it somewhere safe.
 1. Keep the newer version running (an older one may refuse the database or misread it). Follow **Restoring a backup**
    below, steps 1 to 9. In step 1, pick the line whose kind is `upgrade` (Before the update, from the version you are
    going back to): the backup made at the first sign-in on the newer version, just before it changed anything.
@@ -267,10 +306,15 @@ check the clients list and the next invoice number.)
 
 Going back is always this restore because each version that changes the database updates it at the first sign-in (1.0.1 turned refunds recorded the 1.0.0 way into credits; 1.1 added the gallery draft fields; 1.1.1
 keeps a copy of each issued invoice and receipt; 1.2 marks the data as using download galleries; 1.3 keeps each payment's sales tax and each statement charge as recorded; 1.5 adds tables for client labels, End
-contact, replaced quotes, and the studio page's kept files, and applies the new stage rules once; 1.6 adds tables and columns an earlier version would ignore), and an earlier
+contact, replaced quotes, and the studio page's kept files, and applies the new stage rules once; 1.6 adds tables and columns an earlier version would ignore; 2.0 adds the studio's own documents), and an earlier
 version refuses the updated database or reads only part of it. Anything
-entered after the upgrade is not in that backup: before rolling back, look through each client's History and the
-audit log for what changed since, and note it. A rollback cannot undo a leak: if you rolled back because of a security
+entered or received after the upgrade is not in that backup, including website inquiries and print orders the newer
+version collected (the web host no longer keeps them) and picks or messages clients sent: the restore's review screen
+counts the website inquiries and the print orders. Before rolling back, look through the Inbox on your Today page, each client's History and the audit log for
+what changed
+since, and note it.
+
+A rollback cannot undo a leak: if you rolled back because of a security
 problem, also follow "If you suspect a compromise".
 
 ## Restoring a backup
@@ -281,6 +325,11 @@ is mirrored, still encrypted, to your second backup location (or the vault when 
 the photo is kept and deleted with it, so photos take twice their size. Their keys are in the database, so after
 restoring the database the app fetches any photo missing from the photos folder back from the mirror.
 
+The app marks your photos folder with a small hidden file, `.photos-folder`. A disk or share that isn't connected looks
+like an empty folder, so without the mark and without any photo in it, nothing is uploaded or copied, and you find a
+line about it under Alerts. On a new machine or a new disk, press **This is the right folder** there: the app then
+fetches your photos back.
+
 This section is the one place with the restore steps; docs/security.md points here. Settings, Backups has **Check
 the newest backup opens**, which tests a backup with your master key without changing anything.
 
@@ -290,9 +339,12 @@ the newest backup opens**, which tests a backup with your master key without cha
    backup file from this computer, and paste your master key
    (the one the studio had when the backup was made). Press **Check this backup**. The app opens it in a scratch
    folder in the data folder and checks it: a backup from the list must match the fingerprint recorded when it was
-   made; a file from your computer has no record to compare with, so the next screen says it was not checked.
+   made; a file from your computer, or one the app only found in the backup folder, has no such record, so the next
+   screen says it was not checked. A backup or a face photos file that holds anything besides its own files is refused.
 2. The next screen shows what changes, side by side: clients, sessions, galleries online, payments, uploaded photos,
-   the newest client and session, and the last change. Type your current password and press **Restore and restart**.
+   the newest client and session, and the last change. It also says when the photos are not in the backup, when website
+   inquiries arrived after it, and when your data key was changed since: after such a restore, Alerts and Settings,
+   Security ask you to change the key again, with the steps. Type your current password and press **Restore and restart**.
    Only the last backup checked can be restored: if you check another one (in another tab or on another device),
    Restore and restart on the earlier review restores nothing and asks you to check again.
 3. The data here now (`crm.db`, `keyring.json`, `storage.json`, the face photos, the added plugins' folder, and a copy
@@ -300,13 +352,15 @@ the newest backup opens**, which tests a backup with your master key without cha
    The face photos made with the backup come back with it. A file from your computer holds no face photos: choose the
    face photos file made at the same time in **Face photos backup (if you have it)** and they come back too (when the
    studio has a record of the backup, that file must match the fingerprint recorded for it, or nothing is restored);
-   without it, the face photos here stay. The review screen says which. Nothing is deleted at once: the app removes a set-aside folder after 30 days, and Today says so five days
-   before. Copy it somewhere else to keep it longer. The backup takes its place, with its two `.restored.json` lists (step 6 below happens for you),
+   without it, the face photos here stay. The review screen says which. Nothing is deleted at once: the app removes a
+   set-aside folder after 30 days, and you'll get a reminder five days before. Copy it somewhere else to keep it longer.
+   The backup takes its place, with its two `.restored.json` lists (step 6 below happens for you),
    and Lumen Aureum restarts. Sign in with the password you had when the backup was made (or reset it with the
    master key).
 
 Galleries stay in step with your web host: a gallery online now that the backup doesn't have online comes down at
-the next gallery check (Today lists it until then), and one the backup has online that was taken down since shows
+the next gallery check (you'll see it on your Today page until then), and one the backup has online that was taken down
+since shows
 as taken down, with Put back online. Backups made after the restored one stay listed, so you can go forward again.
 To undo a restore, do the same with the copy under **Data set aside at an earlier restore** on the first screen, within
 30 days. A new master key waiting to take effect stops a restore: cancel it, or restore after it takes effect.
@@ -358,7 +412,7 @@ Backups from before settings were included have only `crm.db` and `keyring.json`
 5. **Leave `settings.json`** in `restored`. You need it only for a settings-only restore (below).
 6. **`deletions.restored.json` and `doc-numbers.restored.json`.** Move them into the data folder too, and keep the
    data folder's own `deletions.json` and `doc-numbers.json` if it still has them. At the next sign-in the two are
-   merged: every deletion in either list is kept (each is checked before it is applied), and every number carries on
+   merged: every deletion in either list is kept (each is checked before it is applied), and every number continues
    from the higher of the two. The `.restored.json` files go once merged.
    - Restoring an older backup after the data folder was lost: restore the newest backup too, into another folder
      (for example `/data/restored-newest`), and move its two `.restored.json` files in instead: they are the newest lists.
@@ -366,7 +420,7 @@ Backups from before settings were included have only `crm.db` and `keyring.json`
    - Going back to a version before 1.3, which doesn't merge: keep the data folder's own two files, or if it lost
      them, move the restored ones in under the names `deletions.json` and `doc-numbers.json`.
 
-   With these, clients and sessions deleted after the backup was made are deleted again, and numbers carry on instead
+   With these, clients and sessions deleted after the backup was made are deleted again, and numbers continue instead
    of repeating.
 7. **Check the owner (only if you copied files some other way).** `restore` writes as the app's own user, so moving
    is enough. Otherwise give the files the same owner as the rest of the data folder (see it with
@@ -377,20 +431,26 @@ Backups from before settings were included have only `crm.db` and `keyring.json`
    it at this sign-in.
 9. **Tidy up.** Delete the `restored` folder.
 
+**If the machine stops during a restore in the app** (a power cut), start Lumen Aureum again: it finishes the restore,
+or takes it back, before anything else, and the sign-in page says which. If it says files are missing, look for the
+data from before in `set-aside` and for the restored data in `restore-check`, both in the data folder. Nothing is
+deleted.
+
 After restoring:
-- **If you rotated the data key after this backup was made**, the photos' keys in the restored database are older
+- **If you rotated the data key after this backup was made**, the earlier key and the password of that time open your
+  data again: rotate again once the photos are right (`python -m vault.cli rotate`, with the app stopped). The photos' keys in the restored database are older
   than the photos. Run `python -m vault.cli relink-photos` (it asks for your master key): each photo's current key,
   sealed beside it to your master key, goes back into the database. It takes only keys that trace back to the
   key the restored database holds; any it refuses are listed, and `python -m vault.cli recover-photos <folder> --from <photos folder>` still
   decrypts those into a separate folder.
-- **If Today says clients you may have deleted are back**, this copy of your data couldn't confirm some deletions
+- **If you see a note that clients you may have deleted are back**, this copy of your data couldn't confirm some deletions
   (usually a backup from before 1.0.1 restored after a key rotation). Open the list, and either apply the deletions
   or keep the clients. Nothing is deleted until you choose.
 
 **Settings only.** Add `--settings-only` to the restore command. It writes just `settings.json`; import it in
 Settings (Import settings). Your clients and money are not touched.
 
-**Data, keeping today's settings.** Export your settings first (Settings, Export settings), restore everything as
+**Data, keeping today's settings.** Export your settings first (Settings, Settings file), restore everything as
 above, then import the file you exported.
 
 ### Without the app: the standard age tool
@@ -410,7 +470,8 @@ version opens those.
    see datakey.py).
 4. A photo: Beside each photo (`<photos>/sealed/xx/<id>.lap`, on the backup location `photos/<id>.lap`, and in the vault
    `p/<session>/<id>.lap`) lies `<id>.key`: `age -d -i master-key.txt <id>.key` prints a small JSON record whose
-   `fkey` is that photo's key. [photo-format.md](photo-format.md) describes the photo file exactly. Or, with this
+   `fkey` is that photo's key. Latens Arca's `docs/perennis.md` describes the photo file exactly, and
+   `reference/la_decode.py` opens it. Or, with this
    software, `python -m vault.cli recover-photos <folder> --from <photos folder>` does it for every photo.
 5. Delete `master-key.txt` and `data-key.bin` when you are done.
 
@@ -494,7 +555,7 @@ can't tell you the app has stopped, or that the whole machine is off. A monitor 
 restart would only lock it again. Behind that answer the app checks that its database opens (while locked, that the
 file is there and readable), that the data and photos folders take a new file, and that no background work (the
 backup, the gallery check, a long job) has gone a day without moving on (a week for a first backup or photo copy).
-When one of those fails, the app tells you on the alert bell, in plain words. `/healthz` still answers
+When one of those fails, the app tells you on the alert bell. `/healthz` still answers
 200, so the container stays healthy and the NAS does not restart it (a restart would lock the studio and fix none of
 these); its answer says `"ok":false` and which checks failed, for example
 `{"failing":["photos folder"],"locked":false,"ok":false}`. It carries nothing else: no paths, no errors, nothing

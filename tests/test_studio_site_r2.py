@@ -392,3 +392,13 @@ def test_a_variable_own_font_declares_its_weight_range(tmp_path):
     page = (G.ASSETS / "viewer.html").read_text()
     assert "weight: W(T.wr, \"400\")" in page and "weight: W(T.wl, \"300\")" in page
 
+def test_add_all_with_one_new_inquiry_names_it(env):
+
+    A, c, S, tmp, web = env
+    ex(A, "INSERT INTO people (household_id, name, role, email, phone) VALUES (1, 'Ann Lane', 'adult', 'Ann@Example.org', '(555) 010-7777')")
+    _review(A, c, S, web, dict(name="Ann L", email="ann@example.ORG"), dict(name="Opal Brennan", email="opal@example.org"))
+    sec = review_page(c)
+    assert "Add all 1" not in sec
+    assert "Add Opal Brennan as a new client" in sec
+    assert re.search(r'data-confirm="Add Opal Brennan as a new client, with an Inquiry session\?[^"]*match a client', sec)
+

@@ -11,7 +11,7 @@
 {% elif n_inbox %}{% set _ = facts_.append(n_inbox ~ ' in the Inbox') %}{% endif %}
 {% if B.money %}{% set _ = facts_.append(B.money|length ~ ' past due') %}{% endif %}
 {% if n_work %}{% set _ = facts_.append(n_work ~ ' on the list') %}{% endif %}
-{% set updated_ %}{% if updated %}<span class="ui-mute" id="updated-line">Updated to Lumen Aureum {{ updated.version }}. {{ ui.go('#update-note', 'What changed') }}</span>{% endif %}{% if locked_waited %}{{ ' ' if updated }}<span class="ui-mute" id="locked-waited">Locked from {{ locked_waited }} until you signed in. Backups and gallery closings that waited are catching up now.</span>{% endif %}{% if ntfy_suggest %}{{ ' ' if updated or locked_waited }}<span class="ui-mute" id="ntfy-suggest">To hear about a locked restart on your phone, set up the {{ ui.go(url_for('security') ~ '#notice', 'locked-studio notice') }}</span>{% endif %}{% set nst_ = news.st %}{% if nst_ and nst_.newer and not nst_.withdrawn_why %}{{ ' ' if updated or locked_waited or ntfy_suggest }}<span class="ui-mute" id="version-newer">Lumen Aureum {{ nst_.latest }} is out (you have {{ news.version }}).{% if nst_.notes %} <a href="{{ nst_.notes }}" target="_blank" rel="noopener noreferrer"{% if nst_.whatsnew %} title="{{ nst_.whatsnew }}"{% endif %}>What changed</a>.{% endif %} <a href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a></span>{% elif news.months %}{{ ' ' if updated or locked_waited or ntfy_suggest }}<span class="ui-mute" id="version-age">This version is {{ news.months }} months old. <a href="{{ url_for('updates_settings') }}#check">Check for a newer one.</a> <a href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a></span>{% endif %}{% endset %}
+{% set updated_ %}{% if updated %}<span class="ui-mute" id="updated-line">Updated to Lumen Aureum {{ updated.version }}. {{ ui.go('#update-note', 'What changed') }}</span>{% endif %}{% if locked_waited %}{{ ' ' if updated }}<span class="ui-mute" id="locked-waited">Locked from {{ locked_waited }} until you signed in. Delayed backups and gallery closings are running now.</span>{% endif %}{% if ntfy_suggest %}{{ ' ' if updated or locked_waited }}<span class="ui-mute" id="ntfy-suggest">To hear about a locked restart on your phone, set up the {{ ui.go(url_for('security') ~ '#notice', 'locked-studio notice') }}</span>{% endif %}{% set nst_ = news.st %}{% if nst_ and nst_.newer and not nst_.withdrawn_why %}{{ ' ' if updated or locked_waited or ntfy_suggest }}<span class="ui-mute" id="version-newer">Lumen Aureum {{ nst_.latest }} is out (you have {{ news.version }}).{% if nst_.notes %} <a href="{{ nst_.notes }}" target="_blank" rel="noopener noreferrer"{% if nst_.whatsnew %} title="{{ nst_.whatsnew }}"{% endif %}>What changed</a>.{% endif %} <a href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a></span>{% elif news.months %}{{ ' ' if updated or locked_waited or ntfy_suggest }}<span class="ui-mute" id="version-age">This version is {{ news.months }} months old. <a href="{{ url_for('updates_settings') }}#check">Check for a newer one.</a> <a href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a></span>{% endif %}{% endset %}
 
 
 {% set ns = namespace(first=true) %}
@@ -34,8 +34,8 @@
     <div class="ui-btnrow">{{ ui.action(url_for('master_pending_cancel'), 'Cancel the new master key', {}, url_for('home'), 'primary', inplace=false, confirm='Cancel the new master key? The current one stays in use.') }}</div></div>{% endif %}
   {% for a_ in aside_expiring %}<div id="aside-expiring"><p class="ui-needs-line"><b>The data set aside at the restore on {{ a_.made.strftime('%B %-d') }} is removed on {{ a_.gone.strftime('%B %-d') }}.</b> Lumen Aureum keeps a set-aside copy for 30 days. To go back to it, restore it before then; to keep it longer, copy its folder somewhere else.</p>
     <div class="ui-btnrow">{{ ui.button_link(url_for('vault_restore'), 'Restore from a backup') }}</div></div>{% endfor %}
-  {% if clock_paused %}<div role="alert"><p class="ui-needs-line"><b>Automatic deletions are paused.</b> The date moved from {{ nice(clock_paused[0]) }} to {{ nice(clock_paused[1]) }} since the last check, which can mean the clock is wrong. Nothing is sealed or deleted on its own until you confirm today's date.</p>
-    <div class="ui-btnrow">{{ ui.action(url_for('clock_confirm'), "Today's date is right", {}, None, 'primary', inplace=false, confirm="Today is " ~ today.strftime('%A, %B %-d, %Y') ~ ". Is that right?") }}</div></div>{% endif %}
+  {% if clock_paused %}<div role="alert"><p class="ui-needs-line"><b>What goes by the date is paused.</b> The date moved from {{ nice(clock_paused[0]) }} to {{ nice(clock_paused[1]) }} since the last check, which can mean the clock is wrong. Until you confirm today's date, no session moves to another stage on its own, and nothing is sealed, deleted, or taken off the web.</p>
+    <div class="ui-btnrow">{{ ui.action(url_for('clock_confirm'), "Today's date is right", {'on': today.isoformat(), 'asked': clock_paused|join('|')}, None, 'primary', inplace=false, confirm="Today is " ~ today.strftime('%A, %B %-d, %Y') ~ ". Is that right?") }}</div></div>{% endif %}
   {% if unconfirmed %}<div role="alert" id="unconfirmed"><p class="ui-needs-line"><b>{{ unconfirmed|length }} client{{ '' if unconfirmed|length == 1 else 's' }} you may have deleted {{ 'is' if unconfirmed|length == 1 else 'are' }} back:</b>
     {% for r_ in unconfirmed %}{{ r_.name }}{{ ', ' if not loop.last }}{% endfor %}. This copy of your data could not confirm the deletion{{ '' if unconfirmed|length == 1 else 's' }}, so nothing was deleted.</p>
     <div class="ui-btnrow">{{ ui.button_link(url_for('unconfirmed_view'), 'Review and decide', 'primary') }}</div></div>{% endif %}
@@ -56,11 +56,21 @@
   <ul class="ui-mails" id="inquiries">{% for i_ in review %}{{ uin.inbox_item(i_, review_types, review_cut, back, url_for('studio_page_review')) }}{% endfor %}</ul>
   <p class="ui-mute">{{ n_inbox }} website inquir{{ 'y' if n_inbox == 1 else 'ies' }} to review: Add or Spam{% if n_inbox > review|length %}. The oldest {{ review|length }} show here; the others follow as these are added or marked spam{% endif %}</p>
   {% if review|length > 1 %}{% set fresh = review|rejectattr('matches')|list %}<div class="ui-btnrow">
-    {% if fresh %}{% set ids_ %}{% for i_ in fresh %}<input type="hidden" name="id" value="{{ i_.id }}">{% endfor %}{% endset %}{{ ui.action(url_for('studio_page_review'), 'Add all ' ~ fresh|length, {}, back, 'quiet', name='do', value='add_all', extra=ids_,
-        confirm='Add ' ~ ('this inquiry' if fresh|length == 1 else 'all ' ~ fresh|length ~ ' inquiries') ~ ' as new clients, each with an Inquiry session?' ~ (' Those that match a client you have are left for you to choose.' if fresh|length < review|length else '')) }}{% endif %}
+    {% if fresh %}{% set ids_ %}{% for i_ in fresh %}<input type="hidden" name="id" value="{{ i_.id }}">{% endfor %}{% endset %}
+    {{ ui.action(url_for('studio_page_review'), ('Add ' ~ (fresh[0].name or 'the new one') ~ ' as a new client') if fresh|length == 1 else 'Add all ' ~ fresh|length ~ ' new', {}, back, 'quiet', name='do', value='add_all', extra=ids_,
+        confirm=('Add ' ~ (fresh[0].name or 'this inquiry') ~ ' as a new client, with an Inquiry session?' if fresh|length == 1 else 'Add all ' ~ fresh|length ~ ' inquiries as new clients, each with an Inquiry session?') ~ (' Those that match a client you have are left for you to choose.' if fresh|length < review|length else '')) }}{% endif %}
     {% set all_ %}{% for i_ in review %}<input type="hidden" name="id" value="{{ i_.id }}">{% endfor %}{% endset %}{{ ui.action(url_for('studio_page_review'), 'Spam all ' ~ review|length, {}, back, 'quiet', name='do', value='spam_all', extra=all_,
         confirm="Remove all " ~ review|length ~ " inquiries as spam? They can't be brought back.") }}
   </div>{% endif %}
+{% endcall %}{% endif %}
+
+
+{% set ask_ = seller_waiting() %}{% set ask_ = ask_|dictsort|selectattr('1.asked', 'equalto', '')|list %}
+{% if ask_ %}{% call sect('One more thing', 'seller-ask') %}
+  {% for n_, w_ in ask_ %}<p>{{ w_.title }} came from {{ w_.host }} with a link to your page there, where they answer your questions and post new versions.</p>{% endfor %}
+  <p>To use it, Lumen Aureum would like to check its plugin list now, once, to confirm the link really belongs to that seller.</p>
+  <p>Nothing about you or your studio is sent.</p>
+  <div class="ui-btnrow">{{ ui.action(url_for('seller_check'), 'Check now', {}, back, 'primary', inplace=false) }}{{ ui.action(url_for('seller_not_now'), 'Not now', {}, back, 'quiet', inplace=false) }}</div>
 {% endcall %}{% endif %}
 
 
@@ -70,10 +80,11 @@
 
 
 {% if n_work or loose or B.quiet %}{% call sect('Tasks', 'work') %}{% for k_ in checking %}{{ ui.job_watch(k_) }}{% endfor %}
-  {% if not n_work and not loose %}<p class="ui-needs-line">Nothing waits on you today.</p>{% endif %}
+  {% if not n_work and not loose %}<p class="ui-needs-line">Nothing needs you today.</p>{% endif %}
   {% if n_work %}<ul class="ui-tlines">{% for l in B.money %}{{ tu.today_line(l, back) }}{% endfor %}{% for l in B.work %}{{ tu.today_line(l, back) }}{% endfor %}{% for l in B.other %}{{ tu.today_line(l, back) }}{% endfor %}</ul>{% endif %}
   {% if loose %}<h3 class="ui-sub-title">Also</h3>{% for it in loose %}
     <div {{ uf.item('mine', it.when or '', dict(kind='Other')) }}>{% if it.post %}<div class="ui-form-row"><span class="ui-grow">{{ it.text }}{% if it.help %}{{ help(it.help) }}{% endif %}{% if it.sub %} <span class="ui-mute">{{ it.sub }}</span>{% endif %}</span>{{ ui.action(it.post, it.verb, it.fields or {}, back) }}</div>
+    {% elif it.link and it.verb %}<div class="ui-form-row"><span class="ui-grow">{{ it.text }}{% if it.help %}{{ help(it.help) }}{% endif %}</span>{{ ui.button_link(it.link, it.verb) }}</div>
     {% elif it.link %}{{ ui.list_row(it.link, it.text, it.sub or '', ui.chip('Late', 'late') if it.late else '') }}
     {% else %}<p>{{ it.text }}{% if it.help %}{{ help(it.help) }}{% endif %}{% if it.sub %} <span class="ui-mute">{{ it.sub }}</span>{% endif %}</p>{% endif %}</div>{% endfor %}{% endif %}
   
@@ -90,20 +101,24 @@
 {% endcall %}{% endif %}
 
 {% if raw_held %}{% set ns.first = false %}{% call ui.dismissible(url_for('retention_held_hide'), back, title='Deletion dates', id='raw-held', part=true, label='Hide this list', inplace=false) %}
-  <p class="ui-needs-line">{{ raw_held|length }} session{{ ' the update moved on has' if raw_held|length == 1 else 's the update moved on have' }} no deletion date for their originals and selection.{{ help("The 1.5 update moved these sessions to Delivered or Closed. Their files are kept until you set a date, or until a new delivery starts the usual clock. The usual date counts from the delivery, as it would have without the update.") }}</p>
+  <p class="ui-needs-line">The update moved {{ raw_held|length }} session{{ '' if raw_held|length == 1 else 's' }} to a later stage. {{ 'Its' if raw_held|length == 1 else 'Their' }} originals and selection have no deletion date.{{ help("The 1.5 update moved these sessions to Delivered or Closed. Their files are kept until you set a date, or until a new delivery starts the usual clock. The usual date counts from the delivery, as it would have without the update.") }}</p>
   {% for h_ in raw_held %}<div class="ui-form-row" id="raw-held-{{ h_.sid }}"><span class="ui-grow"><a href="{{ h_.link }}">{{ h_.name }}</a> <span class="ui-mute">{{ h_.kind }}{% if h_.usual and not h_.usual_ok %}. The usual date, {{ nice(h_.usual) }}, has passed{% endif %}</span></span>
     {% if h_.usual_ok %}{{ ui.action(url_for('retention_set_date', sid=h_.sid), 'Use the usual date (' ~ nice(h_.usual) ~ ')', {'until': h_.usual}, back, inplace=false) }}{% endif %}{{ ui.button_link(h_.link, 'Set a date') }}</div>{% endfor %}
 {% endcall %}{% endif %}
-{% if ns.first %}{% call sect('Today', 'work') %}<p class="ui-needs-line">Nothing waits on you today.</p>{% endcall %}{% endif %}
+{% if ns.first %}{% call sect('Today', 'work') %}<p class="ui-needs-line">Nothing needs you today.</p>{% endcall %}{% endif %}
 
 {% if ask_updates %}{% call ui.section('One question', id='update-ask', part=true) %}
   <form method="post" action="{{ url_for('updates_auto') }}"><input type="hidden" name="back" value="{{ url_for('home') }}">
-  <p class="ui-needs-line">Check for new versions once a week? This asks GitHub and nothing else.</p>
+  <p class="ui-needs-line">Check for new versions once a week? This asks Lumen Aureum's public list (on GitHub, or lumenaureum.org if GitHub is down) and nothing else.</p>
   <div class="ui-btnrow"><button class="ui-btn ui-btn-primary" name="weekly" value="1">Yes</button><button class="ui-btn" name="weekly" value="0">No</button></div></form>
   <p class="ui-mute">You can change this in Settings, Updates.</p>
 {% endcall %}{% endif %}
 
 
+
+{% if sample_improved %}{% call ui.dismissible(url_for('sample_improved_hide'), back, id='sample-improved', label='Dismiss', inplace=false) %}
+  <p>The sample agreement has improved. Your approved wording hasn't changed. {{ ui.go(url_for('wording_sample'), "See what's new") }}</p>
+{% endcall %}{% endif %}
 
 {% if updated %}{% call ui.dismissible(url_for('update_notice_hide'), back, title='Updated to Lumen Aureum ' ~ updated.version, id='update-note', part=true) %}
   <p>{{ ui.go(url_for('about') ~ '#whats-new', "What's new in " ~ updated.version) }}</p>
@@ -118,7 +133,7 @@
 {% call ui.section('Next two weeks', id='two-weeks', part=true) %}
   {% if days %}<p class="ui-mute">{{ n_sh }} shoot{{ '' if n_sh == 1 else 's' }}, {{ n_due }} step{{ '' if n_due == 1 else 's' }}</p>{% else %}<p class="ui-mute">Nothing booked in the next two weeks.</p>{% endif %}
   {% for d in days %}{% set label_ = d.date.strftime('%a %b %-d') %}
-    {% set rows_ %}{% for sh in d.shoots %}{{ ui.list_row(url_for('event_view', eid=sh.eid) if sh.event else url_for('client_stage', hid=sh.hid, s=sh.sid), ('Penciled in: ' if sh.penciled else 'Not penciled: ' if sh.lead else 'Shoot: ') ~ sh.name,
+    {% set rows_ %}{% for sh in d.shoots %}{{ ui.list_row(url_for('event_view', eid=sh.eid) if sh.event else url_for('client_stage', hid=sh.hid, s=sh.sid), ('Penciled in: ' if sh.penciled else 'Date not held: ' if sh.lead else 'Shoot: ') ~ sh.name,
         (clock(sh.time) if sh.time else (('1 family' if sh.n == 1 else '%d families' % sh.n) if sh.event else 'no start time yet')) ~ (', sunset ' ~ sh.light.sunset if sh.light else ''), '' if sh.lead else ui.chip('Shoot', 'attention')) }}{% endfor %}
       {%- set all_d_ = request.args.get('show') == 'day-' ~ d.iso %}
       {% for x in (d.due if all_d_ else d.due[:5]) %}{{ ui.list_row(url_for('event_view', eid=x.eid) if x.eid else (url_for('client_stage', hid=x.hid) if x.hid else x.who), x.name, x.what) }}{% endfor %}

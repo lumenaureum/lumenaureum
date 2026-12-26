@@ -1,0 +1,7 @@
+
+{% macro pw_suggest(suggestion, words, fill, cls='help') -%}
+<div class="{{ cls }}" id="pw-suggest">{% if suggestion %}<span data-suggest-say>A strong passphrase you could use: <b class="mono pw-words">{{ suggestion }}</b>. Save it in your password manager or write it down somewhere safe. </span>{% endif %}<a href="?suggest=1#pw-suggest" data-suggest-pw="{{ suggestion or words }}">Suggest a strong passphrase</a>
+  {%- set sid_ = 'show-' ~ (fill.split()|first) %}
+  <label class="ui-check" for="{{ sid_ }}" style="display:inline-flex;margin-left:10px"><input type="checkbox" id="{{ sid_ }}" data-show-pw="{{ fill }}">Show password</label></div>
+{%- endmacro %}
+

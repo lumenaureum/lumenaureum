@@ -27,14 +27,14 @@
       <label><span>Title</span><input name="title" maxlength="200" value="{{ s.title }}"{% if C.is_place(s.type) %} placeholder="Property address"{% endif %}></label>
       <label><span>Type</span><select name="type">{% for k, v in C.SESSION_TYPES.items() %}<option value="{{ k }}"{{ ' selected' if k == s.type }}>{{ v }}</option>{% endfor %}</select></label>
       {% if s.stage not in ('closed', 'lost') %}{% set dm_ = C.delivery_method(s.type, s.delivery_method) %}
-      <label><span>How the files go</span><select name="delivery_method" id="f-delivery_method-early">{% for k_, v_ in C.DELIVERY_CHOICES %}<option value="{{ k_ }}"{{ ' selected' if k_ == dm_ }}>{{ v_ }}</option>{% endfor %}</select></label>{% endif %}
+      <label><span>How the files are delivered</span><select name="delivery_method" id="f-delivery_method-early">{% for k_, v_ in C.DELIVERY_CHOICES %}<option value="{{ k_ }}"{{ ' selected' if k_ == dm_ }}>{{ v_ }}</option>{% endfor %}</select></label>{% endif %}
     </div>
     {% set said_ = signed_delivery_differs(s.id) if s.stage not in ('closed', 'lost') else none %}{% if said_ %}<p>{{ ui.chip('The signed agreement says you deliver the photos ' ~ said_ ~ '.', 'attention') }}</p>{% endif %}
     <div class="ui-form-grid">
       <label><span>Date</span><input type="date" name="shoot_date" id="f-shoot_date" value="{{ s.shoot_date or '' }}" data-avail="{{ s.id }}" class="ui-input-date"></label>
       <label><span>Start</span><input type="time" name="start_time" value="{{ s.start_time or '' }}" class="ui-input-date"></label>
       
-      {% if quote_len %}<div class="ui-fact"><span class="ui-fact-k">Length{{ help("From the quote. To change it, change the quote; once booked, use Replace the quote under Details and history on the client page.") }}</span><span class="ui-fact-v">{{ length_words(minutes) }}</span></div>
+      {% if quote_len %}<div class="ui-fact"><span class="ui-fact-k">Length{{ help("From the quote. To change it, change the quote. Once booked, press Replace the quote under Payments, More, on the client page.") }}</span><span class="ui-fact-v">{{ length_words(minutes) }}</span></div>
       {% else %}<label><span>Minutes</span><input type="number" name="duration_min" min="5" step="5" value="{{ s.duration_min or '' }}" placeholder="{{ minutes }}"></label>{% endif %}
     </div>
     <input type="hidden" name="date_tentative_present" value="1">
@@ -59,7 +59,7 @@
 {% if C.INTAKE.get(s.type) %}{% call ui.section('What they want', id='intake') %}
   {% with clash_form='intake' %}{% include "_edit_clash.html" %}{% endwith %}
   <form method="post" action="{{ url_for('session_intake', sid=s.id) }}"><input type="hidden" name="seen" value="{{ edit_stamp('intake', s.id) }}">
-    <div class="ui-form-grid">{% for k, label in C.INTAKE[s.type] %}<label><span>{{ label }}</span><input name="{{ k }}" value="{{ intake.get(k, '') }}"></label>{% endfor %}</div>
+    <div class="ui-form-grid">{% for k, label in intake_questions(s.type, intake) %}<label><span>{{ label }}</span><input name="{{ k }}" value="{{ intake.get(k, '') }}"></label>{% endfor %}</div>
     <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Save answers</button></div>
   </form>
 {% endcall %}{% endif %}
@@ -67,20 +67,31 @@
 
 {% call ui.section('Paperwork', id='paperwork', part=true) %}
   {% for doc in docs %}{% set next_ = {'needed': 'Mark sent', 'sent': 'Mark signed'}.get(doc.status, 'Mark not signed') %}
-  <div class="ui-flat" id="doc-{{ doc.id }}">
+  
+  {% if is_studio_doc(doc.kind) %}<div class="ui-flat" id="doc-{{ doc.id }}">
+    <div class="ui-form-row"><b>{{ doc_kind_label(doc) }}{% if doc.kind in ('consent', 'waiver') and doc.person %} - {{ doc.person }}{% endif %}</b>
+      {{ ui.chip(doc.status, 'done' if doc.status == 'signed' else ('neutral' if doc.status == 'sent' else 'attention')) }}
+      {% if doc.signer %}<small class="ui-mute">Signer: {{ doc.signer }}</small>{% endif %}
+      {{ ui.button_link(url_for('sdoc_page', did=doc.id), 'Fill in and sign' if doc.status == 'needed' else 'Mark signed' if doc.status == 'sent' else 'See the signed copy') }}
+      {% for a_ in document_actions(doc) %}{{ ui.button_link(a_.href, a_.verb) }}{% endfor %}</div>
+  </div>{% else %}
+  {% set online_ = online_link_note(doc.id) if doc.status != 'signed' else '' %}<div class="ui-flat" id="doc-{{ doc.id }}">
     <div class="ui-form-row"><b>{{ ('property release' if doc.covers_kind == 'property' else doc.kind)|capitalize }}{% if doc.person %} - {{ doc.person }}{% endif %}</b>
       {{ ui.chip(doc.status, 'done' if doc.status == 'signed' else ('neutral' if doc.status == 'sent' else 'attention')) }}
       {% if doc.signer %}<small class="ui-mute">Signer: {{ doc.signer }}</small>{% endif %}
+      
+      {% if doc.kind in ('agreement', 'release') %}{{ ui.button_link(url_for('release_doc', did=doc.id) if doc.kind == 'release' else url_for('agreement', sid=s.id), 'Open the ' ~ ('property release' if doc.covers_kind == 'property' else doc.kind), blank=true) }}{% endif %}
+      {% if paper_copy(doc.id) %}{{ ui.button_link(url_for('paper_copy_file', did=doc.id), 'Signed copy') }}{% endif %}
       {{ ui.action(url_for('doc_save', did=doc.id), next_, {'cycle': '1', 'from': doc.status}, here ~ '#paperwork',
-                   confirm=('Mark this ' ~ doc.kind ~ ' not signed? It stays marked sent; mark it signed again once the new signed copy is back.') if doc.status == 'signed' else none) }}
+                   confirm=('Mark this ' ~ doc.kind ~ ' not signed? It stays marked sent; mark it signed again once the new signed copy is back.') if doc.status == 'signed' else ('Mark this ' ~ doc.kind ~ ' signed on paper?' ~ online_) if online_ and next_ == 'Mark signed' else none) }}
       {% for a_ in document_actions(doc) %}{{ ui.button_link(a_.href, a_.verb) }}{% endfor %}</div>
     <div class="ui-form-row">
       <form method="post" action="{{ url_for('doc_save', did=doc.id) }}" class="ui-action" data-ui-inplace><input type="hidden" name="back" value="{{ here }}#paperwork">
-        <label class="ui-check">Signed on <input type="date" name="signed_on" value="{{ doc.signed or '' }}" aria-label="{{ doc.kind|capitalize }} signed on" data-autosubmit class="ui-input-date"></label></form>
+        <label class="ui-check">Signed on <input type="date" name="signed_on" value="{{ doc.signed or '' }}" aria-label="{{ doc.kind|capitalize }} signed on" data-autosubmit class="ui-input-date"></label>{% if online_ %} <small class="ui-mute">A date here marks it signed on paper.{{ online_ }}</small>{% endif %}</form>
       <form method="post" action="{{ url_for('doc_save', did=doc.id) }}" class="ui-action" data-ui-inplace><input type="hidden" name="back" value="{{ here }}#paperwork">
-        <label class="ui-check">Paper kept <input name="note" value="{{ doc.note }}" placeholder="Where" aria-label="Where the paper {{ doc.kind }} is kept" data-autosubmit></label></form>
+        <label class="ui-check">Where the paper copy is <input name="note" value="{{ doc.note }}" placeholder="Where" aria-label="Where the paper {{ doc.kind }} is kept" data-autosubmit></label></form>
     </div>
-  </div>
+  </div>{% endif %}
   {% else %}<p class="ui-mute">No documents yet.</p>{% endfor %}
   <h3 class="ui-sub-title">Add a document</h3>
   <form method="post" action="{{ url_for('doc_add', sid=s.id) }}" class="ui-form-row" data-ui-inplace>
@@ -92,6 +103,10 @@
       <label><span>Signer (optional)</span><input name="signer" maxlength="200"></label>
     </div>
     <label class="ui-check"><input type="checkbox" name="covers_minor" value="1">They are a minor</label><button class="ui-btn ui-btn-quiet">Add document</button></form>
+  
+  <form method="post" action="{{ url_for('sdoc_new') }}" class="ui-form-row" id="new-studio-doc"><input type="hidden" name="sid" value="{{ s.id }}"><input type="hidden" name="back" value="{{ here }}#paperwork">
+    <label><span class="ui-label">Studio document</span><select name="kind">{% for group_, opts_ in new_doc_choices(s.id) %}<optgroup label="{{ group_ }}">{% for val_, lab_ in opts_ %}<option value="{{ val_ }}">{{ lab_ }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+    <button class="ui-btn ui-btn-quiet">Add the document</button></form>
   {% if plan_opts or s.plan_of %}<form method="post" action="{{ url_for('join_plan', sid=s.id) }}" class="ui-form-row" data-ui-inplace>
     <input type="hidden" name="back" value="{{ here }}#paperwork"><label class="ui-check" for="f-plan_of">One agreement with</label>
     <select id="f-plan_of" name="plan_of" class="ui-grow"><option value="">No other session (its own agreement)</option>{% for o_ in plan_opts %}<option value="{{ o_.id }}"{{ ' selected' if s.plan_of == o_.id }}>{{ o_.title or type_label[o_.type] }}{% if o_.shoot_date %}, {{ nice(o_.shoot_date) }}{% endif %}</option>{% endfor %}</select>
@@ -115,7 +130,7 @@
     {% elif free_ %}
     {% else %}{{ ui.money_total('Credit' if t.due < -0.005 else 'Balance', money(-t.due if t.due < -0.005 else t.due)) }}
       {% if t.due < -0.005 and not t.quoted %}{% call ui.money_row('', 'ui-money-sub') %}Paid before a quote{% endcall %}
-      {% elif t.due < -0.005 %}{% call ui.money_row('', 'ui-money-sub') %}Paid beyond the quote: to give back{% endcall %}
+      {% elif t.due < -0.005 %}{% call ui.money_row('', 'ui-money-sub') %}Paid more than the quote: to give back{% endcall %}
       {% elif t.refund_credit > 0.005 %}{% call ui.money_row('', 'ui-money-sub') %}{{ money(t.refund_credit) }} refunded, not owed again{% endcall %}{% endif %}{% endif %}
     {% call ui.money_row(money(t.profit)) %}Profit{% if t.miles and not t.rate %} <small>{{ ui.go(url_for('settings_view'), 'Set a mileage rate') }}</small>{% endif %}{% endcall %}
   {% endcall %}
@@ -127,7 +142,7 @@
   {% if not q_locked %}<form method="post" action="{{ url_for('money_add', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="what" value="line"><input type="hidden" name="once" value="{{ form_once() }}"><input type="hidden" name="back" value="{{ here }}#money">
     <input name="label" maxlength="200" placeholder="Line" aria-label="Quote line" required class="ui-grow"><input type="number" step="0.01" name="amount" placeholder="$" aria-label="Amount" required class="ui-input-money">
     <input type="hidden" name="taxable_shown" value="1"><label class="ui-check"><input type="checkbox" name="taxable" value="1" checked>taxed</label><button class="ui-btn ui-btn-quiet">Add line</button></form>
-  {% else %}<p class="ui-mute">Booked as agreed{{ help("To change it, use Replace the quote, under Details and history on the client page.") }}</p>{% endif %}
+  {% else %}<p class="ui-mute">Booked as agreed{{ help("To change it, press Replace the quote under Payments, More, on the client page.") }}</p>{% endif %}
 
   <h3 class="ui-sub-title">Payments</h3>
   {% call ui.money_table('Payments') %}{% for p in payments %}
@@ -135,7 +150,7 @@
     {% call ui.money_row(money(p.amount)) %}{% if p.voided %}<s>{% endif %}{{ nice(p.received) }} {% if p.corrects %}{{ correction_words('payments', p) }}{% else %}{{ 'tip back' if p.kind == 'tip' and p.amount < 0 else p.kind|dep }}, {{ p.note if p.method == 'other' and p.note else p.method }}{% if p.ref %} #{{ p.ref }}{% endif %}{% endif %}{% if p.voided %}</s> (void){% endif %}
       {% if shut_ %}{% if not p.voided %}{{ ui.opener('fix-p' ~ p.id, 'Correct') }}{% endif %}{% else %}<form method="post" action="{{ url_for('money_delete', what='payment', rid=p.id) }}" class="ui-action" data-ui-inplace><input type="hidden" name="set" value="{{ 'restore' if p.voided else 'void' }}"><input type="hidden" name="back" value="{{ here }}#money"><button class="ui-btn ui-btn-quiet ui-btn-small" title="{{ 'Restore this payment' if p.voided else 'Void this payment' }}" aria-label="{{ 'Restore' if p.voided else 'Void' }} {{ p.kind }} payment of {{ money(p.amount|abs) }}"{% if not p.voided %} data-confirm="Void this {{ money(p.amount|abs) }} {{ p.kind }}? It stays listed, struck through, and out of the totals; undo brings it back.{% if receipt_no %} Receipt {{ receipt_no }} was already issued for this session and stays as issued.{% endif %}"{% endif %}>{{ 'Undo void' if p.voided else 'Void' }}</button></form>{% endif %}{% endcall %}
   {% else %}{% call ui.money_row('') %}<span class="ui-mute">None</span>{% endcall %}{% endfor %}{% endcall %}
-  {% for p in payments if p.received and not p.voided and year_closed(p.received[:4]) %}{{ ui.correct_form('fix-p' ~ p.id, url_for('money_correct', what='payment', rid=p.id), here ~ '#money', p.received[:4] ~ ' ' ~ p.kind, money(p.amount|abs)) }}{% endfor %}
+  {% for p in payments if p.received and not p.voided and year_closed(p.received[:4]) %}{{ ui.correct_form('fix-p' ~ p.id, url_for('money_correct', what='payment', rid=p.id), here ~ '#money', p.received[:4] ~ ' ' ~ p.kind, stands_now('payment', p.id)) }}{% endfor %}
   <form method="post" action="{{ url_for('money_add', sid=s.id) }}" class="ui-form-row" data-ui-inplace{% if t.quoted > 0.005 %} data-balance="{{ '%.2f'|format(t.due) }}"{% endif %}><input type="hidden" name="what" value="payment"><input type="hidden" name="once" value="{{ form_once() }}"><input type="hidden" name="back" value="{{ here }}#money">
     {% set dep_now = s.stage in ('inquiry', 'quoted', 'booked') and t.deposit_short > 0.005 %}
     <input type="number" step="0.01" name="amount" placeholder="$" aria-label="Amount in dollars" required value="{{ '%.2f'|format(t.deposit_short if dep_now else t.due) if t.due > 0 }}" class="ui-input-money">
@@ -148,7 +163,7 @@
   {% call ui.money_table('Expenses and miles') %}{% for e in expenses %}
     {% call ui.money_row(money(e.amount) if e.amount else '') %}<span class="ui-money-name">{{ nice(e.date) }} {{ e.label }}{% if e.miles %}, {{ e.miles|round(1) }} mi{% endif %}{% set cw_ = correction_words('expenses', e) %}{% if cw_ %} <small class="ui-mute">{{ cw_ }}</small>{% endif %}</span>{% if year_closed(e.date[:4]) %}{{ ui.opener('fix-e' ~ e.id, 'Correct') }}{% else %}<form method="post" action="{{ url_for('money_delete', what='expense', rid=e.id) }}" class="ui-action" data-ui-inplace><input type="hidden" name="back" value="{{ here }}#money"><button class="ui-x" aria-label="Remove expense {{ e.label }}" title="Remove this expense">&times;</button></form>{% endif %}{% endcall %}
   {% else %}{% call ui.money_row('') %}<span class="ui-mute">None</span>{% endcall %}{% endfor %}{% endcall %}
-  {% for e in expenses if year_closed(e.date[:4]) %}{{ ui.correct_form('fix-e' ~ e.id, url_for('money_correct', what='expense', rid=e.id), here ~ '#money', e.date[:4] ~ ' expense ' ~ e.label, money(e.amount or 0), e.miles if e.miles else none) }}{% endfor %}
+  {% for e in expenses if year_closed(e.date[:4]) %}{{ ui.correct_form('fix-e' ~ e.id, url_for('money_correct', what='expense', rid=e.id), here ~ '#money', e.date[:4] ~ ' expense ' ~ e.label, stands_now('expense', e.id), e.miles) }}{% endfor %}
   <form method="post" action="{{ url_for('money_add', sid=s.id) }}" class="ui-form-row" data-ui-inplace><input type="hidden" name="what" value="expense"><input type="hidden" name="once" value="{{ form_once() }}"><input type="hidden" name="back" value="{{ here }}#money">
     <input name="label" maxlength="200" placeholder="What" aria-label="Expense" required class="ui-grow"><input type="number" step="0.1" name="miles" placeholder="Miles" aria-label="Miles" class="ui-input-short"><input type="number" step="0.01" name="amount" placeholder="$" aria-label="Amount" class="ui-input-money">
     <input type="hidden" name="date" value="{{ s.shoot_date or today.isoformat() }}"><input type="hidden" name="from_shoot" value="1"><button class="ui-btn ui-btn-quiet">Add expense</button></form>
@@ -162,7 +177,7 @@
   {% if gal_block %}{% import "_ui_photos.html" as ph with context %}
   {% call ph.fact_row(gal_next.what if gal_next else (('Gallery built ' if (gallery_made(s.id) if gallery_made is defined else true) else 'Gallery step marked done ') ~ nice(s.gallery_built) if s.gallery_built else 'Gallery: built from the edited photos you upload'), id='gallery-next') %}
     {% if gal_next %}{{ ui.step_action(gal_next, client_page ~ '#gallery', 'primary', menu=false) }}{% endif %}
-    {{ ui.go(client_page ~ '#gallery', 'Gallery block on the client page') }}{% endcall %}{% endif %}
+    {{ ui.go(client_page ~ '#gallery', 'Gallery block on the client page') }}{% endcall %}{% if gal_next and gal_next.detail %}<p class="ui-mute">{{ gal_next.detail }}</p>{% endif %}{% endif %}
   {% with clash_form='delivery' %}{% include "_edit_clash.html" %}{% endwith %}
   <form method="post" action="{{ url_for('session_delivery', sid=s.id) }}"><input type="hidden" name="seen" value="{{ edit_stamp('delivery', s.id) }}">{% if back_details_ %}<input type="hidden" name="back" value="{{ back_details_ }}">{% endif %}
   {% set gal_ = C.galleries_on() or s.gallery_built or s.letter_mailed or s.first_visit %}
@@ -176,16 +191,16 @@
     <label><span>First visit</span><input type="date" name="first_visit" value="{{ s.first_visit or '' }}" data-autosubmit class="ui-input-date"></label>
     {% endif %}
     {% set dm_ = C.delivery_method(s.type, s.delivery_method) %}
-    <label><span>How the files go</span><select name="delivery_method" id="f-delivery_method" data-autosubmit title="How the files reach the client: the agreement says this">{% for k_, v_ in C.DELIVERY_METHODS.items() %}<option value="{{ k_ }}"{{ ' selected' if k_ == dm_ }}>{{ v_[0] }}</option>{% endfor %}</select></label>
+    <label><span>How the files are delivered</span><select name="delivery_method" id="f-delivery_method" data-autosubmit title="How the files reach the client: the agreement says this">{% for k_, v_ in C.DELIVERY_METHODS.items() %}<option value="{{ k_ }}"{{ ' selected' if k_ == dm_ }}>{{ v_[0] }}</option>{% endfor %}</select></label>
     <label><span>Files delivered on</span><input type="date" name="sd_shipped" value="{{ s.sd_shipped or '' }}" data-autosubmit class="ui-input-date"></label>
   </div>
   {% if expires %}{{ ui.fact('Gallery', ('Closed ' ~ nice(off_web.isoformat()) ~ ', off the web') if off_web else (('Closes ' if expires >= today else 'Closed ') ~ nice(expires.isoformat()))) }}<p>
-    {% if restored %}<small class="ui-mute">Put back online for the days chosen then; the extension was for the first window.</small>{% else %}<label class="ui-check"><input type="checkbox" name="extension_used" value="1"{{ ' checked' if s.extension_used }} data-autosubmit>+{{ C.gallery_days(s.type) }} days</label>{% endif %}</p>{% endif %}
+    {% if restored %}<small class="ui-mute">You put this gallery back online for a set number of days. The one-time extension no longer applies.</small>{% else %}<label class="ui-check"><input type="checkbox" name="extension_used" value="1"{{ ' checked' if s.extension_used }} data-autosubmit>+{{ C.gallery_days(s.type) }} days</label>{% endif %}</p>{% endif %}
   <div class="ui-form-grid">
     <label><span>Client's portfolio suggestions</span><input name="favorites" value="{{ s.favorites }}"></label>
     <label><span>Don't show{{ help("Photos the client asked you not to show.") }}</span><input name="veto" value="{{ s.veto }}"></label>
   </div>
-  <p class="ui-mute">You choose up to {{ C.MARKETING_PICKS }} photos for your portfolio. The client may suggest favorites, and you never show a photo they asked you not to.</p>
+  <p class="ui-mute">You choose up to {{ C.MARKETING_PICKS }} photos for your portfolio. The client may suggest favorites, and you never show a photo they asked you not to. Tell the client which photo before you first show it.</p>
   
   {% if not s.delivery %}{% set cwfix_ = gallery_cw_fixed(s.id) %}
   <div class="ui-form-row"><span class="ui-label">Gallery passphrase</span><span id="f-gallery_codeword-shown">{{ ('"' ~ s.gallery_codeword ~ '"') if s.gallery_codeword else 'Made when the gallery is built' }}</span></div>
@@ -211,7 +226,7 @@
   <div id="offsite-backups">
   {% if offsite_on %}{{ ui.fact('Off-site backups', 'Kept out: its photos stay on your studio\'s own server') }}
   <p class="ui-mute">{{ offsite_trade }} {{ offsite_db_note }}</p>
-  <div class="ui-btnrow">{{ ui.action(url_for('session_offsite', sid=s.id), 'Let its photos go to off-site backups', {'keep_home': '0'}, here ~ '#sealed-file', 'quiet', inplace=false) }}</div>
+  <div class="ui-btnrow">{{ ui.action(url_for('session_offsite', sid=s.id), 'Include its photos in off-site backups', {'keep_home': '0'}, here ~ '#sealed-file', 'quiet', inplace=false) }}</div>
   {% else %}<p class="ui-mute">{{ offsite_trade }} Off by default.</p>
   <div class="ui-btnrow">{{ ui.action(url_for('session_offsite', sid=s.id), 'Keep this session out of off-site backups', {'keep_home': '1'}, here ~ '#sealed-file', 'quiet', inplace=false, confirm='Keep this session\'s photos out of off-site backups? A fire, a theft or a failed disk at home could then lose them for good.') }}</div>{% endif %}
   </div>
@@ -232,9 +247,9 @@
     {% if s.stage != 'lost' %}{{ ui.action(url_for('session_stage', sid=s.id), 'Mark lost', dict(stage='lost'), client_page, 'quiet', inplace=false, confirm='Mark this session as lost? It can be reopened.') }}{% endif %}
     
     {% if s.archived %}{{ ui.action(url_for('session_unarchive', sid=s.id), 'Unarchive session', {}, here, 'quiet', inplace=false) }}
-    {% elif official %}<form method="post" action="{{ url_for('session_delete', sid=s.id) }}" class="ui-action" data-confirm="Archive this session? It has {{ official|join(', ') }}, so it is kept, not deleted: its documents stay read-only and findable by number, and its History stays. It leaves the client page's list and Today. Unarchive brings it back in one click."><button class="ui-btn ui-btn-quiet">Archive session</button></form>
+    {% elif official %}<form method="post" action="{{ url_for('session_delete', sid=s.id) }}" class="ui-action" data-confirm="Archive this session? It has {{ official|join(', ') }}, so it is kept, not deleted: its documents stay read-only and findable by number, and its History stays. It leaves the client page's list and your Today page. Unarchive brings it back in one click."><button class="ui-btn ui-btn-quiet">Archive session</button></form>
     <p class="ui-mute" id="why-archive">Archive, not delete: it has {{ official|join(', ') }}.</p>
-    {% else %}<form method="post" action="{{ url_for('session_delete', sid=s.id) }}" class="ui-action" data-confirm="Delete this session? This goes: {{ destroys|join(', ') }}. One line without its name stays in History.{% if expenses %} Its expenses stay in your year's totals, as overhead.{% endif %} For {{ recent_days }} days you can bring it all back from Recently deleted on the client details page; after that its photos are destroyed.{% if issued_docs %} Issued {{ 'documents' if issued_docs|length > 1 else 'document' }} {{ issued_docs|join(', ') }} {{ 'keep their numbers' if issued_docs|length > 1 else 'keeps its number' }}, never used again.{% endif %}"><button class="ui-btn ui-btn-quiet">Delete session</button></form>{% endif %}
+    {% else %}<form method="post" action="{{ url_for('session_delete', sid=s.id) }}" class="ui-action" data-confirm="Delete this session? This will be deleted: {{ destroys|join(', ') }}. One entry without its name stays in History.{% if expenses %} Its expenses stay in your year's totals, as overhead.{% endif %} For {{ recent_days }} days you can bring it all back from Recently deleted on the client details page; after that its photos are destroyed.{% if issued_docs %} Issued {{ 'documents' if issued_docs|length > 1 else 'document' }} {{ issued_docs|join(', ') }} {{ 'keep their numbers' if issued_docs|length > 1 else 'keeps its number' }}, never used again.{% endif %}"><button class="ui-btn ui-btn-quiet">Delete session</button></form>{% endif %}
   </div>
 {% endcall %}
 </div>

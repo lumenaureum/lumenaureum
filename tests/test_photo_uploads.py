@@ -47,8 +47,8 @@ def leaked(mark, roots, since):
                     pass
     return hits
 
-def upload(c, sid, name, data, kind="raw", piece=None):
-    st = c.get(f"/session/{sid}/photos/status?kind={kind}&size={len(data)}", headers={"X-File-Name": name}, environ_base=E).get_json()
+def upload(c, sid, name, data, kind="raw", piece=None, fid=""):
+    st = c.get(f"/session/{sid}/photos/status?kind={kind}&size={len(data)}&id={fid}", headers={"X-File-Name": name}, environ_base=E).get_json()
     at, piece = st["received"], piece or st["piece"]
     while at < len(data):
         r = c.post(f"/session/{sid}/photos/upload?kind={kind}&size={len(data)}&offset={at}", data=data[at:at + piece],
@@ -82,7 +82,7 @@ def test_upload_is_sealed_resumes_and_downloads_back(env):
     r = c.post(f"/session/{sid}/photos/upload?kind=raw&size={len(data)}&offset=0", data=data[:100],
                headers={"X-File-Name": "IMG_0001.NEF", "Content-Type": "application/octet-stream"}, environ_base=E)
     assert r.status_code == 409 and r.get_json()["received"] == 1 << 20
-    assert upload(c, sid, "IMG_0001.NEF", data, piece=(1 << 20) + 777) == len(data)
+    assert upload(c, sid, "IMG_0001.NEF", data, piece=(1 << 20) + 777, fid=row["id"]) == len(data)
     assert not leaked(mark, roots, since)
     con = A.connect()
     row = con.execute("SELECT * FROM photo_files WHERE session_id=?", (sid,)).fetchone()

@@ -3,6 +3,7 @@ import os
 import sys
 
 import pytest
+from latens_arca import absoluta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -11,17 +12,15 @@ from helpers import fresh_modules, signed_in_client
 import helpers_arca as H
 
 def test_the_choices_and_the_default():
-    import arca
-    assert arca.ARCA_WORDS == 10 and arca.ARCA_WORD_CHOICES == (10, 12, 14)
-    assert len(arca.new_passphrase().split(" ")) == 10
+    assert absoluta.WORDS == 10 and absoluta.WORD_CHOICES == (10, 12, 14)
+    assert len(absoluta.new_passphrase().split(" ")) == 10
 
 @pytest.mark.parametrize("n", [10, 12, 14])
 def test_each_length_makes_that_many_listed_words(n):
-    import arca
     from plugins import gallery as G
     seen = set()
     for _ in range(10):
-        w = arca.new_passphrase(n)
+        w = absoluta.new_passphrase(n)
         parts = w.split(" ")
         assert len(parts) == n and all(p in G.CODEWORD_SET for p in parts) and G.norm_codeword(w) == w
         seen.add(w)
@@ -29,9 +28,8 @@ def test_each_length_makes_that_many_listed_words(n):
 
 @pytest.mark.parametrize("bad", [0, 5, 7, 9, 11, 13, 15, 20, -10, "10", 10.0, True, None])
 def test_any_other_length_is_refused_when_making_one(bad):
-    import arca
     with pytest.raises(ValueError):
-        arca.new_passphrase(bad)
+        absoluta.new_passphrase(bad)
 
 @pytest.mark.parametrize("stored,want", [(None, 10), ("", 10), ("10", 10), ("12", 12), (" 14 ", 14), ("8", 10),
                                          ("9", 10), ("11", 10), ("16", 10), ("ten", 10), ("12; drop", 10)])
@@ -98,7 +96,6 @@ def test_the_setting_saves_refuses_and_is_fixed_per_session(studio):
 
 def test_a_fourteen_word_letter_and_file(studio, tmp_path, monkeypatch):
 
-    import arca
     from plugins.letters import word_lines
     A, c = studio
     monkeypatch.setattr(A, "html_pdf", lambda html, name: html)
@@ -115,7 +112,7 @@ def test_a_fourteen_word_letter_and_file(studio, tmp_path, monkeypatch):
     assert "<br>".join(lines) in letter
     r = c.post(f"/session/{sid}/sealed-file/{row['set_id']}/download", data={"separate": "1", "part": "1"},
                environ_base=H.E)
-    assert arca.open_arca(r.get_data(), w.upper())[1] == [b for _, b in shots]
+    assert absoluta.open(r.get_data(), w.upper())[1] == [b for _, b in shots]
     assert [len(x.split(" ")) for x in word_lines(" ".join(["w"] * 12))] == [4, 4, 4]
     assert [len(x.split(" ")) for x in word_lines(" ".join(["w"] * 10))] == [5, 5]
 

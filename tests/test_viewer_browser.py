@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 import pytest
+from latens_arca import linkfiles
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -62,7 +63,7 @@ class Host:
             name = name.split("=", 1)[1]
         if name.startswith("picks.php"):
             self.files["draft.las" if "kind=draft" in name else "picks.las"] = posted_envelope(req.post_data_buffer)
-            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "1.9.0"})
+            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "2.0.0"})
         if name == "seen.php":
             return route.fulfill(status=204, body=b"")
         if name in self.files:
@@ -238,9 +239,8 @@ class Swapped(Host):
 
 def test_a_stale_proofs_page_never_claims_to_send_picks(gallery, browser):
     folder, key = gallery[0], gallery[1]
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from plugins import gallery as G
-    blob = G.seal(AESGCM(G.key_bytes(key)), b'{"v":1,"title":"Newer","items":[],"picks":{},"dl":1,"zips":[]}', "manifest.bin")
+    blob = linkfiles.seal_file(G.key_bytes(key), "manifest.bin", b'{"v":1,"title":"Newer","items":[],"picks":{},"dl":1,"zips":[]}')
     host = Swapped(folder, blob)
     ctx, page = open_page(browser, host, key)
     pick_retouch(page, 1, "brighter")
@@ -279,5 +279,72 @@ def test_a_200_from_a_server_without_php_is_never_sent(gallery, browser, body, c
     page.wait_for_function("document.body.innerText.includes(\"Couldn't send. Please tell your photographer.\")")
     assert host.posts >= 1
     assert not page.locator("#sent").inner_text().startswith("Sent.")
+    ctx.close()
+
+def test_the_big_photos_pick_badge_never_covers_close(gallery, browser):
+
+    folder, key = gallery[0], gallery[1]
+    ctx, page = open_page(browser, Host(folder), key, phone=True)
+    page.locator(".cell").nth(0).tap()
+    page.wait_for_selector("#lb.open")
+    page.locator("#pr").tap()
+    page.wait_for_function("document.querySelector('#bigtag').children.length > 0 && !document.querySelector('#bigtag').hidden")
+    corner = """() => { const b = document.querySelector('#lb img.on') || document.querySelector('#lb img'), r = b.getBoundingClientRect();
+      const k = Math.min(r.width / b.naturalWidth, r.height / b.naturalHeight), w = b.naturalWidth * k, h = b.naturalHeight * k;
+      const c = document.querySelector('#close').getBoundingClientRect();
+      const top = r.top + (r.height - h) / 2 + 10, right = r.left + (r.width + w) / 2 - 10;
+      return top < c.bottom && right > c.left; }"""
+    reached = False
+    for h in range(420, 700, 6):
+        page.set_viewport_size({"width": 600, "height": h})
+        page.wait_for_timeout(50)
+        if page.evaluate(corner):
+            reached = True
+            break
+    assert reached, "no screen size put the photo's corner under Close"
+    page.wait_for_timeout(100)
+    tag, close = page.locator("#bigtag").bounding_box(), page.locator("#close").bounding_box()
+    apart = (tag["x"] + tag["width"] <= close["x"] or close["x"] + close["width"] <= tag["x"]
+             or tag["y"] + tag["height"] <= close["y"] or close["y"] + close["height"] <= tag["y"])
+    assert apart, (tag, close)
+    ctx.close()
+
+def test_picks_that_could_not_be_sent_say_so_and_are_kept(gallery, browser):
+
+    folder, key = gallery[0], gallery[1]
+    host = Host(folder)
+    ctx, page = open_page(browser, host, key)
+    pick_retouch(page, 0, "brighter")
+    off = [True]
+    ctx.route(lambda u: "picks.php" in u, lambda route: route.abort() if off[0] else host.handle(route))
+    page.locator("#send").click()
+    page.locator("#sent", has_text="Your picks weren't sent. Check your connection and press Send again.").wait_for()
+    assert "Not sent yet" in page.locator("#trayn").inner_text() and page.url.startswith(BASE)
+    off[0] = False
+    page.locator("#send").click()
+    page.locator("#sent", has_text="Sent. Thank you!").wait_for()
+    assert "picks.las" in host.files
+    ctx.close()
+
+@pytest.mark.parametrize("status, view", [(410, "photo"), (410, "grid"), (404, "grid")])
+def test_a_page_left_open_until_the_gallery_closed_says_so(gallery, browser, status, view):
+    folder, key = gallery[0], gallery[1]
+    host, closed = Host(folder), []
+
+    def gate(route):
+        if closed and route.request.url.split("#")[0] != BASE:
+            body = b'{"contact": "studio@example.com"}' if status == 410 else b""
+            return route.fulfill(status=status, body=body, headers={"content-type": "application/json"})
+        return host.handle(route)
+    ctx, page = open_page(browser, host, key)
+    ctx.route("https://gallery.test/**", gate)
+    closed.append(1)
+    if view == "photo":
+        page.locator(".cell").nth(3).click()
+    else:
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+    page.locator("#msg", has_text="This gallery has gone dark.").wait_for(timeout=16000)
+    assert not page.locator("#lb.open").count() and not page.locator("#tray.on").count()
+    assert status != 410 or "studio@example.com" in page.locator("#msg").inner_text()
     ctx.close()
 

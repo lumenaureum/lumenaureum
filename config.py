@@ -18,7 +18,7 @@ PORTRAIT_FLOW = {
                ("auto", "releases_signed"), ("do", "Send session details", -7), ("do", "Confirm time and place", -1)],
     "shot": [("do", "Back up photos", 0), ("do", "Cull", 3), ("do", "Edit", 10),
              ("auto", "gallery_built"), ("do", "Send invoice", 10), ("auto", "balance_paid"), ("auto", "letter_mailed")],
-    "delivered": [("auto", "first_visit"), ("auto", "favorites"), ("do", "Send retouched photos", 28), ("auto", "sd_shipped")],
+    "delivered": [("auto", "first_visit"), ("auto", "favorites"), ("do", "Send retouched photos", None), ("auto", "sd_shipped")],
 }
 EVENT_FLOW = {
 
@@ -70,6 +70,11 @@ EVENT_RIGHTS_ORGANIZER = {"organizer": ("When the balance is paid in full, I tra
                                         " that license. The organizer also gives me permission, which continues after the transfer,"
                                         " to keep copies to fulfill families' orders and to show photos as the portfolio section says.")}
 
+ORGANIZER_USE_RELEASE = " The organizer may use event photos in its newsletter and on its website, without names."
+ORGANIZER_USE_RELEASE_PEOPLE = (" I agree that the organizer may use {whose} photos, with {whose} name and role, in its"
+                                " directory, on its website, and in its press and marketing.")
+ORGANIZER_USE = " The organizer shows photos of people only as their releases allow."
+
 EVENT_RIGHTS_PEOPLE = {"families": ("I keep the copyright in the event photos. Each person photographed receives a permanent"
                                     " personal license to their own photos: to print, share, and post them, not to sell them."
                                     " The organizer receives a license to use each person's photos, with their name and role,"
@@ -113,6 +118,9 @@ AUTO_KEYS = ("logged", "intake_done", "quote_built", "date_set", "agreement_sign
 STEP_STAGES = ("inquiry", "quoted", "booked", "shot", "delivered")
 
 DEFAULT_WEAR = "clothes, hair and grooming"
+
+HOME_TYPES = set()
+HOME_WEAR = "Have the home show-ready: lights on, counters clear, cars out of the driveway, pets away"
 DEFAULT_POLICY = dict(free_reschedule=True, notice_hours=48, late_minutes=30, outfits=True, wear=DEFAULT_WEAR,
                       delivery="as full-resolution digital files, with an online gallery",
                       weather="we reschedule at no charge",
@@ -196,6 +204,10 @@ def days_words(n):
         return words[n // 365] + (" year" if n == 365 else " years")
     return f"{n} days" if n != 1 else "1 day"
 
+def link_alone(stype):
+
+    return any(t.get("link_alone") is True for t in TYPES if t.get("key") == stype)
+
 def gallery_days(stype=None):
 
     if stype:
@@ -207,18 +219,48 @@ def gallery_days(stype=None):
             return min(v, 3650)
     return GALLERY_DAYS
 
-def delivery_days(stype=None):
+DAY_UNITS = {"business": "business days (Monday to Friday)", "calendar": "calendar days"}
+
+def delivery_promise(stype=None, event=False):
 
     if stype:
+        p_ = POLICY[stype]
         try:
-            v = int(POLICY[stype].get("delivery_days") or 0)
+            v = int(p_.get("delivery_days") or 0)
         except (TypeError, ValueError):
             v = 0
         if v > 0:
-            return min(v, 365)
-        if TYPE_KIND.get(stype) == "event":
-            return EVENT_DELIVERY_DAYS
-    return DELIVERY_DAYS
+            return min(v, 365), "business" if p_.get("delivery_unit") == "business" else "calendar"
+        if event or TYPE_KIND.get(stype) == "event":
+            return EVENT_DELIVERY_DAYS, EVENT_DELIVERY_UNIT
+    return DELIVERY_DAYS, DELIVERY_UNIT
+
+def delivery_days(stype=None):
+
+    return delivery_promise(stype)[0]
+
+def promise_words(n, unit, full=False):
+
+    if unit != "business":
+        return days_words(n)
+    return f"{n} business day{'' if n == 1 else 's'}" + (" (Monday to Friday)" if full else "")
+
+def delivery_words(stype=None, event=False, full=False):
+    return promise_words(*delivery_promise(stype, event), full)
+
+def days_after(day, n, unit="calendar"):
+
+    from datetime import timedelta
+    if unit != "business":
+        return day + timedelta(days=n)
+    weeks, left = divmod(n, 5)
+    if left == 0 and n:
+        weeks, left = weeks - 1, 5
+    day += timedelta(weeks=weeks)
+    while left:
+        day += timedelta(days=1)
+        left -= day.weekday() < 5
+    return day
 
 DOC_LABELS = {"portrait": "Portrait session", "senior": "Senior portrait session", "family": "Family session",
               "wedding": "Wedding", "sports": "Sports portrait session", "newborn": "Newborn session",
@@ -239,13 +281,29 @@ galleries_on = lambda: True
 def wear_text(stype=None):
 
     w = ((POLICY[stype].get("wear") if stype else "") or DEFAULT_WEAR).strip().rstrip(".")
+    if stype and home_type(stype) and w == DEFAULT_WEAR:
+        return HOME_WEAR
     return w
+
+def home_type(stype):
+
+    return stype in HOME_TYPES
+
+def wear_sentence(stype=None):
+
+    return wear_text(stype) + "." if stype and home_type(stype) else "You plan the look: " + wear_text(stype) + "."
 
 DELIVERY_METHODS = {"sd": ("SD card", "on an SD card"), "usb": ("USB drive", "on a USB drive"),
                     "disc": ("CD or DVD", "on a CD or DVD"),
                     "card": ("Sealed card (SD or USB)", "on a sealed SD card or USB drive you open on a computer"),
                     "link": ("Download link", "through a download link I send you")}
 DELIVERY_CHOICES = [(k_, v_[0]) for k_, v_ in DELIVERY_METHODS.items()]
+
+MEDIA_FEE, MEDIA_LABEL = "_media", "Storage media"
+
+def media_name(method):
+
+    return "" if method == "link" else DELIVERY_METHODS[method][0].split(" (")[0]
 
 DEPOSIT_WORD_MAX = 30
 deposit_word = lambda: "deposit"
@@ -284,6 +342,26 @@ def is_place(stype):
 
     return bool(stype) and TYPE_KIND.get(stype) == "property" and stype not in PRODUCT_TYPES and stype not in INDOOR_TYPES
 
+def booked_for_another(type_):
+
+    return type_ in SUBJECT_TYPES and (type_ in GRAD_TYPES or type_ in BABY_TYPES or type_ in ANIMAL_TYPES)
+
+MEDIA_WORDS = (("usb", r"\b(?:USB|(?:thumb|flash) drive)"), ("sd", r"\bSD card"), ("disc", r"\b(?:CD|DVD|disc)s?\b"))
+
+def delivery_default(stype):
+
+    d = (POLICY[stype].get("delivery_method") or "") if stype else ""
+    if d in DELIVERY_METHODS:
+        return d
+    words = (POLICY[stype].get("delivery") or "") if stype else ""
+    return next((k for k, pat in MEDIA_WORDS if re.search(pat, words, re.I)), "link")
+
+def delivery_to_store(stype, posted):
+
+    if posted not in DELIVERY_METHODS:
+        return None
+    return posted if POLICY[stype].get("delivery_method") in DELIVERY_METHODS or posted != delivery_default(stype) else None
+
 def delivery_method(stype, chosen=None):
 
     if chosen in DELIVERY_METHODS:
@@ -318,7 +396,8 @@ def delivery_text(stype, method=None, gallery=None):
         out += m.group(0) if m.group(0).startswith(",") else ", " + m.group(0).strip()
     return out
 
-_PORTRAIT_INTAKE = [("who", "Who is coming"), ("interests", "Interests"), ("looks", "Looks wanted"),
+WHO_IS_COMING = ("who", "Who is coming")
+_PORTRAIT_INTAKE = [("interests", "Interests"), ("looks", "Looks wanted"),
                     ("outfits", "Number of outfits"), ("must", "Must-have shots"), ("avoid", "Anything to avoid"),
                     ("props", "Pets or props")]
 KINDS = {
@@ -338,6 +417,7 @@ _ADDONS = [
     {"key": "extra_loc", "label": "Additional location", "amount": 50, "unit": "each"},
     {"key": "retouch", "label": "Additional retouching, per image", "amount": 20, "unit": "each"},
     {"key": "rush", "label": "Rush editing (within 3 days)", "amount": 100, "unit": "flat"},
+    {"key": "_media", "label": "Storage media", "amount": 25, "unit": "flat"},
     {"key": "travel", "label": "Travel beyond the free miles, per mile each way", "amount": 0, "unit": "mile", "passthrough": True},
 ]
 PRESETS = {
@@ -347,7 +427,7 @@ PRESETS = {
                                                  intake=[["school", "School and grad year"]])],
                     fees=[{"key": "senior", "label": "Senior session (1.5 hr)", "amount": 350, "unit": "flat", "minutes": 90, "type": "senior"},
                           {"key": "senior_ext", "label": "Senior session, extended (2.5 hr)", "amount": 500, "unit": "flat", "minutes": 150, "type": "senior"}]),
-    "families": dict(label="Families", types=[dict(key="family", label="Family", kind="portrait", minutes=60)],
+    "families": dict(label="Family", types=[dict(key="family", label="Family", kind="portrait", minutes=60)],
                      fees=[{"key": "family", "label": "Family session (1 hr)", "amount": 300, "unit": "flat", "minutes": 60, "type": "family"},
                            {"key": "mini", "label": "Mini session (30 min)", "amount": 150, "unit": "flat", "minutes": 30, "type": "family"}]),
     "weddings": dict(label="Weddings", types=[dict(key="wedding", label="Weddings", kind="portrait", minutes=480,
@@ -356,7 +436,7 @@ PRESETS = {
                                                               ["guests", "Guest count"], ["who", "Family groups for the formal photos"],
                                                               ["must", "Must-have shots"], ["avoid", "Anything to avoid"]],
                                                    policy=dict(free_reschedule=False, notice_hours=0, late_minutes=0, outfits=False,
-                                                               delivery_days=60,
+                                                               delivery_days=40, delivery_unit="business",
                                                                weather="we shoot as planned, rain or shine, and I bring what's needed"))],
                      fees=[{"key": "wedding", "label": "Wedding day (8 hr)", "amount": 2800, "unit": "flat", "minutes": 480, "type": "wedding"}]),
     "sports": dict(label="Sports", types=[dict(key="sports", label="Sports", kind="portrait", minutes=45, grad=True,
@@ -396,8 +476,9 @@ PRESETS = {
                                                                weather="we shoot as planned, rain or shine, and I bring what's needed"))],
                    fees=[{"key": "event", "label": "Event coverage, per hour (2 hr minimum)", "amount": 175, "unit": "hour", "min": 2, "type": "event"}]),
     "realestate": dict(label="Real estate", types=[dict(key="realestate", label="Real estate", kind="property", minutes=90,
+                                                        home=True,
                                                         policy=dict(free_reschedule=True, notice_hours=24, late_minutes=0, outfits=False,
-                                                        delivery="as full-resolution files, sized for listings and the web",
+                                                        delivery="as full-resolution files", delivery_days=1, delivery_unit="business", wear=HOME_WEAR,
                                                         license_use="marketing this property, in print and online, for as long as it is marketed"))],
                        fees=[{"key": "re_small", "label": "Real estate, up to 2,500 sq ft", "amount": 175, "unit": "flat", "minutes": 75, "type": "realestate"},
                              {"key": "re_large", "label": "Real estate, over 2,500 sq ft", "amount": 275, "unit": "flat", "minutes": 120, "type": "realestate"}]),
@@ -432,6 +513,9 @@ def type_icon(stype):
     return TYPE_ICONS.get(stype) or KIND_ICONS.get(TYPE_KIND.get(stype)) or "photo_camera"
 BASIC_PRESETS = ("portraits", "families", "events")
 
+PRESET_DELIVERY = {"wedding": (40, "business"), "realestate": (1, "business")}
+PRESET_DELIVERY_BEFORE_2 = {"wedding": (60, "calendar"), "realestate": (1, "calendar")}
+
 def shipped_type(key):
 
     return next((t for pr in PRESETS.values() for t in pr["types"] if t["key"] == key), None)
@@ -465,7 +549,7 @@ def own_delivery_types():
         except (TypeError, ValueError):
             v = 0
         if v > 0 and t.get("kind") != "event":
-            out.append((t["label"], min(v, 365)))
+            out.append((t["label"], delivery_words(t["key"])))
     return out
 
 def preset_types(names):
@@ -485,12 +569,15 @@ class _ByType(dict):
 
 TYPES = preset_types(BASIC_PRESETS)
 
+RETOUCH_STEP, RETOUCH_STEP_WAS = ("do", "Send retouched photos", None), ("do", "Send retouched photos", 28)
+
 def type_steps_all(t):
 
     flow = {k: [tuple(st) for st in v] for k, v in KINDS[t["kind"]]["flow"].items()}
     for stage, steps in (t.get("steps") or {}).items():
         if stage in STEP_STAGES:
-            flow[stage] = [tuple(st) for st in steps]
+
+            flow[stage] = [st if st[:3] != RETOUCH_STEP_WAS else RETOUCH_STEP for st in (tuple(st_) for st_ in steps)]
     off = steps_off(t)
     return {stage: [(st, step_id(st) in off.get(stage, ())) for st in steps] for stage, steps in flow.items()}
 
@@ -512,7 +599,7 @@ def steps_off(t):
     return out
 
 GALLERY_STEP = ("auto", "gallery_built")
-GALLERY_STEP_WHY = "The Gallery panel needs this step."
+GALLERY_STEP_WHY = "Galleries need this step, so it can't be turned off."
 
 STEP_WARNINGS = {
     ("auto", "agreement_signed"): "Sessions of this type will move past Booked without a signed agreement.",
@@ -534,7 +621,7 @@ STEP_HELP = {
     ("auto", "releases_signed"): "Ticks itself once every release is signed. A session with no releases skips it.",
     ("auto", "gallery_built"): "Ticks itself once the encrypted online gallery is built.",
     ("auto", "letter_mailed"): ("Ticks itself when you mark the printed letter with the gallery's QR code as mailed."
-                                " Not needed once the client has opened the gallery."),
+                                " You can skip this once the client has opened the gallery."),
     ("auto", "balance_paid"): "Ticks itself once nothing is owed. Its due date follows your balance rule.",
     ("auto", "first_visit"): "Ticks itself the first time the client opens the gallery.",
     ("auto", "favorites"): ("Ticks itself once the client sends picks from the gallery: favorites, retouch picks, or"
@@ -546,8 +633,9 @@ STEP_HELP = {
     ("do", "Confirm time and place"): ("Can be ticked only once the session has a start time and a place. A reschedule"
                                        " opens it again."),
     ("do", "Send invoice"): "Ticks itself when you mark the invoice sent.",
-    ("do", "Send retouched photos"): "Can be ticked only once a retouched photo is in for every retouch pick.",
-    ("do", "Back up photos"): ("Upload the RAW files here. It clears once they are stored, or when you say you backed"
+    ("do", "Send retouched photos"): ("Can be ticked only once a retouched photo is in for every retouch pick. With no day set, it is"
+                                      " due your delivery time (Photos ready within) after the client's picks arrive."),
+    ("do", "Back up photos"): ("Upload the RAW files here. Ticks itself once they are stored, or when you say you backed"
                                " them up another way."),
     ("do", "Cull"): "Pick the keepers from the shoot. It clears by itself once the gallery is built.",
     ("do", "Edit"): "Upload the edited photos here. It clears by itself once the gallery is built.",
@@ -593,7 +681,7 @@ def stage_off_warning(stage):
 def type_questions(t):
 
     if t.get("questions"):
-        return [tuple(q) for q in t["questions"]]
+        return [tuple(q) for q in t["questions"] if tuple(q) != WHO_IS_COMING]
     return [tuple(q) for q in t.get("intake", [])] + KINDS[t["kind"]]["intake"]
 
 def with_family_money(flow):
@@ -647,6 +735,7 @@ def build_types():
     g["PORTFOLIO_DISCOUNT"] = {t["key"]: (("pct", t["portfolio_pct"]) if t.get("portfolio_pct") else
                                          ("amt", t["portfolio_amount"]) if t.get("portfolio_amount") else None) for t in types}
     g["PRODUCT_TYPES"] = {t["key"] for t in types if t.get("products")}
+    g["HOME_TYPES"] = {t["key"] for t in types if t.get("home") or (t.get("key") == "realestate" and t.get("kind") == "property")}
     g["BABY_TYPES"] = {t["key"] for t in types if t.get("baby")}
     g["INDOOR_TYPES"] = {t["key"] for t in types if t.get("indoors") or "indoors" in ((t.get("policy") or {}).get("weather") or "")}
     g["TYPE_MINUTES"] = _ByType({t["key"]: int(t.get("minutes") or 60) for t in types}, 60)
@@ -670,7 +759,8 @@ DEFAULT_FEES = preset_fees(BASIC_PRESETS)
 DISCOUNTS = [("", "No discount", 0), ("intro", "Introductory rate", 25), ("friends", "Friends and family", 20),
              ("nonprofit", "Nonprofit", 15)]
 QUOTE_TERM_DAYS = 14
-DELIVERY_DAYS = 14
+DELIVERY_DAYS, DELIVERY_UNIT = 15, "business"
+
 RESCHEDULE_FEE = 50
 RETOUCH_PICKS = 5
 
@@ -684,13 +774,13 @@ TRAVEL_FREE_MILES = 25
 
 BOOKING_BUFFER_MIN = 60
 PAYMENT_METHODS = ["cash", "check"]
-ADDON_FEES = ("extra_hour", "extra_person", "extra_loc", "retouch", "rush", "reschedule", "travel")
+ADDON_FEES = ("extra_hour", "extra_person", "extra_loc", "retouch", "rush", "reschedule", MEDIA_FEE, "travel")
 LOST_REASONS = ["Price", "Chose someone else", "Date didn't work", "No reply", "Canceled", "No-show", "Other"]
 
 NOT_BOOKED_REASONS = ["They went elsewhere", "Not a fit for me", "No answer", "Other"]
 
 CANCEL_REASONS = [("Canceled", "They canceled"), ("No-show", "No-show"), ("Date didn't work", "Date didn't work"), ("Other", "Other")]
-EVENT_DELIVERY_DAYS = 21
+EVENT_DELIVERY_DAYS, EVENT_DELIVERY_UNIT = 15, "business"
 BALANCE_NET_DAYS = 30
 BALANCE_BEFORE_DAYS = 14
 BEFORE_TYPES = ()
@@ -700,6 +790,16 @@ OFFERED_TYPES = tuple(SESSION_TYPES)
 
 def build_editing(stype=None, retouch=True):
 
+    if stype and home_type(stype):
+        return [
+            ("Editing (every delivered image)", [
+                "The best frames only, with color and exposure corrected and matched across the set.",
+                "Straight verticals, so walls and door frames stand upright.",
+                "Window views kept visible, not blown out to white.",
+            ]),
+            ("Not included", ["Removing or adding objects, virtual staging, composites, replacing skies, unless quoted."]),
+            ("More editing", ["At the per-image price on the price list. Anything heavier gets a quote first."]),
+        ]
     if stype and TYPE_KIND.get(stype) == "property":
         return [
             ("Editing (every delivered image)", [
@@ -742,11 +842,12 @@ def _or_list(words):
     words = [w for w in words if w]
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " or " + words[-1] if words else ""
 
-def portfolio_choice(n=None):
+def portfolio_choice(n=None, each="", old=False):
 
     n = MARKETING_PICKS if n is None else n
-    return (f"I may show up to {n} photo{'s' if n != 1 else ''} from your session in my portfolio, on my website, and on my"
+    return (f"I may show up to {n} photo{'s' if n != 1 else ''} {'of each ' + each if each else 'from your session'} in my portfolio, on my website, and on my"
             " business's social media accounts. I choose them; you are welcome to suggest favorites. Before I first show a photo,"
+            + ("" if old else " I will tell you which one, and") +
             " you may say no to it, and I will not show it. After that, if you ask me in writing to take a photo down, I will"
             " remove it from my portfolio, website, and social media within 14 days and will not post it again; I cannot recall"
             " copies already printed or posts others have shared.")
@@ -780,6 +881,11 @@ def payment_methods():
 def pay_details():
     return ""
 
+def rate_words(rate):
+
+    r_ = round(float(rate or 0), 6)
+    return f"${r_:.2f}" if abs(r_ - round(r_, 2)) < 1e-9 else "$" + f"{r_:.6f}".rstrip("0")
+
 def mileage_rate():
     return 0
 
@@ -787,12 +893,12 @@ def rights_text(stype):
     return ("I keep the copyright; you receive a license to use the photos, as the agreement describes."
             if stype in LICENSE_TYPES else "The photos are yours: the copyright transfers to you once the balance is paid.")
 
-def balance_text(stype, installments=None, doc="agreement"):
+def balance_text(stype, installments=None, doc="agreement", old=False):
 
     if stype in BEFORE_TYPES:
-        base = f"due {BALANCE_BEFORE_DAYS} days before the session"
+        base = f"due {BALANCE_BEFORE_DAYS} days before the session" + ("" if old else ", or when you sign if that is later")
     elif stype in NET_TERMS_TYPES:
-        base = f"due within {BALANCE_NET_DAYS} days of the invoice, which follows the session"
+        base = f"due within {BALANCE_NET_DAYS} days of the invoice" + (", which follows the session" if old else "")
     else:
         base = "due on delivery; your photos are released on payment"
     n_ = INSTALLMENTS.get(stype, 0) if installments is None else installments
@@ -803,12 +909,13 @@ def balance_text(stype, installments=None, doc="agreement"):
 def _notice(h):
     return f"{h // 24} days'" if h >= 72 and h % 24 == 0 else f"{h} hours'"
 
-def cancel_text(stype, free=False):
+def cancel_text(stype, free=False, old=False):
 
     p = POLICY[stype]
     no_dep = has_no_deposit(stype)
     txt = ("" if free else "If you cancel before the session, nothing is owed." if no_dep else
-           "The deposit reserves your date: I turn away other work to hold it. If you cancel, I keep the deposit for that reason.")
+           "The deposit reserves your date: I turn away other work to hold it. If you cancel, I keep the deposit for that reason"
+           + ("." if old else ", and within 14 days I refund anything else you have paid."))
     if p["free_reschedule"]:
         once = f"One free reschedule{' with ' + _notice(p['notice_hours']) + ' notice' if p['notice_hours'] else ''}"
         txt += (f" {once}. Illness on either side is always a free reschedule." if free else
@@ -827,7 +934,7 @@ def has_no_deposit(stype):
         return not EVENT_DEPOSIT_PCT
     return (TYPE_KIND.get(stype) == "property" and not has_deposit_step(stype)) or not DEPOSIT_AMOUNT
 
-def late_text(stype, free=False):
+def late_text(stype, free=False, old=False):
 
     m = POLICY[stype]["late_minutes"]
     if not m:
@@ -836,12 +943,12 @@ def late_text(stype, free=False):
         return (f"The session starts and ends at the booked times. If you arrive {m} or more minutes late, or do not come,"
                 " it counts as a missed session, and a new date needs a new booking.")
     keep = ("I may bill for the time I held and any costs I paid, up to half of the price" if has_no_deposit(stype)
-            else "I keep the deposit")
+            else "I keep the deposit" if old else "I keep the deposit, and within 14 days I refund anything else you have paid")
     return (f"The session starts and ends at the booked times. If you arrive {m} or more minutes late, or do not come, it"
             f" counts as a missed session: {keep}, and a new date needs a new booking"
             + ("." if has_no_deposit(stype) else " and a new deposit."))
 
-def build_terms(stype=None, business=""):
+def build_terms(stype=None, business="", old=False):
     types = [stype] if stype else list(SESSION_TYPES)
     kinds = {TYPE_KIND.get(t) for t in types}
     label = lambda ts: _or_list([SESSION_TYPES.get(t, t) for t in ts]).replace(" or ", " and ")
@@ -861,8 +968,21 @@ def build_terms(stype=None, business=""):
                    if EVENT_DEPOSIT_PCT else "No deposit.")
     else:
         booking = f"A {_money(DEPOSIT_AMOUNT)} deposit holds your date" + (f" ({EVENT_DEPOSIT_PCT}% for events)." if "event" in kinds else ".")
+    if not stype and not old:
+
+        own_ = {}
+        for t in types:
+            r_ = DEPOSIT_RULE.get(t)
+            if r_:
+                own_.setdefault(("no deposit" if not r_[1] else f"a deposit of {r_[1]}% of the price" if r_[0] == "pct"
+                                 else f"a {_money(r_[1])} deposit"), []).append(t)
+        if own_:
+            rest_ = [t for t in types if not DEPOSIT_RULE.get(t)]
+            bits_ = [f"{label(ts)}: {txt}{'' if txt == 'no deposit' else ' holds your date'}."
+                     for txt, ts in own_.items()]
+            booking = (booking + " " if rest_ else "") + " ".join(bits_)
     if stype:
-        booking += f" The balance is {balance_text(stype)}."
+        booking += f" The balance is {balance_text(stype, old=old)}."
     else:
         before = [t for t in types if t in BEFORE_TYPES]
         net = [t for t in types if t in NET_TERMS_TYPES and t not in BEFORE_TYPES]
@@ -878,8 +998,11 @@ def build_terms(stype=None, business=""):
     if kinds <= {"property"}:
         out.append(("What I provide", "Photography of what we agreed on, at the place and time we agreed on."))
     elif outfits:
+
+        not_ = [] if old else [t for t in types if not POLICY[t]["outfits"] and TYPE_KIND.get(t) != "property"]
         out.append(("What I provide", "Photography at the places we agree on. You plan the look: "
-                                      f"{wear_text(stype)}, and any props."))
+                                      f"{wear_text(stype)}, and any props"
+                    + (f", except {label(not_)}: we plan the look together." if not_ else ".")))
     else:
         out.append(("What I provide", "Photography at the places and times we agree on."))
     lic = [t for t in types if t in LICENSE_TYPES]
@@ -894,36 +1017,55 @@ def build_terms(stype=None, business=""):
     for head, text_of in (("Cancellation", cancel_text), ("Running late", late_text)):
         groups = {}
         for t in types:
-            if text_of(t):
-                groups.setdefault(text_of(t), []).append(t)
+            if text_of(t, old=old):
+                groups.setdefault(text_of(t, old=old), []).append(t)
         for txt, ts in groups.items():
             out.append((f"{head}: {label(ts)}" if len(groups) > 1 or len(ts) < len(types) else head, txt))
     if stype:
-        days = delivery_days(stype)
-        out.append(("Delivery", f"Your photos are ready within {days} days of the session, {delivery_text(stype)}."))
-    else:
-        out.append(("Delivery", f"Your photos are ready within {DELIVERY_DAYS} days of the session"
+        out.append(("Delivery", f"Your photos are ready within {delivery_words(stype, full=True)} of the session, {delivery_text(stype, delivery_default(stype))}."))
+    elif old:
+        out.append(("Delivery", f"Your photos are ready within {delivery_words(full=True)} of the session"
                                 + (f" ({EVENT_DELIVERY_DAYS} for events)." if "event" in kinds else ".")))
+    else:
+
+        by_days = {}
+        for t in types:
+            by_days.setdefault(delivery_promise(t), []).append(t)
+        if len(by_days) <= 1:
+            n_ = next(iter(by_days), delivery_promise())
+            out.append(("Delivery", f"Your photos are ready within {promise_words(*n_, full=True)} of the session."))
+        else:
+            main_ = max(by_days, key=lambda n_: (len(by_days[n_]), n_ == delivery_promise()))
+            rest_ = " ".join(f"{label(ts)}: {promise_words(*n_)}." for n_, ts in by_days.items() if n_ != main_)
+            out.append(("Delivery", f"Your photos are ready within {promise_words(*main_, full=True)} of the session. {rest_}"))
     try:
         rate_ = float(mileage_rate() or 0)
     except (TypeError, ValueError):
         rate_ = 0
-    out.append(("Travel and permits", f"Travel is free within {TRAVEL_FREE_MILES} miles, then "
-                                      + (f"${rate_:.2f} a mile" if rate_ > 0 else "the mileage rate on your quote") + ", "
-                                      "each way. Location permits, parking and venue fees are charged at cost."))
+    out.append(("Travel and permits", f"Travel is free within {TRAVEL_FREE_MILES} miles"
+                                      + (f", then {f'${rate_:.2f}' if old else rate_words(rate_)} a mile, each way. " if rate_ > 0 else
+                                         ", then the mileage rate on your quote, each way. " if old else
+                                         " each way. For a longer trip, I tell you the cost before you book. ") + "Location permits, parking and venue fees are charged at cost."))
     return [(dw(h_), dw(t_)) for h_, t_ in out]
 
 TERMS = build_terms()
 
 RULE_KEYS = ("DEPOSIT_AMOUNT", "EVENT_DEPOSIT_PCT", "BALANCE_NET_DAYS", "NET_TERMS_TYPES", "LICENSE_TYPES",
-             "RESCHEDULE_FEE", "PAYMENT_METHODS", "DELIVERY_DAYS", "EVENT_DELIVERY_DAYS", "GALLERY_DAYS",
+             "RESCHEDULE_FEE", "PAYMENT_METHODS", "DELIVERY_DAYS", "DELIVERY_UNIT", "EVENT_DELIVERY_DAYS", "EVENT_DELIVERY_UNIT",
+             "GALLERY_DAYS",
              "GALLERY_UNOPENED_DAYS", "RETOUCH_PICKS", "MARKETING_PICKS", "EXTRA_PERSON_FEE", "RETOUCH_FEE",
              "TRAVEL_FREE_MILES", "OFFERED_TYPES", "TYPES", "DISCOUNTS", "BALANCE_BEFORE_DAYS", "BEFORE_TYPES",
              "OFFER_RETOUCH")
 _DEFAULTS = {}
 
-def apply(rules):
+def apply(rules, kept=None):
 
+    rules = {**(kept or {}), **(rules or {})}
+    for n_, u_ in (("DELIVERY_DAYS", "DELIVERY_UNIT"), ("EVENT_DELIVERY_DAYS", "EVENT_DELIVERY_UNIT")):
+        if n_ in rules and u_ not in rules:
+            rules[u_] = "calendar"
+    for k_, (n_, unit_) in (PRESET_DELIVERY_BEFORE_2 if kept else PRESET_DELIVERY).items():
+        shipped_type(k_)["policy"].update(delivery_days=n_, delivery_unit=unit_)
     g = globals()
     if not _DEFAULTS:
         _DEFAULTS.update({k: g[k] for k in RULE_KEYS if k in g})

@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -48,7 +49,7 @@ def _page_file(version):
 
 def _script(version, name):
     if version == "current":
-        return ROOT / snapshot_compat.SCRIPTS[name]
+        return Path(os.environ["LATENS_ARCA_ASSETS"], name) if name == "sealed.php" else ROOT / snapshot_compat.SCRIPTS[name]
     return snapshot_compat.resolve("scripts", version) / name
 
 def test_the_matrix_is_well_formed_and_every_kept_set_is_whole():
@@ -69,7 +70,6 @@ def test_the_matrix_is_well_formed_and_every_kept_set_is_whole():
 @pytest.fixture(scope="module")
 def gallery(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("compat")
-    import os
     os.environ["CRM_GALLERY_ROOT"] = str(tmp / "galleries")
     fresh_modules()
     from PIL import Image

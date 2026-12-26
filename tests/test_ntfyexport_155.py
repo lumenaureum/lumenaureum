@@ -101,7 +101,7 @@ def test_every_notice_shows_before_the_service_is_set_up_switched_off_with_the_r
     import re
     page = _page(c)
     kinds = page.split('id="notice-kinds"', 1)[1].split("</section>", 1)[0]
-    assert "These can be ticked once the notice service above is saved." in kinds
+    assert "These can be ticked once phone notices are set up above." in kinds
     for label in KINDS:
         m = re.search(r'<input type="checkbox"( checked)? disabled>' + re.escape(label), kinds)
         assert m, label
@@ -123,22 +123,21 @@ def test_the_menu_and_subtitle_name_every_notice_not_only_the_locked_one(env):
     reg = R.page("notifications")
     assert "inbox" in reg["sub"] and "backups" in reg["sub"] and "inbox" in reg["what"]
     assert "something new in the inbox" in page
-    assert "phone notices: locked studio, inbox, backups, galleries" in c.get("/settings", environ_base=E).get_data(as_text=True)
+    assert "locked studio, inbox, backups, galleries" in c.get("/settings", environ_base=E).get_data(as_text=True)
 
 def test_no_paragraph_repeats_the_bubble_and_the_labels_are_plain(env):
     A, c = env
     page = _page(c)
     sec = page.split('id="notice"', 1)[1].split("</section>", 1)[0]
     assert 'class="sui-tip"' not in sec and "Optional. A message to your phone" not in sec
-    for plain in ("Notice service address", "Your private channel name", "Password for the service (optional)"):
+    for plain in ("ntfy server address", "Topic (a name nobody could guess)", "Access token (optional)"):
         assert plain in sec, plain
-    for jargon in (">ntfy server<", ">Topic<", ">Access token"):
-        assert jargon not in sec, jargon
-
+    for old in ("Notice service", "notice service", "channel name", "Password for"):
+        assert old not in sec, old
     assert "The ntfy topic" in sec and "An ntfy access token" in sec and "The address of your ntfy server" in sec
     _set_ntfy(A, "https://ntfy.example.com")
     card = _page(c).split('id="conn-ntfy"', 1)[1].split("</section>", 1)[0]
-    assert "<b>Notice service</b>" in card and "<dt>Channel name</dt>" in card and "<dt>Topic</dt>" not in card
+    assert "<b>Phone notices</b>" in card and "<dt>Topic</dt>" in card and "<dt>Access token</dt>" in card
 
 def test_the_setup_form_says_unsaved_changes_with_discard(env):
     A, c = env

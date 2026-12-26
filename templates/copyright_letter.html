@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@page { size: Letter; margin: 0.85in 1in 0.8in; }
+body { margin: 0; font: 11.5pt/15.5pt "Times New Roman", Times, serif; color: #000; }
+.head { font: bold 10pt Helvetica, Arial, sans-serif; }
+h1 { font: bold 22pt "Times New Roman", Times, serif; margin: 10pt 0 6pt; padding-bottom: 6pt; border-bottom: 0.6pt solid #000; }
+table { border-collapse: collapse; margin: 6pt 0 10pt; } td { padding: 2pt 0; vertical-align: top; }
+td.k { width: 1.4in; font: 9.5pt Helvetica, Arial, sans-serif; color: #595959; text-transform: uppercase; padding-top: 3pt; }
+h2 { font: bold 10.5pt/14pt Helvetica, Arial, sans-serif; margin: 10pt 0 3pt; } p { margin: 0; }
+.sig { display: flex; gap: 0.6in; margin-top: 40pt; } .sig div { flex: 1; display: flex; gap: 0.15in; }
+.sig span { white-space: nowrap; border-top: 0.6pt solid #000; padding-top: 3pt; font: 8.5pt Helvetica, Arial, sans-serif; color: #595959; text-transform: uppercase; }
+.sig span.l { flex: 1; } .sig span.d { width: 0.85in; }
+.draftline { font: bold 9pt Helvetica, Arial, sans-serif; color: #8a5a6b; border: 1pt dashed #b86f86; padding: 4pt 8pt; margin-bottom: 10pt; }
+</style>{% if screen %}{% include "_letter_screen.html" %}{% endif %}</head><body>
+{% if screen %}{% from "_sdoc_bar.html" import sdoc_bar with context %}{{ sdoc_bar(v, send, waiting, edit_url) }}{% endif %}{% if draft %}<div class="draftline"><b>SAMPLE wording, not yet reviewed by you.</b> Once signed, this may be binding on you and your client. Read every line and make it fit your business and where you work before you use it.</div>{% endif %}
+<div class="head">{{ head }}</div><h1>{{ title }}</h1>
+<table>{% for k, v in facts %}<tr><td class="k">{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</table>
+{% for h, t in sections %}<h2>{{ h }}</h2><p>{{ t }}</p>{% endfor %}
+<div class="sig">{% if sig %}<div><span class="l">{% if sig.name %}Signed for the studio by {{ sig.name }}{% else %}Photographer{% if photographer %}&nbsp; {{ photographer }}{% endif %}{% endif %}</span><span class="d">{{ sig.on or 'Date' }}</span></div>
+{% for contact in sig.contacts %}<div><span class="l">Client{% if contact %}&nbsp; {{ contact }}{% endif %}</span><span class="d">{{ sig.signed_on or 'Date' }}</span></div>{% endfor %}{% else %}<div><span class="l">Photographer{% if photographer %}&nbsp; {{ photographer }}{% endif %}</span><span class="d">Date</span></div>
+{% for contact in contacts or [''] %}<div><span class="l">Client{% if contact %}&nbsp; {{ contact }}{% endif %}</span><span class="d">Date</span></div>{% endfor %}{% endif %}</div>
+{% if screen %}<script src="{{ url_for('static', filename='ui.js', v=static_v('ui.js')) }}"></script>{% endif %}</body></html>
+

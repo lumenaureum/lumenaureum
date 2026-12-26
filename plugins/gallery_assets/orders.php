@@ -11,7 +11,7 @@
 // limits: 5 orders an hour and 10 waiting from one sender (not behind a proxy: shared=1), 100 files and 6.5 MB waiting
 // in all. Each order is kept as orders/<first 32 hex of its SHA-256>.las, so the same envelope sent again is kept once.
 // There is no read path: no order is ever listed or served from here (orders/ holds an empty index.html).
-header('X-Host-Scripts: 1.9.0');
+header('X-Host-Scripts: 2.0.0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); exit; }
@@ -30,8 +30,17 @@ function day_end($lim, $ts, $day) {             // as in gate.php: the exact ins
     if (isset($lim[$ts]) && ctype_digit((string)$lim[$ts])) { return (int)$lim[$ts]; }
     return isset($lim[$day]) ? strtotime($lim[$day] . 'T23:59:59Z') : false;
 }
+function visit_end($lim, $seen) {               // as in gate.php: whole days in the studio's time zone
+    $t = strtotime(trim($seen));
+    if ($t === false) { return false; }
+    $tz = isset($lim['tz']) ? @timezone_open((string)$lim['tz']) : false;
+    if ($tz === false) { return $t + 86400 * (int)$lim['days']; }
+    $day = date_create('@' . $t)->setTimezone($tz)->format('Y-m-d');
+    $next = gmdate('Y-m-d', strtotime($day . 'T00:00:00Z') + 86400 * ((int)$lim['days'] + 1));
+    return date_create($next . ' 00:00:00', $tz)->getTimestamp() - 1;
+}
 $seen = st('seen.txt');
-$end = $seen ? strtotime(trim($seen)) + 86400 * (int)$lim['days'] : day_end($lim, 'unopened_ts', 'unopened_until');
+$end = $seen ? visit_end($lim, $seen) : day_end($lim, 'unopened_ts', 'unopened_until');
 if (isset($lim['until']) || isset($lim['until_ts'])) { $end = day_end($lim, 'until_ts', 'until'); }
 $done = st('done.txt');
 if ($done !== false && ctype_digit(trim($done)) && (int)trim($done) < $end) { $end = (int)trim($done); }

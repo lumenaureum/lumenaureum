@@ -35,9 +35,9 @@ def b64u(b):
 
 def close_request(G, key, gen, gid=GID, inside_gen=None, purpose="close"):
 
-    import sealed
+    from latens_arca import signata
     body = dict(v=1, id=secrets.token_hex(16), at="2026-06-17T15:00:00.000Z", gen=inside_gen or gen)
-    return sealed.seal_link(purpose, gid, G.key_bytes(key), json.dumps(body).encode())
+    return signata.seal_link(purpose, gid, G.key_bytes(key), json.dumps(body).encode())
 
 def client_closes(host, G, key, gen, **kw):
 
@@ -250,9 +250,9 @@ def call(url, form=None, proof=None):
         return e.code, e.read(), dict(e.headers)
 
 def php_close(G, key, gen, gid=None, purpose="close", inside_gen=None):
-    import sealed
+    from latens_arca import signata
     body = dict(v=1, id=secrets.token_hex(16), at="2026-06-17T15:00:00.000Z", gen=inside_gen or gen)
-    return sealed.seal_link(purpose, gid or PHP_GID, G.key_bytes(key), json.dumps(body).encode())
+    return signata.seal_link(purpose, gid or PHP_GID, G.key_bytes(key), json.dumps(body).encode())
 
 LIMITS = "days=30\nunopened_until=2099-01-01\nproof=1\n"
 
@@ -354,12 +354,17 @@ class CloseHost:
             name = name.split("=", 1)[1]
             if self.closed:
                 return route.fulfill(status=410, body=b'{"closed":1}', headers={"content-type": "application/json"})
+            if "picks" in name and getattr(self, "picks", None):
+                return route.fulfill(status=200, body=self.picks, headers={"content-type": "application/octet-stream"})
+        if name.startswith("picks.php"):
+            d_ = parse_qs(req.post_data_buffer.decode())["d"][0]
+            self.picks = base64.urlsafe_b64decode(d_ + "=" * (-len(d_) % 4))
         if name == "close.php":
             f = parse_qs(req.post_data_buffer.decode())
             self.posted, self.closed = (f["d"][0], f["g"][0]), True
             return route.fulfill(status=204, body=b"")
-        if name.endswith(".php"):
-            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "1.9.0"})
+        if name.split("?")[0].endswith(".php"):
+            return route.fulfill(status=204, body=b"", headers={"X-Host-Scripts": "2.0.0"})
         p = self.folder / name
         if not p.is_file():
             return route.fulfill(status=404, body=b"")
@@ -390,7 +395,7 @@ def _open(chromium, host, key):
     return ctx, page
 
 def test_the_page_closes_the_gallery_after_asking(page_gallery, chromium):
-    import sealed
+    from latens_arca import signata
     folder, key = page_gallery
     from plugins import gallery as G
     gen = secrets.token_hex(8)
@@ -401,10 +406,15 @@ def test_the_page_closes_the_gallery_after_asking(page_gallery, chromium):
     page.locator(".cell").nth(0).click()
     page.locator("#pr").click()
     page.locator("#done").click()
+
+    page.wait_for_function("document.getElementById('closeg').hidden")
+    assert not page.locator("#closegb").is_visible()
+    page.locator("#send").click()
+    page.wait_for_function("!document.getElementById('closeg').hidden")
     page.locator("#closegb").click()
     assert page.locator("#closeask").is_visible()
     text = page.locator("#closeask").inner_text()
-    assert "Closing ends the link for everyone who has it." in text and "Your picks are not sent yet." in text
+    assert "Closing ends the link for everyone who has it." in text and "Your picks are not sent yet." not in text
     page.locator("#closekeep").click()
     assert not page.locator("#closeask").is_visible() and host.posted is None
     page.locator("#closegb").click()
@@ -413,9 +423,9 @@ def test_the_page_closes_the_gallery_after_asking(page_gallery, chromium):
     d, g = host.posted
     assert g == gen
     env = base64.urlsafe_b64decode(d + "=" * (-len(d) % 4))
-    body = json.loads(sealed.open_link("close", PAGE_GID, G.key_bytes(key), env))
+    body = json.loads(signata.open_link("close", PAGE_GID, G.key_bytes(key), env))
     assert body["v"] == 1 and body["gen"] == gen and re.fullmatch(r"[0-9a-f]{32}", body["id"])
-    assert len(env) <= sealed.PURPOSES["close"].max_len
+    assert len(env) <= signata.PURPOSES["close"].max_len
     ctx.close()
 
 def test_no_button_without_the_gates_generation(page_gallery, chromium):

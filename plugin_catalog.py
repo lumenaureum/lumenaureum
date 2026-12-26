@@ -5,15 +5,21 @@ from datetime import datetime, timedelta, timezone
 
 import plugin_install as P
 
-CATALOG_URLS = ("https://github.com/lumenaureum/plugins/releases/latest/download/catalog.json",
-                "https://lumenaureum.org/plugins/catalog.json")
+CATALOG_URLS = ("https://github.com/lumenaureum/plugins/releases/latest/download/catalog-2.json",
+                "https://lumenaureum.org/plugins/catalog-2.json")
+
+LIST_1_9_URLS = ("https://github.com/lumenaureum/plugins/releases/latest/download/catalog.json",
+                 "https://lumenaureum.org/plugins/catalog.json")
 MAX_LINKS = 3
 FORMAT = "lumenaureum-catalog/1"
+LIST = 2
+
 CONTEXT = b"lumenaureum-catalog"
 MAX_CATALOG = 512 * 1024
 MAX_ENTRIES = 200
 DEADLINE = 30
-SERIAL = "plugin_catalog_serial"
+SERIAL = "plugin_catalog_serial_2"
+
 LAST = "plugin_catalog_last"
 ISO_RE = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
 DEFAULT_DAYS = 365
@@ -72,6 +78,48 @@ def _store_ok(e):
               ("screenshots", lambda v: isinstance(v, list) and len(v) <= MAX_SHOTS and all(_picture_ok(x) for x in v))]
     return all(k not in e or ok(e[k]) for k, ok in checks)
 
+def _paid_ok(e, sellers):
+
+    import urllib.parse
+    sid, buy = e.get("seller"), e.get("buy")
+    s = next((x for x in sellers if isinstance(x, dict) and x.get("id") == sid), None)
+    if not (s and isinstance(buy, str) and len(buy) <= P.MAX_LINK and buy.isascii() and buy.isprintable()):
+        return False
+    try:
+        u = urllib.parse.urlsplit(buy)
+        port = u.port
+    except ValueError:
+        return False
+    return (u.scheme == "https" and (u.hostname or "") == s["host"] and port is None and not u.username
+            and not u.query and not u.fragment and "#" not in buy and "?" not in buy and u.path.startswith("/")
+            and "links" not in e and "sha256" not in e and ("price_cents" not in e or price_ok(e["price_cents"])))
+
+MAX_PRICE_CENTS = 100_000_000
+
+def price_ok(v):
+
+    return isinstance(v, int) and not isinstance(v, bool) and 0 < v <= MAX_PRICE_CENTS
+
+def price_words(e):
+
+    v = e.get("price_cents") if isinstance(e, dict) else None
+    if not price_ok(v):
+        return ""
+    d, c = divmod(v, 100)
+    return f"${d:,}" + (f".{c:02d}" if c else "")
+
+def buy_address(e, plugin_key):
+
+    import urllib.parse
+    return e["buy"] + "?" + urllib.parse.urlencode({"key": plugin_key})
+
+def paid(con, name):
+
+    c, _ = kept(con)
+    if not c:
+        return None
+    return next((e for e in c["plugins"] if e["name"] == name and e["price"] == "paid"), None)
+
 def parse(raw):
 
     if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_CATALOG:
@@ -80,7 +128,7 @@ def parse(raw):
         c = json.loads(bytes(raw).decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise Refused(NOT_LIST) from None
-    if not isinstance(c, dict) or c.get("format") != FORMAT:
+    if not isinstance(c, dict) or c.get("format") != FORMAT or c.get("list") != LIST or c["list"] is True:
         raise Refused(NOT_LIST)
     serial, sig = c.get("serial"), c.get("signature_mldsa87")
     if not (isinstance(serial, int) and not isinstance(serial, bool) and 1 <= serial < 2 ** 53):
@@ -90,6 +138,10 @@ def parse(raw):
     if "core" in c:
         import updates
         if not updates.core_ok(c["core"]):
+            raise Refused(NOT_LIST)
+    if "sellers" in c:
+        import sellers
+        if not sellers.list_ok(c["sellers"]):
             raise Refused(NOT_LIST)
     items = c.get("plugins")
     if not isinstance(items, list) or len(items) > MAX_ENTRIES:
@@ -102,12 +154,14 @@ def parse(raw):
         ok = (isinstance(name, str) and P.NAME_RE.fullmatch(name) and _text_ok(e.get("title"), 80)
               and _text_ok(e.get("about"), 400) and isinstance(e.get("version"), str)
               and P.VERSION_RE.fullmatch(e["version"]) and isinstance(e.get("min_app"), str)
-              and P.VERSION_RE.fullmatch(e["min_app"]) and isinstance(e.get("links"), list)
-              and 1 <= len(e["links"]) <= MAX_LINKS
-              and all(isinstance(u, str) and len(u) <= P.MAX_LINK and u.lower().startswith("https://")
-                      for u in e["links"])
-              and isinstance(e.get("sha256"), str) and P.SHA_RE.fullmatch(e["sha256"])
-              and isinstance(e.get("price"), str) and _store_ok(e))
+              and P.VERSION_RE.fullmatch(e["min_app"]) and isinstance(e.get("price"), str) and _store_ok(e))
+        if ok and e["price"] == "paid":
+            ok = _paid_ok(e, c.get("sellers") or [])
+        elif ok:
+            ok = (isinstance(e.get("links"), list) and 1 <= len(e["links"]) <= MAX_LINKS
+                  and all(isinstance(u, str) and len(u) <= P.MAX_LINK and u.lower().startswith("https://")
+                          for u in e["links"])
+                  and isinstance(e.get("sha256"), str) and P.SHA_RE.fullmatch(e["sha256"]))
         if not ok or name in seen:
             raise Refused(NOT_LIST)
         seen.add(name)
@@ -192,7 +246,8 @@ def kept(con):
     try:
         r = json.loads(_setting(con, LAST) or "null")
         c = r["catalog"]
-        c = check(json.dumps(c).encode(), con)
+
+        c = check(json.dumps(c, ensure_ascii=False, separators=(",", ":")).encode(), con)
         return c, r.get("checked", "")
     except (P.Refused, ValueError, KeyError, TypeError):
         return None, ""

@@ -31,7 +31,7 @@ def test_314_the_invoice_email_says_todays_due_line_and_the_invoice_stays_as_iss
     c.post(f"/session/{sid}/money", data={"what": "payment", "kind": "deposit", "amount": "100", "method": "check",
                                          "received": day(0), "once": "d1"}, environ_base=E)
     inv, mail = invoice_mail(c, sid)
-    assert "Paid so far: $100.00. Balance: $200.00." in mail
+    assert "Paid so far: $100.00. Balance: $225.00." in mail
     assert "deposit is due now" not in mail, mail
     assert "Due on delivery: your photos are released on payment." in mail
 

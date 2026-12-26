@@ -55,6 +55,42 @@ def _key(con, key_hex):
 _OPEN_CLOSE = threading.Lock()
 
 class _Connection(sqlite3.Connection):
+
+    undone = None
+
+    def _run(self, fn, *a):
+        was = self.in_transaction
+        try:
+            return fn(*a)
+        except sqlite3.Error as e:
+            if was and not self.in_transaction:
+                self.undone = e
+            raise
+
+    def execute(self, sql, *a):
+        if self.undone is not None and isinstance(sql, str):
+            word = sql.strip().rstrip(";").strip().upper()
+            if word in ("COMMIT", "END"):
+                return self.commit()
+            if word == "ROLLBACK":
+                return self.rollback()
+        return self._run(super().execute, sql, *a)
+
+    def executemany(self, *a):
+        return self._run(super().executemany, *a)
+
+    def executescript(self, *a):
+        return self._run(super().executescript, *a)
+
+    def commit(self):
+        if self.undone is not None:
+            raise type(self.undone)(*self.undone.args) from self.undone
+        self._run(super().commit)
+
+    def rollback(self):
+        super().rollback()
+        self.undone = None
+
     def close(self):
         with _OPEN_CLOSE:
             super().close()

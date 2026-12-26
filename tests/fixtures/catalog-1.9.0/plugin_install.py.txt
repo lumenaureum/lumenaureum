@@ -1,0 +1,809 @@
+"""Adding a Lumen Aureum plugin to a running studio (backlog 300), from a link or from a file. Only a plugin signed
+with Lumen Aureum's own plugin signing key is ever added or loaded: there is no other key, and no way to add one.
+
+Signatures: every package must carry an ML-DSA-87 signature (FIPS 204, the standardized post-quantum signature)
+that verifies against PLUGIN_SIGNING_KEY_MLDSA87. It is the only signature that counts. 1.8 also checked an optional
+Ed25519 signature beside it (for studios still on 1.7); from 1.8.3 that key is retired (backlog 348): a package that
+still carries the old "signature" field installs on its ML-DSA-87 signature alone, the field unread, and a package
+signed only with the old Ed25519 key is refused, as it was from 1.8.
+
+The package is a zip file: manifest.json and the plugin's files, laid out as in plugins/ (<name>.py, and optionally a
+<name>_assets/ folder and other data files beside it). "Add from a file" takes the package itself. "Add from a link"
+takes the address of a manifest.json served on its own, whose "package" field names the zip (an https address, or
+one relative to the manifest's); the manifest inside that zip, if any, is not read.
+
+A package can also arrive sealed to this one studio (both ways: a link straight to the sealed file, or the file
+itself): the zip, with its manifest inside, sealed in the LAS2 format (sealed.py, purpose "plugin", docs/sealed-format.md;
+LAS1 files sealed to the older P-256 key still open) to the studio key, the same key the studio page's form and print orders seal to. Its public half is shown in Settings,
+Plugins as the studio's plugin key, for a publisher to seal to. The studio opens it itself (never a browser), and
+only then runs every check a plain package gets: a file swapped or changed on the way fails the seal or the signature
+and never runs. Sealing keeps a private plugin unreadable on whatever host carries it; the signature is still what
+says it may run.
+
+The sealed plaintext is one JSON object: {"v": 1, "id": "<32 hex>", "package": "<base64 of the zip>", "pad": "<any
+number of 0>"}; "pad" only sets the file's size and is not read.
+
+manifest.json:
+  {"format": "lumenaureum-plugin/1", "name": "<name>", "version": "1.0.0", "min_app": "1.7.0",
+   "files": [{"path": "<name>.py", "size": 1234, "sha256": "<64 hex>"}, ...],
+   "package": "<name>-1.0.0.zip",                       (a link's manifest only; not signed: the files are)
+   "signature_mldsa87": "<base64 of the 4627-byte ML-DSA-87 signature>"}    (required from 1.8)
+  A "signature" field (the retired Ed25519 signature of 1.7 and 1.8) may still be there; it is not read.
+
+What is signed (signed_bytes), ASCII, each line ending in a newline:
+  lumenaureum-plugin/1
+  name <name>
+  version <version>
+  min_app <min_app>
+  files <files_digest>
+ML-DSA-87 is used with the context string "lumenaureum-plugin" (FIPS 204's domain separation).
+files_digest is the sha256 (hex) of one line per file, in path order: "<sha256 hex> <size> <path>\\n". Every field is
+limited to characters that can't break a line, so the bytes are never ambiguous, and JSON spacing plays no part.
+
+Withdrawn versions (backlog 385): plugin_withdrawn.json, shipped beside this file in the image, lists plugin versions
+Lumen Aureum withdrew (by name and version, or by the package's SHA-256). A withdrawn version is never added and never
+loaded at start; the owner is told to update it. The list only ever comes with an update of Lumen Aureum itself.
+
+Where an added plugin lives (from 1.8.3, backlog 366): only in the encrypted database, as the setting
+plugin_package_<name> (its manifest and package), so every backup carries it and a restore brings it back. Its code
+is never on disk in the clear. The studio starts locked, so added plugins wait for the unlock: then each package is checked
+again from the database's copy (checked: the signature, each file's size and hash, nothing more than it lists) and, if
+its switch (the setting plugin_on_<name>) is on, its code runs from the very bytes that were checked, in memory. An
+added plugin is off until the owner turns it on, and one that is off never runs at all. Its files that are not code
+are written at unlock to a folder only this process uses (unpack_files), so it can serve them as it would from
+plugins/. 1.8.2 and earlier kept a plain copy in plugins/ in the data folder; it goes at the first unlock
+(retire_folder).
+
+No Flask here: the routes are in app.py (Settings, Plugins)."""
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import stat
+import sys
+import threading
+import time
+import urllib.parse
+import zipfile
+from pathlib import Path
+
+# Lumen Aureum's plugin signing PUBLIC key. ML-DSA-87: the raw 2592-byte key, in base64; required for every plugin.
+# Empty means no plugin can be added or loaded: every plugin is refused until the key is set here. (The Ed25519 key
+# used beside it in 1.7 and 1.8 is retired: backlog 348.)
+PLUGIN_SIGNING_KEY_MLDSA87 = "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"
+MLDSA_CONTEXT = b"lumenaureum-plugin"
+
+FORMAT = "lumenaureum-plugin/1"
+NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
+VERSION_RE = re.compile(r"\d{1,6}(?:\.\d{1,6}){0,3}")
+PART_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+SHA_RE = re.compile(r"[0-9a-f]{64}")
+MAX_MANIFEST = 256 * 1024             # bytes
+MAX_PACKAGE = 16 * 1024 * 1024        # the zip, as downloaded or uploaded
+MAX_FILES = 400
+MAX_FILE = 16 * 1024 * 1024           # one file, unpacked
+MAX_TOTAL = 48 * 1024 * 1024          # every file, unpacked
+MAX_DEPTH = 8                         # folders deep
+MAX_LINK = 2000                       # characters in a link
+DEADLINE = 90                         # seconds for everything one link downloads
+MAX_REDIRECTS = 3
+LINK_PEER_OK = None                   # the check of each address a link connects to (None: calsend.not_this_machine)
+SETTING = "plugin_package_"           # + name: {"manifest": {...}, "package": base64 zip, "added": iso, "source": ...}
+USER_AGENT = "LumenAureum-plugins"
+
+NOT_PLUGIN = "That isn't a Lumen Aureum plugin, so nothing was added."
+NO_KEY = "Plugins can't be added yet: this version of Lumen Aureum has no key to check them with."
+UNSIGNED = "That plugin isn't signed, so it wasn't added. Only plugins signed by Lumen Aureum can be added."
+OLD_SIGNATURE = ("That plugin is signed only with Lumen Aureum's older key, which this version no longer accepts, so it "
+                 "wasn't added. Ask whoever made it for an updated package.")
+BAD_SIG = "That plugin's signature doesn't match Lumen Aureum's key, so it wasn't added."
+MISMATCH = "That plugin's files don't match what its signature covers, so it wasn't added."
+NOT_SAFE = ("That plugin holds something a plugin never may (a link, or a file outside its own folder), so it wasn't "
+            "added.")
+TOO_BIG = "That plugin is larger than a plugin can be, so it wasn't added."
+WITHDRAWN = ("Lumen Aureum withdrew {name} {version}, so it wasn't added. Add a newer version from Browse plugins, or "
+             "from a newer file.")
+NOT_LISTED = ("That plugin isn't the one the plugin list names, so it wasn't added. Browse plugins again, then add it "
+              "from the list.")
+WITHDRAWN_FILE = Path(__file__).resolve().with_name("plugin_withdrawn.json")
+
+
+class Refused(Exception):
+    """Shown to the owner as it is. short: the few words Settings, Plugins shows for a plugin that didn't load."""
+
+    def __init__(self, words, short=""):
+        super().__init__(words)
+        self.words = words
+        self.short = short or "it didn't pass its checks"
+
+
+# ---------------------------------------------------------------- the manifest, and what is signed
+
+def _vtuple(v):
+    return tuple(int(n) for n in v.split("."))
+
+
+def newer(a, b):
+    """True when version a is newer than version b ("1.10" is newer than "1.9"; "1.7" and "1.7.0" are the same)."""
+    ta, tb = _vtuple(a), _vtuple(b)
+    n = max(len(ta), len(tb))
+    return ta + (0,) * (n - len(ta)) > tb + (0,) * (n - len(tb))
+
+
+def app_version():
+    import about
+    return about.version()
+
+
+def _path_ok(p, name):
+    """A file's place in the package: a file beside <name>.py, or anything under <name>_assets/, by plain names only."""
+    if not isinstance(p, str) or not p or len(p) > 400:
+        return False
+    parts = p.split("/")
+    if len(parts) > MAX_DEPTH or not all(PART_RE.fullmatch(x) for x in parts):
+        return False
+    if len(parts) == 1:
+        return p != "manifest.json"
+    return parts[0] == f"{name}_assets"
+
+
+def parse_manifest(raw):
+    """The manifest from its bytes, every field checked for shape. Raises Refused."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_MANIFEST:
+        raise Refused(TOO_BIG if raw and len(raw) > MAX_MANIFEST else NOT_PLUGIN)
+    try:
+        m = json.loads(bytes(raw).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise Refused(NOT_PLUGIN) from None
+    if not isinstance(m, dict) or m.get("format") != FORMAT:
+        raise Refused(NOT_PLUGIN)
+    name, version, min_app = m.get("name"), m.get("version"), m.get("min_app")
+    if not (isinstance(name, str) and NAME_RE.fullmatch(name) and isinstance(version, str)
+            and VERSION_RE.fullmatch(version) and isinstance(min_app, str) and VERSION_RE.fullmatch(min_app)):
+        raise Refused(NOT_PLUGIN)
+    files = m.get("files")
+    if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
+        raise Refused(NOT_PLUGIN if not isinstance(files, list) or not files else TOO_BIG)
+    out, seen, total = [], set(), 0
+    for e in files:
+        if not isinstance(e, dict):
+            raise Refused(NOT_PLUGIN)
+        p, size, sha = e.get("path"), e.get("size"), e.get("sha256")
+        if not _path_ok(p, name):
+            raise Refused(NOT_SAFE)
+        if not (isinstance(size, int) and not isinstance(size, bool) and 0 <= size and isinstance(sha, str)
+                and SHA_RE.fullmatch(sha)):
+            raise Refused(NOT_PLUGIN)
+        if size > MAX_FILE:
+            raise Refused(TOO_BIG)
+        if p.lower() in seen:                    # two names one case-blind disk would make one file
+            raise Refused(NOT_SAFE)
+        seen.add(p.lower())
+        total += size
+        out.append(dict(path=p, size=size, sha256=sha))
+    if total > MAX_TOTAL:
+        raise Refused(TOO_BIG)
+    if f"{name}.py" not in {e["path"] for e in out}:
+        raise Refused(NOT_PLUGIN)
+    sig, pkg, sig_ml = m.get("signature", ""), m.get("package", ""), m.get("signature_mldsa87", "")
+    if not isinstance(sig, str) or not isinstance(pkg, str) or not isinstance(sig_ml, str) or len(pkg) > MAX_LINK \
+            or len(sig) > 200 or len(sig_ml) > 8000:
+        raise Refused(NOT_PLUGIN)
+    clean = dict(format=FORMAT, name=name, version=version, min_app=min_app,
+                 files=sorted(out, key=lambda e: e["path"]), signature=sig)
+    if sig_ml:
+        clean["signature_mldsa87"] = sig_ml
+    if pkg:
+        clean["package"] = pkg
+    return clean
+
+
+def files_digest(files):
+    """sha256 (hex) of "<sha256> <size> <path>\\n" per file, in path order."""
+    lines = "".join(f"{e['sha256']} {e['size']} {e['path']}\n" for e in sorted(files, key=lambda e: e["path"]))
+    return hashlib.sha256(lines.encode("ascii")).hexdigest()
+
+
+def signed_bytes(m):
+    """The exact bytes the signature covers."""
+    return (f"{FORMAT}\nname {m['name']}\nversion {m['version']}\nmin_app {m['min_app']}\n"
+            f"files {files_digest(m['files'])}\n").encode("ascii")
+
+
+def _b64(text):
+    return base64.b64decode(text, validate=True)
+
+
+def verify_signature(m):
+    """The manifest's ML-DSA-87 signature checks out against PLUGIN_SIGNING_KEY_MLDSA87, the only signature that
+    counts (an old Ed25519 "signature" beside it is not read). Raises Refused."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PublicKey
+    no_key = Refused(NO_KEY, "this version has no key to check plugins with")
+    bad = Refused(BAD_SIG, "its signature doesn't match Lumen Aureum's key")
+    try:
+        pub_ml = MLDSA87PublicKey.from_public_bytes(_b64(PLUGIN_SIGNING_KEY_MLDSA87)) if PLUGIN_SIGNING_KEY_MLDSA87 else None
+    except (ValueError, TypeError):
+        pub_ml = None
+    if pub_ml is None:
+        raise no_key
+    if not m.get("signature_mldsa87"):
+        if m.get("signature"):
+            raise Refused(OLD_SIGNATURE, "it is signed only with the older key: it needs an updated package")
+        raise Refused(UNSIGNED, "it isn't signed")
+    data = signed_bytes(m)
+    try:
+        pub_ml.verify(_b64(m["signature_mldsa87"]), data, MLDSA_CONTEXT)
+    except (ValueError, TypeError, InvalidSignature):
+        raise bad from None
+
+
+def sign_manifest(m, mldsa_key):
+    """For publishers' tools and tests: m (a manifest dict) with its ML-DSA-87 signature, checked before it is
+    returned (never hand out a bad one). Any old signature in m goes."""
+    m = dict(m)
+    m.pop("signature", None)
+    m.pop("signature_mldsa87", None)
+    data = signed_bytes(m)
+    m["signature_mldsa87"] = base64.b64encode(mldsa_key.sign(data, MLDSA_CONTEXT)).decode("ascii")
+    mldsa_key.public_key().verify(_b64(m["signature_mldsa87"]), data, MLDSA_CONTEXT)
+    return m
+
+
+def withdrawn_list():
+    """[dict(name, version or sha256)] from plugin_withdrawn.json; [] when it is missing or unreadable (nothing is
+    withdrawn then: the signature checks still hold)."""
+    try:
+        raw = json.loads(WITHDRAWN_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+    out = []
+    for e in (raw.get("withdrawn") if isinstance(raw, dict) else None) or []:
+        if not isinstance(e, dict) or not NAME_RE.fullmatch(str(e.get("name") or "")):
+            continue
+        v, sha = e.get("version"), e.get("sha256")
+        if isinstance(v, str) and VERSION_RE.fullmatch(v):
+            out.append(dict(name=e["name"], version=v))
+        elif isinstance(sha, str) and SHA_RE.fullmatch(sha):
+            out.append(dict(name=e["name"], sha256=sha))
+    return out
+
+
+def is_withdrawn(name, version=None, package=None):
+    """This plugin version (or this exact package, its bytes) is on Lumen Aureum's withdrawn list."""
+    sha = hashlib.sha256(package).hexdigest() if package is not None else None
+    for e in withdrawn_list():
+        if e["name"] != name:
+            continue
+        if "version" in e and version is not None and not newer(e["version"], version) and not newer(version, e["version"]):
+            return True
+        if "sha256" in e and sha is not None and e["sha256"] == sha:
+            return True
+    return False
+
+
+def check_withdrawn(m, package=None):
+    if is_withdrawn(m["name"], m["version"], package):
+        raise Refused(WITHDRAWN.format(name=m["name"], version=m["version"]),
+                      f"Lumen Aureum withdrew version {m['version']}: update it from Browse plugins")
+
+
+def check_fits(m, taken):
+    """The plugin may be added to this studio: its name is not another plugin's, this version is new enough, and it
+    is not withdrawn."""
+    check_withdrawn(m)
+    if m["name"] in taken:
+        raise Refused(f"A plugin named {m['name']} is already part of Lumen Aureum, so this one wasn't added.",
+                      "its name belongs to another plugin")
+    have = app_version()
+    if VERSION_RE.fullmatch(have or "") and newer(m["min_app"], have):
+        raise Refused(f"That plugin needs Lumen Aureum {m['min_app']} or newer, and this studio runs {have}. Update "
+                      "first, then add it again.", f"it needs Lumen Aureum {m['min_app']} or newer")
+
+
+def check_files(m, files):
+    """files ({path: bytes}) are exactly the manifest's, each with its size and hash."""
+    want = {e["path"]: e for e in m["files"]}
+    if set(files) != set(want):
+        raise Refused(MISMATCH, "its files changed since it was added")
+    for p, b in files.items():
+        if len(b) != want[p]["size"] or hashlib.sha256(b).hexdigest() != want[p]["sha256"]:
+            raise Refused(MISMATCH, "its files changed since it was added")
+
+
+# ---------------------------------------------------------------- the package (a zip)
+
+def _zip_name_ok(n):
+    if not n or len(n) > 400 or n.startswith("/") or "\\" in n or ":" in n.split("/")[0]:
+        return False
+    return all(x not in ("", ".", "..") for x in n.split("/"))
+
+
+def read_zip(data):
+    """(manifest bytes or None, {path: bytes}) from a package, read with every limit: its size, the number of files,
+    each file's and all files' unpacked size (read, never trusted from the zip's own list), no links, no encrypted or
+    odd entries, no path outside the package. Raises Refused."""
+    if len(data) > MAX_PACKAGE:
+        raise Refused(TOO_BIG)
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        infos = zf.infolist()
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, ValueError, OSError, EOFError):
+        raise Refused(NOT_PLUGIN) from None
+    if len(infos) > MAX_FILES * 2 + 1:
+        raise Refused(TOO_BIG)
+    files, total = {}, 0
+    for info in infos:
+        n = info.filename
+        mode = info.external_attr >> 16
+        if info.flag_bits & 0x1:
+            raise Refused(NOT_PLUGIN)                       # encrypted
+        if stat.S_ISLNK(mode) or (stat.S_IFMT(mode) and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))):
+            raise Refused(NOT_SAFE)
+        if n.endswith("/"):
+            if not _zip_name_ok(n[:-1]):
+                raise Refused(NOT_SAFE)
+            continue
+        if not _zip_name_ok(n) or n in files:
+            raise Refused(NOT_SAFE)
+        if len(files) >= MAX_FILES + 1 or info.file_size > MAX_FILE:
+            raise Refused(TOO_BIG)
+        try:
+            with zf.open(info) as fh:
+                b = fh.read(MAX_FILE + 1)
+        except (zipfile.BadZipFile, NotImplementedError, ValueError, OSError, EOFError, RuntimeError):
+            raise Refused(NOT_PLUGIN) from None
+        except Exception:  # noqa: BLE001 - zlib/bz2/lzma errors on a broken stream: not a plugin
+            raise Refused(NOT_PLUGIN) from None
+        total += len(b)
+        if len(b) > MAX_FILE or total > MAX_TOTAL:
+            raise Refused(TOO_BIG)
+        files[n] = b
+    return files.pop("manifest.json", None), files
+
+
+def verify_package(data, manifest=None, taken=()):
+    """(manifest, {path: bytes}) for a package that passes every check, against `manifest` (a link's, already parsed)
+    or the one inside it. Raises Refused."""
+    raw, files = read_zip(data)
+    if manifest is None:
+        if raw is None:
+            raise Refused(NOT_PLUGIN)
+        manifest = parse_manifest(raw)
+    verify_signature(manifest)
+    check_files(manifest, files)
+    check_fits(manifest, taken)
+    check_withdrawn(manifest, data)
+    return manifest, files
+
+
+# ---------------------------------------------------------------- a package sealed to this studio
+
+SEALED_PURPOSE = "plugin"
+SEALED_ELSEWHERE = ("That plugin file was sealed for another studio, so it wasn't added. It has to be sealed with this "
+                    "studio's plugin key, shown under Add a plugin.")
+SEALED_BAD = "That plugin file is damaged or was changed after it was sealed, so it wasn't added."
+
+
+def max_sealed():
+    import sealed
+    return sealed.PURPOSES[SEALED_PURPOSE].max_len
+
+
+def is_sealed(data):
+    """The bytes look like a sealed envelope (LAS, any version: an unknown one is refused when opened)."""
+    return bytes(data[:3]) == b"LAS"
+
+
+def _public_raw(k):
+    import studiokey
+    return studiokey.public_raw(k)
+
+
+def studio_pem(con, create=False):
+    """The studio key's private PEM (P-384, studiokey.CURRENT), or "" when this studio has none yet (create: make it
+    now, as the studio page and print orders do on first use)."""
+    import studiokey
+    return studiokey.current_pem(*studiokey.db_access(con), create=create)
+
+
+def studio_keys(con):
+    """{key ID: private key} for opening a sealed package: the studio key, the older P-256 one (a package sealed to
+    the plugin key a publisher saved before 1.8), and any earlier one still kept."""
+    import studiokey
+    return studiokey.opening_keys(studiokey.db_access(con)[0])
+
+
+def plugin_key(con, create=True):
+    """The studio's plugin key, as a publisher seals to it: the studio key's public half (the 97-byte P-384 point),
+    base64url without padding (130 characters). "" when there is no studio key (and create is False)."""
+    import studiokey
+    pem = studio_pem(con, create=create)
+    return studiokey.public_b64(pem) if pem else ""
+
+
+OLD_PLUGIN_KEY = ("That is a studio's plugin key from before Lumen Aureum 1.8, which nothing seals to any more. Copy the "
+                  "studio's current plugin key from Settings, Plugins.")
+
+
+def public_from_text(text):
+    """A plugin key as shown in Settings, Plugins (base64url, white space around it allowed) -> the 97 raw bytes of
+    the P-384 point. Raises ValueError (an older P-256 plugin key says so: OLD_PLUGIN_KEY)."""
+    t = (text or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{87}", t):
+        raise ValueError(OLD_PLUGIN_KEY)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{130}", t):
+        raise ValueError("not a plugin key")
+    raw = base64.urlsafe_b64decode(t + "==")
+    if len(raw) != 97 or raw[0] != 0x04:
+        raise ValueError("not a plugin key")
+    return raw
+
+
+def seal_package(public_raw, package, size=0):
+    """A package (the zip) sealed to a studio's plugin key (raw 97 bytes, P-384; LAS2): the envelope's bytes, `size` long when that
+    is more than it needs (padding inside the seal, so the size says nothing of the plugin). For publishers and tests;
+    the studio itself only opens."""
+    import sealed
+    package = bytes(package)
+    if not package or len(package) > MAX_PACKAGE:
+        raise ValueError("the package is empty or larger than a plugin can be")
+    head = json.dumps(dict(v=1, id=secrets.token_hex(16), package=base64.b64encode(package).decode("ascii")),
+                      separators=(",", ":"))[:-1] + ',"pad":"'
+    tail = '"}'
+    over = sealed.studio_overhead()                     # header, nonce, tag (mode 2)
+    pad = max(0, min(int(size or 0), max_sealed()) - over - len(head) - len(tail))
+    return sealed.seal_studio(SEALED_PURPOSE, bytes(public_raw), (head + "0" * pad + tail).encode("ascii"))
+
+
+def open_sealed(data, keys):
+    """The package (zip bytes) inside a sealed plugin file, opened with this studio's keys ({key ID: private key}).
+    Raises Refused: sealed for another studio, or damaged or changed."""
+    import sealed
+    if len(data) > max_sealed():
+        raise Refused(TOO_BIG)
+    try:
+        pt = sealed.open_studio(SEALED_PURPOSE, keys or {}, bytes(data))
+    except sealed.SealedError as e:
+        if e.code == "E_KID":
+            raise Refused(SEALED_ELSEWHERE, "it was sealed for another studio") from None
+        if e.code in ("E_VERSION", "E_PURPOSE", "E_MODE", "E_SCOPE"):
+            raise Refused(NOT_PLUGIN) from None
+        raise Refused(SEALED_BAD, "it was damaged or changed after it was sealed") from None
+    try:
+        body = json.loads(pt.decode("utf-8"))
+        ok = isinstance(body, dict) and body.get("v") == 1 and isinstance(body.get("id"), str) \
+            and re.fullmatch(r"[0-9a-f]{32}", body["id"]) and isinstance(body.get("package"), str)
+        package = base64.b64decode(body["package"], validate=True) if ok else b""
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        package = b""
+    if not package:
+        raise Refused(NOT_PLUGIN)
+    return package
+
+
+def verify_any(data, keys, taken=()):
+    """(manifest, package zip bytes, {path: bytes}) for a file as "Add from a file" takes it: a plain package or one
+    sealed to this studio. Raises Refused."""
+    if is_sealed(data):
+        data = open_sealed(data, keys)
+    m, files = verify_package(data, taken=taken)
+    return m, data, files
+
+
+# ---------------------------------------------------------------- from a link
+
+def _get(url, cap, deadline, what="The plugin", nothing="Nothing was added."):
+    """(final address, body) of one download: https only, through calsend.fetch (a timeout on each connect and read,
+    a size cap, the shared deadline), following at most MAX_REDIRECTS redirects, each to https only, to any host but
+    this machine and its network neighbors (LINK_PEER_OK). Raises Refused. what / nothing: the words a refusal starts
+    and ends with (the plugin list says its own)."""
+    import calsend
+    low = nothing[:1].lower() + nothing[1:].rstrip(".")
+    for _ in range(MAX_REDIRECTS + 1):
+        try:
+            st, hd, body = calsend.fetch("GET", url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"},
+                                         max_body=cap, deadline=deadline, too_big="it was larger than a plugin can be",
+                                         peer_ok=LINK_PEER_OK or calsend.not_this_machine)
+        except calsend.SendError as e:
+            raise Refused(f"{what} couldn't be downloaded: {e.words}. {nothing}") from None
+        except ValueError:                       # an address that can't be read (a bad port, say)
+            raise Refused(f"That {what.split(' ', 1)[-1]} link isn't a complete address. {nothing}") from None
+        if st in (301, 302, 303, 307, 308) and hd.get("location"):
+            try:
+                url = urllib.parse.urljoin(url, hd["location"])
+                https = urllib.parse.urlsplit(url).scheme.lower() == "https"
+            except ValueError:
+                https = False
+            if not https:
+                raise Refused(f"{what} link sent the studio to an address that isn't https://, so {low}.")
+            continue
+        if st != 200:                            # which error is never said: the answer is not a probe of the server
+            raise Refused(f"{what} couldn't be downloaded: the server answered with an error. {nothing}")
+        return url, body
+    raise Refused(f"{what} link sent the studio on to other addresses too many times, so {low}.")
+
+
+def link_for_history(url):
+    """What History keeps of a plugin link: scheme, host and path (never a query, a fragment, or a login in it)."""
+    try:
+        u = urllib.parse.urlsplit((url or "").strip())
+        host = u.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        port = f":{u.port}" if u.port else ""
+    except ValueError:
+        return "a link"
+    return f"{u.scheme.lower()}://{host}{port}{u.path}"[:300] if host else "a link"
+
+
+def from_link(url, taken=(), keys=None, listed=None):
+    """(manifest, package bytes, {path: bytes}) from a link to a manifest, or to a package sealed to this studio
+    (opened with keys, {key ID: private key}). A manifest's signature is checked before the package is fetched. One
+    overall deadline covers both downloads. listed: the plugin list's entry the link came from (plugin_catalog): the
+    manifest must name that plugin and version, and the package's SHA-256 must be the one the list gives. Raises
+    Refused."""
+    url = (url or "").strip()
+    try:
+        https = urllib.parse.urlsplit(url).scheme.lower() == "https"
+    except ValueError:
+        https = False
+    if len(url) > MAX_LINK or not https:
+        raise Refused("A plugin link must start with https://. Nothing was added.")
+    deadline = time.monotonic() + DEADLINE
+    final, raw = _get(url, max(MAX_MANIFEST, max_sealed()), deadline)
+    if is_sealed(raw):
+        if listed:
+            raise Refused(NOT_LISTED)                   # the list names plain packages only
+        return verify_any(raw, keys, taken)
+    m = parse_manifest(raw)
+    verify_signature(m)
+    if listed and (m["name"] != listed["name"] or m["version"] != listed["version"]):
+        raise Refused(NOT_LISTED)
+    check_fits(m, taken)
+    if not m.get("package"):
+        raise Refused(NOT_PLUGIN)
+    try:
+        purl = urllib.parse.urljoin(final, m["package"])
+        https = urllib.parse.urlsplit(purl).scheme.lower() == "https"
+    except ValueError:
+        https = False
+    if not https:
+        raise Refused("A plugin's package must be at an https:// address, so nothing was added.")
+    _final, data = _get(purl, MAX_PACKAGE, deadline)
+    if listed and hashlib.sha256(data).hexdigest() != listed["sha256"]:
+        raise Refused(NOT_LISTED)
+    m, files = verify_package(data, manifest=m, taken=taken)
+    return m, data, files
+
+
+# ---------------------------------------------------------------- where it is kept
+
+def home():
+    """<data folder>/plugins: where 1.8.2 and earlier kept a plain copy of each added plugin. Nothing is written there
+    any more; a folder left by an earlier version goes at the first unlock (retire_folder)."""
+    import db
+    return Path(db.DB_PATH).parent / "plugins"
+
+
+def record(m, data, source):
+    """The setting's value for an added plugin (kept in the encrypted database, so backups carry it)."""
+    from datetime import datetime
+    return json.dumps(dict(manifest=m, package=base64.b64encode(data).decode("ascii"),
+                           added=datetime.now().isoformat(timespec="seconds"), source=source))
+
+
+def stored(con):
+    """{name: dict(manifest, package bytes, added, source)} for every plugin the database records as added."""
+    out = {}
+    for k, v in con.execute("SELECT key, value FROM settings WHERE key LIKE 'plugin\\_package\\_%' ESCAPE '\\'"):
+        name = k[len(SETTING):]
+        try:
+            r = json.loads(v)
+            out[name] = dict(manifest=r["manifest"], package=base64.b64decode(r["package"]), added=r.get("added", ""),
+                             source=r.get("source", ""))
+        except (ValueError, KeyError, TypeError):
+            out[name] = dict(manifest=None, package=b"", added="", source="")
+    return out
+
+
+def switched_on(con, name):
+    """The plugin's switch, as the owner last set it in Settings, Plugins (off until turned on)."""
+    r = con.execute("SELECT value FROM settings WHERE key=?", (f"plugin_on_{name}",)).fetchone()
+    return bool(r) and r[0] == "1"
+
+
+def checked(con, taken=()):
+    """At unlock: ([dict(name, version, code, files, on)], [(name, short words)]) for every plugin the database records
+    as added. Each package is checked again from the database's copy, every time: the signature, exactly the files it
+    lists with each one's size and SHA-256, its name not another plugin's, and the app version it needs. Only the ones
+    that pass are in the first list, with the very bytes that were checked (code: <name>.py; files: every file)."""
+    good, bad = [], []
+    for name, r in sorted(stored(con).items()):
+        if not NAME_RE.fullmatch(name or ""):
+            continue
+        try:
+            m = parse_manifest(json.dumps(r["manifest"]).encode())
+            if m["name"] != name or not r["package"]:
+                raise Refused(MISMATCH, "its record in the studio is damaged: add it again")
+            m, files = verify_package(r["package"], manifest=m, taken=taken)
+        except Refused as e:
+            bad.append((name, e.short))
+            continue
+        except (TypeError, ValueError, RecursionError):
+            bad.append((name, "its record in the studio is damaged: add it again"))
+            continue
+        good.append(dict(name=name, version=m["version"], code=files[f"{name}.py"], files=files,
+                         on=switched_on(con, name)))
+    return good, bad
+
+
+# A plugin's own files, while it runs (backlog 366). Its code is never written anywhere: it runs from the checked bytes
+# in memory. Its other files (pictures, styles, browser scripts, data tables) are written at unlock to a folder only
+# this process uses, in memory where the system offers it (/dev/shm), and the plugin's __file__ points there, so a
+# plugin finds them beside it as it would in plugins/. The folder goes when the process ends, and one left by a process
+# that is gone is cleared at the next unlock.
+FILES_PREFIX = "lumenaureum-plugin-files-"
+_FILES_DIR = []
+_NO_SHM = []                                             # /dev/shm refused a write (full, say): the temp folder from then
+
+
+def _files_base():
+    shm = Path("/dev/shm")
+    if not _NO_SHM and shm.is_dir() and os.access(shm, os.W_OK | os.X_OK):
+        return shm
+    import tempfile
+    return Path(tempfile.gettempdir())
+
+
+def _clear_stale(base):
+    """Folders of this kind left by a process that is gone (a crash, a kill): never one of a process still running."""
+    try:
+        entries = os.listdir(base)
+    except OSError:
+        return
+    for n in entries:
+        if not n.startswith(FILES_PREFIX):
+            continue
+        try:
+            pid = int(n[len(FILES_PREFIX):].split("-")[0])
+            st_ = os.lstat(base / n)
+        except (ValueError, OSError):
+            continue
+        if st_.st_uid != os.getuid() or not stat.S_ISDIR(st_.st_mode) or pid == os.getpid():
+            continue
+        try:
+            os.kill(pid, 0)
+            continue                                     # still running: its folder is its own
+        except ProcessLookupError:
+            pass
+        except OSError:
+            continue
+        shutil.rmtree(base / n, ignore_errors=True)
+
+
+def files_dir():
+    """This process's folder for added plugins' files (owner only), made on first use."""
+    if _FILES_DIR and _FILES_DIR[0].is_dir():
+        return _FILES_DIR[0]
+    import atexit
+    import tempfile
+    base = _files_base()
+    _clear_stale(base)
+    d = Path(tempfile.mkdtemp(prefix=f"{FILES_PREFIX}{os.getpid()}-", dir=base))       # 0700
+    _FILES_DIR[:] = [d]
+    atexit.register(shutil.rmtree, d, True)
+    return d
+
+
+def is_code(path):
+    """A file of a plugin that is code the studio runs: never written out (a .py file, wherever it is)."""
+    return path.lower().endswith(".py")
+
+
+def unpack_files(name, files):
+    """Write a plugin's files that are not code (is_code) to its own folder in files_dir(), laid out as in the package,
+    and return where its <name>.py would be (its __file__; nothing is written there). Each file is written new, owner
+    only, never through a link. Where /dev/shm can't take them (it is small in a container), the system's temp folder
+    (a memory-backed /tmp in the example compose files) is used instead."""
+    try:
+        return _unpack(name, files)
+    except OSError:
+        if _NO_SHM or not str(files_dir()).startswith("/dev/shm/"):
+            raise
+        _gone(files_dir() / name)
+        _NO_SHM.append(True)
+        _FILES_DIR[:] = []
+        return _unpack(name, files)
+
+
+def _unpack(name, files):
+    folder = files_dir() / name
+    _gone(folder)
+    folder.mkdir(mode=0o700)
+    for rel, b in sorted(files.items()):
+        if is_code(rel) or not _path_ok(rel, name):
+            continue
+        t = folder / rel
+        t.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(b)
+    return folder / f"{name}.py"
+
+
+def _gone(p):
+    """Remove a folder (or a link in its place) without following links inside it."""
+    if p.is_symlink() or p.is_file():
+        p.unlink()
+    elif p.exists():
+        shutil.rmtree(p)
+
+
+def retire_folder(aside=None):
+    """The plain plugins/ folder of 1.8.2 and earlier goes (into `aside`, at a restore), now that added plugins run
+    from the database's copy. Only what that version made there is removed: a plugin's folder, or a leftover of an
+    interrupted write. Anything else stays, and so does the folder then. True when anything was removed."""
+    root = home()
+    if root.is_symlink() or not root.is_dir():
+        return False
+    if aside is not None:
+        os.replace(root, Path(aside) / "plugins")       # whole, with the rest of the data set aside
+        return True
+    changed = False
+    for entry in sorted(os.listdir(root)):
+        p_ = root / entry
+        if NAME_RE.fullmatch(entry) or entry.startswith((".new-", ".old-")):
+            if p_.is_dir() or p_.is_symlink():
+                _gone(p_)
+                changed = True
+    try:
+        root.rmdir()
+        changed = True
+    except OSError:
+        pass                                             # something not ours is in it: it stays
+    return changed
+
+
+def after_restore(key, aside=None):
+    """restore.apply, once the backup's files are in place: a plugins/ folder from an earlier version goes with the
+    data set aside. The plugins the restored database records run at the next sign-in, from its copy."""
+    retire_folder(aside)
+
+
+# ---------------------------------------------------------------- loading it: a graceful restart
+
+def can_restart():
+    """True when the studio can restart itself (restart_soon): it runs under gunicorn's master, outside the tests."""
+    if "gunicorn" not in sys.modules or os.environ.get("CRM_TESTING"):
+        return False
+    ppid = os.getppid()
+    try:
+        cmd = Path(f"/proc/{ppid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    return ppid > 0 and b"gunicorn" in cmd
+
+
+def restart_soon():
+    """Ask gunicorn for a graceful restart (SIGHUP to its master: a new worker starts, then the old one finishes what it
+    is doing and stops; the master itself never stops). True when asked; False where that isn't possible (no gunicorn
+    master as this process's parent, or tests): then the owner restarts the studio. Like any restart, it locks the
+    studio until the owner signs in again."""
+    if not can_restart():
+        return False
+    ppid = os.getppid()
+
+    def later():
+        time.sleep(1.5)                  # the answer reaches the browser first
+        try:
+            os.kill(ppid, signal.SIGHUP)
+        except OSError:
+            pass
+    threading.Thread(target=later, name="plugin-restart", daemon=True).start()
+    return True

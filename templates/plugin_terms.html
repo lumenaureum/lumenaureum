@@ -1,0 +1,14 @@
+
+{% extends "base.html" %}{% import "_settings_ui.html" as sui with context %}{% import "_ui.html" as ui with context %}{% from "_legal.html" import legal with context %}
+{% block title %}Before you add {{ title }} - Lumen Aureum{% endblock %}{% block body %}
+{{ ui.crumbs([('Settings', url_for('settings_view', tab='profile')), ('Plugins', url_for('plugins_settings')), ('Before you add ' ~ title, '')]) }}
+{{ sui.head('Before you add ' ~ title, what=title ~ ' comes with its own license. Please read it.') }}
+{% if error %}<div class="err" id="terms-error" role="alert">{{ error }}</div>{% endif %}
+{{ legal(terms.text, 'terms-text') }}
+<form method="post" action="{{ url_for('plugin_accept') }}" class="f sui-form" autocomplete="off" data-busy-says="Adding...">
+  <input type="hidden" name="token" value="{{ token }}">
+  <label class="choice"><input type="checkbox" name="accept" value="1" id="terms-accept"><span>I accept this license</span></label>
+  <div class="sui-save ui-btnrow"><a class="ui-btn ui-btn-quiet" href="{{ url_for('plugins_settings') }}">Cancel</a><button class="ui-btn ui-btn-primary" id="terms-go">Accept and add</button></div>
+</form>
+{% endblock %}
+

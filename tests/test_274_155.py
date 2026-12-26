@@ -62,7 +62,7 @@ def test_plain_error_fallback_is_scrubbed_and_short():
             "headers={'Authorization': 'AWS4-HMAC-SHA256 Credential=AKIAEXAMPLEKEY'} " + "z" * 500)
     msg = setup.plain_error(e, cfg)
     _clean(msg)
-    assert msg.startswith("Odd: PUT https://nas.example.com:9000/...") and len(msg) <= 200
+    assert msg.startswith("PUT https://nas.example.com:9000/...") and len(msg) <= 200
 
     assert setup.plain_error(ConnectionRefusedError(), cfg) == "Can't reach that server."
 
@@ -93,7 +93,7 @@ def test_test_now_keeps_and_shows_only_scrubbed_text(env, monkeypatch):
     assert r.status_code == 302
     with c.session_transaction() as s:
         notice = s.get("notice", "")
-    assert notice.startswith("The test failed: Odd: upload to sftp://files.example.net/...")
+    assert notice.startswith("The test failed: upload to sftp://files.example.net/...")
     _clean(notice)
     con = A.connect()
     stored = con.execute("SELECT value FROM settings WHERE key='conn_status'").fetchone()[0]
@@ -107,7 +107,7 @@ def test_every_raw_error_site_goes_through_the_helper():
     def src(name):
         return open(os.path.join(ROOT, name)).read()
     setup_ = src("setup.py")
-    assert 'return f"{type(e).__name__}: {e}"' not in setup_ and "errtext.named(e)" in setup_
+    assert 'return f"{type(e).__name__}: {e}"' not in setup_ and "errtext.plain(e)" in setup_
     assert 'detail=str(e)[:200]' not in setup_
     app_ = src("app.py")
     assert 'f"{type(e).__name__}: {e}"[:200]' not in app_

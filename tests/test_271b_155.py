@@ -4,6 +4,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_271_155 import E, FLAG, built, env, sql, text
 
+from latens_arca import linkfiles
+
 TODAY = "galleries show old studio details"
 
 def set_(A, k, v):
@@ -69,7 +71,6 @@ def test_a_value_from_before_the_look_counted_is_read_from_the_build(env):
 
 def test_a_build_without_a_look_is_never_flagged_for_it(env):
     import json
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     A, c, hid, sid = env
     built(A, c, sid)
     G = A.app.config["gallery_module"]
@@ -80,7 +81,7 @@ def test_a_build_without_a_look_is_never_flagged_for_it(env):
     plain, _ = G.open_any(ekey or key, m_.read_bytes(), "manifest.bin")
     man = json.loads(plain)
     man["brand"].pop("theme")
-    m_.write_bytes(G.seal(AESGCM(G.key_bytes(ekey or key)), json.dumps(man).encode(), "manifest.bin"))
+    m_.write_bytes(linkfiles.seal_file(G.key_bytes(ekey or key), "manifest.bin", json.dumps(man).encode()))
     set_(A, "gallery_font", "elegant")
     set_(A, "gallery_bg", "#203040")
     assert FLAG not in text(c, f"/c/{hid}?s={sid}")

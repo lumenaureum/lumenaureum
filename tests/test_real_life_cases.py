@@ -138,7 +138,12 @@ def test_a_deposit_rule_changed_mid_season_leaves_quoted_bookings_alone(env, mon
     monkeypatch.setattr(C, "DEPOSIT_AMOUNT", 100)
     sid = _new_session(A)
     c.post(f"/session/{sid}/money", data={"what": "line", "label": "Session", "amount": "500"}, environ_base=E)
-    c.post(f"/session/{sid}/quote/send", environ_base=E)
+    for stage in ("quoted", "booked"):
+        con = A.connect()
+        con.execute("UPDATE sessions SET stage=? WHERE id=?", (stage, sid))
+        con.commit(); con.close()
+        if stage == "quoted":
+            c.post(f"/session/{sid}/quote/send", environ_base=E)
     c.post(f"/session/{sid}/money", data={"what": "payment", "kind": "deposit", "amount": "100"}, environ_base=E)
     monkeypatch.setattr(C, "DEPOSIT_AMOUNT", 250)
     with A.app.test_request_context():

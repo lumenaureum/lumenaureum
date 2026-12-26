@@ -2,7 +2,7 @@
 <span class="pill {{ {'inquiry':'blue','quoted':'blue','booked':'gold','shot':'amber','delivered':'green','closed':'','lost':''}[stage] }}">{{ stage_label[stage] }}</span>
 {%- endmacro %}
 {% macro phone(num) -%}
-{%- if num -%}<a class="tel" href="tel:{{ num|replace('-', '')|replace(' ', '') }}">{{ num }}</a> <a class="sms" href="sms:{{ num|replace('-', '')|replace(' ', '') }}">text</a>{%- endif -%}
+{%- if num -%}<a class="tel" href="tel:{{ num|replace('-', '')|replace(' ', '') }}">{{ num|phone }}</a> <a class="sms" href="sms:{{ num|replace('-', '')|replace(' ', '') }}">text</a>{%- endif -%}
 {%- endmacro %}
 
 {% set ROW_FACE = 36 %}
@@ -38,5 +38,13 @@
 
 {% macro help(text) -%}
 <span class="qh" tabindex="0" role="button" aria-label="What is this? {{ text }}">?<span class="qh-pop" role="tooltip">{{ text }}</span></span>
+{%- endmacro %}
+
+{% macro day_unit(name, sel, label) -%}
+<select name="{{ name }}" aria-label="{{ label }}: how the days are counted" style="width:auto;display:inline;margin:0">{% for k_, w_ in C.DAY_UNITS.items() %}<option value="{{ k_ }}"{{ ' selected' if k_ == sel }}>{{ w_ }}</option>{% endfor %}</select>
+{%- endmacro %}
+
+{% macro unsigned_note(stype=None) -%}
+{% set n_ = agreements_unsigned(stype) %}{% if n_ %}<small class="ui-mute">{{ n_ }} {{ 'agreement is' if n_ == 1 else 'agreements are' }} out and not signed yet. If you change the delivery time, {{ 'it' if n_ == 1 else 'they' }} will say the new one, and will count as changed since you shared {{ 'it' if n_ == 1 else 'them' }}.</small>{% endif %}
 {%- endmacro %}
 

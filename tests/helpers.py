@@ -3,6 +3,7 @@ import secrets
 
 import pytest
 from flask.testing import FlaskClient
+from latens_arca import absoluta
 
 class HttpsClient(FlaskClient):
 
@@ -11,7 +12,13 @@ class HttpsClient(FlaskClient):
             return super().open(*args, **kw)
         kw.setdefault("base_url", "https://localhost")
         kw["headers"] = _like_a_browser(kw.get("headers"), kw.get("environ_base"), kw.get("environ_overrides"))
-        return super().open(*args, **kw)
+        r = super().open(*args, **kw)
+        for k_, v_ in r.headers.items():
+            try:
+                str(v_).encode("latin-1")
+            except UnicodeEncodeError:
+                raise AssertionError(f"the web server can't send this header: {k_}: {v_!r}") from None
+        return r
 
 PROVENANCE = ("Sec-Fetch-Site", "Origin", "Referer")
 
@@ -29,7 +36,7 @@ def _like_a_browser(headers, *environs):
 
 TEST_PASSWORD = "test password 123"
 MODULES = ("app", "auth", "config", "setup", "sun", "datakey", "locknotice", "db", "atrest", "rotate", "netsec", "about", "settings_io", "serve", "seed_demo", "demo", "walkthrough", "pqupgrade", "pqdatakey", "pqvault",
-           "restore", "health")
+           "restore", "restoreswap", "health")
 
 def fresh_modules():
 
@@ -43,6 +50,11 @@ def fresh_modules():
             pass
     for m in [m for m in sys.modules if m in MODULES or m.startswith(("vault", "plugins"))]:
         del sys.modules[m]
+
+    if os.environ.get("LA_TEST_FOLDERS_OFF") == "1":
+        os.environ.pop("CRM_PLUGIN_DEV_DIRS", None)
+    else:
+        os.environ["CRM_PLUGIN_DEV_DIRS"] = os.environ.get("CRM_PLUGIN_DIRS", "")
 
     ps = sys.modules.get("photostore")
     if ps is not None:
@@ -114,6 +126,58 @@ def signed_in_client(A, setup_done=True, classic=False):
         c.pq_secret = c_pq
     return c
 
+def add_signed_plugin(A, monkeypatch, path, version="1.0.0", on=True):
+
+    import base64
+    import hashlib
+    import io
+    import json
+    import zipfile
+    from pathlib import Path
+    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    import plugin_install as P
+    path = Path(path)
+    name = path.stem
+    key = MLDSA87PrivateKey.generate()
+    monkeypatch.setattr(P, "PLUGIN_SIGNING_KEY_MLDSA87",
+                        base64.b64encode(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode())
+    files = {path.name: path.read_bytes()}
+    assets = path.with_name(f"{name}_assets")
+    if assets.is_dir():
+        for f in sorted(assets.rglob("*")):
+            if f.is_file() and "__pycache__" not in f.parts:
+                files[f.relative_to(path.parent).as_posix()] = f.read_bytes()
+    entries = [dict(path=p_, size=len(b), sha256=hashlib.sha256(b).hexdigest()) for p_, b in sorted(files.items())]
+    m = P.sign_manifest(dict(format=P.FORMAT, name=name, version=version, min_app="1.0", files=entries), key)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(m))
+        for p_, b in files.items():
+            z.writestr(p_, b)
+    con = A.connect()
+    try:
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                    (P.SETTING + name, P.record(m, buf.getvalue(), "test")))
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')", (f"plugin_on_{name}",))
+        con.commit()
+    finally:
+        con.close()
+    unlock, after = len(A.UNLOCK_HOOKS), len(A.AFTER_UNLOCK_HOOKS)
+    A._confirm_added()
+    assert name in A.ADDED, A.PLUGIN_ERRORS
+    A._refresh_gates()
+    for fn in A.UNLOCK_HOOKS[unlock:] + A.AFTER_UNLOCK_HOOKS[after:]:
+        fn()
+    if not on:
+        con = A.connect()
+        try:
+            con.execute("DELETE FROM settings WHERE key=?", (f"plugin_on_{name}",))
+            con.commit()
+        finally:
+            con.close()
+    return name
+
 def pq_upgrade_for_tests(A):
 
     import os
@@ -162,7 +226,7 @@ def seal_picks(key, gid, picks, purpose="picks", at="2026-11-14T15:00:00.000Z", 
     import base64
     import json
     import secrets
-    import sealed
+    from latens_arca import signata
     body = {"v": v}
     if item != "":
         body["id"] = item or secrets.token_hex(16)
@@ -170,7 +234,7 @@ def seal_picks(key, gid, picks, purpose="picks", at="2026-11-14T15:00:00.000Z", 
         body["at"] = at
     body["picks"] = picks
     k = base64.urlsafe_b64decode(key + "=" * (-len(key) % 4))
-    return sealed.seal_link(purpose, gid, k, json.dumps(body).encode())
+    return signata.seal_link(purpose, gid, k, json.dumps(body).encode())
 
 def link_id(name="x"):
 
@@ -180,8 +244,8 @@ def link_id(name="x"):
 
 def las_text(gid, purpose="picks", letters=200):
 
-    import sealed
-    p = sealed.PURPOSES[purpose]
+    from latens_arca import signata
+    p = signata.PURPOSES[purpose]
     g = gid.encode()
     return b"LAS1" + bytes([p.mode, p.code, len(g)]) + g + b"\x00" * 12 + (b"abcdefghij" * (letters // 10 + 1))[:letters]
 
@@ -253,8 +317,8 @@ def hosted(folder, plain, key=None):
             if p.exists():
                 return p
         if plain.endswith(".las") and folder.is_dir():
-            import sealed
-            code = sealed.PURPOSES[plain[:-4]].code
+            from latens_arca import signata
+            code = signata.PURPOSES[plain[:-4]].code
             for p in sorted(folder.iterdir()):
                 if re.fullmatch(r"[0-9a-f]{24}\.las", p.name) and p.read_bytes()[5:6] == bytes([code]):
                     return p
@@ -386,5 +450,74 @@ def after_the_first_18_check(listing, host):
         names = where.get(host)
         if names is not None and "limits.txt" in names:
             out[sid][host] = sorted({"limits.php" if n == "limits.txt" else n for n in names})
+    return out
+
+def sealed_export(c, url, data=None, password=TEST_PASSWORD, environ_base=None):
+
+    import html
+    import re
+    env = environ_base or {"REMOTE_ADDR": "127.0.0.1"}
+    r = c.post(url, data=dict(data or {}, current=password), environ_base=env)
+    assert r.status_code == 302 and r.headers["Location"].endswith("/export/sealed"), (r.status_code, r.headers.get("Location"))
+    page = c.get("/export/sealed", environ_base=env).get_data(as_text=True)
+    m = re.search(r'<p id="export-passphrase"><b class="mono pw-words">([^<]+)</b>', page)
+    assert m, "the passphrase is not on the page"
+    f = c.get("/export/sealed/file", environ_base=env)
+    assert f.status_code == 200 and f.mimetype == "application/octet-stream", f.status_code
+    man, files = absoluta.open_files(f.data, html.unescape(m.group(1)))
+    return {it["n"]: b for it, b in zip(man["items"], files)}
+
+def accounts_csvs(c, year=None):
+
+    return sealed_export(c, "/money/accounts", {} if year is None else {"year": str(year)})
+
+def before_prints(files):
+
+    head, *rest = files["summary.csv"]
+    out = dict(files)
+    if "print orders (in received)" in head:
+        n = head.index("print orders (in received)")
+        cents = lambda v: round(float(v) * 100)
+        rows = [head[:n]]
+        for r in rest:
+            got, back, tax, cost = (cents(v) for v in r[n:])
+            old = list(r[:n])
+            for i_, less in ((1, got), (2, back), (7, tax), (n - 2, got - tax - cost)):
+                old[i_] = f"{(cents(r[i_]) - less) / 100:.2f}"
+            rows.append(old)
+        out["summary.csv"] = rows
+        out["sales-tax.csv"] = [r for r in files["sales-tax.csv"] if r[1] != "Print order"]
+    return out
+
+def client_export_data(c, hid, environ_base=None):
+
+    import json
+    files = sealed_export(c, f"/client/{hid}/export", environ_base=environ_base)
+    assert list(files) == [f"client-{hid}.json"], list(files)
+    return json.loads(files[f"client-{hid}.json"])
+
+def as_printed(html):
+
+    import re
+    html = re.sub(r"(<style\b[^>]*>)(.*?)(</style>)", lambda m: m.group(1) + re.sub(r"/\*.*?\*/", "", m.group(2), flags=re.S) + m.group(3),
+                  html, flags=re.S)
+    html = re.sub(r">\s+<", "><", html)
+    return "\n".join(l_.rstrip() for l_ in html.split("\n") if l_.strip())
+
+def print_refunds_not_owed(statements):
+
+    import copy
+    out, settled = copy.deepcopy(statements), {}
+    for key in sorted(out, key=lambda k: (int(k.split()[0]), k.split()[1])):
+        hid, st = key.split()[0], out[key]
+        st["opening"] = round(st["opening"] - settled.get(hid, 0), 2)
+        rows = []
+        for day, kind, amount in st["payments"]:
+            rows.append([day, kind, amount])
+            if kind == "print refund":
+                rows.append([day, "credit (refund, not owed)", -amount])
+                settled[hid] = round(settled.get(hid, 0) - amount, 2)
+        st["payments"] = rows
+        st["closing"] = round(st["closing"] - settled.get(hid, 0), 2)
     return out
 

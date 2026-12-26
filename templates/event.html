@@ -59,7 +59,7 @@
   {% with clash_form='event_rights' %}{% include "_edit_clash.html" %}{% endwith %}
   <form method="post" action="{{ url_for('event_billing', eid=e.id) }}" class="row" style="flex-wrap:wrap;gap:10px;margin-top:10px"><span class="mute" style="font-size:13px;min-width:80px" id="owns-l">Who owns</span>
     {{ seg('rights', [('families', 'I own; each person licensed' if people_ else 'I own; families and organizer licensed'), ('organizer', 'Organizer owns; each person licensed' if people_ else 'Organizer owns; families licensed'), ('custom', 'Custom')], e.rights or 'families', attrs='data-autosubmit', by='owns-l') }}
-    {% if e.rights == 'custom' %}<input type="hidden" name="seen" value="{{ edit_stamp('event_rights', e.id) }}"><input name="rights_note" value="{{ e.rights_note }}" class="grow" style="width:auto" placeholder="Rights"><button class="ui-btn ui-btn-quiet">Save the rights</button>{% endif %}</form>
+    {% if e.rights == 'custom' %}<input type="hidden" name="seen" value="{{ edit_stamp('event_rights', e.id) }}"><input name="rights_note" value="{{ e.rights_note }}" class="grow" style="width:auto" placeholder="Rights"><button class="ui-btn ui-btn-quiet">Save rights</button>{% endif %}</form>
 </section>
 
 <section class="sec" id="families"><h2 class="sec-h">{{ Many_ }}</h2>
@@ -90,8 +90,8 @@
     <td data-l="Releases" data-v="{{ f.n_signed - f.n_docs }}">{% if not f.n_docs %}<span class="mute">None to sign</span>
       
       {% elif f.released %}<span class="pill">{{ f.n_signed }} of {{ f.n_docs }} signed</span>
-      {% else %}<form method="post" action="{{ url_for('event_releases', eid=e.id) }}" class="inline" data-confirm="Mark the {{ f.s.household }} release signed? Do this once you have the signed copy back."><input type="hidden" name="session_id" value="{{ f.s.id }}">
-        <span>{{ f.n_signed }} of {{ f.n_docs }} signed</span> <button class="ui-btn ui-btn-small" aria-label="Mark the {{ f.s.household }} release signed">Mark signed</button></form>{% endif %}</td>
+      {% else %}<form method="post" action="{{ url_for('event_releases', eid=e.id) }}" class="inline" data-confirm="Mark the release for {{ f.s.household }} signed? Do this once you have the signed copy back.{{ online_link_note(f.doc_ids) }}"><input type="hidden" name="session_id" value="{{ f.s.id }}">
+        <span>{{ f.n_signed }} of {{ f.n_docs }} signed</span> <button class="ui-btn ui-btn-small" aria-label="Mark the release for {{ f.s.household }} signed">Mark signed</button></form>{% endif %}</td>
     
     {% if f.t is not none %}<td data-l="Payment" data-v="{{ f.t.due }}">{% if not f.t.quoted %}<span class="mute">No price yet</span>{% elif f.s.stage == 'lost' and f.t.paid <= 0.005 %}<span class="mute">Nothing owed</span>{% elif f.t.due < -0.005 %}<span class="pill">{{ money(f.t.paid) }} paid, {{ money(-f.t.due) }} credit</span>{% elif f.t.due <= 0.005 %}<span class="pill">{{ money(f.t.paid) }} paid in full</span>{% else %}{% if f.s.id in owing %}{{ ui.pick_box('fpay', f.s.id, 'Select ' ~ f.s.household ~ ', ' ~ money(f.t.due) ~ ' owed') }}{% endif %}<span>{% if f.t.paid > 0.005 %}{{ money(f.t.paid) }} paid, {% endif %}{{ money(f.t.due) }} owed</span>
       
@@ -130,7 +130,7 @@
       <div><label class="l" for="f-venue">Venue</label><input id="f-venue" name="venue" maxlength="200" value="{{ e.venue }}"></div></div>
     {% if SL %}<div class="sub" style="font-size:13px">{{ SL.text }}</div>{% endif %}
     <div><label class="l" for="f-enotes">Notes</label><textarea id="f-enotes" name="notes" placeholder="Notes">{{ e.notes }}</textarea></div>
-    <div><button class="ui-btn ui-btn-primary">Save the details</button></div>
+    <div><button class="ui-btn ui-btn-primary">Save details</button></div>
   </form>
 </section>
 {% endblock %}

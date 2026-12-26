@@ -1,5 +1,6 @@
 flask>=3.1            # BSD-3 (pulls Werkzeug, Jinja2, MarkupSafe, itsdangerous, click, blinker: BSD/MIT)
 cryptography>=50.0.2  # Apache-2.0 OR BSD-3   gallery encryption (AES-GCM), P-384 sealing, ML-DSA-87 plugin signatures
+latens-arca @ https://github.com/walkupweb/latens-arca/releases/download/v1.1.0/latens_arca-1.1.0-py3-none-any.whl#sha256=39681baa18d49a4cc38b15d5f115c838ae0ed4ae0f051bb5cbfdae5a7fe1d274
 pyrage>=1.2           # MIT                    vault encryption (age format)
 pillow>=11            # MIT-CMU                image resizing, metadata stripping, face photos
 weasyprint>=65        # BSD-3                  every PDF (needs the Pango system library; no browser)

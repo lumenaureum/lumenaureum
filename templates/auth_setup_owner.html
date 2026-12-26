@@ -16,7 +16,7 @@
     <p class="help">Look around a studio of made-up clients. Nothing in it is kept.</p></form></div>
 {% if request.args.get('demo') == 'failed' %}<div class="err">The demo could not start. Nothing was kept: try again, or set up your studio.</div>{% endif %}
 <p id="restore-instead">Moving a studio, or bringing one back? <a class="ui-go" href="{{ url_for('setup_restore') }}">Restore from a backup &rsaquo;</a></p>
-<h1 id="setup-you">Step 1 of 3: you</h1>
+<h1 id="setup-you">Step 1 of 4: you</h1>
 <form method="post" class="card f">
   {% if err == 'slow' %}<div class="err">Too many tries. Wait 15 minutes.</div>{% endif %}
   {% if err == 'claim' %}<div class="err">Wrong setup code. A restart makes a new one.</div>{% endif %}
@@ -29,7 +29,7 @@
   <label class="l" for="email">Email</label>
   <input id="email" type="email" name="email" maxlength="200" autocomplete="username" required value="{{ keep.email or '' }}">
   <label class="l" for="pw">Password <span class="help">({{ min_pw }}+ characters, not a common password)</span></label>
-  <div class="help" id="pw-suggest">{% if suggestion %}A strong passphrase you could use: <b class="mono pw-words">{{ suggestion }}</b>. Save it in your password manager or write it down somewhere safe. {% endif %}<a href="?suggest=1#pw-suggest">Suggest a strong passphrase</a></div>
+  {% from "_pw_suggest.html" import pw_suggest %}{{ pw_suggest(suggestion, suggest_words, 'pw pw2') }}
   <input id="pw" type="password" name="password" autocomplete="new-password" minlength="{{ min_pw }}" required {{ 'autofocus' if err == 'password' }}>
   <label class="l" for="pw2">Again</label>
   <input id="pw2" type="password" name="password2" autocomplete="new-password" required>

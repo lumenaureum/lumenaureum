@@ -120,3 +120,10 @@ def test_deposit_per_type(tmp_path, monkeypatch):
         assert A.deposit_required(sid) == 100.0
         assert "25% of the price" in " ".join(" ".join(x) if isinstance(x, (list, tuple)) else str(x) for x in A.C.build_terms("newborn"))
 
+def test_n18_the_shared_price_list_terms_never_say_a_newborn_client_brings_the_props(tmp_path, monkeypatch):
+
+    A, c = _app(tmp_path, monkeypatch, presets=("families", "newborn"))
+    with A.app.app_context():
+        provide = dict(A.C.build_terms())["What I provide"]
+    assert "You plan the look" in provide and "except Newborn and baby: we plan the look together." in provide
+

@@ -1,0 +1,338 @@
+"""The plugin list Lumen Aureum publishes (backlog 385): Settings, Plugins, Browse plugins.
+
+The studio fetches it ONLY when the owner presses Browse plugins or Check for updates (Settings, Updates), or once a week
+when the owner said yes to checking for new versions (updates.py, 1.9): never at start, never on a page load, never
+otherwise in the background. It comes from two fixed addresses, tried in order on that one press
+(CATALOG_URLS: Lumen Aureum's GitHub release, then lumenaureum.org, so an outage of one host is not an outage of the
+list), over https (plugin_install._get: a size cap, a deadline, at most three redirects, each to https only; GitHub's
+release download sends the studio on to its file host). Whichever host answers, every check is the same. It is checked
+before anything of it is shown, and adding a plugin from it goes through the same add as a link does
+(plugin_install.from_link: the plugin's own signature, the owner's password and two-factor code, History), trying the
+entry's links in order the same way.
+
+catalog.json:
+  {"format": "lumenaureum-catalog/1", "serial": <int, larger with every publish>, "issued": "<ISO UTC>",
+   "expires": "<ISO UTC, by default issued + 365 days>",
+   "plugins": [{"name", "title", "about", "version", "min_app", "links": ["<https address of the plugin's link
+                manifest on GitHub>", "<the same on lumenaureum.org>"], "sha256": "<SHA-256 of the plugin's package>",
+                "price": "free",
+                what the store shows (Settings, Plugins, Discover, and each plugin's own page), all optional:
+                "tagline", "category" (the filter chips), "released" (YYYY-MM-DD), "size" (bytes), "license", "source"
+                (https address of its code), "adds" [lines], "reach" [{"what", "why"}] (what it can reach: the app
+                always adds the studio's own records), "whatsnew", "icon" {"path", "sha256"} (PNG), "screenshots"
+                [{"path", "sha256"}] (PNG or JPEG)}, ...],
+   "core": {"version": "<the newest version of Lumen Aureum itself>", "whatsnew": "<one line on what changed>",
+            "notes": "<https address of its release page, on GitHub or lumenaureum.org>",
+            "withdrawn": [{"version", "why"}, ...]},   (optional, 1.9: backlog 390, read by updates.py)
+   "signature_mldsa87": "<base64 ML-DSA-87 signature>"}
+
+Pictures (icon, screenshots): published beside catalog.json on both hosts (path: a plain file name), and named in the
+signed list by their SHA-256. The studio fetches one only when the owner opens Discover or a plugin's page (picture()),
+from the same two hosts in order, keeps it only if its SHA-256 is the one the list names, its size is under a cap and
+it is the PNG or JPEG it says it is, and serves it from its own address (app.py, plugin_picture): a page never points
+the browser at another site. Kept pictures sit in a folder of their own beside the database (public pictures, named by
+their hash); a picture the list no longer names is never served.
+
+What is signed: the canonical JSON of the whole object without "signature_mldsa87" (keys sorted at every level, no
+spaces, ASCII only: json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)).
+The key is Lumen Aureum's plugin signing key (plugin_install.PLUGIN_SIGNING_KEY_MLDSA87), with its own context string, CONTEXT, never
+the plugins' one: a plugin's signature never checks out as a plugin list, nor the reverse (FIPS 204 domain separation).
+
+Rollback: the highest serial the studio has seen is kept (SERIAL); a list with a lower serial is refused. A list past
+its "expires" still lists, and says it is out of date. Entries whose price is not "free" are not shown (this release
+adds free plugins only). The list a Browse fetched is kept (LAST), so the page shows it again without fetching; adding
+reads the kept copy and checks its signature again first.
+
+No Flask here: the routes are in app.py (Settings, Plugins)."""
+import base64
+import json
+import time
+from datetime import datetime, timedelta, timezone
+
+import plugin_install as P
+
+CATALOG_URLS = ("https://github.com/lumenaureum/plugins/releases/latest/download/catalog.json",
+                "https://lumenaureum.org/plugins/catalog.json")
+MAX_LINKS = 3                         # addresses one entry may give for its plugin
+FORMAT = "lumenaureum-catalog/1"
+CONTEXT = b"lumenaureum-catalog"
+MAX_CATALOG = 512 * 1024              # bytes
+MAX_ENTRIES = 200
+DEADLINE = 30                         # seconds for the whole fetch
+SERIAL = "plugin_catalog_serial"      # settings: the highest serial seen
+LAST = "plugin_catalog_last"          # settings: {"catalog": the list as fetched, "checked": iso}
+ISO_RE = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
+DEFAULT_DAYS = 365
+PUBLISHER = "Walk Up Web LLC"         # who signs every plugin the list names (the store says so on each)
+PICTURE_RE = r"[a-z0-9][a-z0-9._-]{0,95}\.(png|jpg|jpeg)"
+MAX_ICON = 256 * 1024                 # bytes
+MAX_SHOT = 2 * 1024 * 1024
+MAX_SHOTS = 4
+MAX_ADDS, MAX_REACH = 8, 6
+PICTURE_DEADLINE = 20                 # seconds per picture
+TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
+
+NOT_LIST = "That isn't Lumen Aureum's plugin list, so nothing changed."
+BAD_SIG = "The plugin list's signature doesn't match Lumen Aureum's key, so nothing changed."
+OLDER = ("The plugin list is older than one this studio has already seen, so nothing changed. Try again later.")
+NO_KEY = "The plugin list can't be checked: this version of Lumen Aureum has no key to check it with."
+
+
+class Refused(P.Refused):
+    pass
+
+
+def canonical(c):
+    """The bytes the signature covers: everything but the signature, as canonical JSON."""
+    body = {k: v for k, v in c.items() if k != "signature_mldsa87"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def _iso_ok(v):
+    import re
+    return isinstance(v, str) and re.fullmatch(ISO_RE, v) is not None
+
+
+def _when(v):
+    return datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def _text_ok(v, most):
+    return isinstance(v, str) and 0 < len(v.strip()) <= most and all(ch >= " " for ch in v)
+
+
+def _picture_ok(v, png_only=False):
+    import re
+    return (isinstance(v, dict) and isinstance(v.get("path"), str) and re.fullmatch(PICTURE_RE, v["path"]) is not None
+            and (not png_only or v["path"].endswith(".png")) and isinstance(v.get("sha256"), str)
+            and P.SHA_RE.fullmatch(v["sha256"]) is not None)
+
+
+def _store_ok(e):
+    """The store's optional fields of one entry, each checked for shape when it is there."""
+    import re
+    checks = [("tagline", lambda v: _text_ok(v, 120)), ("category", lambda v: _text_ok(v, 30)),
+              ("released", lambda v: isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) is not None),
+              ("size", lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 < v <= P.MAX_PACKAGE),
+              ("license", lambda v: _text_ok(v, 40)),
+              ("source", lambda v: isinstance(v, str) and len(v) <= P.MAX_LINK and v.lower().startswith("https://")),
+              ("adds", lambda v: isinstance(v, list) and len(v) <= MAX_ADDS and all(_text_ok(x, 160) for x in v)),
+              ("reach", lambda v: isinstance(v, list) and len(v) <= MAX_REACH and all(
+                  isinstance(x, dict) and set(x) == {"what", "why"} and _text_ok(x["what"], 60)
+                  and _text_ok(x["why"], 240) for x in v)),
+              ("whatsnew", lambda v: _text_ok(v, 600)),
+              ("icon", lambda v: _picture_ok(v, png_only=True)),
+              ("screenshots", lambda v: isinstance(v, list) and len(v) <= MAX_SHOTS and all(_picture_ok(x) for x in v))]
+    return all(k not in e or ok(e[k]) for k, ok in checks)
+
+
+def parse(raw):
+    """The list from its bytes, every field checked for shape (the signature is not checked here). Raises Refused."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_CATALOG:
+        raise Refused(NOT_LIST)
+    try:
+        c = json.loads(bytes(raw).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise Refused(NOT_LIST) from None
+    if not isinstance(c, dict) or c.get("format") != FORMAT:
+        raise Refused(NOT_LIST)
+    serial, sig = c.get("serial"), c.get("signature_mldsa87")
+    if not (isinstance(serial, int) and not isinstance(serial, bool) and 1 <= serial < 2 ** 53):
+        raise Refused(NOT_LIST)
+    if not (_iso_ok(c.get("issued")) and _iso_ok(c.get("expires"))) or not isinstance(sig, str) or len(sig) > 8000:
+        raise Refused(NOT_LIST)
+    if "core" in c:                         # the app's own newest version (1.9, backlog 390)
+        import updates
+        if not updates.core_ok(c["core"]):
+            raise Refused(NOT_LIST)
+    items = c.get("plugins")
+    if not isinstance(items, list) or len(items) > MAX_ENTRIES:
+        raise Refused(NOT_LIST)
+    seen = set()
+    for e in items:
+        if not isinstance(e, dict):
+            raise Refused(NOT_LIST)
+        name = e.get("name")
+        ok = (isinstance(name, str) and P.NAME_RE.fullmatch(name) and _text_ok(e.get("title"), 80)
+              and _text_ok(e.get("about"), 400) and isinstance(e.get("version"), str)
+              and P.VERSION_RE.fullmatch(e["version"]) and isinstance(e.get("min_app"), str)
+              and P.VERSION_RE.fullmatch(e["min_app"]) and isinstance(e.get("links"), list)
+              and 1 <= len(e["links"]) <= MAX_LINKS
+              and all(isinstance(u, str) and len(u) <= P.MAX_LINK and u.lower().startswith("https://")
+                      for u in e["links"])
+              and isinstance(e.get("sha256"), str) and P.SHA_RE.fullmatch(e["sha256"])
+              and isinstance(e.get("price"), str) and _store_ok(e))
+        if not ok or name in seen:
+            raise Refused(NOT_LIST)
+        seen.add(name)
+    return c
+
+
+def verify(c):
+    """The list's ML-DSA-87 signature checks out against Lumen Aureum's plugin signing key, with the list's own
+    context. Raises Refused."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PublicKey
+    try:
+        pub = MLDSA87PublicKey.from_public_bytes(base64.b64decode(P.PLUGIN_SIGNING_KEY_MLDSA87, validate=True)) \
+            if P.PLUGIN_SIGNING_KEY_MLDSA87 else None
+    except (ValueError, TypeError):
+        pub = None
+    if pub is None:
+        raise Refused(NO_KEY)
+    try:
+        pub.verify(base64.b64decode(c["signature_mldsa87"], validate=True), canonical(c), CONTEXT)
+    except (ValueError, TypeError, InvalidSignature):
+        raise Refused(BAD_SIG) from None
+
+
+def sign(c, mldsa_key):
+    """For the publisher's tool and tests: the list with its signature, checked before it is returned."""
+    c = dict(c)
+    c.pop("signature_mldsa87", None)
+    c["signature_mldsa87"] = base64.b64encode(mldsa_key.sign(canonical(c), CONTEXT)).decode("ascii")
+    mldsa_key.public_key().verify(base64.b64decode(c["signature_mldsa87"]), canonical(c), CONTEXT)
+    return c
+
+
+def expired(c, now=None):
+    now = now or datetime.now(timezone.utc)
+    return _when(c["expires"]) < now
+
+
+def _setting(con, key):
+    r = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r[0] if r else ""
+
+
+def _put(con, key, value):
+    con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value))
+
+
+def seen_serial(con):
+    try:
+        return int(_setting(con, SERIAL) or 0)
+    except ValueError:
+        return 0
+
+
+def check(raw, con):
+    """The list from its bytes: its shape, its signature, and a serial no lower than the highest this studio has
+    seen. Raises Refused."""
+    c = parse(raw)
+    verify(c)
+    if c["serial"] < seen_serial(con):
+        raise Refused(OLDER)
+    return c
+
+
+def fetch(con, urls=None):
+    """Press of Browse plugins: download the list and check it, from each of CATALOG_URLS in order until one passes
+    every check (nothing is written: save keeps it). Returns the list. When none passes, raises Refused with the
+    first host's reason for a list it did send (its signature, its serial), else the last host's download problem."""
+    got, last = None, None
+    for url in urls or CATALOG_URLS:
+        try:
+            _final, raw = P._get(url, MAX_CATALOG, time.monotonic() + DEADLINE, what="The plugin list",
+                                 nothing="Nothing changed.")
+        except P.Refused as e:
+            last = e
+            continue
+        try:
+            return check(raw, con)
+        except P.Refused as e:
+            got = got or e
+    raise got or last or Refused(NOT_LIST)
+
+
+def save(con, c):
+    """Keep a checked list and its serial (the caller holds the write lock and commits). The serial is checked again
+    here, so two Browses at once can never lower it."""
+    if c["serial"] < seen_serial(con):
+        raise Refused(OLDER)
+    _put(con, SERIAL, str(max(c["serial"], seen_serial(con))))
+    _put(con, LAST, json.dumps(dict(catalog=c, checked=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))))
+    return c
+
+
+def kept(con):
+    """(list, checked iso) as the last Browse fetched it, its signature and serial checked again; (None, "") when
+    there is none or it no longer checks out."""
+    try:
+        r = json.loads(_setting(con, LAST) or "null")
+        c = r["catalog"]
+        c = check(json.dumps(c).encode(), con)
+        return c, r.get("checked", "")
+    except (P.Refused, ValueError, KeyError, TypeError):
+        return None, ""
+
+
+def entry(con, name):
+    """The kept list's entry for one plugin, as Add and Update use it, or None."""
+    c, _ = kept(con)
+    if not c:
+        return None
+    return next((e for e in c["plugins"] if e["name"] == name and e["price"] == "free"), None)
+
+
+def default_expiry(issued):
+    return (_when(issued) + timedelta(days=DEFAULT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def pictures(c):
+    """{sha256: (path, cap)} of every picture the list names."""
+    out = {}
+    for e in c.get("plugins") or []:
+        if e.get("icon"):
+            out[e["icon"]["sha256"]] = (e["icon"]["path"], MAX_ICON)
+        for x in e.get("screenshots") or []:
+            out[x["sha256"]] = (x["path"], MAX_SHOT)
+    return out
+
+
+def _looks_like(data, path):
+    ext = path.rsplit(".", 1)[-1]
+    return data.startswith(b"\x89PNG\r\n\x1a\n") if ext == "png" else data.startswith(b"\xff\xd8\xff")
+
+
+def picture(con, sha, folder, urls=None):
+    """(bytes, content type) of a picture the kept list names by this SHA-256: from the folder of kept pictures, else
+    fetched now from each of the hosts in order (only ever because the owner opened Discover or a plugin's page) and
+    kept. None when the list does not name it, or no host gave the very picture it names."""
+    import hashlib
+    import os
+    from pathlib import Path
+    cat, _checked = kept(con)
+    if not cat or not isinstance(sha, str) or not P.SHA_RE.fullmatch(sha):
+        return None
+    got = pictures(cat).get(sha)
+    if not got:
+        return None
+    path, cap = got
+    kind = TYPES[path.rsplit(".", 1)[-1]]
+    folder = Path(folder)
+    have = folder / f"{sha}.{path.rsplit('.', 1)[-1]}"
+    try:
+        data = have.read_bytes()
+        if len(data) <= cap and hashlib.sha256(data).hexdigest() == sha:
+            return data, kind
+    except OSError:
+        pass
+    for url in urls or CATALOG_URLS:
+        try:
+            _final, data = P._get(url.rsplit("/", 1)[0] + "/" + path, cap, time.monotonic() + PICTURE_DEADLINE,
+                                  what="The picture", nothing="")
+        except P.Refused:
+            continue
+        if hashlib.sha256(data).hexdigest() != sha or not _looks_like(data, path):
+            continue
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = folder / f".{sha}.{os.getpid()}.part"
+            tmp.write_bytes(data)
+            os.replace(tmp, have)
+        except OSError:
+            pass                              # shown now; fetched again next time
+        return data, kind
+    return None

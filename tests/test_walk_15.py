@@ -218,7 +218,7 @@ def test_before_the_send_each_client_step_is_the_photographers_action(env):
         assert "waiting on the client" not in r_
     assert 'href="/session/1/agreement" target="_blank">Send the agreement</a>' in agr
     assert 'href="/session/1/invoice" target="_blank">Send the deposit invoice</a>' in dep
-    assert "Agreement signed" not in page.split('id="notes"', 1)[0] and "Collect the deposit" not in page.split('id="notes"', 1)[0]
+    assert "Get the agreement signed" not in page.split('id="notes"', 1)[0] and "Collect the deposit" not in page.split('id="notes"', 1)[0]
     with A.app.test_request_context():
         s = A.q("SELECT * FROM sessions WHERE id=1", one=True)
         rows = A.focus_rows([a for a in A.build_actions(only_sid=1) if a["who"]["link"] == "/session/1"], s, A.totals(1))
@@ -242,7 +242,7 @@ def test_the_intake_questions_go_out_as_a_draft_then_wait_on_the_client(env):
     for _k, label in A.C.INTAKE["family"]:
         assert label in body
     assert _q(A, "SELECT summary FROM log WHERE session_id=1")[-1][0] == "Sent the intake questions"
-    row = _row(_page(c), "Intake answers")
+    row = _row(_page(c), "Get the intake answers")
     assert "waiting on the client" in row and "Fill in their answers" in row
 
 def test_mark_sent_on_the_agreement_then_it_waits_on_the_client(env):
@@ -255,7 +255,7 @@ def test_mark_sent_on_the_agreement_then_it_waits_on_the_client(env):
     assert "Marked the agreement sent" in _history(A)
     doc = c.get("/session/1/agreement", environ_base=E).get_data(as_text=True)
     assert ">Mark sent</button>" not in doc and "Sent " in doc
-    row = _row(_page(c), "Agreement signed")
+    row = _row(_page(c), "Get the agreement signed")
     assert "waiting on the client" in row and "Send the agreement" not in _page(c)
 
 def test_mark_sent_on_the_deposit_invoice_then_it_waits_on_the_client(env):
@@ -295,7 +295,7 @@ def test_a_release_is_sent_on_its_own(env):
     row = _row(_page(c), "Send the release")
     assert f'href="/doc/{did}/release"' in row
     c.post(f"/session/1/docs/sent?kind=release&did={did}", environ_base=E)
-    assert "waiting on the client" in _row(_page(c), "Releases signed")
+    assert "waiting on the client" in _row(_page(c), "Get the releases signed")
 
 def _priced(A, c, stage="inquiry"):
     _session(A, stage, days=30, msg=WEB_MSG)
@@ -521,7 +521,7 @@ def test_mark_sent_on_the_agreement_refreshes_the_to_do_in_place(browser, env):
         doc.goto(BASE + "/session/1/agreement")
         doc.locator("form.marksent").get_by_role("button", name="Mark sent").click()
         doc.wait_for_load_state()
-        p.locator(".ui-todo", has_text="Agreement signed").wait_for(timeout=10000)
+        p.locator(".ui-todo", has_text="Get the agreement signed").wait_for(timeout=10000)
         assert p.evaluate("window.__stay") == 1
         assert p.locator(".ui-todo", has_text="Send the agreement").count() == 0
     finally:

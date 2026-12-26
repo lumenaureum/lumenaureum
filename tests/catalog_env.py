@@ -45,7 +45,7 @@ def catalog(entries, serial=1, issued=None, days=365, key=None):
 
     import plugin_catalog as K
     at = issued or datetime.now(timezone.utc).replace(microsecond=0)
-    c = dict(format=K.FORMAT, serial=serial, issued=iso(at), expires=iso(at + timedelta(days=days)),
+    c = dict(format=K.FORMAT, list=K.LIST, serial=serial, issued=iso(at), expires=iso(at + timedelta(days=days)),
              plugins=[dict(dict(price="free"), **e) for e in entries])
     return K.sign(c, key or KEY)
 

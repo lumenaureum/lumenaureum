@@ -2,9 +2,9 @@
 {% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_ui.html" as ui with context %}{% import "_plugin_parts.html" as pp with context %}
 {% block title %}{{ e.title }} - Plugins - Lumen Aureum{% endblock %}{% block body %}
 {{ ui.crumbs([('Settings', url_for('settings_view', tab='profile')), ('Plugins', url_for('plugins_settings')), (e.title, '')]) }}
-{% set meta_ %}{{ ui.chip(e.chip, e.tone, tip=e.state) }}{% endset %}
+{% set meta_ %}{% if e.chip %}{{ ui.chip(e.chip, e.tone, tip=e.state) }}{% endif %}{% endset %}
 {% call ui.store_head(e.title, tagline=e.tagline, icon=e.icon, meta=meta_, note=('Adds in about a minute' if e.act == 'get' else '')) -%}
-  {%- if e.act == 'open' %}{{ ui.button_link(e.open[0], e.open[1]) }}{% elif e.act %}{{ ui.dialog_button('get-' ~ e.name, e.act_label, kind='primary') }}{% endif -%}
+  {%- if e.act == 'open' %}{{ ui.button_link(e.open[0], e.open[1]) }}{% elif e.act == 'buy' %}{{ pp.buy_button(e) }}{% elif e.act in pp.ORDER_ACTS %}{{ pp.order_part(e) }}{% elif e.act %}{{ ui.dialog_button('get-' ~ e.name, e.act_label, kind='primary') }}{% endif -%}
 {%- endcall %}
 {% if old %}<p class="ui-mute" id="browse-old"><b>This list is out of date.</b> Lumen Aureum has not published a newer one, or the studio could not reach it.</p>{% endif %}
 {{ ui.shots(e.shots, label='Pictures of ' ~ e.title) }}
@@ -16,6 +16,7 @@
   </div>
   <div>{% call ui.section('Details', id='details') %}{{ ui.factbox(e.facts + ([('Source', ui.go(e.source, 'Read the code', blank=true))] if e.source else [])) }}{% endcall %}</div>
 </div>
-{% if e.act and e.act != 'open' %}{{ pp.get_dialog(e) }}{% endif %}
+{% if e.act in ('get', 'update') %}{{ pp.get_dialog(e) }}{% endif %}
+<script src="{{ url_for('static', filename='store.js', v=static_v('store.js')) }}"></script>
 {% endblock %}
 

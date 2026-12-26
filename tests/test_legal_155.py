@@ -264,7 +264,7 @@ def test_deposit_says_why_it_is_kept(env):
     A, c = env
     import config as C
     paid = agreement(A, session(A, 1, "family", subjects=(1,)))
-    assert "The deposit reserves your date: I turn away other work to hold it. If you cancel, I keep the deposit for that reason." in paid
+    assert "The deposit reserves your date: I turn away other work to hold it. If you cancel, I keep the deposit for that reason, and within 14 days I refund anything else you have paid." in paid
     assert "the deposit is not refunded" not in paid
     no_dep = [t for t in C.SESSION_TYPES if C.has_no_deposit(t) and C.POLICY[t]["late_minutes"]]
     for t in no_dep:

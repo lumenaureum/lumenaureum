@@ -1,17 +1,14 @@
 "use strict";
-// The sealed file's own page (docs/sealed-format.md, "Sealed files (LAA)"). Public code: arca.py puts it into every
-// sealed file, after the gallery page's styles, with the passphrase block below copied from viewer.html at build time.
+// The sealed file's own page (an Absoluta file, LAA; its format is Latens Arca's). Public code: arca.py puts it into
+// every sealed file, after the gallery page's styles, with Latens Arca's passphrase and reader blocks put in below.
 // It works offline and never talks to anything: the file's policy allows no connection, and this script makes none.
 // Photos are decoded and decrypted one at a time, when shown or saved, and dropped after.
 (() => {
-// passphrase.js begin
-// (replaced at build time by the block of the same name in viewer.html)
-// passphrase.js end
+// @READER@
 const $ = id => document.getElementById(id);
 const subtle = window.crypto && window.crypto.subtle;
 const te = new TextEncoder();
 const ZIP_MAX = 1024 * 1024 * 1024;              // Save all as one zip up to this many bytes of photos; above, one by one
-const ROUNDS = 600000;
 let head = null, key = null, m = null, cur = -1;
 
 function say(headText, line, error) {
@@ -24,47 +21,21 @@ function say(headText, line, error) {
 }
 const fail = (headText, line) => say(headText, line, true);
 
-function b64bytes(text) {                        // standard base64 (no line breaks) to bytes
-  const t = text.trim();
-  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(t);
-  const s = atob(t), out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
-  return out;
-}
-function b64url(text) { return b64bytes(text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4)); }
-const hex = u8 => [...u8].map(b => b.toString(16).padStart(2, "0")).join("");
-
-async function sealedBlock(name) {               // one block's plain bytes: read, decode, decrypt; nothing kept
+const block = name => {                          // one block's sealed bytes; nothing kept
   const el = $(name);
   if (!el) throw new Error("missing");
-  const data = b64bytes(el.textContent);
-  return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: data.subarray(0, 12),
-    additionalData: te.encode("lumen-aureum-gallery:" + name) }, key, data.subarray(12)));
-}
-async function photo(i) {                        // photo i's bytes, checked against the manifest's length and SHA-384
-  const b = await sealedBlock("laa-" + i);
-  const it = m.items[i];
-  if (b.length !== it.s || hex(new Uint8Array(await subtle.digest("SHA-384", b))) !== it.sha) throw new Error("damaged");
-  return b;
-}
+  return LAA.blockBytes(el.textContent);
+};
+const photo = i => LAA.item(key, head, m, i, block("laa-" + i));   // photo i's bytes, checked against the manifest
 
 function readHead() {
-  try {
-    const h = JSON.parse($("laa-head").textContent);
-    if (h.laa !== 1 || h.kdf !== "pbkdf2-sha512" || h.rounds !== ROUNDS || !/^[A-Za-z0-9_-]{22}$/.test(h.id)
-        || !/^[A-Za-z0-9_-]{43}$/.test(h.salt) || !(h.part >= 1 && h.part <= h.parts) || !(h.count >= 1)) return null;
-    return h;
-  } catch (e) { return null; }
+  try { const h = LAA.readHead($("laa-head").textContent); return h.laa === 1 ? h : null; } catch (e) { return null; }
 }
 
-async function unlock(word) {
-  const salt = b64url(head.salt), id = te.encode(head.id);
-  const s = new Uint8Array(salt.length + id.length); s.set(salt); s.set(id, salt.length);
-  const base = await subtle.importKey("raw", te.encode(normWord(word)), "PBKDF2", false, ["deriveBits"]);
-  const bits = await subtle.deriveBits({ name: "PBKDF2", hash: "SHA-512", salt: s, iterations: head.rounds }, base, 256);
-  key = await subtle.importKey("raw", bits, "AES-GCM", false, ["decrypt"]);
-  try { return JSON.parse(new TextDecoder().decode(await sealedBlock("laa-m"))); }
-  catch (e) { key = null; return null; }
+async function unlock(word) {                    // the manifest, checked against the header; key is set once it opens
+  const k = await LAA.key(word, head), got = await LAA.manifest(k, head, block("laa-m"));
+  key = k;
+  return got;
 }
 
 function askWord(wrong) {
@@ -115,15 +86,26 @@ function dosTime(d) {
     (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xffff];
 }
 function zipHead(sig, size, extra) { const b = new Uint8Array(size + extra); const v = new DataView(b.buffer); v.setUint32(0, sig, true); return [b, v]; }
+// A photo that can't be opened (a damaged file) is left out and named, and the rest are still saved (play test 2.0
+// RC, N10: one damaged photo made Save all save nothing, with "Something went wrong. Try again").
+const DAMAGED = "The file may be damaged: ask your photographer for a new file.";
+function saveSay(btn, text) {
+  let p = $("savesay");
+  if (!p) { p = document.createElement("p"); p.id = "savesay"; p.setAttribute("role", "status"); btn.after(p); }
+  p.textContent = text; p.hidden = !text;
+}
 async function saveAll(btn) {
-  const n = m.items.length, used = new Set(), label = btn.textContent;
+  const n = m.items.length, used = new Set(), label = btn.textContent, bad = [];
   const total = m.items.reduce((a, it) => a + (+it.s || 0), 0);
-  btn.disabled = true;
+  const tryPhoto = async i => { try { return await photo(i); } catch (e) { bad.push(i); return null; } };
+  btn.disabled = true; saveSay(btn, "");
   try {
     if (total > ZIP_MAX) {                       // too large for one zip in a browser: one photo at a time
       for (let i = 0; i < n; i++) {
         btn.textContent = "Saving photo " + (i + 1) + " of " + n;
-        saveFile(new Blob([await photo(i)], { type: "image/jpeg" }), fileName(i, used));
+        const b = await tryPhoto(i);
+        if (!b) continue;
+        saveFile(new Blob([b], { type: "image/jpeg" }), fileName(i, used));
         await new Promise(r => setTimeout(r, 400));
       }
     } else {
@@ -131,7 +113,9 @@ async function saveAll(btn) {
       let off = 0;
       for (let i = 0; i < n; i++) {
         btn.textContent = "Preparing photo " + (i + 1) + " of " + n;
-        const b = await photo(i), name = te.encode(fileName(i, used)), crc = crc32(b);
+        const b = await tryPhoto(i);
+        if (!b) continue;
+        const name = te.encode(fileName(i, used)), crc = crc32(b);
         const [lh, l] = zipHead(0x04034b50, 30, name.length);
         l.setUint16(4, 20, true); l.setUint16(6, 0x0800, true); l.setUint16(10, tm, true); l.setUint16(12, dt, true);
         l.setUint32(14, crc, true); l.setUint32(18, b.length, true); l.setUint32(22, b.length, true); l.setUint16(26, name.length, true);
@@ -143,12 +127,17 @@ async function saveAll(btn) {
         parts.push(new Blob([lh, b])); central.push(ch);
         off += lh.length + b.length;
       }
-      const cd = new Blob(central), [eh, e] = zipHead(0x06054b50, 22, 0);
-      e.setUint16(8, n, true); e.setUint16(10, n, true); e.setUint32(12, cd.size, true); e.setUint32(16, off, true);
+      const cd = new Blob(central), [eh, e] = zipHead(0x06054b50, 22, 0), k = central.length;
+      e.setUint16(8, k, true); e.setUint16(10, k, true); e.setUint32(12, cd.size, true); e.setUint32(16, off, true);
       const base = head.parts > 1 ? "Photos - part " + head.part + " of " + head.parts : "Photos";
-      saveFile(new Blob(parts.concat([cd, eh]), { type: "application/zip" }), base + ".zip");
+      if (k) saveFile(new Blob(parts.concat([cd, eh]), { type: "application/zip" }), base + ".zip");
     }
     btn.textContent = label;
+    if (bad.length === n) saveSay(btn, "None of the photos could be opened. " + DAMAGED);
+    else if (bad.length) {
+      const which = bad.map(i => "photo " + (i + 1) + " (" + fileName(i) + ")").join(", ");
+      saveSay(btn, "Saved " + (n - bad.length) + " of " + n + " photos. Not saved: " + which + ", which can't be opened. " + DAMAGED);
+    }
   } catch (e) { btn.textContent = "Something went wrong. Try again"; }
   btn.disabled = false;
 }
@@ -259,13 +248,10 @@ async function start() {
   if (!subtle) { fail("This browser can't open this file", "Open it in a current Chrome, Edge, Firefox or Safari on a computer."); return; }
   for (let wrong = false; ; wrong = true) {
     const word = await askWord(wrong);
-    let got = null;
-    try { got = await unlock(word); } catch (e) { got = null; }
-    if (got && Array.isArray(got.items) && got.items.length === head.count && got.part === head.part && got.parts === head.parts) {
-      m = got; break;
-    }
+    try { m = await unlock(word); break; } catch (e) {}
   }
   gallery();
 }
+say("", "Opening your sealed file...");        // until here the page says what is true when no script runs (a phone's preview)
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

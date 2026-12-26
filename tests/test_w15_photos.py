@@ -66,7 +66,7 @@ def test_the_rows_count_what_was_dropped_on_them(env):
     upload(c, 1, "B_2.NEF", fake_raw())
     upload(c, 1, "img1.jpg", jpeg(), kind="export")
     needs = _needs(_page(c))
-    assert "2 files in Originals · Only one copy so far" in _row(needs, "Upload original photos")
+    assert "2 files in Originals" in _row(needs, "Back up the originals: only one copy so far")
     assert "Browse files for Originals" in needs and "Drop everything from the shoot here to keep it in Originals, or <u>Browse</u>" in needs
     assert "choose them" not in needs and "Choose RAW files" not in needs
 
@@ -165,7 +165,7 @@ def test_skip_to_names_the_stage_and_its_confirm_lists_the_open_items(env):
     page = _page(c)
     assert " anyway" not in re.sub(r"<[^>]+>", " ", page.split("</header>", 1)[1]).replace("Upload them as RAWs anyway", "")
     m = re.search(r'data-confirm="(Skip to Delivered\?[^"]*)"', page)
-    assert m and "Still open: " in m.group(1) and "They carry along to Delivered." in m.group(1), m and m.group(1)
+    assert m and "Still open: " in m.group(1) and "They stay on your list after you skip to Delivered." in m.group(1), m and m.group(1)
     assert ">Skip to Delivered</span></button>" in page
 
 def test_add_buttons_say_what_they_add(env):
@@ -202,7 +202,7 @@ def test_a_png_dropped_on_the_back_up_row_is_asked_about_then_the_row_says_files
         p.goto(BASE + "/c/1?s=1")
         p.evaluate("window.__stay = 1")
         p.set_input_files("#dz-raw-1-in", files=[{"name": f"Screenshot {i}.png", "mimeType": "image/png", "buffer": png()} for i in range(2)])
-        row = p.locator(".ui-todo", has_text="Upload original photos")
+        row = p.locator(".ui-todo", has_text="Back up the originals: only one copy so far")
         row.locator(".ui-added", has_text="2 files added").wait_for(timeout=16000)
         assert asked and "don't look like RAW files" in asked[0] and "Screenshot 0.png" in asked[0]
         assert "2 files in Originals" in row.inner_text()

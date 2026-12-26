@@ -8,9 +8,10 @@
 {% call ui.section('Pick the file', id='pick') %}
   <form method="post" action="{{ url_for('clients_import_upload') }}" enctype="multipart/form-data">
     <div class="ui-form-grid">
-      <div class="ui-span-all"><span class="ui-label">Your client list (a spreadsheet file){{ help("A spreadsheet saved as CSV (Save as, or Download, in the spreadsheet app): any list with a name and, if you have them, email, phone, address, and notes. Up to " ~ max_mb ~ " MB and " ~ max_rows ~ " rows. Nothing is added until you check the preview and press Import.") }}</span>
+      <div class="ui-span-all"><span class="ui-label">Your client list (a spreadsheet file){{ help("A spreadsheet saved as CSV (Save as, or Download, in the spreadsheet app): any list with a name and, if you have them, email, phone, address, notes, labels, and source. Up to " ~ max_mb ~ " MB and " ~ max_rows ~ " rows. Nothing is added until you check the preview and press Import.") }}</span>
         {{ ui.file_pick('file', 'your client list', accept='.csv,.txt,text/csv', required=true) }}</div>
     </div>
+    <p class="ui-note" id="import-households">Rows with the same Client name become one client, a household, with each row's person in it.</p>
     <div class="ui-btnrow"><button class="ui-btn ui-btn-primary">Read the file</button></div>
   </form>
 {% endcall %}
@@ -24,12 +25,15 @@
 {% endcall %}{% endif %}
 {% else %}
 {%- set n_add = plan.add|length -%}
+{%- macro add_row(gr) -%}{{ ui.fact(gr.client.name, (gr.people|map(attribute='name')|join(', ')) ~ ((' · ' ~ ([gr.people[0].email, gr.people[0].phone]|select|join(', '))) if gr.people and (gr.people[0].email or gr.people[0].phone) else '') ~ ((' · labels: ' ~ gr.client.labels|join(', ')) if gr.client.labels else '') ~ ((' · source: ' ~ gr.client.source) if gr.client.source else '')) }}{%- endmacro -%}
 {{ ui.page_head('Import ' ~ d.file, kicker='Clients', status=n_rows ~ ' row' ~ ('' if n_rows == 1 else 's') ~ ', read as ' ~ d.enc) }}
 {% call ui.needs('Ready to import') %}
   <p>{% if n_add %}Adds {{ n_add }} client{{ '' if n_add == 1 else 's' }}.{% else %}No new clients in this file.{% endif %}
     {%- if plan.match %} {{ plan.match|length }} {{ 'is' if plan.match|length == 1 else 'are' }} already here: Skip or Update each below.{% endif %}
     {%- if plan.problems %} {{ plan.problems|length }} row{{ ' has a problem' if plan.problems|length == 1 else 's have problems' }} and {{ 'is' if plan.problems|length == 1 else 'are' }} left out.{% endif %}</p>
   {% if d.extra %}<p class="ui-note" id="import-extra-cells">{{ d.extra }}</p>{% endif %}
+  {% if n_add %}<div id="first-added"><p class="ui-note">The first {{ [n_add, 5]|min }} as {{ 'it' if n_add == 1 else 'they' }} will be added:</p>
+  {% for gr in plan.add[:5] %}{{ add_row(gr) }}{% endfor %}</div>{% endif %}
   <form method="post" action="{{ url_for('clients_import_confirm', token=token) }}" id="confirm-import">
     <input type="hidden" name="sig" value="{{ sig }}">
   </form>
@@ -46,17 +50,18 @@
         <select name="col{{ i }}"><option value="">Leave out</option>{% for k, lab in fields %}<option value="{{ k }}"{{ ' selected' if d.mapping[i] == k }}>{{ lab }}</option>{% endfor %}</select></label>
     {% endfor %}
     </div>
+    <p class="ui-note">Rows with the same Client name become one client, a household, with each row's person in it.</p>
     <div class="ui-btnrow"><button class="ui-btn ui-btn-quiet">Update the preview</button></div>
   </form>
 {% endcall %}
 {% call ui.section(id='preview') %}
 {% call ui.fold('Will be added', id='to-add', count=n_add) %}
-  {% for gr in plan.add %}{{ ui.fact(gr.client.name, (gr.people|map(attribute='name')|join(', ')) ~ ((' · ' ~ ([gr.people[0].email, gr.people[0].phone]|select|join(', '))) if gr.people and (gr.people[0].email or gr.people[0].phone) else '')) }}{% endfor %}
+  {% for gr in plan.add %}{{ add_row(gr) }}{% endfor %}
 {% endcall %}
 {% call ui.fold('Already here', id='matches', count=plan.match|length) %}
   {% for gr in plan.match %}
   <div class="ui-factrow"><span class="ui-factrow-text"><b>{{ gr.client.name }}</b> matches {{ gr.here }} by {{ gr.by }}.
-    {% if gr.ops %}Update would change: {{ gr.ops|map(attribute=2)|join('; ') }}.{% else %}Nothing to update: it says the same.{% endif %}</span>
+    {% if gr.ops %}Update would change: {{ gr.ops|map(attribute=2)|join('; ') }}.{% else %}Nothing to update: the details are the same.{% endif %}</span>
     {%- if gr.ops %}<label class="ui-check">{{ 'For ' ~ gr.client.name }} <select name="pick_{{ gr.id }}" form="confirm-import"><option value="skip">Skip</option><option value="update">Update</option></select></label>{% endif %}</div>
   {% endfor %}
 {% endcall %}

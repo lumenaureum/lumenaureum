@@ -112,6 +112,14 @@ def run_if_due(connect, db_path, faces_dir, now=None):
     _record_run(connect, now)
     return True
 
+def next_backup(at, last, now=None):
+
+    from datetime import datetime, timedelta
+    now = now or datetime.now()
+    if (last or "")[:10] == now.date().isoformat():
+        return f"{now.date() + timedelta(days=1)}T{at}"
+    return f"{now.date()}T{at}" if now.strftime("%H:%M") < at else ""
+
 def start_scheduler(app, connect, db_path, faces_dir):
 
     import threading
@@ -180,11 +188,18 @@ def reset_faces_before_161(con):
     return out
 
 KIND_WORDS = {"db": "Daily", "manual": "Back up now", "upgrade": "Before the update", "reset": "Before a reset"}
-OBJ_WORDS = {"db": "Daily backups", "faces": "Daily backups, faces", "manual": "Back up now", "manual-faces": "Back up now, faces",
+OBJ_WORDS = {"db": "Daily backups kept", "faces": "Daily backups, faces", "manual": "Back up now", "manual-faces": "Back up now, faces",
              "upgrade": "Before an update", "upgrade-faces": "Before an update, faces", "reset": "Before a reset",
              "reset-faces": "Before a reset, faces",
-             "found": "Found in the backup folder", "session": "Sessions in the key backup",
-             "session-lost": "Sessions locked to a lost master key"}
+             "found": "Found in the backup folder", "session": "Sessions in the vault",
+             "session-lost": "Sessions locked to a lost master key", "session-key": "Keys to the sessions in the vault",
+             "photo-key": "Keys to your photos", "session-key-lost": "Session keys locked to a lost master key",
+             "photo-key-lost": "Photo keys locked to a lost master key"}
+
+def _when_words(created):
+
+    import formats
+    return formats.moment(created)
 
 def check_backup(connect, master_secret):
 
@@ -208,7 +223,7 @@ def check_backup(connect, master_secret):
                 exp = BK.recorded_sha(c_, name, getattr(bk, "kind", None)) or BK.recorded_sha(c_, name)
             finally:
                 c_.close()
-            d = BK.restore(name, master_secret, os.path.join(tmp, "r"), backend=bk, expected_sha=exp)
+            d = BK.restore(name, master_secret, os.path.join(tmp, "r"), backend=bk, expected_sha=exp, plain_settings=False)
             import datakey
             import db as D
             key = datakey.unwrap_master(master_secret, ring_path=os.path.join(d, "keyring.json"))
@@ -217,10 +232,13 @@ def check_backup(connect, master_secret):
                 n = con.execute("SELECT COUNT(*) FROM households").fetchone()[0]
             finally:
                 con.close()
-            out.append((where, True, f"Opened the backup from {found[0]['created'][:16].replace('T', ' ')}: {n} clients, intact."))
+            out.append((where, True, f"Opened the backup from {_when_words(found[0]['created'])}: {n} client"
+                                     f"{'' if n == 1 else 's'}, all intact."))
         except Exception as e:
             from . import seal as S_
-            words = (str(e)[:1].upper() + str(e)[1:] + "." if isinstance(e, S_.Mismatch) else
+            import restore as R_
+            words = R_.disk_words(e) if not R_._wrong_key(e) else ""
+            words = words or (str(e)[:1].upper() + str(e)[1:] + "." if isinstance(e, S_.Mismatch) else
                      "That isn't the master key for this install." if isinstance(e, ValueError) or "decrypt" in str(e).lower()
                      or "key" in type(e).__name__.lower() else f"Couldn't open it: {errtext.plain(e, 120)}.")
             out.append((where, False, words))
@@ -335,16 +353,18 @@ def register(app, connect, audit):
         try:
             K.init(con)
             mp = K.master_pub(con)
-            objs = con.execute("""SELECT kind, backend, COUNT(*) n, COALESCE(SUM(size),0) b FROM vault_objects
-                                  WHERE deleted IS NULL GROUP BY kind, backend""").fetchall()
+
+            objs = con.execute("""SELECT kind, COUNT(*) n, COALESCE(SUM(size),0) b FROM
+                                  (SELECT kind, name, MAX(size) size FROM vault_objects WHERE deleted IS NULL GROUP BY kind, name)
+                                  GROUP BY kind""").fetchall()
             last_db = con.execute("SELECT MAX(created) FROM vault_objects WHERE kind IN ('db', 'manual', 'upgrade') AND deleted IS NULL").fetchone()[0]
-            n_keys = con.execute("SELECT COUNT(*) FROM vault_keys").fetchone()[0]
         finally:
             con.close()
         c = config()
         con = connect()
         try:
             btime, blast = _setting(con, "backup_time", "02:40"), _setting(con, "backup_last_run")
+            set_up = _setting(con, "setup_complete") == "1"
         finally:
             con.close()
         from flask import session as _s
@@ -356,7 +376,8 @@ def register(app, connect, audit):
         finally:
             con.close()
         return render_template("vault.html", master=mp, master_mismatch=bool(mp and ring_mp and mp != ring_mp),
-                               second_err=second_err, objs=objs, last_db=last_db, n_keys=n_keys, btime=btime, blast=blast,
+                               second_err=second_err, objs=objs, last_db=last_db, btime=btime,
+                               next_at=next_backup(btime, blast) if mp and set_up else "",
                                backups=backups(connect), obj_words=OBJ_WORDS, result=_s.pop("vault_result", None),
                                primary=describe(c.get("primary")), offsite=describe(c.get("secondary")),
                                primary_short=short(c.get("primary")), offsite_short=short(c.get("secondary")),
@@ -407,8 +428,12 @@ def register(app, connect, audit):
         else:
             if th_ is not None:
                 th_.ok(ip_)
-            _s["vault_result"] = check_backup(connect, secret)
-            audit("Checked the newest backup opens")
+            import restore as R_
+            got_ = check_backup(connect, secret)
+            _s["vault_result"] = [(w_, ok_, str(t_)) for w_, ok_, t_ in got_]
+            audit("Checked the newest backup: it opens" if all(ok_ for _w, ok_, _t in got_) else
+                  "Checked the newest backup: it did not open" if any(not ok_ and not isinstance(t_, R_.NotChecked) for _w, ok_, t_ in got_) else
+                  "Checked the newest backup: it could not be read")
         return redirect(url_for("vault_view"))
 
     @app.post("/vault/schedule", endpoint="vault_schedule")

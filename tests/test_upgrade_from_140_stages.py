@@ -125,7 +125,8 @@ def test_the_1_4_0_prices_used_on_sent_quotes_count_as_approved_once(tmp_path, m
     used = {r[0] for r in _q(A, """SELECT q.schedule_id FROM quotes q JOIN sessions s ON s.id=q.session_id
                                    WHERE s.stage IN ('booked','shot','delivered','closed')""")}
     assert used and used <= {int(k) for k in ap} and str(cur) in ap
-    created = _q(A, "SELECT created FROM fee_schedules WHERE id=?", (cur,))[0][0][:10]
+
+    created = _q(A, "SELECT created FROM fee_schedules WHERE id < ? ORDER BY id DESC LIMIT 1", (cur,))[0][0][:10]
     code_ = ap[str(cur)]["code"]
     assert ap[str(cur)]["on"] == created and code_.startswith(created.replace("-", "")) and code_.isdigit() and len(code_) == 10
     assert "Your prices are still the starter prices" not in c.get("/alerts", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
@@ -161,7 +162,7 @@ def test_a_session_the_pass_moved_keeps_its_files_until_a_date_is_set_or_a_new_e
     assert "Originals and selection: no deletion date set" in page and "Set the deletion date" in page
     assert "Readable copies for editing: encrypted and removed a week after delivery" in page or "encrypted and removed" not in page
     today_ = c.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
-    assert "no deletion date for their originals and selection" in today_
+    assert "originals and selection have no deletion date" in today_
 
     with A.app.app_context():
         A.app.config["retention_pass"]()
@@ -173,7 +174,7 @@ def test_a_session_the_pass_moved_keeps_its_files_until_a_date_is_set_or_a_new_e
     r = c.post(f"/session/{REYES}/raw/date", data={"until": until, "back": f"/c/{hid}?s={REYES}"}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
     assert r.status_code in (302, 303)
     assert _due(A, REYES) == A.d(until)
-    assert "no deletion date for their originals and selection" not in c.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
+    assert "originals and selection have no deletion date" not in c.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_data(as_text=True)
 
     c.post(f"/session/{REYES}/raw/date", data={"until": A.today().isoformat()}, environ_base={"REMOTE_ADDR": "127.0.0.1"})
     assert _due(A, REYES) == A.d(until)

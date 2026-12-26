@@ -72,5 +72,5 @@ def test_not_turned_on_where_this_openssl_cant_hold_it(studio, monkeypatch):
     c.post("/settings?tab=system", data={"tlspq_posted": "1", "tls_require_pq": "1", "form_id": "tlspq"},
            environ_base=H.E)
     assert gunicorn_tls.require_pq() is False
-    assert "wasn't turned on" in page(c)
+    assert "couldn't be turned on" in page(c)
 

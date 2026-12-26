@@ -63,6 +63,11 @@ html.gonedark #msg b { font-size: 30px; }
 #welcome ul { margin: 0 0 12px; padding-left: 20px; } #welcome li { margin: 6px 0; }
 #wgo { display: block; margin: 16px 0 0 auto; font: 600 15px/1 -apple-system, sans-serif; padding: 11px 26px; border: 0; border-radius: 20px; background: #e3aa48; color: #1a1308; cursor: pointer; }
 body.welcomeopen { overflow: hidden; }
+/* never taller than the screen: with large text or zoom on a phone the box scrolls inside, so its buttons are always reached */
+#sunset, #welcome, #ask, #closeask { overflow-y: auto; }
+#sunset .box, #welcome .box, #ask .box, #closeask .box { max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+@media (max-width: 280px) { #sunset, #welcome, #ask, #closeask { padding: 8px; } #sunset .box, #welcome .box, #ask .box, #closeask .box { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); padding: 16px 14px 14px; }
+  #sunset h2, #welcome h2 { font-size: 21px; } #welcome ul { padding-left: 16px; } #wgo { margin-left: 0; width: 100%; } }
 #ask, #closeask { position: fixed; inset: 0; z-index: 20; background: rgba(20,16,12,.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
 #ask[hidden], #closeask[hidden] { display: none; }
 #ask .box, #closeask .box { background: var(--bg); color: var(--ink); max-width: 360px; width: 100%; border-radius: 10px; padding: 22px 24px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.25); font-size: 15px; line-height: 1.5; }
@@ -86,7 +91,9 @@ header.two #dlall { margin: 14px 0 0; justify-content: flex-start; }
 #dlall button { font: 600 15px/1 -apple-system, sans-serif; padding: 11px 22px; border: 0; border-radius: 20px; background: #e3aa48; color: #1a1308; cursor: pointer; }
 #dlall button:disabled { opacity: .75; cursor: default; }
 #dlwait { margin: 10px auto 0; font-size: 13px; color: var(--mute); } #dlwait[hidden] { display: none; }
-header.two #dlwait { grid-column: 3; margin: 8px 0 0; }
+header.two #dlwait, header.two #dlsay { grid-column: 3; margin: 8px 0 0; }
+#dlsay { margin: 10px auto 0; max-width: 440px; font-size: 14px; color: var(--ink); } #dlsay[hidden], #dlsay1[hidden] { display: none; }
+#dlsay1 { flex: none; margin: 8px auto 0; padding: 0 14px; max-width: 480px; text-align: center; font-size: 13px; color: #ece5d8; }
 #lb #pickbar #dl { background: #e3aa48; border-color: #e3aa48; color: #1a1308; opacity: 1; }
 header.two #how { margin: 8px 0 0; }
 @media (max-width: 640px) { header.two { display: block; text-align: center; }
@@ -115,6 +122,7 @@ header.two #how { margin: 8px 0 0; }
 #msgact button.plain { background: none; color: var(--ink); text-decoration: underline; padding: 8px 10px; }
 #msgact input { font: inherit; padding: 8px 10px; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); border-radius: 8px; margin-right: 8px; }
 #msgact #cardcode { width: min(19em, 100%); margin: 0 0 8px; font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; text-transform: uppercase; }
+#msgact .showword { display: block; margin-top: 8px; font-size: 14px; color: var(--mute, inherit); cursor: pointer; } #msgact .showword input { margin: 0 6px 0 0; padding: 0; vertical-align: middle; }
 footer { background: #141210; color: #b9ad9a; padding: 26px 20px 30px; text-align: center; font-size: 13px; margin-top: auto; }
 #contact { margin-bottom: 14px; color: #e9e1d2; } #contact a { color: #e9e1d2; text-decoration: none; border-bottom: 1px solid #4a4237; }
 #contact span + span::before { content: "\00b7"; margin: 0 10px; color: #6e6455; }
@@ -229,7 +237,7 @@ header.two #prline { grid-column: 3; }
 </style>
 </head>
 <body>
-<header hidden><div id="brand"><img id="logo" alt="" hidden><div id="studio"></div></div><hr class="rule"><h1 id="title"></h1><p id="meta"></p><div id="how" hidden></div><div id="dlall" hidden><button id="dlallb" type="button">Download all</button></div><p id="prline" hidden></p><div id="prbar" hidden><button id="prcart" type="button" hidden>Your print order<span id="prcartn"></span></button></div><p id="dlwait" hidden>Keep this page open until the download finishes.</p></header>
+<header hidden><div id="brand"><img id="logo" alt="" hidden><div id="studio"></div></div><hr class="rule"><h1 id="title"></h1><p id="meta"></p><div id="how" hidden></div><div id="dlall" hidden><button id="dlallb" type="button">Download all</button></div><p id="prline" hidden></p><div id="prbar" hidden><button id="prcart" type="button" hidden>Your print order<span id="prcartn"></span></button></div><p id="dlwait" hidden>Keep this page open until the download finishes.</p><p id="dlsay" role="status" aria-live="polite" hidden></p></header>
 <nav id="filter" hidden aria-label="Show"></nav>
 <main id="grid"></main>
 <div id="msg" hidden><div><div id="darkmark" hidden><span hidden data-la-logo></span></div><div id="msgsay" role="status" aria-live="polite" aria-atomic="true"></div><div id="msgerr" role="alert" aria-atomic="true"></div><div id="msgact"></div></div></div>
@@ -272,17 +280,13 @@ header.two #prline { grid-column: 3; }
   <button id="close" aria-label="Close">&times;</button>
   <div id="count"></div>
   <div id="bigtag" class="tag" aria-hidden="true"></div>
+  <p id="dlsay1" role="status" aria-live="polite" hidden></p>
   <div id="pickbar"><button id="pr" type="button">Retouch</button><input id="note" placeholder="What should be fixed?" aria-label="What should be fixed in this photo?" maxlength="200" hidden><button id="pm" type="button">Suggest for portfolio</button><button id="pv" type="button">Please don't show</button><button id="dl" type="button" hidden>Download</button><button id="pp" type="button" hidden>Order prints</button><button id="done" type="button">Done</button></div>
 </div>
 <script>
 "use strict";
 (() => {
 // sealed.js begin
-// The shared sealed format (docs/sealed-format.md): the one source; tools/sync_sealed.py copies it, byte for byte, into
-// the gallery page and the studio page's inquiry script. Seals in the browser with WebCrypto only, always LAS2 (ECDH
-// P-384, HKDF-SHA384: a short-term step, not post-quantum); a P-256 studio key is refused. Opens mode 1 (gallery)
-// envelopes of either version (LAS1 is read only); checks any envelope's shape exactly as sealed.py and sealed.php do.
-// Errors carry .code (E_...).
 const LAS = (() => {
   "use strict";
   const PURPOSES = Object.freeze({
@@ -290,14 +294,14 @@ const LAS = (() => {
     draft: Object.freeze({ code: 2, mode: 1, max: 262144, kinds: "g" }),
     inquiry: Object.freeze({ code: 3, mode: 2, max: 16384, kinds: "" }),
     "print-order": Object.freeze({ code: 4, mode: 3, max: 65536, kinds: "g" }),
-    close: Object.freeze({ code: 6, mode: 1, max: 1024, kinds: "g" }),   // 1.8: the client closes their gallery
-    reply: Object.freeze({ code: 7, mode: 3, max: 16384, kinds: "s" }),   // 1.9: a client's reply on a session link
-    receipt: Object.freeze({ code: 8, mode: 2, max: 2048, kinds: "" }),   // 1.9: what a host script noted on a reply
+    close: Object.freeze({ code: 6, mode: 1, max: 1024, kinds: "g" }),
+    reply: Object.freeze({ code: 7, mode: 3, max: 16384, kinds: "s" }),
+    receipt: Object.freeze({ code: 8, mode: 2, max: 2048, kinds: "" }),
+    upload: Object.freeze({ code: 10, mode: 3, max: 16384, kinds: "s" }),
   });
-  const LINK_LEN = 25;                                // kind letter, "-", 23 characters
+  const LINK_LEN = 25;
   const te = new TextEncoder();
   const LABEL = te.encode("lumen-aureum sealed\0");
-  // per version: its magic, the studio key's curve, its public key's length, HKDF's hash, ECDH's bits. LAS1 is read only.
   const VERSIONS = Object.freeze({
     1: Object.freeze({ magic: Uint8Array.of(0x4c, 0x41, 0x53, 0x31), modes: [1, 2, 3], curve: "P-256", point: 65,
       hash: "SHA-256", bits: 256 }),
@@ -307,6 +311,15 @@ const LAS = (() => {
   const SEALS = VERSIONS[2];
   const headLen = (v, mode, n) => 7 + n + (mode === 1 ? 0 : 8 + VERSIONS[v].point);
   const keyVersion = k => k.length && k[0] === 4 ? (k.length === 65 ? 1 : k.length === 97 ? 2 : 0) : 0;
+  const P384 = 2n ** 384n - 2n ** 128n - 2n ** 96n + 2n ** 32n - 1n;
+  const B384 = 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aefn;
+  const big = u => u.reduce((a, x) => (a << 8n) | BigInt(x), 0n);
+  const pointOk = k => {
+    const q = k instanceof Uint8Array ? k : new Uint8Array(0);
+    if (keyVersion(q) !== 2) return false;
+    const x = big(q.subarray(1, 49)), y = big(q.subarray(49, 97));
+    return x < P384 && y < P384 && (y * y - (x * x * x - 3n * x + B384)) % P384 === 0n;
+  };
   const C = () => globalThis.crypto;
   const fail = c => { const e = new Error(c); e.code = c; return e; };
   const u8 = x => x instanceof Uint8Array ? x : new Uint8Array(x);
@@ -316,7 +329,7 @@ const LAS = (() => {
   const gidByte = b => (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === 45 || b === 95;
   const purpose = name => { const p = Object.prototype.hasOwnProperty.call(PURPOSES, name) ? PURPOSES[name] : null;
     if (!p) throw fail("E_PURPOSE"); return p; };
-  function parse(env, name, gid, kid) {              // steps 1 to 15 of the check, in order: { v, mode, n, h }
+  function parse(env, name, gid, kid) {
     const p = purpose(name), e = u8(env), len = e.length;
     if (len < 4) throw fail("E_SHORT");
     if (e[0] !== 0x4c || e[1] !== 0x41 || e[2] !== 0x53) throw fail("E_MAGIC");
@@ -351,7 +364,6 @@ const LAS = (() => {
       { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   }
   const binding = (p, gid) => { const g = te.encode(gid); return cat(SEALS.magic, Uint8Array.of(p.mode, p.code, g.length), g); };
-  // the key ID: the first 8 bytes of SHA-384 of a P-384 key (LAS2), of SHA-256 of any other (the P-256 key of LAS1)
   async function kidOf(pub) { const k = u8(pub);
     return new Uint8Array(await C().subtle.digest(keyVersion(k) === 2 ? "SHA-384" : "SHA-256", k)).slice(0, 8); }
   async function sealLink(name, gid, linkKey, plaintext) {
@@ -386,7 +398,7 @@ const LAS = (() => {
     if (!gidOk(gid, p.mode)) throw fail("E_SCOPE");
     kindOk(p, gid);
     const rpk = recipientPublic ? u8(recipientPublic) : new Uint8Array(0);
-    if (keyVersion(rpk) !== 2) throw fail("E_KEY");            // P-384 only: nothing seals LAS1 any more
+    if (!pointOk(rpk)) throw fail("E_KEY");
     const V = SEALS, pt = u8(plaintext);
     if (!pt.length || headLen(2, p.mode, gid.length) + 12 + pt.length + 16 > p.max) throw fail("E_LONG");
     if (p.mode === 3 && u8(gk).length !== 32) throw fail("E_KEY");
@@ -421,9 +433,8 @@ const LAS = (() => {
     if (encode(out) !== d) throw fail("E_ENCODING");
     return out;
   }
-  // the bytes a studio seal adds to its plaintext (header, nonce, tag)
   const studioOverhead = gidLen => headLen(2, 2, gidLen || 0) + 28;
-  return Object.freeze({ PURPOSES, sealLink, openLink, sealStudio, check, kidOf, encode, decode, studioOverhead });
+  return Object.freeze({ PURPOSES, sealLink, openLink, sealStudio, check, kidOf, encode, decode, studioOverhead, pointOk });
 })();
 // sealed.js end
 // prints.js begin
@@ -537,7 +548,7 @@ const k = HP.get("k") || "";
 // the link says the gallery asks for a passphrase. From 1.7 every gallery does; a link sent before its gallery had one
 // lacks the flag, so the page asks once the link's key alone doesn't open it (main)
 let NEEDS_WORD = HP.get("c") === "1";
-// A sealed card (SD card or USB drive, backlog 129): the page opens from the card itself, with no web host. Browsers
+// A sealed card (SD card or USB drive): the page opens from the card itself, with no web host. Browsers
 // refuse fetch() of local files, so the client chooses the card's sealed folder once and the page reads the files from
 // it. The key is never on the card: it comes from the code in the card letter (cardOpen).
 const CARD = document.documentElement.dataset.card === "1";
@@ -630,9 +641,8 @@ const PREVIEW = location.pathname.startsWith("/gallery-preview/");
 async function open(buf, name) {
   const data = new Uint8Array(buf);
   if (subtle) {
-    if (!ckey) ckey = await subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-    return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: data.subarray(0, 12),
-      additionalData: new TextEncoder().encode("lumen-aureum-gallery:" + name) }, ckey, data.subarray(12)));
+    if (!ckey) ckey = await LinkFile.importKey(raw);
+    return LinkFile.open(ckey, name, data);
   }
   // WebCrypto exists only on secure (https) pages: a gallery opened any other way refuses to decrypt.
   throw Object.assign(new Error("insecure"), { insecure: true });
@@ -651,7 +661,7 @@ async function fingerprint(lines) {
   return out.match(/.{4}/g).join("-");
 }
 const GATE = document.documentElement.dataset.gate === "1";   // a PHP host: fetch through gate.php, which enforces expiry
-let proofFor = null, proofHex = "", sunset = "", once = "", onceDone = false, darkContact = "";
+let proofFor = null, proofHex = "", sunset = "", sunsetDay = "", once = "", onceDone = false, darkContact = "";
 let gen = "", closedByClient = false;          // the gallery's generation (X-Gen, 1.8); the client closed it (gate: closed)
 let saved = null;                               // what the gate says the host keeps of the client's (X-Saved), or null: unknown
 let others = null;                              // the web host names of every device's picks and drafts (X-Picks), or null
@@ -743,7 +753,7 @@ async function fetchBin(name, fresh, signal) { // the encrypted bytes of one fil
     throw Object.assign(new Error("http"), { status: r.status, direct: direct && SEALED_NAME.test(name) });
   }
   if (name === "manifest.bin") {               // the gate's word that it closes soon, or is open for one download
-    sunset = r.headers.get("X-Sunset") || ""; once = r.headers.get("X-Once") || ""; onceDone = r.headers.get("X-Once-Done") === "1";
+    sunset = r.headers.get("X-Sunset") || ""; sunsetDay = r.headers.get("X-Sunset-Day") || ""; once = r.headers.get("X-Once") || ""; onceDone = r.headers.get("X-Once-Done") === "1";
     const sv = r.headers.get("X-Saved");        // a gate from before 1.3 doesn't say: then the page asks for each file
     if (/^(none|draft|picks|draft,picks)$/.test(sv || "")) saved = sv.split(",");
     const xp = r.headers.get("X-Picks") || "";  // every device's picks and draft by web host name (1.6); a gate before says nothing
@@ -891,19 +901,70 @@ const fail = (head, line) => say(head, line, true);
 // The ID is data-cws when the page has one (a gallery that moved to its link ID in 1.4 keeps the ID its key was made
 // with), else the link ID.
 // passphrase.js begin
-// How a passphrase is compared, exactly as norm_codeword() in the app: Unicode NFKC, zero-width characters and soft
-// hyphens dropped, any run of spaces made one space, trimmed, lowercase. The sealed file's page carries this same block
-// (arca.py copies it from here at build time), so a passphrase opens a sealed file exactly as it opens a gallery.
 const normWord = word => String(word || "").normalize("NFKC").replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, "")
   .replace(/[\x00-\x1f\x7f-\x9f\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g, " ").trim().toLowerCase();
 // passphrase.js end
-async function wordKey(word) {
-  const w = normWord(word);
-  const gid = new TextEncoder().encode(document.documentElement.dataset.cws || document.documentElement.dataset.gid || "");
-  const salt = new Uint8Array(raw.length + gid.length); salt.set(raw); salt.set(gid, raw.length);
-  const base = await subtle.importKey("raw", new TextEncoder().encode(w), "PBKDF2", false, ["deriveBits"]);
-  return new Uint8Array(await subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 }, base, 256));
-}
+// link-file-reader.js begin
+const LinkFile = (() => {
+  "use strict";
+  const GALLERY = "lumen-aureum-gallery:";
+  const SIGN = "lumen-aureum sign:";
+  const FILES = "lumen-aureum-files:";
+  const LINK_ID = /^[gsect]-[A-Za-z0-9_-]{23}$/;
+  function labelOk(label) {
+    if (typeof label !== "string") return false;
+    if (label === GALLERY || label === FILES) return true;
+    if (label.startsWith(SIGN)) return label.endsWith("/") && LINK_ID.test(label.slice(SIGN.length, -1));
+    return /^[A-Za-z0-9._-]{1,64}:$/.test(label) && !label.toLowerCase().startsWith("lumen-aureum");
+  }
+  const ROUNDS = 600000;
+  const te = new TextEncoder();
+  const subtle = () => globalThis.crypto && globalThis.crypto.subtle;
+  const fail = c => { const e = new Error(c); e.code = c; return e; };
+  function signLabel(linkId) {
+    if (typeof linkId !== "string" || !LINK_ID.test(linkId)) throw fail("E_SCOPE");
+    return SIGN + linkId + "/";
+  }
+  function fromHash(hash) {
+    const p = new URLSearchParams(String(hash || "").replace(/^#/, ""));
+    const k = p.get("k") || "";
+    if (!/^[A-Za-z0-9_-]{43}=?$/.test(k)) throw fail("E_KEY");
+    const t = k.slice(0, 43).replace(/-/g, "+").replace(/_/g, "/");
+    let s;
+    try { s = atob(t + "="); } catch (e) { throw fail("E_KEY"); }
+    if (s.length !== 32 || btoa(s) !== t + "=") throw fail("E_KEY");
+    return { key: Uint8Array.from(s, c => c.charCodeAt(0)), passphrase: p.get("c") === "1" };
+  }
+  async function passphraseKey(linkKey, id, word) {
+    if (!(linkKey instanceof Uint8Array) || linkKey.length !== 32) throw fail("E_KEY");
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw fail("E_SCOPE");
+    if (typeof normWord !== "function") throw fail("E_NORM");
+    const w = normWord(word);
+    if (!w) return linkKey.slice();
+    const gid = te.encode(id);
+    const salt = new Uint8Array(32 + gid.length); salt.set(linkKey); salt.set(gid, 32);
+    const base = await subtle().importKey("raw", te.encode(w), "PBKDF2", false, ["deriveBits"]);
+    return new Uint8Array(await subtle().deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: ROUNDS }, base, 256));
+  }
+  async function importKey(raw) {
+    if (!(raw instanceof Uint8Array) || raw.length !== 32) throw fail("E_KEY");
+    return subtle().importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  }
+  async function open(key, name, bytes, label) {
+    const k = key instanceof Uint8Array ? await importKey(key) : key;
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const lab = label === undefined ? GALLERY : label;
+    if (!labelOk(lab) || typeof name !== "string" || !name) throw fail("E_SCOPE");
+    if (b.length < 12 + 16) throw fail("E_SHORT");
+    try {
+      return new Uint8Array(await subtle().decrypt({ name: "AES-GCM", iv: b.subarray(0, 12),
+        additionalData: te.encode(lab + name), tagLength: 128 }, k, b.subarray(12)));
+    } catch (e) { throw fail("E_AUTH"); }
+  }
+  return Object.freeze({ GALLERY, SIGN, FILES, ROUNDS, labelOk, signLabel, fromHash, passphraseKey, importKey, open });
+})();
+// link-file-reader.js end
+const wordKey = word => LinkFile.passphraseKey(raw, document.documentElement.dataset.cws || document.documentElement.dataset.gid, word);
 const UNREACHABLE = ["Could not reach the gallery", "Check your connection and try again."];
 const OPENING = "Opening your photos...";
 function askWord(why, last) {                  // why: "" (first ask), "wrong" (the word didn't open it), "reach" (no connection)
@@ -916,7 +977,12 @@ function askWord(why, last) {                  // why: "" (first ask), "wrong" (
     const f = document.createElement("form"), i = document.createElement("input"), go = document.createElement("button");
     i.type = "password"; i.autocomplete = "off"; i.setAttribute("aria-label", "Gallery passphrase");
     go.type = "submit"; go.textContent = "Open the gallery";
-    f.append(i, go);
+    // Show passphrase, as the signing page has: a long passphrase typed blind is easy to miss
+    const sl = document.createElement("label"), sh = document.createElement("input");
+    sh.type = "checkbox"; sh.id = "showword"; sl.className = "showword";
+    sl.append(sh, " Show passphrase");
+    sh.onchange = () => { i.type = sh.checked ? "text" : "password"; };
+    f.append(i, go, sl);
     const opening = () => say("", OPENING);
     f.onsubmit = e => { e.preventDefault(); go.disabled = true; go.textContent = "Opening..."; opening(); resolve(i.value); };
     if (why === "reach") {                     // retry with the word already typed; it can still be changed
@@ -935,6 +1001,9 @@ function askWord(why, last) {                  // why: "" (first ask), "wrong" (
   });
 }
 
+// a link cut short on its way (some mail apps do), or opened without its key
+const WHOLE_LINK = "Open the whole link your photographer sent you, or the code in your letter.";
+
 async function main() {
   let mbuf = null, plain = null;
   if (CARD) {                                   // a sealed card: the folder and the letter's code first
@@ -942,12 +1011,13 @@ async function main() {
     if (!plain) return;
     await Promise.all(["font.woff2", "font-light.woff2"].map(async n => {
       if (CARDF.has(n)) try { CARDFONT[n] = await cardBin(n); } catch (e) {} }));
-  } else if (!raw) { fail("This gallery is locked", "Open it from the code in your letter."); return; }
+  } else if (!raw) { fail("This gallery is locked", WHOLE_LINK); return; }
   // Closed from this tab a moment ago (I'm done, close my gallery, then the reload that clears the photos): say so at
   // once. Without this a passphrase gallery asked for its passphrase again, as if nothing had happened. Read once and
   // removed whatever it says, so it never outlives that reload; it holds the page's path only, never a key.
   if (!CARD) try { const was = sessionStorage.getItem("la:closed"); if (was !== null) { sessionStorage.removeItem("la:closed");
-    if (was === location.pathname) { closedByClient = true; goneDark(); return; } } } catch (e) {}
+    const [at, mail] = was.split("\n");          // with an address after it: closed by its own days while the page was open
+    if (at === location.pathname) { closedByClient = mail === undefined; darkContact = mail || ""; goneDark(); return; } } } catch (e) {}
   // manifest.bin is fetched once: its bytes are kept and decrypted again with each word tried
   const manifest = async () => { if (!mbuf) mbuf = await fetchBin("manifest.bin"); return open(mbuf, "manifest.bin"); };
   let first = null;                             // what the first try met, said below as any try's would be
@@ -982,7 +1052,7 @@ async function main() {
     catch (e) {
       if (e.insecure) fail("This gallery must be opened over https", "Check the address starts with https://.");
       else if (isClosed(e)) goneDark();
-      else if (isWrongKey(e)) fail("This gallery is locked", "Open it from the code in your letter.");
+      else if (isWrongKey(e)) fail("This gallery is locked", CARD ? "Open it from the code in your letter." : WHOLE_LINK);
       else {                                   // the connection: offer the same link again, nothing to retype
         fail(...UNREACHABLE);
         const again = document.createElement("button");
@@ -1021,7 +1091,7 @@ async function main() {
     const sp = document.createElement("span"); sp.className = "nw"; sp.textContent = t;
     $("meta").append(...(j ? ["  \u00b7  ", sp] : [sp])); });
   // the studio logo sized by its shape: about the same area whatever its proportions, so a wide wordmark is not
-  // shrunk to a thin strip by a fixed height (1.5 walk w7 Q13); never wider than the screen allows, never too tall
+  // shrunk to a thin strip by a fixed height; never wider than the screen allows, never too tall
   function sizeLogo() {
     const im = $("logo"), r = im.naturalWidth / im.naturalHeight;
     if (!r || !isFinite(r)) return;
@@ -1060,7 +1130,9 @@ async function main() {
   // Copyright: the shoot's year (else this year) and the studio, in the footer and on every big photo. Only when the
   // photographer keeps the copyright (brand.owns); otherwise it may be the client's, and the line names the photographer.
   const owner = B.studio || B.photographer || "", yr = (String(B.date || "").match(/\b(\d{4})$/) || [])[1] || new Date().getFullYear();
-  const RIGHTS = !owner ? "" : B.owns === true ? "\u00a9 " + yr + " " + owner + ". All rights reserved." : "Photos by " + owner + ".";
+  // a name that ends in a period ("Reyes Frame Co.") takes no second one
+  const ownerEnd = owner.replace(/\.+$/, "");
+  const RIGHTS = !owner ? "" : B.owns === true ? "\u00a9 " + yr + " " + ownerEnd + ". All rights reserved." : "Photos by " + ownerEnd + ".";
   if (RIGHTS) { $("rights").textContent = RIGHTS; $("rights").hidden = false; }
   document.querySelector("header").hidden = false;
   const grid = $("grid");
@@ -1083,8 +1155,19 @@ async function main() {
   // gallery and removed the old files. If the manifest on the host is now a different one, the page says so and offers
   // a reload (picks are kept by file name, on this device and on the host, so nothing is lost).
   let updP = null, stale = false;              // stale: the host has a newer build than this page
+  // The gallery closed while this page was open: it says so, as a new visit does, and how to reach the studio. The gate's
+  // own word (410) counts at once; a gallery that isn't found (taken down) is looked for once more first.
+  let gone1 = false, leaving = false, sending = false;       // sending: Send says it itself, beside the picks
+  function closedNow(e) {
+    if (e.status === 404 && !gone1) { gone1 = true; setTimeout(() => updated(), 5000); return; }
+    if (running.size || leaving || sending) return;           // a download still running ends first
+    leaving = true;                                // the photos go off the page, and a fresh one says it: the picks stay kept here
+    if (!EMAIL.test(darkContact)) darkContact = [B.email, P.email].find(x => EMAIL.test(x || "")) || "";   // not in the gate's answer
+    try { sessionStorage.setItem("la:closed", location.pathname + (closedByClient ? "" : "\n" + darkContact)); } catch (x) {}
+    location.reload();
+  }
   const updated = () => CARD ? Promise.resolve(false) : updP || (updP = fetchBin("manifest.bin", true).then(b => open(b, "manifest.bin"))
-    .then(b => new TextDecoder().decode(b) !== mText, () => false)
+    .then(b => new TextDecoder().decode(b) !== mText, e => { if (isClosed(e)) closedNow(e); return false; })
     .then(yes => { if (yes) { stale = true; $("upd").hidden = false; } else updP = null; return yes; }));
   $("updgo").onclick = () => location.reload();
   // An open page looks for a newer build by itself: when it comes back into view, and every few minutes while shown.
@@ -1124,7 +1207,8 @@ async function main() {
     return m.items.map((it, i) => { const n = it.n ? "n:" + it.n : "#" + i; seen[n] = (seen[n] || 0) + 1;
       return seen[n] > 1 ? n + "#" + seen[n] : n; }); })();
   const pk = i => KEYS[i];
-  const canon = p => { const c = {}; if (p.r) { c.r = true; if (p.n) c.n = String(p.n).slice(0, 200); }   // one spelling per pick
+  const NOTE_MAX = 420;                         // two people's notes on one photo, put together; the same in the app
+  const canon = p => { const c = {}; if (p.r) { c.r = true; if (p.n) c.n = String(p.n).slice(0, NOTE_MAX); }   // one spelling per pick
     if (p.m) c.m = true; if (p.v) c.v = true; return c; };
   const sigOf = (pp, ks) => JSON.stringify(ks.filter(k => pp[k] && (pp[k].r || pp[k].m || pp[k].v)).map(k => [k, canon(pp[k])]));
   const resig = s => { try { const o = {}; JSON.parse(s || "[]").forEach(([k, p]) => { if (p && typeof p === "object") o[k] = p; });
@@ -1137,7 +1221,7 @@ async function main() {
       if (!p || typeof p !== "object") return;
       const k = KEYS.includes(p.k) ? p.k : byName["n:" + (p.name || "")] || (Number.isInteger(p.i) && !p.name ? KEYS[p.i] : null);
       if (!k || !(p.r || p.m || p.v)) return;
-      const q = {}; if (p.r) { q.r = true; if (p.note) q.n = String(p.note).slice(0, 200); } if (p.m) q.m = true; if (p.v) q.v = true;
+      const q = {}; if (p.r) { q.r = true; if (p.note) q.n = String(p.note).trim().slice(0, NOTE_MAX); } if (p.m) q.m = true; if (p.v) q.v = true;
       got[k] = q; });
     return got;
   }
@@ -1151,19 +1235,32 @@ async function main() {
   const mine = n => n + "-" + DEV + ".las";
   // The picks.las or draft.las a page before 1.6 kept (every device's at once) that this device carries on from: their
   // item IDs go with its own, so the app no longer adds what this device has since taken off.
+  const RP_MAX = 128;                           // twice the files a gallery holds; the same in the app
   let rp = [];
-  try { rp = (JSON.parse(LS.get(KEY + ":rp") || "[]") || []).filter(v => /^[0-9a-f]{32}$/.test(v)).slice(-16); } catch (e) {}
-  const claim = id => { if (/^[0-9a-f]{32}$/.test(id || "") && !rp.includes(id)) { rp = rp.concat([id]).slice(-16); LS.set(KEY + ":rp", JSON.stringify(rp)); } };
-  // A device new to the gallery shows everyone's picks so far (startFromAll) but makes nothing of its own until the
-  // client changes or sends them: then it carries on from those files (their item IDs join rp), so what it takes off
-  // stays off. Until then nothing is kept here, and the next visit starts again from everyone's latest.
+  try { rp = (JSON.parse(LS.get(KEY + ":rp") || "[]") || []).filter(v => /^[0-9a-f]{32}$/.test(v)).slice(-RP_MAX); } catch (e) {}
+  const claim = id => { if (/^[0-9a-f]{32}$/.test(id || "")) { rp = rp.filter(v => v !== id).concat([id]).slice(-RP_MAX); LS.set(KEY + ":rp", JSON.stringify(rp)); } };
+  // Every visit shows everyone's picks so far (openAll) but makes nothing of its own until the client changes or sends
+  // them: then this device carries on from those files (their item IDs join rp), so what it takes off stays off. Until
+  // then nothing is kept here, and the next visit starts again from everyone's latest.
   let seeded = null, fromAll = false;
-  const adopt = () => { if (!seeded) return; seeded.forEach(claim); seeded = null; fromAll = false; keep(); };
-  const FULL_NOTE = "This gallery has reached the most devices it can save picks from. Please ask your photographer.";
+  const adopt = () => { if (!seeded) return; seeded.forEach(claim); seeded = null; fromAll = false;
+    changed = changed || new Date().toISOString(); keep(); };
+  const FULL_NOTE = "This gallery can't save picks from any more devices. Please ask your photographer.";
+  // What is said about a download. The page hands the file over and can't know whether it was kept: a messaging app's own
+  // browser may drop it without a word. So never "saved": where to look, and what to do if it isn't there.
+  const DL_SAYS = {
+    before: "This app's browser may not keep downloads. Open this link in Safari or Chrome first.",
+    after: "Check your Downloads folder. If the photos aren't there, open this link in Safari or Chrome.",
+    stopped: "The download stopped. Try again: it starts over." };
+  const UA = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+  const IN_APP = /FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|WhatsApp|Snapchat|musical_ly|BytedanceWebview|Pinterest|LinkedInApp|Twitter|; wv\)|\bLine\//.test(UA)
+    || (/iPhone|iPad|iPod/.test(UA) && !/Safari\//.test(UA));       // an app's web view on an iPhone leaves Safari out
+  const saysDl = (id, t) => { const p = $(id); p.textContent = t; p.hidden = !t; };
   let hostOk = false, pending = false, timer = null, moved = false;   // moved: this copy refuses picks (picks.php 409)
   let picks = {}, sentSig = "", changed = "";   // changed: when the picks on this device last changed (ISO time)
   let legacySig = "";                           // picks carried over from a page before 1.1, which kept no record of sending
   let sendNote = "";                            // a problem sending, shown until the picks change
+  const NOT_SENT = "Your picks weren't sent. Check your connection and press Send again.";
   const announce = t => { $("live").textContent = ""; setTimeout(() => { $("live").textContent = t; }, 50); };
   // A gallery that moved to its link ID in 1.4 (data-cws: the ID it had): the picks this device kept at the old
   // address (the browser keeps them per address) come along the first time it opens here
@@ -1206,7 +1303,7 @@ async function main() {
   const unsent = () => sig() !== "[]" && !isSent() && !quietLegacy();
   const setSent = s => { sentSig = s; LS.set(KEY + ":sent", sentSig); };
   const markSent = () => { setSent(sig()); paint(); };
-  window.addEventListener("beforeunload", e => { if (unsent() && !closedByClient) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", e => { if (unsent() && !closedByClient && !leaving) { e.preventDefault(); e.returnValue = ""; } });
   function marks(tag, p) {                      // the same badges on a grid photo and on the big photo
     const mark = (t, cls) => { const i = document.createElement("i"); i.textContent = t; if (cls) i.className = cls; return i; };
     const tip = (el, t) => { el.dataset.tip = t; el.setAttribute("aria-label", t); return el; };   // hover says what it means
@@ -1258,6 +1355,15 @@ async function main() {
     document.querySelectorAll(".cell").forEach(c => { const p = picks[pk(+c.dataset.i)] || {};
       c.classList.toggle("out", show_ !== "all" && !p[show_]); });
   }
+  // I'm done, close my gallery stays out of sight while picks are not sent yet: it shows once
+  // they are sent, or when nothing is picked. Its own conditions (below) set data-ok.
+  function closeShow() {
+    const b = $("closeg");
+    if (!b || b.dataset.ok !== "1") return;
+    let wait = false;
+    try { wait = unsent(); } catch (e) { wait = false; }
+    b.hidden = wait;
+  }
   function paint() {
     document.querySelectorAll(".cell").forEach(c => { const p = picks[pk(+c.dataset.i)] || {};
       marks(c.querySelector(".tag"), p); c.setAttribute("aria-label", named(+c.dataset.i, p)); });
@@ -1277,6 +1383,7 @@ async function main() {
     const was = painted;
     if (state && state !== painted && painted !== null) announce(state.replace("  \u00b7  ", ". "));
     painted = state;
+    closeShow();
     const lines = [];
     m.items.forEach((it, i) => { const p = picks[pk(i)]; if (!p) return;
       const which = (it.n ? it.n + " (photo " + (+i + 1) + ")" : "photo " + (+i + 1));
@@ -1289,8 +1396,8 @@ async function main() {
     fingerprint(lines).then(fp => { $("send").href = mail(fp); }).catch(() => {});
     const note = sendNote || (isSent() ? "Sent. Thank you! You can change them and send again." : "");
     if ($("sent").textContent !== note) $("sent").textContent = note;
-    // sent: never "Saved. Not sent yet" left under "Sent. Thank you!" (308q). The Sent line is a live region of its own,
-    // so it is said there, once: copied into the hidden one too, it was said and copied twice (312f)
+    // sent: never "Saved. Not sent yet" left under "Sent. Thank you!". The Sent line is a live region of its own,
+    // so it is said there, once: copied into the hidden one too, it was said and copied twice
     if (!state && was) $("live").textContent = "";
     document.body.classList.toggle("sentline", !!note);
   }
@@ -1311,7 +1418,7 @@ async function main() {
   }
   // On a PHP host the picks are also kept on the host as this device's sealed draft, saved a moment after each change,
   // so the photographer sees they are still picking (and this device finds them again if its own storage is cleared).
-  // picks.php answers a save with 204 and its own X-Host-Scripts header (1.9, backlog 391). A web server with PHP
+  // picks.php answers a save with 204 and its own X-Host-Scripts header (1.9). A web server with PHP
   // turned off may answer the same POST with 200 (an empty page, the script's source, an error page): that never
   // counts as saved, so Send falls back to the email draft instead of saying Sent.
   const scriptSaved = r => r.status === 204 && !!r.headers.get("X-Host-Scripts");
@@ -1362,46 +1469,80 @@ async function main() {
   }
   // On opening: the host's draft and this device's picks, whichever changed last. A draft that is missing or can't be
   // read changes nothing here, and neither does one dated more than 5 minutes ahead of this device's clock.
-  // A device new to this gallery (nothing picked here, no file of its own: another phone, or a gallery moved to a new
-  // address) starts from what everyone picked so far: each device's latest (its draft, or what it sent if newer) put
-  // together, a Please don't show from anyone winning over a suggestion. From then on it keeps its own file.
-  async function startFromAll() {
-    const opts = { credentials: "omit", cache: "no-store" }, by = {};
-    for (const n of others.slice(0, 64)) {
-      let b;
-      try { const r = await proved("gate.php?f=" + n, opts); if (!r.ok) continue; b = new Uint8Array(await r.arrayBuffer()); }
-      catch (e) { continue; }
-      for (const purpose of ["draft", "picks"]) {
+  // Before that, on a host that lists every device's files (X-Picks): the page shows exactly what the photographer's app
+  // reckons from the same files. One rule, the same as _sealed_files and merge_lists in plugins/gallery.py:
+  //  1. Each device counts once: by its latest here (its draft, if that is newer than what it sent), by what it sent there.
+  //  2. A device that carries on from another's file (its item ID in "rp") replaces it, and replaces it even when it is
+  //     itself replaced. The other device's next save is a new item, and counts again.
+  //  3. What is left is put together: a retouch or a suggestion from anyone, each different note once, and a Please don't
+  //     show from anyone wins over a suggestion.
+  // With nothing unsent anywhere, 1 is the same on both sides. A change made here carries on from all that is shown.
+  function reckon(files, kinds) {
+    const claims = {}, by = {};
+    files.filter(f => kinds.includes(f.kind)).forEach(f => {
+      if (f.dev && Array.isArray(f.d.rp)) f.d.rp.slice(-RP_MAX).forEach(v => { if (typeof v === "string") (claims[v] = claims[v] || new Set()).add(f.dev); });
+      const was = by[f.dev];
+      if (!was || (f.kind === "draft" ? f.t > was.t : f.t >= was.t)) by[f.dev] = f; });
+    const left = Object.values(by).filter(f => !(claims[f.d.id] && [...claims[f.d.id]].some(d => d !== f.dev)))
+      .sort((a, b) => !a.dev ? 1 : !b.dev ? -1 : a.dev < b.dev ? -1 : 1);
+    const out = {};
+    left.forEach(f => Object.entries(fromList(f.d.picks)).forEach(([k, p]) => { const o = out[k] = out[k] || { ns: [] };
+      if (p.r) { o.r = true; (p.n || "").split(" / ").map(x => x.trim()).forEach(x => { if (x && !o.ns.includes(x)) o.ns.push(x); }); }
+      if (p.m) o.m = true; if (p.v) o.v = true; }));
+    Object.values(out).forEach(o => { const n = o.ns.join(" / ").slice(0, NOTE_MAX); if (n) o.n = n; delete o.ns; if (o.v) delete o.m; });
+    return { picks: out, devs: left.map(f => f.dev) };
+  }
+  async function readAll() {                    // every device's files that open; null when one could not be fetched
+    const got = [], opts = { credentials: "omit", cache: "no-store" };
+    const one = async (name, only) => {
+      const r = await proved("gate.php?f=" + name, opts);
+      if (r.status === 404) return;
+      if (!r.ok) throw new Error("http " + r.status);
+      const b = new Uint8Array(await r.arrayBuffer());
+      for (const kind of only || ["picks", "draft"]) {
         let d = null;
-        try { d = await openPicks(purpose, b); } catch (e) { continue; }
-        if (!d || !Array.isArray(d.picks)) break;
+        try { d = await openPicks(kind, b); } catch (e) { continue; }
+        if (!d || !Array.isArray(d.picks)) return;
         const dev = typeof d.d === "string" && /^[0-9a-f]{16}$/.test(d.d) ? d.d : "";
-        const at = typeof d.at === "string" && !isNaN(Date.parse(d.at)) ? Date.parse(d.at) : 0;
-        if (at > Date.now() + 5 * 60000) break;                               // from the future: not trusted
-        (by[dev] = by[dev] || {})[purpose] = Object.assign(d, { t: at });
-        break;
+        const t = typeof d.at === "string" && !isNaN(Date.parse(d.at)) ? Date.parse(d.at) : 0;
+        const ahead = t > Date.now() + 5 * 60000;      // from the future: that draft isn't trusted, nor that time of sending
+        if (!(ahead && kind === "draft")) got.push({ dev, kind, d, t: ahead ? 0 : t });
+        return;
       }
-    }
-    const union = lists => { const out = {};
-      lists.forEach(l => Object.entries(fromList(l)).forEach(([k, p]) => { const o = out[k] = out[k] || {};
-        if (p.r) { o.r = true; if (p.n && p.n !== o.n) o.n = (o.n ? o.n + " / " + p.n : p.n).slice(0, 200); }
-        if (p.m) o.m = true; if (p.v) o.v = true; }));
-      Object.values(out).forEach(o => { if (o.v) delete o.m; });             // a don't show from anyone wins
-      return out; };
-    const latest = Object.values(by).map(x => x.draft && (!x.picks || x.draft.t >= x.picks.t) ? x.draft : x.picks).filter(Boolean);
-    if (!latest.length) return false;
-    picks = union(latest.map(x => x.picks));
-    if (sig() === "[]") return false;
-    seeded = latest.map(x => x.id);            // claimed (adopt) only once the client changes or sends them
-    const sent = Object.values(by).filter(x => x.picks).map(x => x.picks.picks);
-    if (sent.length && sigOf(union(sent), KEYS) === sig()) sentSig = sig();  // what everyone sent: nothing new to send
-    fromAll = true; hostOk = true;                                          // on the host, in each device's own file
+    };
+    try {
+      for (const n of others.slice(0, 64)) await one(n);
+      for (const k of ["picks", "draft"])       // still under its plain name, from before every file had a hidden one
+        if (saved && saved.includes(k) && !got.some(f => !f.dev && f.kind === k)) await one(k + ".las", [k]);
+    } catch (e) { return null; }
+    return got;
+  }
+  async function openAll() {
+    const got = await readAll();
+    if (!got || !got.length) return false;
+    const last = dev => got.filter(f => f.dev === dev).sort((a, b) => b.t - a.t || (a.kind === "picks" ? -1 : 1))[0];
+    const own = DEV ? last(DEV) : null, base = own || last(""), here = sig(), at = changed ? Date.parse(changed) : 0;
+    // picks kept on this device that no file on the host has: they are this device's latest
+    const local = (here !== "[]" || !!own) && !(base && (sigOf(fromList(base.d.picks), KEYS) === here || (at ? at <= base.t : !!own)));
+    const legacy = got.filter(f => !f.dev);
+    if (local && !own) legacy.forEach(f => claim(f.d.id));   // picked on a page before 1.6: carries on from what it kept
+    const files = !local ? got : got.filter(f => !(DEV && f.dev === DEV && f.kind === "draft"))
+      .concat([{ dev: DEV || "here", kind: "draft", t: Infinity, d: { id: "", rp, picks: listOf() } }]);
+    const now = reckon(files, ["picks", "draft"]), sent = reckon(got, ["picks"]);
+    const alive = got.map(f => f.d.id);         // the claims still in use last, so a long history never pushes one out
+    rp = rp.filter(v => !alive.includes(v)).concat(rp.filter(v => alive.includes(v)));
+    picks = now.picks;
+    seeded = got.filter(f => f.dev !== DEV && now.devs.includes(f.dev)).map(f => f.d.id);   // claimed (adopt) only once
+    fromAll = true; hostOk = !local;                                       // the client changes or sends them
+    sentSig = sigOf(sent.picks, KEYS) === sig() ? sig() : "";
+    if (local) { adopt(); later(); }
+    else if (!seeded.length && own) { changed = own.d.at || changed; adopt(); setSent(sentSig); }   // only this device's
     if (cur >= 0) bar();
     paint();
     return true;
   }
   async function pullDraft() {
-    if (!DEV && sig() === "[]" && others && others.length && await startFromAll()) return;
+    if (others && others.length && await openAll()) return;
     let d = null, legacy = false;
     try {
       const opts = { credentials: "omit", cache: "no-store" };
@@ -1430,7 +1571,9 @@ async function main() {
     if (stale) { e.preventDefault(); notNow(); return; }
     if (!P.post || PREVIEW) { if (!PREVIEW) markSent(); return; }   // the mailto link does its job (counted as sent)
     e.preventDefault();
-    if (await updated()) { notNow(); return; }       // a newer build (the download gallery, say): its picks are not these
+    sending = true;
+    const newer = await updated().finally(() => { sending = false; });
+    if (newer) { notNow(); return; }       // a newer build (the download gallery, say): its picks are not these
     try {
       let body;
       adopt();                                  // sent as shown: it carries on from everyone's picks it started from
@@ -1449,12 +1592,15 @@ async function main() {
         sendNote = "This gallery has moved to a new address, so picks can't be sent from this page. Please ask your photographer for the new link" +
           (c ? ": " + c : ".");
         paint(); return; }
-      if (!scriptSaved(r)) throw new Error("http " + r.status);   // not the script: nothing was kept
+      if (!scriptSaved(r)) throw Object.assign(new Error("http " + r.status), { http: r.status });   // not the script: nothing was kept
       sendNote = ""; markSent();                                     // Sent shows until the picks change
       if (DRAFTS) { clearTimeout(timer); pushDraft(false); verifySent(); }   // the draft follows; the picks are read back
-    } catch (err) {
-      if (P.email) location.href = $("send").href;    // the script isn't there: the email draft instead
-      else { sendNote = "Couldn't send. Please tell your photographer."; paint(); }
+    } catch (err) {                             // said every time, and the picks stay on this device: nobody may believe
+      if (err && (err.network || err.http >= 500)) sendNote = NOT_SENT;             // they were sent when they were not
+      else if (P.email) { sendNote = "Your picks weren't sent from this page. Send the email that opens now, or email them to " + P.email + ".";
+        location.href = $("send").href; }             // the script isn't there: the email draft instead
+      else sendNote = "Couldn't send. Please tell your photographer.";
+      paint();
     }
   };
   $("send").onkeydown = e => { if (e.key === " ") { e.preventDefault(); $("send").click(); } };   // a button: Space presses it
@@ -1486,7 +1632,7 @@ async function main() {
     const how = $("how"); how.hidden = false; how.textContent = "";
     const hb = document.createElement("button"); hb.type = "button"; hb.textContent = "How to pick"; hb.onclick = openW; how.append(hb);
     const seen = !!LS.get(seenKey);
-    if (!seen && !PREVIEW && sig() === "[]") openW();    // picks made already: no Start box over them (308q)
+    if (!seen && !PREVIEW && sig() === "[]") openW();    // picks made already: no Start box over them
   }
   if (sunsetOn) {
     const SS = $("sunset"), go = $("ssgo"), dlOn = DL && !$("dlall").hidden;
@@ -1504,9 +1650,13 @@ async function main() {
         "goes dark (saving single photos doesn't count). If Download all isn't used, it closes on " + when + ".";
     } else
       $("sswhen").textContent = "It closes on " + when + "." + (dlOn ? " Download your photos before then." : "");
+    // a whole last day: its name in the studio's time zone, as its emails say it, wherever this visitor is
+    if (!onceOn && /^\d{4}-\d\d-\d\d$/.test(sunsetDay))
+      $("sswhen").textContent = "It closes at the end of " + new Date(sunsetDay + "T12:00:00Z").toLocaleDateString(undefined,
+        { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }) + "." + (dlOn ? " Download your photos before then." : "");
     $("ssask").textContent = "";
     if (EMAIL.test(B.email || "")) $("ssask").append("Questions? ", mailLink(B.email));
-    if (dlOn) $("ssdl").append($("dlall"), $("dlwait"));   // Download all moves into the notice while it is open
+    if (dlOn) $("ssdl").append($("dlall"), $("dlwait"), $("dlsay"));   // Download all moves into the notice while it is open
     go.classList.toggle("primary", !dlOn);
     let back = null;
     const first = () => (dlOn ? $("dlallb") : go);
@@ -1529,7 +1679,7 @@ async function main() {
       document.removeEventListener("keydown", keys, true); document.removeEventListener("focusin", stray);
       behindSS.forEach(el => el.inert = false);
       SS.hidden = true; document.body.classList.remove("ssopen");
-      if (dlOn) $("how").after($("dlall"), $("dlwait"));        // back under the title, still running if it was started
+      if (dlOn) $("how").after($("dlall"), $("dlwait"), $("dlsay"));        // back under the title, still running if it was started
       if (!$("welcome").hidden) $("wgo").focus();
       else { if (!back || back === document.body || !back.focus) back = document.querySelector(".cell"); if (back && back.focus) back.focus(); }
     };
@@ -1652,7 +1802,7 @@ async function main() {
       b.append(h("div", { cls: "row" }, btn("Back", () => choose(i)), btn(line ? "Save" : "Add to my order", () => {
         const l = { p: it.o, item: item.id, qty, crop: c.map(v => Math.round(v * 10000) / 10000), turn };
         if (line) Object.assign(line, l); else {
-          if (cart.lines.length >= (offer.lines_max || 50)) { info.textContent = "That is as many lines as one order can have."; return; }
+          if (cart.lines.length >= (offer.lines_max || 50)) { info.textContent = "This order is full: no more photos or sizes can be added."; return; }
           cart.lines.push(l); }
         keepCart(); showCart(); }, "go")));
       draw();
@@ -1708,6 +1858,8 @@ async function main() {
       inp.oninput();
       return h("div", { cls: "fld" }, h("label", { for: id, text: label }), inp, warn);
     }
+    // where prints ship, said before the address is typed: an address elsewhere only met "Please choose the state."
+    const SHIPS = S.ca && S.ca.on ? "Prints ship within the US and Canada." : "Prints ship within the US.";
     const ACK_WHY = "Tick \u2018I\u2019ll get an invoice\u2019 to continue.";
     function details(err) {
       const b = open("Ship to");
@@ -1723,6 +1875,7 @@ async function main() {
       b.append(h("p", { text: "Where should the prints go?" }), how);
       const say = shipSay();
       if (det.how && det.how !== "pickup") {
+        b.append(h("p", { cls: "mute", id: "pf-where", text: SHIPS }));
         if (det.how === "other") b.append(field("Who receives them", "rname", { maxlength: "60" }));
         b.append(field("Street", "addr1", { maxlength: "60", autocomplete: "address-line1" }), field("Apartment or suite (optional)", "addr2", { maxlength: "60", autocomplete: "address-line2" }),
                  field("City", "city", { maxlength: "40", autocomplete: "address-level2" }));
@@ -1878,13 +2031,13 @@ async function main() {
   }
   startPrints().catch(() => {});
   paint();
-  // I'm done, close my gallery (1.8, backlog 338). Only where the gallery's scripts run and the gate gave this page the
+  // I'm done, close my gallery (1.8). Only where the gallery's scripts run and the gate gave this page the
   // gallery's generation (X-Gen): never on a web host without PHP, in the app's preview or from a card. The request is
   // sealed here under the gallery key (purpose close, bound to this gallery, with the generation inside), so only
   // someone holding the link can send it. The host closes the gallery for everyone at once; the photographer's app
   // takes it down at its next check, and only the photographer can open it again.
   if (GATE && gen && subtle && !PREVIEW && !CARD) {
-    $("closeg").hidden = false;
+    $("closeg").dataset.ok = "1"; closeShow();
     $("closegb").onclick = () => {
       const A = $("closeask"), back = document.activeElement, go = $("closego");
       const warn = [];
@@ -1931,7 +2084,7 @@ async function main() {
   $("pv").onclick = e => { e.stopPropagation(); const p = picks[pk(cur)] = picks[pk(cur)] || {};
     p.v = !p.v; if (p.v) delete p.m; save(); bar(); };
   $("note").onclick = e => e.stopPropagation();
-  $("note").oninput = () => { (picks[pk(cur)] = picks[pk(cur)] || {}).n = $("note").value.slice(0, 200); save(); bar(); };
+  $("note").oninput = () => { (picks[pk(cur)] = picks[pk(cur)] || {}).n = $("note").value.slice(0, NOTE_MAX); save(); bar(); };
   $("note").onkeydown = e => { if (e.key === "Enter") e.preventDefault(); };   // the note is saved as it is typed: Enter keeps the photo open
   $("done").onclick = e => { e.stopPropagation(); hide(); };
   function bar() { const p = picks[pk(cur)] || {};
@@ -1948,8 +2101,11 @@ async function main() {
     const k = Math.min(r.width / nw, r.height / nh), w = nw * k, h = nh * k;
     return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, right: r.left + (r.width + w) / 2, bottom: r.top + (r.height + h) / 2, width: w }; }
   function placeTag() {                         // top right corner of the big photo, wherever it sits
-    const r = drawn(), t = $("bigtag");
-    t.hidden = !r.width; t.style.top = (r.top + 10) + "px"; t.style.right = (window.innerWidth - r.right + 10) + "px"; }
+    const r = drawn(), t = $("bigtag"), c_ = $("close"), top = r.top + 10;
+    const x = c_ && c_.getBoundingClientRect ? c_.getBoundingClientRect() : { width: 0 };
+    let right = window.innerWidth - r.right + 10;
+    if (x.width && top < x.bottom && window.innerWidth - right > x.left) right = window.innerWidth - x.left + 6;   // never over Close
+    t.hidden = !r.width; t.style.top = top + "px"; t.style.right = right + "px"; }
   big.addEventListener("click", e => { const r = drawn();      // a click beside the photo closes, as before
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) hide(); });
   window.addEventListener("resize", () => { if (lb.classList.contains("open")) placeTag(); });
@@ -2034,6 +2190,7 @@ async function main() {
     const zs = m.zips.filter(z => z && Array.isArray(z.parts));
     zs.forEach((z, j) => zipButton(z, zs.length > 1 ? [j + 1, zs.length] : null, j));
     $("dlall").hidden = !zs.length;
+    if (IN_APP) { if (zs.length) saysDl("dlsay", DL_SAYS.before); saysDl("dlsay1", DL_SAYS.before); }
     // Esc (with no photo open) or leaving the page stops every Download all that is running
     document.addEventListener("keydown", e => { if (e.key === "Escape" && cur < 0) running.forEach(c => c.abort()); });
     window.addEventListener("pagehide", () => running.forEach(c => c.abort()));
@@ -2052,7 +2209,7 @@ async function main() {
     const b = j ? $("dlallb").cloneNode(false) : $("dlallb"), parts = Z.parts, total = +Z.size || 0;
     if (j) { b.id = ""; $("dlall").append(b); }
     const mb = total >= 1e9 ? (total / 1e9).toFixed(1) + " GB" : total >= 1e6 ? Math.round(total / 1e6) + " MB"
-      : Math.max(1, Math.round(total / 1e3)) + " KB";   // the real size: under 1 MB in KB (backlog 304)
+      : Math.max(1, Math.round(total / 1e3)) + " KB";   // the real size: under 1 MB in KB
     const label = (part ? "Download all, part " + part[0] + " of " + part[1] : "Download all") + " (" + mb + ")";
     const zipName = String(Z.name || "").replace(/[\\/:*?"<>|\x00-\x1f\x7f]+/g, "").trim() || "Photos.zip";
     b.textContent = label;
@@ -2067,9 +2224,9 @@ async function main() {
       busy = false; b.removeAttribute("aria-busy");
       if (newer) return;                         // never a zip of an older build: the notice says reload
       const me = ctl = new AbortController();
-      running.add(me); waitLine();
+      running.add(me); waitLine(); saysDl("dlsay", IN_APP ? DL_SAYS.before : "");
       const got = new Array(parts.length), t0 = performance.now();
-      let next = 0, bytes = 0;
+      let next = 0, bytes = 0, ended = false;
       const show = () => {
         const pct = Math.min(99, Math.floor(100 * bytes / Math.max(1, total))) + "%", left = timeLeft(bytes, total, t0);
         b.textContent = (part ? "Part " + part[0] + " of " + part[1] + ": " : "Downloading ") + pct
@@ -2086,34 +2243,37 @@ async function main() {
         await Promise.all([0, 1, 2, 3].map(worker));
         if (me.signal.aborted) throw Object.assign(new Error("stopped"), { name: "AbortError" });
         saveFile(new Blob(got, { type: "application/zip" }), zipName);
-        b.textContent = label;
+        b.textContent = label; saysDl("dlsay", DL_SAYS.after);
       } catch (e) {
         next = parts.length;
         b.textContent = me.signal.aborted ? label : "Try again";      // stopped: back to the start, nothing kept
-        if (!me.signal.aborted && e && e.status === 404) updated();   // rebuilt meanwhile: the notice offers a reload
+        if (!me.signal.aborted) saysDl("dlsay", DL_SAYS.stopped);
+        ended = !me.signal.aborted && e && isClosed(e);
         me.abort();
       }
       got.fill(undefined);
       ctl = null; running.delete(me); waitLine();
+      if (ended) updated();                        // rebuilt meanwhile: the notice offers a reload; closed: it says so
     };
   }
   function singleDownload() {
+    const handed = (f, i) => { saveFile(f, fullName(i)); saysDl("dlsay1", DL_SAYS.after); };
     $("dl").onclick = async e => {
       e.stopPropagation();
       const d = $("dl"), i = cur;
       if (!m.items[i] || d.disabled) return;
       if (stale) { $("upd").hidden = false; return; }
-      d.disabled = true; d.textContent = "Downloading";
+      d.disabled = true; d.textContent = "Downloading"; saysDl("dlsay1", IN_APP ? DL_SAYS.before : "");
       try {
         if (!canShareFiles && await updated()) { d.textContent = "Download"; d.disabled = false; return; }
         const f = await fullFile(i);
         if (canShareFiles) {
           try { await navigator.share({ files: [f] }); }
-          catch (err) { if (err.name !== "AbortError") saveFile(f, fullName(i)); }   // closed the sheet: nothing more
-        } else saveFile(f, fullName(i));
+          catch (err) { if (err.name !== "AbortError") handed(f, i); }   // closed the sheet: nothing more
+        } else handed(f, i);
         if (!canShareFiles) fullFiles.delete(i);
         d.textContent = "Download";
-      } catch (err) { d.textContent = "Try again"; if (err && err.status === 404) updated(); }
+      } catch (err) { d.textContent = "Try again"; saysDl("dlsay1", DL_SAYS.stopped); if (err && isClosed(err)) updated(); }
       d.disabled = false;
     };
   }
@@ -2123,6 +2283,7 @@ async function main() {
     const again = $("lbagain");
     let text = "This photo can't load right now.", label = "Try again", reload = false;
     if (e && e.network) text += " Check your connection.";
+    else if (e && isClosed(e) && !(await updated()) && leaving) return;
     else if (e && e.status === 410) { text = closedByClient ? "This gallery has been closed." : "This gallery has gone dark."; label = ""; }
     else if (e && e.status === 404 && await updated()) { text = "These photos were just updated. Reload to see the new version.";
       label = "Reload"; reload = true; }

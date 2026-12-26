@@ -131,7 +131,7 @@ def test_a_studio_page_photo_description_gets_the_full_width(tmp_path, monkeypat
     page = _page(c, "/settings/studio-page")
     assert 'class="ui-photo"' in page and "sp-photos" not in page
     item = page.split('<li class="ui-photo">', 1)[1].split("</li>", 1)[0]
-    assert re.search(r'<input name="alt"[^>]*class="ui-grow"', item) and "Save the description" in item
+    assert re.search(r'<input name="alt"[^>]*class="ui-grow"', item) and "Save description" in item
     assert ".ui-photo { display: grid; grid-template-columns: 100px minmax(0, 1fr);" in CSS
 
 def test_events_are_list_rows_and_the_event_header_holds_facts_only(tmp_path, monkeypatch):

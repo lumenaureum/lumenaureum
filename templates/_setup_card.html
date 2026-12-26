@@ -5,19 +5,40 @@
 {%- set r_ = rules -%}
 {%- set word_ = get('deposit_word') or 'deposit' -%}
 {%- set bal_ = [] -%}{% for t_, lab_ in types.items() %}{% set _ = bal_.append(lab_ ~ ': ' ~ ('before the session, ' ~ r_.BALANCE_BEFORE_DAYS ~ ' days ahead' if t_ in r_.BEFORE_TYPES else ('after, ' ~ r_.BALANCE_NET_DAYS ~ ' days after the invoice' if t_ in r_.NET_TERMS_TYPES else 'on delivery'))) %}{% endfor -%}
+
+{%- set events_ = C.TYPES|selectattr('kind', 'equalto', 'event')|list -%}
+{%- set pct_ = C.setup_pct_types() + (['events'] if events_ else []) -%}
 <section class="ui-sec sui-sec sui-card" id="deposits-card">{{ head_('Deposits and due dates', 'payments', true) }}
-  {{ facts_([('Deposit to hold a date', '$' ~ r_.DEPOSIT_AMOUNT), ('Deposit for events', r_.EVENT_DEPOSIT_PCT ~ '% of the price'),
-             ('Called', word_), ('Balance due', bal_|join('\n')), ('Quotes good for', (get('quote_term_days') or C.QUOTE_TERM_DAYS) ~ ' days'),
-             ('Photos ready within', r_.DELIVERY_DAYS ~ ' days'), ('Event photos ready within', r_.EVENT_DELIVERY_DAYS ~ ' days'),
-             ('Reschedule fee', '$' ~ r_.RESCHEDULE_FEE)]) }}</section>
+  {{ facts_([('Deposit to hold a date', '$' ~ r_.DEPOSIT_AMOUNT)]
+            + ([('Deposit for ' ~ pct_|join(' and ')|lower, r_.EVENT_DEPOSIT_PCT ~ '% of the price')] if pct_ else [])
+            + [('Called', word_), ('Balance due', bal_|join('\n')), ('Quotes good for', (get('quote_term_days') or C.QUOTE_TERM_DAYS) ~ ' days'),
+             ('Photos ready within', C.promise_words(r_.DELIVERY_DAYS, r_.DELIVERY_UNIT))]
+            + ([('Event photos ready within', C.promise_words(r_.EVENT_DELIVERY_DAYS, r_.EVENT_DELIVERY_UNIT))] if events_ else [])
+            + [('Reschedule fee', '$' ~ r_.RESCHEDULE_FEE)]) }}</section>
 <section class="ui-sec sui-sec sui-card" id="ways-card">{{ head_('Ways to pay', 'payments') }}
-  {{ facts_([('Ways clients can pay', r_.PAYMENT_METHODS|map('capitalize')|join(', ')), ('Where clients pay you', get('pay_details')),
+  {{ facts_([('Ways clients can pay', r_.PAYMENT_METHODS|map('capitalize')|join(', ')), ('Where clients pay you', get('pay_details')), ('Payment link', 'On invoices and quotes' if get('payment_link') else ''),
              ('Bank details', 'On invoices' if get('bank_details') else '')]) }}</section>
 <section class="ui-sec sui-sec sui-card" id="travel-card">{{ head_('Travel', 'location') }}
-  {{ facts_([('Travel is free within', r_.TRAVEL_FREE_MILES ~ ' miles'), ('Mileage rate', ('$' ~ ('%.2f'|format(get('mileage_rate')|float)) ~ ' per mile') if get('mileage_rate')|float else '')]) }}</section>
+  {{ facts_([('Travel is free within', r_.TRAVEL_FREE_MILES ~ ' miles'), ('Mileage rate', (C.rate_words(get('mileage_rate')) ~ ' per mile') if get('mileage_rate')|float else '')]) }}</section>
+
+{%- set nn_ = next_doc_numbers() -%}{%- set nt_ = numbers_typed() -%}
+{% call sui.card('Invoice and receipt numbers', 'numbers', icon='statement', form_id='numbers',
+                 facts=[('Next invoice', nn_.INV[1]), ('Next receipt', nn_.R[1])],
+                 help_text="Moving from another service? Set the number your next invoice or receipt takes, so your numbering continues.") %}
+<form method="post" action="{{ url_for('settings_numbers') }}" class="sui-form f" id="numbers-form">
+  <p class="sui-tip">Type the number only, such as 1048. Leave a box blank to keep it as it is.</p>
+  {{ sui.field('next_invoice', 'Next invoice number', nt_.get('next_invoice', ''), type='number', width='9em',
+               help="Your old service's last invoice was 1047? Type 1048. The number can only go up, so no number is ever used twice. The rest of the number stays the same: the year, then the count.",
+               hint='Now ' ~ nn_.INV[1] ~ '.', attrs='min="1" max="999999" step="1" inputmode="numeric"') }}
+  {{ sui.field('next_receipt', 'Next receipt number', nt_.get('next_receipt', ''), type='number', width='9em',
+               help="Receipts have their own count. The number can only go up, so no number is ever used twice.",
+               hint='Now ' ~ nn_.R[1] ~ '.', attrs='min="1" max="999999" step="1" inputmode="numeric"') }}
+  {{ sui.save_bar('numbers', 'Save numbers', sticky=false) }}
+</form>
+{% endcall %}
 {% elif step == 'tax' %}
 <section class="ui-sec sui-sec sui-card" id="taxes-card">{{ head_('Taxes', 'prices', true, 'Edit' if taxes else 'Add a tax') }}
-  {% if taxes %}<dl class="sui-conn-facts sui-card-facts">{% for t_ in taxes %}<div><dt>{{ t_.name }}</dt><dd>{{ '%g'|format(t_.rate) }}%, {{ 'held in the price' if t_.included else 'on top' }}{{ ', every session' if t_.default else ', where switched on' }}</dd></div>{% endfor %}</dl>
+  {% if taxes %}<dl class="sui-conn-facts sui-card-facts">{% for t_ in taxes %}<div><dt>{{ t_.name }}</dt><dd>{{ '%g'|format(t_.rate) }}%, {{ 'included in the price' if t_.included else 'added on top' }}{{ ', every session' if t_.default else ', where switched on' }}</dd></div>{% endfor %}</dl>
   {% else %}<p class="ui-mute sui-card-empty">None set up.</p>{% endif %}</section>
 {% endif %}
 

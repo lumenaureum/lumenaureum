@@ -16,6 +16,7 @@ from test_300_plugin_install import (CODE, E, FILES, NAME, add_file, build, keye
 OTHER = "other_tool"
 OTHER_CODE = b'''import os
 
+
 def register(ctx):
     os.environ["LA_OTHER_TOOL_REGISTERED"] = "1"
     ctx.switchable(default=True, label="Other tool", about="Another plugin for the tests.")
@@ -59,7 +60,7 @@ def test_a_1_8_2_studio_upgrades_folder_gone_plugins_run_switches_kept(keyed, tm
     assert not str(here).startswith(str(tmp_path))
     from test_300_plugin_install import text
     page = text(c.get("/settings/plugins?tab=installed", environ_base=E))
-    assert "Version 1.0.0. Off: nothing of it runs until you turn it on." in page
+    assert "Version 1.0.0. Off: none of it runs until you turn it on." in page
 
     A, c = studio(tmp_path, monkeypatch)
     assert NAME in A.LOADED and OTHER in A.ADDED_OFF and not A.PLUGIN_ERRORS

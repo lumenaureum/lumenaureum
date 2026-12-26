@@ -13,7 +13,7 @@ import hostcheck
 import items
 import legacy_130
 import refit
-import sealed
+from latens_arca import linkfiles, signata
 import webtls
 
 KEY = "upgrade_140"
@@ -85,7 +85,7 @@ def is_link(G, gid):
 def _open_new(G, gid, key, purpose, blob):
 
     try:
-        return sealed.open_link(purpose, gid, G.key_bytes(key), blob)
+        return signata.open_link(purpose, gid, G.key_bytes(key), blob)
     except Exception:
         return None
 
@@ -267,8 +267,8 @@ def _carry(env, G, gid, key, purpose, kept, found, theirs, to_host):
             return None
         have = _open_new(G, gid, key, purpose, p.read_bytes()) if p.is_file() else None
         if have != want:
-            env_ = sealed.seal_link(purpose, gid, G.key_bytes(key), want)
-            if sealed.open_link(purpose, gid, G.key_bytes(key), env_) != want:
+            env_ = signata.seal_link(purpose, gid, G.key_bytes(key), want)
+            if signata.open_link(purpose, gid, G.key_bytes(key), env_) != want:
                 raise RuntimeError("a carried-over envelope did not open to its payload")
             _write(p, env_)
             if p.read_bytes() != env_:
@@ -334,8 +334,8 @@ def link_for(env, sid):
 
     links = env.st.setdefault("links", {})
     n = links.get(str(sid))
-    if not (isinstance(n, str) and sealed.LINK_ID.fullmatch(n) and n[0] == "g"):
-        n = links[str(sid)] = sealed.link_id("g")
+    if not (isinstance(n, str) and signata.LINK_ID.fullmatch(n) and n[0] == "g"):
+        n = links[str(sid)] = signata.link_id("g")
         env.save()
     return n
 
@@ -398,8 +398,8 @@ def relink(env, r, was_fp=None, was_open=False, audit=True):
         best = max(cands, key=lambda c: (c[0], c[1]))
         best = best[2] if best[1] == 2 else with_item(best[2])
         if best is not None and have != best:
-            env_ = sealed.seal_link(purpose, new, G.key_bytes(key), best)
-            if sealed.open_link(purpose, new, G.key_bytes(key), env_) != best:
+            env_ = signata.seal_link(purpose, new, G.key_bytes(key), best)
+            if signata.open_link(purpose, new, G.key_bytes(key), env_) != best:
                 raise RuntimeError("a carried-over envelope did not open to its payload")
             _write(p_new, env_)
     kept_picks = G.KEPT_ROOT / new / NEW["picks"]
@@ -473,7 +473,6 @@ PHOTO = re.compile(r"[0-9a-f]{24}\.bin")
 
 def _foreign(env, r, host, to):
 
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     G, sid = env.G, r["sid"]
     taken = env.q("SELECT 1 FROM sessions WHERE gallery_id=? AND id!=?", (to, sid), one=True) or \
         env.q("SELECT 1 FROM galleries WHERE link_was=? AND session_id!=?", (to, sid), one=True) or \
@@ -484,7 +483,7 @@ def _foreign(env, r, host, to):
         G.know_key(to, r["ekey"] or r["key"])
     blob = G._read(host, f"{to}/manifest.bin")
     try:
-        AESGCM(G.key_bytes(r["ekey"] or r["key"])).decrypt(blob[:12], blob[12:], b"lumen-aureum-gallery:manifest.bin")
+        linkfiles.open_file(G.key_bytes(r["ekey"] or r["key"]), "manifest.bin", blob)
     except Exception:
         return "its old address leads to a folder that isn't this gallery; check that folder on the host"
     return None
@@ -1157,7 +1156,7 @@ def status_line(q, G):
                 bits.append(f"{n} {wait} for {lab}, which cannot be reached: check its settings. Saying it is gone for good "
                             "gives up any picks clients sent there that the app has not read.")
             elif why == "old-php":
-                bits.append(f"{n} {wait} for {lab}: {w.get('words') or 'its PHP is older than 7.4'}.")
+                bits.append(f"{n} {wait} for {lab}: {w.get('words') or 'it needs an update (see Settings, Online galleries)'}.")
             elif why == "quiet":
                 bits.append(f"{n} {wait} while the client is picking.")
             elif why:

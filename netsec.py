@@ -329,15 +329,20 @@ def forget_claim_code():
     except OSError:
         pass
 
+SIGNED_PLUGINS = "Added plugins signed by Lumen Aureum: {names}. They run inside the app with the same access it has."
+PLUGINS_WARNING = ("*** WARNING *** : The following plugins are loaded and are not part of Lumen Aureum: {names}. Plugins "
+                   "run with full access and can break the protections Lumen Aureum is built on, which can lead to "
+                   "exposure or loss of data, including client data.")
+
 def banner(unclaimed, plugins=(), plugin_errors=()):
+
+    import textwrap
     lines = ["", "=" * 66, " Lumen Aureum"]
-    own = [f"{os.path.basename(f.rstrip('/')) or f}/{n}" for n, b, f in plugins if not b]
-    if own:
-        import textwrap
-        warn = ("*** WARNING *** : The following plugins are loaded and are not part of Lumen Aureum: " + ", ".join(own) + "."
-                " Plugins run with full access and can break the protections Lumen Aureum is built on, which can lead to"
-                " exposure or loss of data, including client data.")
-        lines += [" " + ln for ln in textwrap.wrap(warn, 65, break_long_words=False, break_on_hyphens=False)]
+    signed = [p[3] or p[0] for p in plugins if not p[1] and len(p) > 3]
+    own = [f"{os.path.basename(p[2].rstrip('/')) or p[2]}/{p[0]}" for p in plugins if not p[1] and len(p) <= 3]
+    for words in ([SIGNED_PLUGINS.format(names=", ".join(signed))] if signed else []) + \
+            ([PLUGINS_WARNING.format(names=", ".join(own))] if own else []):
+        lines += [" " + ln for ln in textwrap.wrap(words, 65, break_long_words=False, break_on_hyphens=False)]
     for e in plugin_errors:
         lines.append(f" Plugin not loaded: {e}")
     if tls_mode() == "on":

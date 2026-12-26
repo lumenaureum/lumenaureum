@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% import "_ui.html" as ui with context %}
+{% block title %}Your sealed file - Lumen Aureum{% endblock %}
+
+{% block body %}
+<div class="ui-page" data-ui-layout="sealed-export">
+{% if w %}
+{{ ui.page_head('Your sealed file is ready', kicker='Finances' if w.what == 'accounts' else 'Clients') }}
+{% call ui.needs('Keep this passphrase') %}
+  <p>It opens the sealed file. It is shown only this once: Lumen Aureum does not keep it, and nothing else opens the file.</p>
+  <p id="export-passphrase"><b class="mono pw-words">{{ w.word }}</b></p>
+  {% if w.what == 'client' %}<p>Give it to your client yourself, apart from the file: in person, by phone, or in a separate message. Never in the same email as the file.</p>
+  {% else %}<p>Save it in your password manager, or write it down. Keep it apart from the file.</p>{% endif %}
+{% endcall %}
+{% call ui.section(id='export-file') %}
+  <div class="ui-btnrow">{{ ui.button_link(url_for('sealed_export_file'), 'Save the sealed file', kind='primary') }}{{ ui.go(w.back, {'clients': 'Back to Clients', 'client': 'Back to the client'}.get(w.what, 'Back to Finances')) }}</div>
+  <p>To open it, double-click the file and type the passphrase. {% if w.what == 'accounts' %}Each CSV file has its own Save button.{% else %}Then press Save {{ w.saves[0] }}.{% endif %} A file saved from it is no longer sealed: keep it somewhere safe, and delete it when you are done with it.</p>
+{% endcall %}
+{% call ui.section('Fingerprint', id='export-fingerprint') %}
+  <p>{% if w.what == 'client' %}Give this to your client with the passphrase, never with the file.{% elif w.what == 'accounts' %}Give this to your accountant with the passphrase, never with the file.{% else %}Keep this with the passphrase. If you send the file to someone, give them both, apart from the file.{% endif %} It proves the file is exactly the one made here. If it doesn't match, the file may have been replaced on the way: don't type the passphrase, and make a new export.</p>
+  <p>{{ w.name }}:<br><b class="mono" id="export-fp">{{ w.groups[:6]|join(' ') }}<br>{{ w.groups[6:]|join(' ') }}</b></p>
+  {% call ui.fold('How to check the file', id='export-check', always=true) %}
+    <p>Do this before typing the passphrase. On Windows, open the folder with the file, right-click an empty spot, choose Open in Terminal (on Windows 10: hold Shift, right-click, Open PowerShell window here), and type:</p>
+    <p class="mono">Get-FileHash -Algorithm SHA384 "{{ w.name }}" | Format-List</p>
+    <p>On a Mac, open Terminal (in Applications, then Utilities), type cd and a space, drag the folder with the file onto the window, press Return, and type:</p>
+    <p class="mono">shasum -a 384 "{{ w.name }}"</p>
+    <p>If the computer saved the file under another name, use that name. Compare the fingerprint the command prints with this one: it must match exactly (capital or small letters don't matter).</p>
+  {% endcall %}
+{% endcall %}
+{% else %}
+{{ ui.page_head('This passphrase is gone') }}
+{% call ui.section(id='export-gone') %}
+  <p>A sealed file's passphrase is shown only once. If you didn't keep it, make a new export.</p>
+  <div class="ui-btnrow">{{ ui.go(url_for('clients'), 'Back to Clients') }}{{ ui.go(url_for('money_view'), 'Back to Finances') }}</div>
+{% endcall %}
+{% endif %}
+</div>
+{% endblock %}
+

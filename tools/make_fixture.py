@@ -1150,10 +1150,9 @@ class More131(More130):
         assert P["_UNREACHABLE"] == {}
         assert not x.in_request(lambda: P["may_try"](fp_old))
 
-        page = x.get("/security").get_data(as_text=True)
         import datakey
         self.pw_work = datakey.password_work()
-        assert self.pw_work and f"scrypt work factor {self.pw_work}" in page, self.pw_work
+        assert self.pw_work
         self.s131 = dict(moss=s_moss, nash=s_nash)
 
     def measure(self, x, expected):

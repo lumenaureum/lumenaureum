@@ -68,7 +68,8 @@ def test_a_resume_after_a_restored_database_starts_over_under_a_fresh_key(env):
     first_old = P.path_of(fid).read_bytes()[:8 + rec + 16]
     assert up(rec, rec).get_json()["received"] == 2 * rec
     run(A, "UPDATE photo_files SET fkey=?, received=?, ct_len=?, records=?, state='partial'", backup)
-    st = c.get(f"/session/1/photos/status?{q}", headers=h, environ_base=E).get_json()
+    assert c.get(f"/session/1/photos/status?{q}", headers=h, environ_base=E).status_code == 409
+    st = c.get(f"/session/1/photos/status?{q}&id={fid}", headers=h, environ_base=E).get_json()
     assert st["received"] == 0
     assert one(A, "SELECT fkey FROM photo_files")[0] != backup[0]
     off = 0
@@ -88,10 +89,10 @@ def test_downloads_that_write_history_refuse_other_sites(env, sfs, extra):
     _client(A)
     hdrs = dict(extra, **({"Sec-Fetch-Site": sfs} if sfs else {}))
     n = one(A, "SELECT COUNT(*) FROM audit")[0]
-    for url in ("/client/1/export.json", "/settings/export.json", f"/money/accounts.zip?year={A.today().year}"):
+    for url in ("/client/1/export", "/settings/export.json", f"/money/accounts?year={A.today().year}"):
         assert c.get(url, headers=hdrs, environ_base=E).status_code == 403, url
     assert one(A, "SELECT COUNT(*) FROM audit")[0] == n
-    assert c.get("/client/1/export.json", headers={"Sec-Fetch-Site": "same-origin"}, environ_base=E).status_code == 200
+    assert c.get("/client/1/export", headers={"Sec-Fetch-Site": "same-origin"}, environ_base=E).status_code == 200
 
 def test_every_master_key_field_is_hidden(env):
     A, c, _ = env
@@ -288,8 +289,11 @@ def test_a_large_damaged_file_ends_short_with_one_log_line(env, monkeypatch, cap
     row, data = _photo(A, (1 << 20) * 2 + 5)
     _spoil_last_record(row)
     monkeypatch.setattr(A, "DOWNLOAD_VERIFY_MAX", 1)
-    r = c.get(f"/photo/{row['id']}", environ_base=E)
-    body = r.get_data()
+    r = c.get(f"/photo/{row['id']}", environ_base=E, buffered=False)
+    body = b""
+    with pytest.raises(A.DownloadBroken):
+        for b in r.response:
+            body += b
     assert r.status_code == 200 and len(body) == 2 << 20 and body == data[:2 << 20]
     lines = [rec for rec in caplog.records if "stopped part way" in rec.getMessage()]
     assert len(lines) == 1 and lines[0].exc_info is None

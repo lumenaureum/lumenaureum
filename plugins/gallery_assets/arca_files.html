@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Sealed file</title>
+<style>
+@VIEWERCSS@
+#keep { margin: 14px auto 0; max-width: 34em; color: var(--mute); font-size: 14px; }
+#keep[hidden] { display: none; }
+#dlall button { margin: 0 0 4px; }
+#safari { margin: 8px 0 0; color: var(--mute); font-size: 13px; }
+#safari[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header hidden><hr class="rule"><h1 id="title">Your files</h1><p id="meta"></p><div id="dlall" hidden></div><p id="safari" hidden>If Safari asks whether to allow downloads, choose Allow.</p><p id="keep" hidden>A file you save here is no longer sealed. Keep it somewhere safe, and delete it when you are done with it.</p></header>
+<div id="msg"><div><div id="msgsay" role="status" aria-live="polite" aria-atomic="true"><b>This file is sealed</b><div>Save this file to your computer first, then open it. It may not open on a phone.</div></div><div id="msgerr" role="alert" aria-atomic="true"></div><div id="msgact"></div></div></div>
+<footer><div>This file opens on your computer without internet. It sends nothing anywhere.</div></footer>
+<script>
+@VIEWERJS@</script>

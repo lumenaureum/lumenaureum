@@ -31,6 +31,12 @@ def _set_pol(t, k, v):
     else:
         t["policy"][k] = v
 
+def _put_delivery(t, key, n, unit):
+
+    unit = unit if unit in C.DAY_UNITS else C.delivery_promise(key)[1]
+    _set_pol(t, "delivery_days", n)
+    _set_pol(t, "delivery_unit", unit if n else None)
+
 def steps_for(t):
 
     key, kind = t["key"], t["kind"]
@@ -57,9 +63,9 @@ def steps_for(t):
              put=lambda f: _put_deposit(t, f),
              preview=lambda: dict(C.build_terms(key)).get("Booking", "")),
         dict(id="installments", title="Payments after the deposit",
-             why=("1 is one payment, when your terms say the balance is due. More splits it into equal payments, one a"
-                  " month on the booking's day of the month, the last on that day. At most " + str(C.INSTALLMENTS_MAX)
-                  + " payments. A session can still have its own plan."),
+             why=("With 1, the client pays the balance when your terms say it is due. With 2 to " + str(C.INSTALLMENTS_MAX)
+                  + ", the balance is split into equal monthly payments, and the last is due when the balance is due."
+                    " A session can still have its own plan."),
              field=("number", "installments", "payments"), get=lambda: int(t.get("installments") or 1),
              put=lambda f: _put_installments(t, f),
              preview=lambda: "The balance is " + C.balance_text(key, int(t.get("installments") or 0)) + "."),
@@ -83,17 +89,18 @@ def steps_for(t):
              why="Describe the edited photos the client receives, such as full-resolution files or copies sized for the web. The next step sets how they arrive.",
              field=("text", "delivery", "e.g. as full-resolution digital files"), get=lambda: _pol(t).get("delivery") or "",
              put=lambda f: _set_pol(t, "delivery", (f.get("delivery") or "").strip()[:200]),
-             preview=lambda: "You receive the edited photos " + C.delivery_text(key) + "."),
+             preview=lambda: "You receive the edited photos " + C.delivery_text(key, C.delivery_default(key)) + "."),
         dict(id="method", title="How the files reach the client",
              why=("Choose how the files usually reach the client. Each session can choose another way, and its agreement"
                   " says which one."),
-             field=("method", "delivery_method", ""), get=lambda: C.delivery_method(key),
-             put=lambda f: _set_pol(t, "delivery_method", f.get("delivery_method") if f.get("delivery_method") in C.DELIVERY_METHODS else None),
-             preview=lambda: "You receive the edited photos " + C.delivery_text(key) + "."),
+             field=("method", "delivery_method", ""), get=lambda: C.delivery_default(key),
+             put=lambda f: _set_pol(t, "delivery_method", C.delivery_to_store(key, f.get("delivery_method"))),
+             preview=lambda: "You receive the edited photos " + C.delivery_text(key, C.delivery_default(key)) + "."),
         dict(id="delivery_days", title="Days until the photos are ready",
-             why="Pick a number you can meet in your busiest month. Weddings often take six to eight weeks, and portraits about two.",
-             field=("number", "delivery_days", "days"), get=lambda: C.delivery_days(key),
-             put=lambda f: _set_pol(t, "delivery_days", _num(f.get("delivery_days"), 1, 365)),
+             why=("Pick a number you can meet in your busiest month. Real estate is usually the next business day." if C.home_type(key) else
+                  "Pick a number you can meet in your busiest month. Weddings often take six to eight weeks, and portraits about three."),
+             field=("number", "delivery_days", "unit"), get=lambda: C.delivery_days(key),
+             put=lambda f: _put_delivery(t, key, _num(f.get("delivery_days"), 1, 365), f.get("delivery_unit")),
              preview=lambda: dict(C.build_terms(key)).get("Delivery", "")),
     ]
     if kind != "property":
@@ -106,13 +113,13 @@ def steps_for(t):
     out += [
         dict(id="keep_raw", title="How long you keep the originals",
              why=("Originals is every file from the shoot, used or not: a complete backup of the shoot. The agreement"
-                  " states this number, and the app deletes the originals on that day. Today warns you a week ahead."),
+                  " states this number, and the app deletes the originals on that day. You're warned a week ahead."),
              field=("number", "keep_originals_days", "days"), get=lambda: C.originals_keep_days(key),
              put=lambda f: _put_keep(t, key, _num(f.get("keep_originals_days"), 1, 3650)),
              preview=lambda: f"I keep the original files from the session for {C.fill(key, 'keep_raw')} after delivery, then delete them."),
         dict(id="keep_selection", title="How long you keep the photos the client sees",
              why=("Your own copies of the selection, the photos the client sees. The agreement states this"
-                  " number too, and the app deletes your copies on that day. Today warns you a week ahead. The client"
+                  " number too, and the app deletes your copies on that day. You're warned a week ahead. The client"
                   " keeps their own copies."),
              field=("number", "keep_selection_days", "days"), get=lambda: C.selection_keep_days(key),
              put=lambda f: _set_pol(t, "keep_selection_days", _num(f.get("keep_selection_days"), 1, 3650)),
@@ -141,15 +148,24 @@ def steps_for(t):
                         get=lambda: _pol(t).get("license_use") or "",
                         put=lambda f: _set_pol(t, "license_use", (f.get("license_use") or "").strip()[:200]),
                         preview=lambda: f"Your license covers {C.fill(key, 'license_use')}."))
-    out.append(dict(id="wear", title="What to wear and bring",
-                    why="The session details tell the client how to get ready. Outfits and props lines add room for what they plan to bring.",
-                    field=("wear", "wear", "clothes, hair and grooming"),
-                    get=lambda: (bool(_pol(t).get("outfits")), _pol(t).get("wear") or C.DEFAULT_WEAR),
-                    put=lambda f: (_keep_default(t, "outfits", bool(f.get("outfits")), _pol(t).get("outfits", False)),
-                                   _keep_default(t, "wear", ((f.get("wear") or "").strip().rstrip(".")[:200] or C.DEFAULT_WEAR),
-                                                 _pol(t).get("wear") or C.DEFAULT_WEAR)),
-                    preview=lambda: "You plan the look: " + (_pol(t).get("wear") or C.DEFAULT_WEAR) + "."
-                                    + (" Outfits and props get their own lines." if _pol(t).get("outfits") else "")))
+    if C.home_type(key):
+        out.append(dict(id="wear", title="Getting the home ready", home=True,
+                        why="The session details tell the client how to get the home ready for the shoot.",
+                        field=("wear", "wear", C.HOME_WEAR),
+                        get=lambda: (False, C.wear_text(key)),
+                        put=lambda f: _keep_default(t, "wear", ((f.get("wear") or "").strip().rstrip(".")[:200] or C.HOME_WEAR),
+                                                    _pol(t).get("wear") or C.HOME_WEAR),
+                        preview=lambda: C.wear_sentence(key)))
+    else:
+        out.append(dict(id="wear", title="What to wear and bring",
+                        why="The session details tell the client how to get ready. Outfits and props lines add room for what they plan to bring.",
+                        field=("wear", "wear", "clothes, hair and grooming"),
+                        get=lambda: (bool(_pol(t).get("outfits")), _pol(t).get("wear") or C.DEFAULT_WEAR),
+                        put=lambda f: (_keep_default(t, "outfits", bool(f.get("outfits")), _pol(t).get("outfits", False)),
+                                       _keep_default(t, "wear", ((f.get("wear") or "").strip().rstrip(".")[:200] or C.DEFAULT_WEAR),
+                                                     _pol(t).get("wear") or C.DEFAULT_WEAR)),
+                        preview=lambda: "You plan the look: " + (_pol(t).get("wear") or C.DEFAULT_WEAR) + "."
+                                        + (" Outfits and props get their own lines." if _pol(t).get("outfits") else "")))
     out.append(dict(id="questions", title="Questions before the shoot",
                     why="What you ask the client before the session, one question per line. A question you keep word for word keeps its answers.",
                     field=("textarea", "questions", ""),
@@ -211,13 +227,13 @@ def _answer(k, fid):
         n = C.selection_keep_days(k)
         return f"{n} days", {"keep_selection_days": n}
     if fid == "delivery_days":
-        n = C.delivery_days(k)
-        return f"{n} days", {"delivery_days": n}
+        n, unit = C.delivery_promise(k)
+        return C.promise_words(n, unit), {"delivery_days": n, "delivery_unit": unit}
     if fid == "gallery_days":
         n = C.gallery_days(k)
         return f"{n} days", {"gallery_days": n}
     if fid == "method":
-        m = C.delivery_method(k)
+        m = C.delivery_default(k)
         return C.DELIVERY_METHODS[m][0], {"delivery_method": m}
     if fid == "reschedule":
         free, notice, late = bool(p["free_reschedule"]), int(p["notice_hours"] or 0), int(p["late_minutes"] or 0)

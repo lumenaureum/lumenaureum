@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent
 SOURCE = "https://github.com/lumenaureum/lumenaureum"
 REQS = ("requirements.txt", "requirements-sftp.txt")
 
-OTHER = [("SQLCipher", "BSD-3-Clause", "inside sqlcipher3"), ("OpenSSL libcrypto", "Apache-2.0", "inside sqlcipher3"),
+OTHER = [("SQLCipher", "BSD-3-Clause", "inside sqlcipher3"), ("OpenSSL libcrypto", "Apache-2.0", "the system's, used by sqlcipher3"),
          ("Fraunces font", "OFL-1.1", "Undercase Type"), ("Material Symbols font", "Apache-2.0", "Google"),
          ("US Census ZIP code tables", "Public domain", "US Census Bureau")]
 
@@ -43,10 +43,21 @@ def whats_new(v=None):
             out[-1][1][-1] += " " + line.strip()
     return out
 
+CHANGE_LINK = re.compile(r"\[([^\]\[()]+)\]\((https://(?:lumenaureum\.org|github\.com/(?:lumenaureum|walkupweb))/[A-Za-z0-9/_.#-]*)\)")
+
+def change_line(line):
+
+    from markupsafe import Markup, escape
+    out, at = Markup(""), 0
+    for m in CHANGE_LINK.finditer(line):
+        out += escape(line[at:m.start()]) + Markup('<a href="{}" target="_blank" rel="noopener">{}</a>').format(m[2], m[1])
+        at = m.end()
+    return out + escape(line[at:])
+
 def _name(req):
     return re.split(r"[<>=!~;\[ ]", req.strip(), maxsplit=1)[0]
 
-SPDX_IDS = {"0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "GPL-2.0-only", "GPL-2.0-or-later",
+SPDX_IDS = {"0BSD", "AGPL-3.0-or-later", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "GPL-2.0-only", "GPL-2.0-or-later",
             "GPL-3.0-only", "GPL-3.0-or-later", "HPND", "ISC", "LGPL-2.0-only", "LGPL-2.0-or-later", "LGPL-2.1-only",
             "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later", "MIT", "MIT-0", "MIT-CMU", "MPL-1.1", "MPL-2.0",
             "OFL-1.1", "PSF-2.0", "Python-2.0", "Unlicense", "Zlib"}
@@ -126,7 +137,7 @@ def lock_names(path=None):
         text = Path(path or ROOT / "requirements.lock").read_text()
     except OSError:
         return []
-    return re.findall(r"(?m)^([A-Za-z0-9][A-Za-z0-9_.\-]*)==", text)
+    return re.findall(r"(?m)^([A-Za-z0-9][A-Za-z0-9_.\-]*)(?:==| @ )", text)
 
 def license_problems(names=None):
 
@@ -178,6 +189,6 @@ def register(app):
         signed_in = bool(session.get("uid")) and auth.SESSIONS.get(session.get("sid")) == session.get("uid")
         return render_template("about.html", version=version() if signed_in else "", build=os.environ.get("LUMENAUREUM_BUILD", "") if signed_in else "",
                                source=SOURCE, parts=components(), other=OTHER, signed_in=signed_in,
-                               news=whats_new() if signed_in else [],
+                               news=[(h_, [change_line(x_) for x_ in l_]) for h_, l_ in whats_new()] if signed_in else [],
                                plugins=[p_ for p_ in __import__("app").PLUGINS_LOADED if not p_["built_in"]] if signed_in else [])
 

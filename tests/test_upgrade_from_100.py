@@ -62,7 +62,7 @@ def _finances(A, c, year):
         A.render_template = real
     return dict(total=round(seen["total"], 2), refunds=round(seen["refunds"], 2), tax_due=round(seen["tax_due"], 2),
                 received={r["type"]: round(r["v"], 2) for r in seen["received"]},
-                by_month={r["mo"]: round(r["v"], 2) for r in seen["by_month"]},
+                by_month={r["mo"]: round(r["v"] - r["prints"], 2) for r in seen["by_month"]},
                 outstanding={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["outstanding"] + seen.get("to_invoice", [])},
                 upcoming={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["upcoming"]})
 
@@ -76,7 +76,7 @@ def test_the_fixture_is_a_1_0_0_database():
 
 def test_upgrade_takes_a_backup_and_reaches_the_current_version(upgraded):
     A, c, taken, _ = upgraded
-    assert A.SCHEMA_VERSION == 13
+    assert A.SCHEMA_VERSION == 15
     assert taken == ["upgrade"]
     assert _q(A, "PRAGMA user_version")[0][0] == A.SCHEMA_VERSION
 

@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from helpers import after_the_first_18_check, fresh_modules, limits_on_host, signed_in_client
+from helpers import print_refunds_not_owed
+from helpers import accounts_csvs, after_the_first_18_check, fresh_modules, limits_on_host, signed_in_client
 from clockpin import freeze_clock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -107,7 +108,7 @@ def _finances(A, c, year):
         A.render_template = real
     return dict(total=round(seen["total"], 2), refunds=round(seen["refunds"], 2), tax_due=round(seen["tax_due"], 2),
                 received={r["type"]: round(r["v"], 2) for r in seen["received"]},
-                by_month={r["mo"]: round(r["v"], 2) for r in seen["by_month"]},
+                by_month={r["mo"]: round(r["v"] - r["prints"], 2) for r in seen["by_month"]},
                 outstanding={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["outstanding"] + seen.get("to_invoice", [])},
                 upcoming={str(o["s"]["id"]): round(o["t"]["due"], 2) for o in seen["upcoming"]})
 
@@ -238,10 +239,8 @@ def test_finances_and_the_export_match_1_3_0(upgraded):
                tax_rows=[dict(kind=r["kind"], day=r["day"], amount=r2(r["amount"]), tax=r2(r["tax"]),
                               taxable=r2(r["taxable"])) for r in ym["tax_rows"]])
     assert got == EXPECTED["year_money"]
-    r = c.get(f"/money/accounts.zip?year={YEAR}", environ_base=E)
-    assert r.status_code == 200
-    z = zipfile.ZipFile(io.BytesIO(r.data))
-    export = {n: list(csv.reader(io.StringIO(z.read(n).decode("utf-8-sig")))) for n in sorted(z.namelist())}
+    z = accounts_csvs(c, YEAR)
+    export = {n: list(csv.reader(io.StringIO(z[n].decode("utf-8-sig")))) for n in sorted(z)}
     for n, rows in export.items():
         if rows and "correction of" in rows[0]:
             i = rows[0].index("correction of")
@@ -259,7 +258,7 @@ def test_statements_and_the_charges_they_are_made_of(upgraded):
         == EXPECTED["tax_adjustments"]
     assert len([ch for ch in EXPECTED["charges"] if ch[1] == BY["grant"]]) == 3
     r2 = lambda v: round(v or 0.0, 2)
-    for key, want in EXPECTED["statements"].items():
+    for key, want in print_refunds_not_owed(EXPECTED["statements"]).items():
         hid, month = key.split()
         v = _in_request(A, lambda: A.statement_ctx(int(hid), month))
         got = dict(opening=r2(v["opening"]), closing=r2(v["closing"]),

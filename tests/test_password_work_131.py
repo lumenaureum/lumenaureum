@@ -27,18 +27,14 @@ def _with_work(wrap_b64, n):
     raw[1] = b" ".join(parts)
     return base64.b64encode(b"\n".join(raw)).decode()
 
-def test_the_work_factor_is_read_from_the_wrap_and_shown_on_security(tmp_path, monkeypatch):
+def test_the_work_factor_is_read_from_the_wrap(tmp_path, monkeypatch):
     A, c = _install(tmp_path, monkeypatch)
     import datakey
     ring = json.loads(datakey.KEYRING.read_text())
     assert datakey.password_work() == int(base64.b64decode(ring["password"]).split(b"\n")[1].split(b" ")[3])
     assert datakey.password_work({"password": "not base64!"}) is None
-    monkeypatch.setattr(datakey, "password_work", lambda ring=None: 18)
     page = c.get("/security", environ_base=E).get_data(as_text=True)
-    assert 'id="pw-strength"' in page and "work factor 18" in page and "rewrap-password" not in page
-    monkeypatch.setattr(datakey, "password_work", lambda ring=None: 15)
-    page = c.get("/security", environ_base=E).get_data(as_text=True)
-    assert "work factor 15, below the\n    18 the standard age tool uses" in page and "vault.cli rewrap-password" in page
+    assert "work factor" not in page and "rewrap-password" not in page
 
 def test_a_wrap_too_costly_for_this_machine_is_said_at_sign_in(tmp_path, monkeypatch):
     A, c = _install(tmp_path, monkeypatch)

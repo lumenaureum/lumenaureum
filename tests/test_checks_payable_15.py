@@ -23,7 +23,8 @@ def test_every_caller_passes_the_business_name():
     root = os.path.join(os.path.dirname(__file__), "..")
     app = open(os.path.join(root, "app.py")).read()
     assert "C.payment_text()" not in app and "C.build_terms(s[\"type\"])" not in app and "C.build_terms()" not in app
-    for t in ("settings.html", "type_edit.html"):
-        html = open(os.path.join(root, "templates", t)).read()
-        assert "business_name" in html and "C.TERMS " not in html
+    html = {t: open(os.path.join(root, "templates", t)).read() for t in ("settings.html", "type_edit.html")}
+    assert "business_name" in html["settings.html"] and "printed_terms(t.key)" in html["type_edit.html"]
+    assert 'C.build_terms(stype, setting("business_name")' in app
+    assert not any("C.TERMS " in h or "C.build_terms(" in h for h in html.values())
 

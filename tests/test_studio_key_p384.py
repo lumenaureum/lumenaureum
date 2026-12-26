@@ -15,7 +15,7 @@ from helpers import fresh_modules, las1_seal_studio, signed_in_client
 from test_studio_inquiries import GOOD, put_inquiry
 from test_studio_page import E, setting, switch_on, wait
 
-import sealed
+from latens_arca import signata
 
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
@@ -115,9 +115,37 @@ def test_settings_asks_for_upload_while_the_form_on_the_host_is_an_earlier_one(s
     con.commit()
     con.close()
     page = c.get("/settings/studio-page", environ_base=E).get_data(as_text=True)
-    assert 'id="inq-old"' in page and "Press Upload to put up the current form" in page
+    assert 'id="inq-old"' in page and "Press Upload to bring it up to date." in page
     _upload(A, c, S)
     assert 'id="inq-old"' not in c.get("/settings/studio-page", environ_base=E).get_data(as_text=True)
+
+def _put_form(A, web, text):
+
+    (web / "inquiry.php").write_text(text)
+    con = A.connect()
+    con.execute("UPDATE studio_files SET sha256=?, size=? WHERE name='inquiry.php'",
+                (hashlib.sha256(text.encode()).hexdigest(), len(text.encode())))
+    con.commit()
+    con.close()
+
+def test_a_form_that_differs_only_in_its_script_set_asks_for_nothing(studio):
+
+    A, c, S, web = studio
+    _upload(A, c, S)
+    now = (web / "inquiry.php").read_text()
+    page = lambda: c.get("/settings/studio-page", environ_base=E).get_data(as_text=True)
+    for n in ("1.8.0", "1.9.0"):
+        old = re.sub(r"X-Host-Scripts: [0-9.]+", "X-Host-Scripts: " + n, now)
+        assert old != now
+        _put_form(A, web, old)
+        assert 'id="inq-old"' not in page(), n
+    put_inquiry(web, S.seal_inquiry(S.inquiry_public(setting(A, "studio_key_p384")), GOOD))
+    assert A.app.config["studio_page_collect"]() == dict(added=1, dropped=0, bad=0)
+    assert (web / "inquiry.php").read_text() == old
+    _put_form(A, web, old.replace("$WORK_SHARED = ", "$WORK_SHARED = 1", 1))
+    assert "$WORK_SHARED = 1" in (web / "inquiry.php").read_text() and 'id="inq-old"' in page()
+    _put_form(A, web, re.sub(r"X-Host-Scripts: [0-9.]+", "X-Host-Scripts: 1.6.7", now))
+    assert 'id="inq-old"' in page()
 
 def test_print_offers_and_orders_use_the_p384_key(studio):
 
@@ -134,13 +162,13 @@ def test_print_offers_and_orders_use_the_p384_key(studio):
     keys = studiokey.opening_keys(get_)
     con.close()
     raw = studiokey.public_raw(pem)
-    assert len(raw) == 97 and set(keys) == {sealed.kid_of(raw), sealed.kid_of(raw256)}
+    assert len(raw) == 97 and set(keys) == {signata.kid_of(raw), signata.kid_of(raw256)}
     import printorders
     gid = "g-" + "A" * 23
     env = printorders.seal_order(dict(v=1, oid="1" * 32), raw, gid, bytes(32))
     assert env[:4] == b"LAS2" and len(env) in printorders.PAD_SIZES
-    assert json.loads(sealed.open_studio("print-order", keys, env, gid=gid, link_key=bytes(32)))["oid"] == "1" * 32
-    with pytest.raises(sealed.SealedError):
+    assert json.loads(signata.open_studio("print-order", keys, env, gid=gid, link_key=bytes(32)))["oid"] == "1" * 32
+    with pytest.raises(signata.SealedError):
         printorders.seal_order(dict(v=1, oid="2" * 32), raw256, gid, bytes(32))
-    assert re.fullmatch(r"[0-9a-f]{16}", sealed.kid_of(raw).hex())
+    assert re.fullmatch(r"[0-9a-f]{16}", signata.kid_of(raw).hex())
 

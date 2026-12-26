@@ -1,0 +1,26 @@
+
+{% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_settings_ui.html" as sui with context %}{% import "_ui.html" as ui with context %}
+{% block title %}Finish your order - Lumen Aureum{% endblock %}{% block body %}
+{{ ui.crumbs([('Settings', url_for('settings_view', tab='profile')), ('Plugins', url_for('plugins_settings')), ('Finish your order', '')]) }}
+{{ sui.head('Finish your order' ~ (' from ' ~ seller.name if seller else '')) }}
+{% if error %}<div class="err" id="finish-error" role="alert">{{ error }}</div>{% endif %}
+{% if not seller and listed %}
+<p id="finish-none">There is no order to finish: nothing in Lumen Aureum's plugin list is for sale. If you did pay for a plugin, press Check again under Discover.</p>
+<div class="ui-btnrow">{{ ui.button_link(url_for('plugins_settings'), 'Back to Plugins', kind='primary') }}</div>
+{% elif not seller %}
+<p id="finish-list">First, this studio needs Lumen Aureum's plugin list, to know who you bought from. Get it, and you come straight back here.</p>
+{{ ui.action(url_for('plugin_browse'), 'Get the plugin list', {'to': 'finish', 'o': order}, none, 'primary', inplace=false, id='finish-browse') }}
+{% else %}
+<p>Did you pay on your phone or another computer? Tell {{ seller.name }} which studio the order is for.</p>
+<form method="post" action="{{ url_for('order_finish_send') }}" class="f sui-form" autocomplete="off" data-busy-says="Sending...">
+  {% if sellers|length > 1 %}<div><label class="l" for="finish-seller">Bought from</label><select id="finish-seller" name="seller">{% for s_ in sellers %}<option value="{{ s_.id }}"{% if s_.id == seller.id %} selected{% endif %}>{{ s_.name }}</option>{% endfor %}</select></div>
+  {% else %}<input type="hidden" name="seller" value="{{ seller.id }}">{% endif %}
+  {% if was %}<input type="hidden" name="was" value="{{ was }}">{% endif %}
+  <div><label class="l" for="finish-order">Transaction ID{{ help("It is in the email with the subject Payment confirmed, below the payment method. The invoice number in the attachment's name is not it.") }}</label><input id="finish-order" name="o" value="{{ order }}" required maxlength="300" spellcheck="false" autocapitalize="none" placeholder="txn_" aria-describedby="finish-looks">
+  <p class="sub" id="finish-looks">It's in your receipt email and starts with txn_.</p></div>
+  <p class="sub" id="finish-says">This sends {{ seller.name }} the Transaction ID and this studio's plugin key (it can only lock things to this studio). Nothing else is sent.</p>
+  <div class="sui-save ui-btnrow"><a class="ui-btn ui-btn-quiet" href="{{ url_for('plugins_settings') }}">Cancel</a><button class="ui-btn ui-btn-primary" id="finish-go">Finish the order</button></div>
+</form>
+{% endif %}
+{% endblock %}
+

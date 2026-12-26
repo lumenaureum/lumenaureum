@@ -6,14 +6,15 @@
 {% set status_ %}{% if code_ %}{{ code_ }}{% else %}Not approved yet{% endif %}{% if sch.note and not code_ %} - {{ sch.note }}{% endif %}{% if sch.id == current %} - current{% endif %}{% endset %}
 {{ ui.page_head(sched_name(sch.id), status=status_, sub=ui.go(url_for('fees_view', sched_id=current), 'See the current prices (' ~ sched_name(current) ~ ')') if sch.id != current else '') }}
 
-{% if not code_ %}{% call ui.needs('Sample prices', id='approve-prices') %}
-  <p class="ui-needs-line">These are the starter prices that came with the app, not yet approved by you. Approving them makes them your prices: every quote and price list prints them as yours from now on. Change any that are not yours first, under {{ ui.go(url_for('settings_view', tab='prices') ~ '#fees', 'Settings, Prices') }}</p>
-  <div class="ui-btnrow">{{ ui.action(url_for('fees_approve', sched_id=sch.id), 'Approve these prices', {}, request.path, 'primary', inplace=false,
-     confirm='Approve these prices as they are? Approving counts as your review: they are final, stop printing SAMPLE, and print as your prices on every quote from now on.') }}</div>
+{% set ap_ = price_approval(sch.id) %}
+{% if ap_ and (ap_.prices or sch.id == current) %}{% call ui.needs(sched_name(sch.id), id='approve-prices') %}
+  <p class="ui-needs-line">{% if not ap_.prices %}The terms under these prices print as SAMPLE until you approve them.{% elif prices_starter(sch.id) %}These are the starter prices that came with the app, not yet approved by you. Approving them makes them your prices: every quote and price list prints them as yours from now on.{% else %}These are your prices, not yet approved by you. Approving them makes them final: every quote and price list prints them as yours, without SAMPLE, from now on.{% endif %}{% if ap_.prices and ap_.terms %} The terms under them are approved with them.{% endif %} Change any that are not yours first, under {{ ui.go(url_for('settings_view', tab='prices') ~ '#fees', 'Settings, Prices') }}</p>
+  <div class="ui-btnrow">{{ ui.action(url_for('fees_approve', sched_id=sch.id), ap_.label, ap_.fields, request.path, 'primary', inplace=false, confirm=ap_.ask) }}</div>
 {% endcall %}{% endif %}
 {% call ui.money_table(sched_name(sch.id)) %}
-{% for it in sch['items'] if not (it.key == 'retouch' and not C.OFFER_RETOUCH) %}{% set price_ %}{% if it.unit == 'mile' and not it.amount %}mileage rate{% else %}{{ money(it.amount) }}{% if it.unit == 'hour' %}/hr{% elif it.unit == 'mile' %}/mi{% elif it.unit == 'each' %} each{% endif %}{% endif %}{% endset %}{% call ui.money_row(price_) %}{{ it.label }}{% endcall %}{% endfor %}
+{% for it in sch['items'] if not (it.key == 'retouch' and not C.OFFER_RETOUCH) %}{% set price_ %}{% if it.unit == 'mile' and not it.amount %}mileage rate{% else %}{{ C.rate_words(it.amount) if it.unit == 'mile' else money(it.amount) }}{% if it.unit == 'hour' %}/hr{% elif it.unit == 'mile' %}/mi{% elif it.unit == 'each' %} each{% endif %}{% endif %}{% endset %}{% call ui.money_row(price_) %}{{ it.label }}{% endcall %}{% endfor %}
 {% endcall %}
+{% call ui.section('Terms on the price list', id='terms') %}{% for head, txt in terms %}{{ ui.fact(head, txt) }}{% endfor %}{% endcall %}
 {% include "_editing.html" %}
 </div>
 {% endblock %}

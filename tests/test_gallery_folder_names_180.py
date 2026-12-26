@@ -62,3 +62,16 @@ def test_move_galleries_refuses_a_folder_the_studio_page_uses(env, tmp_path):
     c.post("/galleries/move", environ_base=E)
     assert not (new / GID).exists()
 
+def test_an_empty_web_host_form_asks_for_the_host(env):
+
+    A, c, G, host = env
+    from vault import web as VW
+    before = VW.config()["gallery_host"]
+    r = c.post("/setup/galleries", data={"gallery_days": "30", "unopened_days": "365", "gallery_type": "sftp", "gallery_host": "",
+                                         "gallery_base_url": ""}, environ_base=E)
+    page = r.get_data(as_text=True)
+    assert "Type the Host first. Your web host lists it with your login." in text(page)
+    hint = re.search(r'id="site-top"[^>]*>', page)
+    assert "hasn't connected to" not in text(page) and (not hint or " hidden" in hint.group(0))
+    assert VW.config()["gallery_host"] == before
+

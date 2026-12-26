@@ -3,6 +3,7 @@ import sys
 from datetime import date
 
 import pytest
+from latens_arca import asset
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -116,13 +117,13 @@ def test_a_document_row_shows_the_links_a_plugin_adds(install):
 def test_the_session_link_purposes_are_in_every_library():
 
     import re
-    import sealed as S
+    from latens_arca import signata as S
     assert S.PURPOSES["reply"] == S.Purpose(7, S.STUDIO_LINK, 16384, "s")
     assert S.PURPOSES["receipt"] == S.Purpose(8, S.STUDIO, 2048, "")
     assert len({p.code for p in S.PURPOSES.values()}) == len(S.PURPOSES)
-    js = open(os.path.join(ROOT, "plugins", "sealed_assets", "sealed.js")).read()
+    js = asset("sealed.js").decode()
     assert 'reply: Object.freeze({ code: 7, mode: 3, max: 16384, kinds: "s" })' in js
     assert 'receipt: Object.freeze({ code: 8, mode: 2, max: 2048, kinds: "" })' in js
-    php = open(os.path.join(ROOT, "plugins", "sealed_assets", "sealed.php")).read()
+    php = asset("sealed.php").decode()
     assert re.search(r"'reply' => \[7, 3, 16384, 's'\], 'receipt' => \[8, 2, 2048, ''\]", php)
 

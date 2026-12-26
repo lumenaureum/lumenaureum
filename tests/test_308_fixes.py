@@ -115,13 +115,20 @@ def test_308d_f_undo_the_handover_on_a_no_retouching_session(studio):
 
 def test_308e_the_client_gallery_says_the_day_it_was_shot(calm_day, studio):
     A, c = studio
-    sid = booked(A, c, when=14)
+    sid = booked(A, c, when=1)
     c.post(f"/session/{sid}/quick", data={"act": "mark_shot"}, environ_base=E)
     s_ = one(A, "SELECT * FROM sessions WHERE id=?", (sid,))
-    from datetime import date
+    from datetime import date, timedelta
     want = date.today()
     got = run(A, lambda: A.app.config["gallery_brand"](s_))["date"]
     assert got == f"{want:%B} {want.day}, {want.year}"
+
+    for when_, want in (("today", date.today()), ("planned", date.today() + timedelta(days=14))):
+        sid = booked(A, c, when=14)
+        c.post(f"/session/{sid}/quick", data={"act": "mark_shot", "when": when_}, environ_base=E)
+        s_ = one(A, "SELECT * FROM sessions WHERE id=?", (sid,))
+        got = run(A, lambda: A.app.config["gallery_brand"](s_))["date"]
+        assert got == f"{want:%B} {want.day}, {want.year}", when_
 
 def test_308g_paperwork_refreshes_in_place(studio):
     A, c = studio
@@ -151,7 +158,7 @@ def test_308i_gallery_to_usb_after_booking_leaves_no_gallery_behind(studio):
     assert "online gallery" in agreement_text(c, sid)
     c.post(f"/session/{sid}/files-go", data={"delivery_method": "usb"}, environ_base=E)
     a_ = agreement_text(c, sid)
-    assert "online gallery" not in a_ and "Your gallery link works for anyone who has it" not in a_
+    assert "online gallery" not in a_ and "Keep your gallery link" not in a_
 
     keys = run(A, lambda: [st["key"] for g_ in A.workflow(sid)["stages"] for st in g_["steps"] if st.get("key")])
     assert "first_visit" not in keys and "favorites" in keys
@@ -189,7 +196,7 @@ def test_308l_the_closed_box_says_the_handover_and_offers_its_undo(studio):
     c.post(f"/session/{sid}/deliver/another", data={"how": "usb", "step": "sd_shipped", "on": day(0)}, environ_base=E)
     assert stage(A, sid) == "closed"
     line = next(n for n in parse(page(c, sid)).iter() if n.get("id") == "closed-handover")
-    assert "Photos handed over" in line.words() and "Undo the handover" in line.words()
+    assert "Photos handed over" in line.words() and "Undo the delivery" in line.words()
 
 def test_308m_steps_for_this_session_lists_done_steps_of_earlier_stages_to_reopen(studio):
     A, c = studio

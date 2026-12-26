@@ -18,11 +18,11 @@ def fingerprint(G):
     h = hashlib.sha256((G.ASSETS / "viewer.html").read_bytes())
     h.update(getattr(G, "CREDIT_HTML", "").encode())
     for name in sorted(G.HOST_SCRIPTS):
-        h.update(name.encode() + b"\0" + (G.ASSETS / G.HOST_SCRIPTS[name]).read_bytes())
+        h.update(name.encode() + b"\0" + G.host_script(name))
     return h.hexdigest()[:16]
 
 def script_bytes(G, name):
-    return (G.ASSETS / G.HOST_SCRIPTS[name]).read_bytes()
+    return G.host_script(name)
 
 def flags(text):
 
@@ -244,7 +244,7 @@ def gate_seen(run, ok):
 
 def canary(run, r, host, base, page):
 
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from latens_arca import linkfiles
     G, gid = run.G, r["gallery_id"]
     key = G.key_bytes(r["ekey"] or r["key"])
     st, body = hostcheck.fetch(hostcheck.join(base, f"{gid}/index.html"))
@@ -259,7 +259,7 @@ def canary(run, r, host, base, page):
         st_, b_ = hostcheck.fetch(u, headers={"X-Proof": proof} if gate else None)
         if st_ != 200:
             raise ValueError(f"{name} answered {st_}")
-        return AESGCM(key).decrypt(b_[:12], b_[12:], ("lumen-aureum-gallery:" + name).encode())
+        return linkfiles.open_file(key, name, b_)
     try:
         m = json.loads(get("manifest.bin"))
         items = m.get("items") or []
@@ -386,6 +386,12 @@ def run_all(ctx, G, only_sid=None, force=False):
 
     rows = [r for r in rows if (G.is_link(r["gallery_id"] or "") or ("adopted" in r.keys() and r["adopted"]))
             and (not only_sid or r["sid"] == only_sid)]
+    if not only_sid:
+        left = {r["gallery_id"] for r in rows}
+        for g, v in (st.get("galleries") or {}).items():
+            if g not in left:
+                for k in ("quiet", "cache_since", "cache_stuck"):
+                    v.pop(k, None)
     run = Run(G, q, x, ctx.audit, base, st)
     n, waiting = 0, False
     if rows:
@@ -397,7 +403,8 @@ def run_all(ctx, G, only_sid=None, force=False):
                     refit_gallery(run, r, host, cur, base, force=force or gid in (st.get("now") or []))
                     n += 1
                     st["now"] = [g for g in (st.get("now") or []) if g != gid]
-                    run.gal_state(gid).pop("quiet", None)
+                    for k in ("quiet", "cache_since", "cache_stuck"):
+                        run.gal_state(gid).pop(k, None)
                 except Wait as w:
                     waiting = True
                     run.gal_state(gid)["why"] = w.why
@@ -413,6 +420,7 @@ def _https_page(run, gid, base, want, gs):
     st, body = hostcheck.fetch(hostcheck.join(base, f"{gid}/index.html"))
     if st == 200 and body == want:
         gs.pop("cache_since", None)
+        gs.pop("cache_stuck", None)
         return
     since = gs.setdefault("cache_since", run.now)
     if run.now - since >= CACHE_GIVE_UP_HOURS * 3600:

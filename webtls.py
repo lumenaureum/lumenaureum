@@ -24,8 +24,8 @@ class CertProblem(OSError):
 def words(kind):
 
     if kind == "changed":
-        return "The web host's certificate changed. Check it in Setup."
-    return "The web host's certificate isn't trusted. Check it in Setup."
+        return "The web host's certificate changed. Check it in Settings, Online galleries."
+    return "The web host's certificate isn't trusted. Check it in Settings, Online galleries."
 
 def address(url):
 

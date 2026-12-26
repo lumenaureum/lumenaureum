@@ -6,7 +6,7 @@
 // hname), so on any web server, whether or not it reads .htaccess, nobody without the key can fetch them by name.
 // The gallery's state (limits.php, seen-at.php, once.php, done.php, closed.php) begins with a PHP exit line, so fetching it shows
 // nothing. Nothing under orders/ is ever served.
-header('X-Host-Scripts: 1.9.0');
+header('X-Host-Scripts: 2.0.0');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 // A state file: its PHP form, after the exit line, or (a folder from before this layout) its plain one
@@ -56,13 +56,26 @@ function day_end($lim, $ts, $day) {
     if (isset($lim[$ts]) && ctype_digit((string)$lim[$ts])) { return (int)$lim[$ts]; }
     return isset($lim[$day]) ? strtotime($lim[$day] . 'T23:59:59Z') : false;
 }
+// Opened by the client: the gallery stays for that many whole days in the studio's time zone (limits.php tz), to the last
+// second of the last one, the same day and instant the app counts (plugins/gallery.py day_close), whatever the web
+// host's own zone and through a change of the clocks. Limits written before 2.0 have no tz: days of 24 hours, as then.
+function visit_end($lim, $seen) {
+    $t = strtotime(trim($seen));
+    if ($t === false) { return false; }
+    $tz = isset($lim['tz']) ? @timezone_open((string)$lim['tz']) : false;
+    if ($tz === false) { return $t + 86400 * (int)$lim['days']; }
+    $day = date_create('@' . $t)->setTimezone($tz)->format('Y-m-d');
+    $next = gmdate('Y-m-d', strtotime($day . 'T00:00:00Z') + 86400 * ((int)$lim['days'] + 1));
+    return date_create($next . ' 00:00:00', $tz)->getTimestamp() - 1;
+}
 {
     $seen = st('seen.txt');
-    $end = $seen ? strtotime(trim($seen)) + 86400 * (int)$lim['days'] : day_end($lim, 'unopened_ts', 'unopened_until');
+    $end = $seen ? visit_end($lim, $seen) : day_end($lim, 'unopened_ts', 'unopened_until');
     // put back online after it went dark: a fixed last day (limits.php until), whatever the visits
     if (isset($lim['until']) || isset($lim['until_ts'])) { $end = day_end($lim, 'until_ts', 'until'); }
     // a one-time download (limits.php once: the Download all pieces): once every piece has been sent, it closes an
     // hour later (time to finish saving), whatever its last day
+    $last = $end;
     $done = st('done.txt');
     if ($done !== false && ctype_digit(trim($done)) && (int)trim($done) < $end) { $end = (int)trim($done); }
     if ($end === false || time() > $end) { dark($lim); }   // an unreadable date closes it too
@@ -71,6 +84,9 @@ function day_end($lim, $ts, $day) {
     // (sent with the file itself, so only a visitor the gate serves learns the date)
     $warn = isset($lim['warn_days']) ? (int)$lim['warn_days'] : 0;
     $sunset = $warn > 0 && $end - time() <= 86400 * $warn ? gmdate('Y-m-d\TH:i:s\Z', $end) : '';
+    // and the last day by its name in the studio's time zone, the one the app and its emails give, wherever the visitor is
+    $tz = isset($lim['tz']) ? @timezone_open((string)$lim['tz']) : false;
+    $lastday = $sunset !== '' && $tz !== false && $end === $last ? date_create('@' . $end)->setTimezone($tz)->format('Y-m-d') : '';
 }
 // The key proof (proof_ok, the same in gate.php, picks.php and orders.php). A right proof is never refused because of
 // what anyone else sent. A wrong one is refused (403). In a gallery with a codeword (limits.php codeword=1, or a
@@ -146,6 +162,7 @@ if (!preg_match('/^[0-9a-f]{24}\.(bin|las)$/', $name)) {     // a .las by its we
 }
 if (!is_file($p)) { http_response_code(404); exit; }
 if ($sunset !== '') { header('X-Sunset: ' . $sunset); }
+if ($lastday !== '') { header('X-Sunset-Day: ' . $lastday); }
 // With the manifest, for a visitor who proved the key: whether the client's draft and sent picks are here, so the page
 // only asks for the ones that are (no request answered "not found" on every visit)
 if ($name === 'manifest.bin' && $proved) {

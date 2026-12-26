@@ -1,0 +1,359 @@
+{
+ "1": {
+  "charges": [
+   [
+    "2026-12-11",
+    86.4,
+    "INV-2026-0001",
+    ""
+   ]
+  ],
+  "documents": [
+   [
+    "INV-2026-0001",
+    "\n  <div class=\"billhead\" style=\"display:flex;justify-content:space-between;align-items:flex-start;gap:16px\">\n    <div style=\"flex:1;min-width:0\"><h1>Deposit invoice</h1>\n      <p class=\"sub\"></p></div>\n    <table class=\"facts headfacts\" style=\"width:auto;flex:none\"><tr><td>Invoice</td><td>INV-2026-0001</td></tr>\n      <tr><td>Date</td><td>December 11, 2026</td></tr>\n      \n      \n      <tr><td>Terms</td><td>Deposit due now</td></tr></table>\n  </div>\n  <table class=\"facts\" style=\"margin-top:14px\">\n    <tr><td>Bill to</td><td>Bridge Street School<br>Attn: Robin Bridge</td></tr>\n    <tr><td>Session</td><td>Spring team day, March 6, 2027</td></tr>\n    \n  </table>\n  <h2>Services</h2>\n  <table><tr><td>Spring team day, per family x 2</td><td class=\"n\">$80.00</td></tr><tr><td>Sales tax (8%)</td><td class=\"n\">$6.40</td></tr>\n    <tr><td><b>Total</b></td><td class=\"n\"><b>$86.40</b></td></tr></table>\n  <h2>Payments</h2>\n  <table><tr><td>None yet</td><td></td></tr>\n    \n    \n    <tr><td>Balance after the deposit, due on delivery</td><td class=\"n\">$43.20</td></tr>\n    <tr><td><b>Deposit due now</b></td><td class=\"n\"><b>$43.20</b></td></tr>\n    \n    \n    </table>\n  \n  <h2>How to pay</h2>\n  <p>Cash or check. The $43.20 deposit is due now and holds your date. The balance of $43.20 is due on delivery.</p>\n  \n  \n  <p class=\"foot\">INV-2026-0001 - quote 2026121101. Questions about this invoice? Just reply or call.</p>\n<p style=\"margin-top:28px;color:#6f695f;font-size:11px;text-align:center\">Made with Lumen Aureum\u2122 \u00b7 lumenaureum.org</p>"
+   ]
+  ],
+  "entries": [
+   [
+    "2026-12-11",
+    "deposit",
+    3.2,
+    40.0
+   ]
+  ],
+  "lines": [
+   [
+    "Spring team day, per family x 2",
+    80.0,
+    "custom"
+   ],
+   [
+    "Sales tax (8%)",
+    6.4,
+    "tax"
+   ]
+  ],
+  "plan": [],
+  "quotes": [
+   [
+    "{\"lines\": [{\"label\": \"Spring team day, per family x 2\", \"amount\": 80.0, \"kind\": \"custom\"}, {\"label\": \"Sales tax (8%)\", \"amount\": 6.4, \"kind\": \"tax\"}], \"total\": 86.4, \"deposit\": 43.2, \"client\": \"Bridge Street School\", \"type_label\": \"Group event\", \"people\": \"\", \"type\": \"event\", \"shoot_date\": \"2027-03-06\", \"photographer\": \"\", \"business\": \"\", \"terms\": [[\"Booking\", \"A deposit of 50% of the price holds your date. The balance is due on delivery; your photos are released on payment.\"], [\"Payment\", \"Cash or check. Checks are made out to the business named on your invoice.\"], [\"What I provide\", \"Photography at the places and times we agree on.\"], [\"The photos\", \"I keep the copyright; you receive a license to use the photos, as the agreement describes.\"], [\"Cancellation\", \"The deposit reserves your date: I turn away other work to hold it. If you cancel, I keep the deposit for that reason. A new date depends on my availability; the deposit carries over once. If the weather turns, we shoot as planned, rain or shine, and I bring what's needed.\"], [\"Delivery\", \"Your photos are ready within 21 days of the session, as full-resolution digital files on a USB drive.\"], [\"Travel and permits\", \"Travel is free within 25 miles, then the mileage rate on your quote, each way. Location permits, parking and venue fees are charged at cost.\"]], \"editing\": [[\"Editing (every delivered image)\", [\"Culling: the best frames only, no near-duplicates, blinks or missed focus.\", \"Exposure, white balance, color and contrast, matched across the whole set.\", \"Cropping and straightening.\"]], [\"Light retouching (up to 5 favorites the client picks)\", [\"Temporary blemishes, a few stray hairs, softening under the eyes.\", \"The aim is that it still looks like the person.\"]], [\"Not included\", [\"Reshaping faces or bodies, heavy skin smoothing, changing appearance.\", \"Removing people or objects from the scene, composites, replacing backgrounds.\"]], [\"More retouching\", [\"At the per-image price on the price list. Anything heavier gets a quote first.\"]]], \"client_company\": \"\", \"net_days\": 30, \"balance_rule\": \"due on delivery; your photos are released on payment\", \"license\": true}"
+   ]
+  ],
+  "taxes": [
+   [
+    "Sales tax",
+    6.4
+   ]
+  ],
+  "totals": {
+   "deposit_req": 43.2,
+   "deposit_short": 0.0,
+   "due": 43.2,
+   "kept": 0.0,
+   "paid": 43.2,
+   "quoted": 86.4,
+   "refund_due": 0.0
+  }
+ },
+ "2": {
+  "charges": [],
+  "documents": [],
+  "entries": [],
+  "lines": [],
+  "plan": [],
+  "quotes": [],
+  "taxes": [
+   [
+    "Sales tax",
+    0.0
+   ]
+  ],
+  "totals": {
+   "deposit_req": 0.0,
+   "deposit_short": 0.0,
+   "due": 0.0,
+   "kept": 0.0,
+   "paid": 0.0,
+   "quoted": 0.0,
+   "refund_due": 0.0
+  }
+ },
+ "3": {
+  "charges": [],
+  "documents": [],
+  "entries": [],
+  "lines": [],
+  "plan": [],
+  "quotes": [],
+  "taxes": [
+   [
+    "Sales tax",
+    0.0
+   ]
+  ],
+  "totals": {
+   "deposit_req": 0.0,
+   "deposit_short": 0.0,
+   "due": 0.0,
+   "kept": 0.0,
+   "paid": 0.0,
+   "quoted": 0.0,
+   "refund_due": 0.0
+  }
+ },
+ "4": {
+  "charges": [],
+  "documents": [],
+  "entries": [
+   [
+    "2026-12-11",
+    "balance",
+    2.59,
+    32.41
+   ]
+  ],
+  "lines": [
+   [
+    "Bake sale portraits - family session",
+    32.41,
+    "custom"
+   ],
+   [
+    "Sales tax (8%)",
+    2.59,
+    "tax"
+   ]
+  ],
+  "plan": [],
+  "quotes": [],
+  "taxes": [
+   [
+    "Sales tax",
+    2.59
+   ]
+  ],
+  "totals": {
+   "deposit_req": 0.0,
+   "deposit_short": 0.0,
+   "due": 0.0,
+   "kept": 0.0,
+   "paid": 35.0,
+   "quoted": 35.0,
+   "refund_due": 0.0
+  }
+ },
+ "5": {
+  "charges": [],
+  "documents": [],
+  "entries": [],
+  "lines": [
+   [
+    "Bake sale portraits - family session",
+    32.41,
+    "custom"
+   ],
+   [
+    "Sales tax (8%)",
+    2.59,
+    "tax"
+   ]
+  ],
+  "plan": [],
+  "quotes": [],
+  "taxes": [
+   [
+    "Sales tax",
+    2.59
+   ]
+  ],
+  "totals": {
+   "deposit_req": 0.0,
+   "deposit_short": 0.0,
+   "due": 35.0,
+   "kept": 0.0,
+   "paid": 0.0,
+   "quoted": 35.0,
+   "refund_due": 0.0
+  }
+ },
+ "6": {
+  "charges": [],
+  "documents": [],
+  "entries": [
+   [
+    "2026-12-11",
+    "deposit",
+    7.41,
+    92.59
+   ],
+   [
+    "2026-12-11",
+    "balance",
+    8.2,
+    102.47
+   ]
+  ],
+  "lines": [
+   [
+    "Family session",
+    400.0,
+    "custom"
+   ],
+   [
+    "Sales tax (8%)",
+    32.0,
+    "tax"
+   ]
+  ],
+  "plan": [
+   [
+    110.66,
+    0.0,
+    "2027-01-11"
+   ],
+   [
+    110.66,
+    110.65,
+    "2027-02-11"
+   ],
+   [
+    110.68,
+    110.68,
+    "2027-06-19"
+   ]
+  ],
+  "quotes": [
+   [
+    "{\"lines\": [{\"label\": \"Family session\", \"amount\": 400.0, \"kind\": \"custom\"}, {\"label\": \"Sales tax (8%)\", \"amount\": 32.0, \"kind\": \"tax\"}], \"total\": 432.0, \"deposit\": 100, \"client\": \"Teal family\", \"type_label\": \"Family session\", \"people\": \"\", \"type\": \"family\", \"shoot_date\": \"2027-06-05\", \"photographer\": \"\", \"business\": \"\", \"terms\": [[\"Booking\", \"A $100.00 deposit holds your date. The balance is due on delivery; your photos are released on payment.\"], [\"Payment\", \"Cash or check. Checks are made out to the business named on your invoice.\"], [\"What I provide\", \"Photography at the places we agree on. You plan the look: clothes, hair and grooming, and any props.\"], [\"The photos\", \"I keep the copyright; you receive a license to use the photos, as the agreement describes.\"], [\"Cancellation\", \"The deposit reserves your date: I turn away other work to hold it. If you cancel, I keep the deposit for that reason. One free reschedule with 48 hours' notice; after that, $50.00 per reschedule, which I may waive. Illness on either side is always a free reschedule. If the weather turns, we reschedule at no charge.\"], [\"Running late\", \"The session starts and ends at the booked times. If you arrive 30 or more minutes late, or do not come, it counts as a missed session: I keep the deposit, and a new date needs a new booking and a new deposit.\"], [\"Delivery\", \"Your photos are ready within 14 days of the session, as full-resolution digital files on a USB drive.\"], [\"Travel and permits\", \"Travel is free within 25 miles, then the mileage rate on your quote, each way. Location permits, parking and venue fees are charged at cost.\"]], \"editing\": [[\"Editing (every delivered image)\", [\"Culling: the best frames only, no near-duplicates, blinks or missed focus.\", \"Exposure, white balance, color and contrast, matched across the whole set.\", \"Cropping and straightening.\"]], [\"Light retouching (up to 5 favorites the client picks)\", [\"Temporary blemishes, a few stray hairs, softening under the eyes.\", \"The aim is that it still looks like the person.\"]], [\"Not included\", [\"Reshaping faces or bodies, heavy skin smoothing, changing appearance.\", \"Removing people or objects from the scene, composites, replacing backgrounds.\"]], [\"More retouching\", [\"At the per-image price on the price list. Anything heavier gets a quote first.\"]]], \"client_company\": \"\", \"net_days\": 30, \"balance_rule\": \"paid in 3 equal payments on the dates in the payment schedule that comes with this quote; a reschedule fee, if any, is added to the last, due on delivery; your photos are released on payment\", \"license\": true, \"schedule\": [{\"n\": 1, \"of\": 3, \"amount\": 110.66, \"due\": \"set by the day you book\"}, {\"n\": 2, \"of\": 3, \"amount\": 110.66, \"due\": \"set by the day you book\"}, {\"n\": 3, \"of\": 3, \"amount\": 110.68, \"due\": \"June 19, 2027\"}]}"
+   ]
+  ],
+  "taxes": [
+   [
+    "Sales tax",
+    32.0
+   ]
+  ],
+  "totals": {
+   "deposit_req": 100,
+   "deposit_short": 0.0,
+   "due": 221.33,
+   "kept": 0.0,
+   "paid": 210.67,
+   "quoted": 432.0,
+   "refund_due": 0.0
+  }
+ },
+ "7": {
+  "charges": [],
+  "documents": [],
+  "entries": [
+   [
+    "2026-12-11",
+    "balance",
+    24.0,
+    300.0
+   ],
+   [
+    "2026-12-11",
+    "refund",
+    -4.0,
+    -50.0
+   ]
+  ],
+  "lines": [
+   [
+    "Family session",
+    300.0,
+    "custom"
+   ],
+   [
+    "Sales tax (8%)",
+    24.0,
+    "tax"
+   ]
+  ],
+  "plan": [],
+  "quotes": [
+   [
+    "{\"lines\": [{\"label\": \"Family session\", \"amount\": 300.0, \"kind\": \"custom\"}, {\"label\": \"Sales tax (8%)\", \"amount\": 24.0, \"kind\": \"tax\"}], \"total\": 324.0, \"deposit\": 100, \"client\": \"Plover family\", \"type_label\": \"Family session\", \"people\": \"\", \"type\": \"family\", \"shoot_date\": \"2027-02-06\", \"photographer\": \"\", \"business\": \"\", \"terms\": [[\"Booking\", \"A $100.00 deposit holds your date. The balance is due on delivery; your photos are released on payment.\"], [\"Payment\", \"Cash or check. Checks are made out to the business named on your invoice.\"], [\"What I provide\", \"Photography at the places we agree on. You plan the look: clothes, hair and grooming, and any props.\"], [\"The photos\", \"I keep the copyright; you receive a license to use the photos, as the agreement describes.\"], [\"Cancellation\", \"The deposit reserves your date: I turn away other work to hold it. If you cancel, I keep the deposit for that reason. One free reschedule with 48 hours' notice; after that, $50.00 per reschedule, which I may waive. Illness on either side is always a free reschedule. If the weather turns, we reschedule at no charge.\"], [\"Running late\", \"The session starts and ends at the booked times. If you arrive 30 or more minutes late, or do not come, it counts as a missed session: I keep the deposit, and a new date needs a new booking and a new deposit.\"], [\"Delivery\", \"Your photos are ready within 14 days of the session, as full-resolution digital files on a USB drive.\"], [\"Travel and permits\", \"Travel is free within 25 miles, then the mileage rate on your quote, each way. Location permits, parking and venue fees are charged at cost.\"]], \"editing\": [[\"Editing (every delivered image)\", [\"Culling: the best frames only, no near-duplicates, blinks or missed focus.\", \"Exposure, white balance, color and contrast, matched across the whole set.\", \"Cropping and straightening.\"]], [\"Light retouching (up to 5 favorites the client picks)\", [\"Temporary blemishes, a few stray hairs, softening under the eyes.\", \"The aim is that it still looks like the person.\"]], [\"Not included\", [\"Reshaping faces or bodies, heavy skin smoothing, changing appearance.\", \"Removing people or objects from the scene, composites, replacing backgrounds.\"]], [\"More retouching\", [\"At the per-image price on the price list. Anything heavier gets a quote first.\"]]], \"client_company\": \"\", \"net_days\": 30, \"balance_rule\": \"due on delivery; your photos are released on payment\", \"license\": true}"
+   ]
+  ],
+  "taxes": [
+   [
+    "Sales tax",
+    24.0
+   ]
+  ],
+  "totals": {
+   "deposit_req": 100,
+   "deposit_short": 0.0,
+   "due": 0.0,
+   "kept": 0.0,
+   "paid": 270.0,
+   "quoted": 324.0,
+   "refund_due": 0.0
+  }
+ },
+ "files": {
+  "expenses.csv": "date,what,client,session,amount,correction of\r\n",
+  "mileage.csv": "date,purpose,client,session,miles,rate,amount,correction of\r\n",
+  "payments.csv": "date received,client,session,session date,invoice,receipt,kind,method,check number,amount,voided,correction of\r\n2026-12-11,Bridge Street School,Spring team day,2027-03-06,INV-2026-0001,,deposit,cash,,43.20,no,\r\n2026-12-11,Heron family,Bake sale portraits,2027-03-06,,,balance,cash,,35.00,no,\r\n2026-12-11,Teal family,Family,2027-06-05,,,deposit,cash,,100.00,no,\r\n2026-12-11,Teal family,Family,2027-06-05,,,balance,cash,,110.67,no,\r\n2026-12-11,Plover family,Family,2027-02-06,,,balance,cash,,324.00,no,\r\n2026-12-11,Plover family,Family,2027-02-06,,,refund,cash,,-54.00,no,\r\n",
+  "sales-tax.csv": "client,session,session date,invoice,counted as,received,taxable amount,rate (%),sales tax,exempt\r\nBridge Street School,Spring team day,2027-03-06,INV-2026-0001,payments received,43.20,40.00,8,3.20,no\r\nHeron family,Bake sale portraits,2027-03-06,,payments received,35.00,32.41,8,2.59,no\r\nTeal family,Family,2027-06-05,,payments received,210.67,195.06,8,15.61,no\r\nPlover family,Family,2027-02-06,,payments received,270.00,250.00,8,20.00,no\r\n",
+  "summary.csv": "month,received,refunds (in received),\"tips (in received, not taxed)\",expenses,miles,mileage,sales tax,\"net, after sales tax\",written off (not received)\r\n2026-01,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-02,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-03,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-04,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-05,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-06,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-07,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-08,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-09,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-10,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-11,0.00,0.00,0.00,0.00,0,0.00,0.00,0.00,0.00\r\n2026-12,558.87,-54.00,0.00,0.00,0,0.00,41.40,517.47,0.00\r\nTotal,558.87,-54.00,0.00,0.00,0,0.00,41.40,517.47,0.00\r\n",
+  "write-offs.csv": "date,client,session,session date,invoice,amount written off\r\n"
+ },
+ "statement 1": {
+  "charged": [
+   86.4
+  ],
+  "closing": 43.2,
+  "opening": 0,
+  "paid": [
+   43.2
+  ]
+ },
+ "statement 2": {
+  "charged": [],
+  "closing": -35.0,
+  "opening": 0,
+  "paid": [
+   35.0
+  ]
+ },
+ "statement 3": {
+  "charged": [],
+  "closing": 0,
+  "opening": 0,
+  "paid": []
+ },
+ "statement 4": {
+  "charged": [],
+  "closing": -210.67,
+  "opening": 0,
+  "paid": [
+   100.0,
+   110.67
+  ]
+ },
+ "statement 5": {
+  "charged": [],
+  "closing": -324.0,
+  "opening": 0,
+  "paid": [
+   324.0,
+   -54.0,
+   54.0
+  ]
+ },
+ "year": {
+  "names": [
+   [
+    "Sales tax",
+    41.4
+   ]
+  ],
+  "tax": 41.4,
+  "total": 558.87
+ }
+}

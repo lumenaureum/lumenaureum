@@ -70,8 +70,8 @@ class CertProblem(OSError):
 
 def cert_words(kind):
     if kind == "changed":
-        return "The S3 storage's certificate changed. Check it in Setup."
-    return "The S3 storage's certificate isn't trusted. Check it in Setup."
+        return "The S3 storage's certificate changed. Check it in Settings, Backups."
+    return "The S3 storage's certificate isn't trusted. Check it in Settings, Backups."
 
 def lan_ip(ip):
 

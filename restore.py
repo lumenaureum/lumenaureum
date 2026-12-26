@@ -1,9 +1,9 @@
 import hmac
+import json
 import os
 import re
 import secrets
 import shutil
-import tarfile
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -12,13 +12,14 @@ from pathlib import Path
 import agecrypt as AC
 import datakey
 import db as D
+import formats
+import restoreswap
 
 TTL = 900
 PENDING = {}
 _GUARD = threading.Lock()
 NAME_OK = re.compile(r"^db/[A-Za-z0-9._-]{1,120}\.age$")
 STAMP_OK = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{6}$")
-MOVED = ("crm.db", "crm.db-wal", "crm.db-shm", "keyring.json", "storage.json")
 COPIED = ("deletions.json", "doc-numbers.json", "deletions.unverified.json")
 FACES_KIND = {"db": "faces", "manual": "manual-faces", "upgrade": "upgrade-faces",
               "reset": "reset-faces"}
@@ -26,6 +27,7 @@ KEEP_DAYS = 30
 WARN_DAYS = 5
 BACKUP_KINDS = ("db", "faces", "manual", "manual-faces", "upgrade", "upgrade-faces", "reset", "reset-faces", "found")
 
+DISK_FULL = [None, None]
 AFTER_APPLY = []
 
 class Refused(Exception):
@@ -35,13 +37,13 @@ def data_dir():
     return Path(datakey.KEYRING).parent
 
 def stage_dir():
-    return data_dir() / "restore-check"
+    return data_dir() / restoreswap.STAGE
 
 def upload_dir():
-    return data_dir() / "restore-upload"
+    return data_dir() / restoreswap.UPLOAD
 
 def aside_root():
-    return data_dir() / "set-aside"
+    return data_dir() / restoreswap.ASIDE
 
 def _drop_stage():
     for p_ in (stage_dir(), upload_dir()):
@@ -105,14 +107,14 @@ def set_aside_copies():
     out = []
     for d_ in sorted(root.iterdir(), reverse=True):
         if d_.is_dir() and STAMP_OK.match(d_.name) and (d_ / "crm.db").exists() and (d_ / "keyring.json").exists():
-            out.append(dict(stamp=d_.name, when=datetime.strptime(d_.name, "%Y-%m-%d-%H%M%S").strftime("%Y-%m-%d %H:%M"),
+            out.append(dict(stamp=d_.name, when=datetime.strptime(d_.name, "%Y-%m-%d-%H%M%S").isoformat(),
                             path=str(d_)))
     return out
 
 def aside_day(stamp):
     return datetime.strptime(stamp, "%Y-%m-%d-%H%M%S").date()
 
-def expiring(today, days=WARN_DAYS):
+def expiring(today, days=WARN_DAYS, since=lambda day: day):
 
     root = aside_root()
     if not root.is_dir():
@@ -120,17 +122,17 @@ def expiring(today, days=WARN_DAYS):
     out = []
     for d_ in sorted(root.iterdir()):
         if d_.is_dir() and STAMP_OK.match(d_.name):
-            gone = aside_day(d_.name) + timedelta(days=KEEP_DAYS)
+            gone = since(aside_day(d_.name)) + timedelta(days=KEEP_DAYS)
             if gone - today <= timedelta(days=days):
                 out.append(dict(stamp=d_.name, made=aside_day(d_.name), gone=max(gone, today)))
     return out
 
-def expire(today):
+def expire(today, since=lambda day: day):
 
     root = aside_root()
     n = 0
     for d_ in (sorted(root.iterdir()) if root.is_dir() else []):
-        if d_.is_dir() and STAMP_OK.match(d_.name) and aside_day(d_.name) + timedelta(days=KEEP_DAYS) <= today:
+        if d_.is_dir() and STAMP_OK.match(d_.name) and since(aside_day(d_.name)) + timedelta(days=KEEP_DAYS) <= today:
             shutil.rmtree(d_, ignore_errors=True)
             n += not d_.exists()
     return n
@@ -168,32 +170,17 @@ def folder_partners(folder, name):
 
 def open_faces(name, secret, backend, stage, sha=None):
 
-    from vault import seal as S
-    raw = str(Path(stage) / "faces.out")
+    from vault import keys as K, seal as S, unpack
     try:
-        S.open_file(name, secret, backend, raw, expected_sha=sha)
-        if not tarfile.is_tarfile(raw):
-            return False
-        with tarfile.open(raw) as tf:
-            ms = tf.getmembers()
-            if any(m.name == "crm.db" for m in ms):
-                return None
-            if not ms or any(not (m.name == "faces" or m.name.startswith("faces/")) or not (m.isfile() or m.isdir())
-                             for m in ms):
-                return False
-            tf.extractall(stage, filter="data")
-        return (Path(stage) / "faces").is_dir()
-    except S.Mismatch:
+        with S.fetched(name, backend, str(Path(stage) / "faces.sealed"), sha) as sealed:
+            return unpack.faces(sealed, [K.parse_secret(secret)], str(stage))
+    except (S.Mismatch, unpack.NotOurs):
         raise
-    except Exception:
+    except Exception as e:
         shutil.rmtree(Path(stage) / "faces", ignore_errors=True)
+        if not _wrong_key(e) and disk_trouble(e):
+            raise
         return False
-    finally:
-        for f_ in (raw, raw + ".sealed"):
-            try:
-                os.unlink(f_)
-            except OSError:
-                pass
 
 def _has(con, table):
     return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone())
@@ -203,7 +190,9 @@ def _one(con, sql, table):
         return None
     try:
         return con.execute(sql).fetchone()[0]
-    except Exception:
+    except Exception as e:
+        if disk_trouble(e):
+            raise
         return None
 
 ONLINE = """SELECT g.session_id, s.gallery_id, g.host_fp, g.link_was FROM galleries g JOIN sessions s ON s.id=g.session_id
@@ -216,7 +205,9 @@ def online(con):
         return {}
     try:
         rows = con.execute(ONLINE).fetchall()
-    except Exception:
+    except Exception as e:
+        if disk_trouble(e):
+            raise
         try:
             rows = con.execute("""SELECT g.session_id, s.gallery_id, '' AS host_fp, '' AS link_was FROM galleries g
                                   JOIN sessions s ON s.id=g.session_id WHERE g.upload_state='up' AND s.gallery_id != ''""").fetchall()
@@ -257,6 +248,65 @@ def photo_ids(con):
         return set()
     return {r[0] for r in con.execute("SELECT id FROM photo_files")}
 
+def not_here(con):
+
+    if not _has(con, "photo_files"):
+        return 0, 0
+    import photostore
+    cols = {r[1] for r in con.execute("PRAGMA table_info(photo_files)")}
+    rows = con.execute("SELECT id, " + ("mirrored" if "mirrored" in cols else "NULL") + " FROM photo_files "
+                       "WHERE session_id IS NOT NULL AND state='done'").fetchall()
+    gone = [r for r in rows if not photostore.path_of(r[0]).exists()]
+    return len(gone), sum(1 for r in gone if r[1])
+
+def inquiry_ids(con):
+
+    if not _has(con, "studio_inquiries"):
+        return set()
+    return {r[0] for r in con.execute("SELECT sha256 FROM studio_inquiries")}
+
+def order_ids(con):
+
+    if not _has(con, "print_orders"):
+        return set()
+    return {r[0] for r in con.execute("SELECT oid FROM print_orders")}
+
+def still_at(con, was, schema):
+
+    if was.split(".")[0] in ("0", "1") and schema > 13:
+        return False
+    try:
+        import json
+        v = json.loads(_setting(con, "layout_from") or "{}")
+        return (_setting(con, "app_version") or was) == was and not (v.get("from") == was and v.get("to") != was)
+    except Exception:
+        return True
+
+def a_test_build(con, was, schema):
+
+    if was.split(".")[0] not in ("0", "1") or schema <= 13 or (_setting(con, "app_version") or was) != was:
+        return None
+    try:
+        v = json.loads(_setting(con, "layout_from") or "{}")
+        if v and v.get("to") != was:
+            return None
+        came = list(json.loads(_setting(con, "upgrade_from") or "{}").values())
+        return dict(says=was, layout=schema, came=v.get("from") or (came[-1] if came else ""))
+    except Exception:
+        return dict(says=was, layout=schema, came="")
+
+def updated_to(con):
+
+    try:
+        return str(json.loads(_setting(con, "layout_from") or "{}").get("to") or "")
+    except Exception:
+        return ""
+
+def signing_ids(con):
+
+    return ({tuple(r) for r in con.execute("SELECT document_id, kept FROM signed_copies")} if _has(con, "signed_copies") else set(),
+            {r[0] for r in con.execute("SELECT link_id FROM link_owners")} if _has(con, "link_owners") else set())
+
 def other_ids(con):
 
     if not _has(con, "photo_files"):
@@ -288,6 +338,32 @@ def upload_partner_sha(connect, db_path):
     finally:
         c_.close()
 
+def own_upload(connect, db_path):
+
+    sha = _file_sha(db_path)
+    c_ = connect()
+    try:
+        return bool(c_.execute("SELECT 1 FROM vault_objects WHERE sha256=? AND kind != 'found' LIMIT 1", (sha,)).fetchone())
+    except Exception:
+        return False
+    finally:
+        c_.close()
+
+def _upgrade_from(connect, name):
+
+    import json
+    try:
+        c_ = connect()
+        try:
+            r_ = c_.execute("SELECT value FROM settings WHERE key='upgrade_from'").fetchone()
+        finally:
+            c_.close()
+        was = json.loads(r_[0]) if r_ and r_[0] else {}
+        v_ = was.get(name, "") if isinstance(was, dict) else ""
+        return v_ if re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,30}", v_ or "") else ""
+    except Exception:
+        return ""
+
 def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=None, stamp="", faces_upload=None):
 
     from vault import backends as B, backup as BK, seal as S
@@ -296,7 +372,9 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
         _no_master_waiting(connect)
     stage = stage_dir()
     sha, checked, label, faces, fname, fsha, more = None, False, "", "", None, None, []
+    went_back = ""
     try:
+        own = source == "aside"
         if source == "aside":
             if not STAMP_OK.match(stamp or "") or not (aside_root() / stamp / "crm.db").exists():
                 raise Refused("That copy isn't there any more. Choose another.")
@@ -307,7 +385,7 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
             if (aside_root() / stamp / "faces").is_dir():
                 shutil.copytree(aside_root() / stamp / "faces", stage / "faces")
                 faces = "restored"
-            checked, label = True, "the data set aside on " + stamp[:10]
+            label = "the data set aside on " + stamp[:10]
         else:
             if source == "upload":
                 if upload is None or not upload.filename:
@@ -323,6 +401,7 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                     fname, faces = "db/faces.age", "upload-chosen"
                     if not fresh:
                         fsha = upload_partner_sha(connect, str(up / "upload.age"))
+                own = not fresh and own_upload(connect, str(up / "upload.age"))
             elif source.startswith("folder:"):
                 name = source[7:]
                 if not NAME_OK.match(name) or not folder or not os.path.isdir(folder):
@@ -344,21 +423,27 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                 finally:
                     c_.close()
                 label = "the backup of " + (row[0][:16].replace("T", " ") if row and row[0] else name)
+                went_back = _upgrade_from(connect, name)
             checked = bool(sha)
             try:
-                BK.restore(name, secret, str(stage), backend=backend, expected_sha=sha)
+                BK.restore(name, secret, str(stage), backend=backend, expected_sha=sha, plain_settings=False)
             except S.Mismatch:
                 raise Refused("This backup is not the one the app made: its fingerprint differs from the one recorded "
                               "when it was made. It was not opened. Choose another backup.")
             except FileNotFoundError:
                 raise Refused("That backup file isn't in the backup folder any more. Choose another.")
             except AC.DecryptError as e:
-                raise Refused(_key_words() if _wrong_key(e) else _damaged_words())
+                raise Refused(_key_words() if _wrong_key(e) else disk_words(e) or _damaged_words())
             except ValueError as e:
+                if (why := disk_words(e)):
+                    raise Refused(why)
                 words = str(e)
                 if "unexpected entry" in words and "faces" in words:
                     raise Refused("That file holds only face photos (each backup has a second, smaller file for "
                                   "them). Choose the one made at the same time.")
+                if "unexpected entry" in words:
+                    raise Refused("That backup holds a file this version doesn't know, so it was not restored. If a "
+                                  "later version of Lumen Aureum made it, update this one first.")
                 if "not a Lumen Aureum backup" in words:
                     raise Refused("That file is not a Lumen Aureum backup.")
                 if "integrity" in words:
@@ -366,11 +451,9 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                 raise Refused(_key_words())
             except Exception as e:
 
-                raise Refused(_key_words() if _wrong_key(e) else _damaged_words())
-            for f_ in ("settings.json",):
-                (stage / f_).unlink(missing_ok=True)
+                raise Refused(_key_words() if _wrong_key(e) else disk_words(e) or _damaged_words())
             if fname:
-                from vault import web as W
+                from vault import unpack, web as W
                 try:
                     tried = []
                     for f_ in (fname, *more):
@@ -390,11 +473,19 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                                       "face photos file made at the same time, or leave it out.")
                     raise Refused("The face photos file made with this backup is not the one the app made: its "
                                   "fingerprint differs from the one recorded. Nothing was restored. Choose another backup.")
+                except unpack.NotOurs:
+                    if faces == "upload-chosen":
+                        raise Refused("The face photos file you chose holds something that isn't a face photo, so it is "
+                                      "not one Lumen Aureum made. Nothing was restored. Choose the face photos file made "
+                                      "at the same time as the backup, or leave it out.")
+                    faces = "refused"
             elif not faces:
                 faces = "none"
         try:
             key = datakey.unwrap_master(secret, ring_path=str(stage / "keyring.json"))
-        except ValueError:
+        except ValueError as e:
+            if (why := disk_words(e)):
+                raise Refused(why)
             raise Refused("That master key doesn't open the key inside this backup. Use the master key the studio "
                           "had when the backup was made.")
         from vault import keys as K
@@ -405,6 +496,15 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
             then = summary(con)
             then_online = online(con)
             then_photos = photo_ids(con)
+            then_keys = _photo_keys(con)
+            then_inq, then_orders = inquiry_ids(con), order_ids(con)
+            then_signed, then_links = signing_ids(con)
+            updated_already, updated_by, build = "", "", a_test_build(con, went_back, then["schema"]) if went_back else None
+            if build:
+                went_back = "the 2.0 test build"
+            elif went_back and not still_at(con, went_back, then["schema"]):
+                went_back, updated_already, updated_by = "", went_back, updated_to(con)
+            missing, missing_mirrored = not_here(con)
             then_master = _quiet(lambda: K.master_pub(con))
             then_waiting = bool(_quiet(lambda: _setting(con, "master_pending")))
         finally:
@@ -413,6 +513,9 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
             raise Refused("This backup was made by a newer version of Lumen Aureum. Update the app to that version "
                           "or later first, then restore it.")
         now, now_online, gone_photos, gone_other, older_key, rotate = None, {}, 0, 0, False, False
+        other_key, relink = False, 0
+        new_inq = new_orders = new_signed = 0
+        new_links = False
         if not fresh:
             c_ = connect()
             try:
@@ -420,9 +523,16 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                 gone = photo_ids(c_) - then_photos
                 gone_other = len(gone & other_ids(c_))
                 gone_photos = len(gone) - gone_other
+                new_inq = len(inquiry_ids(c_) - then_inq)
+                new_orders = len(order_ids(c_) - then_orders)
+                signed_, links_ = signing_ids(c_)
+                new_signed, new_links = len({d_ for d_, _k in signed_ - then_signed}), bool(links_ - then_links)
                 now_master = _quiet(lambda: K.master_pub(c_))
                 older_key = bool(then_master and now_master and then_master != now_master)
                 rotate = bool(_quiet(lambda: _setting(c_, "rotate_due")))
+
+                other_key = not hmac.compare_digest(key, datakey.dk())
+                relink = _rekeyed(then_keys, _photo_keys(c_)) if other_key else 0
             finally:
                 c_.close()
         tok = secrets.token_urlsafe(16)
@@ -431,8 +541,22 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                                 down=sorted(set(now_online) - set(then_online)) if not fresh else [],
                                 marked=sorted(set(then_online) - set(now_online)) if not fresh else [],
                                 gone_photos=gone_photos, gone_other=gone_other, at=time.time(), fresh=fresh, faces=faces,
-                                older_key=older_key, rotate=rotate, waiting=then_waiting)
+                                older_key=older_key, rotate=rotate, waiting=then_waiting,
+                                missing=missing, missing_mirrored=missing_mirrored, new_inq=new_inq,
+                                new_orders=new_orders, updated_already=updated_already, updated_by=updated_by, test_build=build,
+                                new_signed=new_signed, new_links=new_links,
+                                went_back=went_back, other_key=other_key, relink=relink, aside=source == "aside",
+                                own=own or checked)
         return tok
+    except Refused:
+        _drop_stage()
+        raise
+    except Exception as e:
+        why = disk_words(e)
+        _drop_stage()
+        if why:
+            raise Refused(why) from e
+        raise
     except BaseException:
         _drop_stage()
         raise
@@ -442,8 +566,20 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
 def _quiet(fn):
     try:
         return fn()
-    except Exception:
+    except Exception as e:
+        if disk_trouble(e):
+            raise
         return None
+
+def _photo_keys(con):
+
+    import hashlib
+    return {r[0]: hashlib.sha256((r[1] or "").encode()).digest() for r in
+            _quiet(lambda: con.execute("SELECT id, fkey FROM photo_files WHERE state='done'").fetchall()) or []}
+
+def _rekeyed(then, now):
+
+    return sum(1 for id_, k in then.items() if id_ in now and now[id_] != k)
 
 def _setting(con, k):
     r = con.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
@@ -465,6 +601,33 @@ def _wrong_key(e):
 
     return bool(getattr(e, "wrong_key", False)) or "no matching keys" in str(e).lower()
 
+class NotChecked(str):
+    pass
+
+def disk_trouble(e):
+
+    import errno
+    seen, x, why = set(), e, ""
+    while x is not None and id(x) not in seen:
+        seen.add(id(x))
+        if isinstance(x, OSError) and not isinstance(x, (BrokenPipeError, FileNotFoundError, FileExistsError)) or str(x) in (
+                "disk I/O error", "unable to open database file", "database or disk is full"):
+            why = "disk"
+            if getattr(x, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)) or "is full" in str(x) or "No space left" in str(x):
+                return "full"
+        x = x.__cause__ or x.__context__
+    return "full" if DISK_FULL[0] is not None and DISK_FULL[0](e) else why
+
+def disk_words(e, so="the backup could not be checked. Nothing was changed."):
+
+    why = disk_trouble(e)
+    if why == "full":
+        return NotChecked(DISK_FULL[1](e, so=so) if DISK_FULL[1] else f"The disk is full, so {so} Free some space there, then try again.")
+    if why:
+        return NotChecked("The backup could not be read, because the disk or the backup location didn't answer. Nothing was changed. "
+                          "Check that it is connected, then try again.")
+    return ""
+
 def _damaged_words():
     return ("That file is damaged or isn't a Lumen Aureum backup, so it can't be opened. Choose another backup file. "
             "Nothing was changed.")
@@ -473,11 +636,57 @@ def _key_words():
     return ("That master key doesn't open this backup. A backup made before a master key change needs the key the "
             "studio had then.")
 
+def _studio_key_of(cur):
+
+    import plugin_license
+    import studiokey
+    if not _has(cur, "settings") or not _setting(cur, studiokey.CURRENT):
+        return None
+    n_ = len(plugin_license.SETTING)
+    return ([(studiokey.CURRENT, _setting(cur, studiokey.CURRENT))]
+            + [tuple(r) for r in cur.execute("SELECT key, value FROM settings WHERE substr(key, 1, ?)=?", (n_, plugin_license.SETTING))],
+            [tuple(r) for r in cur.execute("SELECT plugin, key, at FROM plugin_uses")] if _has(cur, "plugin_uses") else [])
+
+def _carry_studio_key(con, had):
+
+    import plugin_license
+    import studiokey
+    if not had or not _has(con, "settings") or _setting(con, studiokey.CURRENT):
+        return False
+    counts = _has(con, "plugin_uses")
+    for k, v in had[0]:
+        if k != studiokey.CURRENT and not counts:
+            try:
+                v = json.dumps([r for r in json.loads(v) if r.get("kind") != "trial"], sort_keys=True)
+            except (ValueError, TypeError, AttributeError):
+                continue
+        con.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO NOTHING", (k, v))
+    if counts:
+        con.executemany("INSERT INTO plugin_uses (plugin, key, at) VALUES (?,?,?) ON CONFLICT(plugin, key) DO NOTHING", had[1])
+    return True
+
+def carry_numbers(cur, con):
+
+    top = {}
+    if _has(cur, "id_marks"):
+        top = {r[0]: int(r[1]) for r in cur.execute("SELECT name, n FROM id_marks")}
+    for (number,) in cur.execute("SELECT number FROM doc_numbers").fetchall() if _has(cur, "doc_numbers") else ():
+        run, _, n = (number or "").rpartition("-")
+        if run and n.isdigit():
+            top[run + "-"] = max(int(n), top.get(run + "-", 0))
+    con.execute("CREATE TABLE IF NOT EXISTS id_marks (name TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+    for name, n in top.items():
+        con.execute("INSERT INTO id_marks (name, n) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET n=MAX(n, excluded.n)", (name, n))
+
+BEFORE_ASIDE = []
+
 def _reconcile(p_, connect):
 
     con = D.connect(Path(p_["stage"]) / "crm.db", key=p_["key"])
     try:
         today = date.today().isoformat()
+        import clockcheck
+        clock = {}
         if not p_["fresh"]:
             cur = connect()
             try:
@@ -487,8 +696,13 @@ def _reconcile(p_, connect):
                 vobj = cur.execute("SELECT kind, name, backend, size, sha256, created, deleted FROM vault_objects "
                                    "WHERE kind IN (%s)" % ",".join("?" * len(BACKUP_KINDS)), BACKUP_KINDS).fetchall() \
                     if _has(cur, "vault_objects") else []
+
+                had_key = _studio_key_of(cur) if p_.get("own") else None
+                clock = clockcheck.state(cur)
+                carry_numbers(cur, con)
             finally:
                 cur.close()
+            _carry_studio_key(con, had_key)
             then_online = online(con)
             con.execute("""CREATE TABLE IF NOT EXISTS gallery_leftovers (
                 gallery_id TEXT NOT NULL, host_fp TEXT NOT NULL, added TEXT, PRIMARY KEY (gallery_id, host_fp))""")
@@ -525,9 +739,13 @@ def _reconcile(p_, connect):
         if _has(con, "settings"):
 
             con.execute("DELETE FROM settings WHERE key='master_pending'")
-            if p_.get("rotate"):
+            clockcheck.restored(con, clock, date.today())
+            if p_.get("rotate") or p_.get("other_key"):
                 con.execute("INSERT INTO settings (key, value) VALUES ('rotate_due', ?) ON CONFLICT(key) DO NOTHING",
                             (today,))
+            if p_.get("other_key"):
+                con.execute("INSERT INTO settings (key, value) VALUES ('rotate_why', 'restore') "
+                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
         if _has(con, "audit"):
             con.execute("INSERT INTO audit (at, action, who) VALUES (?,?,?)",
                         (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -542,13 +760,29 @@ def _reconcile(p_, connect):
 
 def _readme(dest, label):
     (dest / "README.txt").write_text(
-        f"Lumen Aureum set this data aside on {datetime.now():%Y-%m-%d %H:%M}, when it restored {label}.\n\n"
+        f"Lumen Aureum set this data aside on {formats.moment(datetime.now())}, when it restored {label}.\n\n"
         "It is the whole studio as it was just before: crm.db (the data, encrypted), keyring.json (its key: your\n"
         "password then, or your master key, opens it), storage.json and the face photos. Nothing was deleted.\n\n"
-        f"Lumen Aureum removes this folder {KEEP_DAYS} days after it was set aside, and Today says so a few days before.\n"
+        f"Lumen Aureum removes this folder {KEEP_DAYS} days after it was set aside, and you'll get a reminder a few days before.\n"
         "To keep it longer, copy it somewhere else first.\n\n"
         "To go back to it: Settings, Backups, Restore from a backup, then choose this copy under 'Data set aside at an earlier restore'.\n"
         "Or by hand: stop the app, move these files back into the data folder, start it, sign in.\n")
+
+def _last_line(dest, key, words):
+
+    try:
+        c_ = D.connect(dest / "crm.db", key=key)
+        try:
+            if _has(c_, "audit"):
+                c_.execute("INSERT INTO audit (at, action, who) VALUES (?,?,?)",
+                           (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), words, "Owner"))
+                c_.commit()
+            c_.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            c_.close()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning("the set-aside data's last History line was not written", exc_info=True)
 
 def apply(tok, connect, restart, fresh_done=None):
 
@@ -575,60 +809,41 @@ def apply(tok, connect, restart, fresh_done=None):
         if not locks.WRITES.acquire(timeout=60):
             raise Refused("The app is busy saving. Restore again in a minute.")
         try:
+            for fn in BEFORE_ASIDE if not p_["fresh"] else ():
+                fn()
             _reconcile(p_, connect)
+            here = None
             if not p_["fresh"]:
+                here = datakey.dk()
                 try:
                     c_ = connect()
                     try:
-                        if _has(c_, "audit"):
-                            c_.execute("INSERT INTO audit (at, action, who) VALUES (?,?,?)",
-                                       (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                        f"Restored {p_['label']}; this data was set aside in set-aside/{stamp}", "Owner"))
-                            c_.commit()
                         c_.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                     finally:
                         c_.close()
                 except Exception:
                     pass
+
+            stage = Path(p_["stage"])
+            if dest:
+                beside = stage / restoreswap.BESIDE
+                shutil.rmtree(beside, ignore_errors=True)
+                beside.mkdir(mode=0o700)
+                for f_ in COPIED:
+                    if (data / f_).exists():
+                        shutil.copy2(data / f_, beside / f_)
+                if (data / "faces").is_dir() and not (stage / "faces").is_dir():
+                    shutil.copytree(data / "faces", beside / "faces")
+                _readme(beside, p_["label"])
+                if not (stage / "storage.json").exists() and (data / "storage.json").exists():
+                    shutil.copy2(data / "storage.json", stage / "storage.json")
             datakey.lock()
-            moved = []
             try:
-                if dest:
-                    dest.mkdir(parents=True, mode=0o700)
-                    for f_ in MOVED:
-                        if (data / f_).exists():
-                            os.replace(data / f_, dest / f_)
-                            moved.append(f_)
-                    for f_ in COPIED:
-                        if (data / f_).exists():
-                            shutil.copy2(data / f_, dest / f_)
-                stage = Path(p_["stage"])
-                faces = data / "faces"
-                if (stage / "faces").is_dir():
-                    if faces.exists():
-                        keep = dest or aside_root() / stamp
-                        keep.mkdir(parents=True, exist_ok=True, mode=0o700)
-                        os.replace(faces, keep / "faces")
-                        moved.append("faces")
-                    os.replace(stage / "faces", faces)
-                elif dest and faces.is_dir():
-                    shutil.copytree(faces, dest / "faces")
-                if dest:
-                    _readme(dest, p_["label"])
-                if not (stage / "storage.json").exists() and dest and (dest / "storage.json").exists():
-                    shutil.copy2(dest / "storage.json", stage / "storage.json")
-                for f_ in os.listdir(stage):
-                    if f_ in MOVED or f_.endswith(".restored.json"):
-                        os.replace(stage / f_, data / f_)
-            except BaseException:
-                keep = dest or aside_root() / stamp
-                if "faces" in moved and (keep / "faces").exists():
-                    shutil.rmtree(data / "faces", ignore_errors=True)
-                    os.replace(keep / "faces", data / "faces")
-                for f_ in MOVED:
-                    if dest and (dest / f_).exists() and f_ in moved:
-                        os.replace(dest / f_, data / f_)
-                raise
+                restoreswap.swap(stamp, keep=bool(dest))
+            except FileNotFoundError:
+                raise Refused("That check has expired. Check the backup again.") from None
+            if dest:
+                _last_line(dest, here, f"Restored {p_['label']}; this data was set aside in set-aside/{stamp}")
         finally:
             locks.WRITES.release()
     finally:
@@ -649,8 +864,10 @@ def password_ok(pw):
 
     import auth
     try:
-        k_ = auth.unwrap_password_limited(pw or "")
-    except (auth.Busy, ValueError):
+        k_ = auth.unwrap_password_limited(pw or "", wait=auth.OWNER_WAIT)
+    except auth.Busy:
+        raise Refused("Busy checking other sign-ins. Try again in a moment. Nothing was changed.") from None
+    except ValueError:
         return False
     try:
         return bool(k_) and hmac.compare_digest(k_, datakey.dk())
@@ -799,7 +1016,8 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
         p_ = take(session.get("restore_tok"))
         if not p_ or p_["fresh"] != fresh:
             return choose(fresh, "That check has expired. Check the backup again." if session.pop("restore_tok", None) else None)
-        r = page(fresh=fresh, step="review", p=p_, err=err, data_dir=str(data_dir()))
+        import photostore
+        r = page(fresh=fresh, step="review", p=p_, err=err, data_dir=str(data_dir()), photos_root=str(photostore.PHOTOS_ROOT))
         r.status_code = status
         return r
 
@@ -819,7 +1037,11 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
             ip_ = request.remote_addr or ""
             if th is not None and th.ip_blocked(ip_):
                 return review(fresh, f"Too many wrong tries from here. Try again {th.wait_text(ip_)}.", 429)
-            if not password_ok(pw):
+            try:
+                right = password_ok(pw)
+            except Refused as e:
+                return review(fresh, str(e), 503)
+            if not right:
                 if th is not None:
                     th.fail(ip_, "password (restore)")
                 return review(fresh, "That isn't your password. Nothing was changed.", 400)
@@ -831,7 +1053,10 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
             if not second or not second(session.get("uid"), (request.form.get("code") or "").strip()):
                 if th is not None:
                     th.fail(ip_, "two-factor code (restore)")
-                return review(fresh, "That two-factor code didn't work. Nothing was changed.", 400)
+                used_ = app.config.get("second_factor_just_used")
+                return review(fresh, "That code was just used. Wait for the next one on your phone. Nothing was changed."
+                              if used_ and used_(session.get("uid"), (request.form.get("code") or "").strip())
+                              else "That two-factor code didn't work. Nothing was changed.", 400)
             same = same_password(tok, pw)
             tell_owner(connect)
         from flask import g
@@ -843,7 +1068,8 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
         except Refused as e:
             return review(fresh, str(e), 409)
         session.clear()
-        return page(fresh=fresh, step="done", where=where, same=same, label=p_["label"], layout="auth_base.html")
+        return page(fresh=fresh, step="done", where=where, same=same, label=p_["label"], went_back=p_.get("went_back", ""),
+                    layout="auth_base.html")
 
     @app.route("/setup/restore", methods=["GET", "POST"], endpoint="setup_restore")
     def setup_restore():

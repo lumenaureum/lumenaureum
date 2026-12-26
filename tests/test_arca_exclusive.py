@@ -19,9 +19,13 @@ TAKES_DOWN = "takes a gallery down or closes it: publishes nothing (a sealed fil
 SEALED_ONLY = "the sealed file's own route: refuses (404) any session that is not a sealed file session"
 GALLERIES_ALL = "every gallery at once: its queries leave sealed file sessions out (data layer), and one never has a gallery"
 EXEMPT = {
-    "client_export": "the client's own data; strips the sealed file passphrase (tested in test_arca_session.py)",
+    "client_export": "the page for the client's own data (sealed); strips the sealed file passphrase (test_arca_session.py)",
+    "client_export_make": "the client's own data, sealed; strips the sealed file passphrase (tested in test_arca_session.py)",
+    "client_export_old": "the client export's old address: a redirect, no photos",
     "settings_export": "studio settings, no session", "settings_import_gallery": "studio settings, no session",
-    "money_accounts": "the books, no photos",
+    "money_accounts": "the books, no photos", "money_accounts_zip": "the books' old address: a redirect, no photos",
+    "clients_export_sealed": "the client list (sealed), no session and no photos", "clients_export_make": "the client list (sealed), no photos",
+    "sealed_export_ready": "the sealed export's passphrase page, no photos", "sealed_export_file": "the sealed export's file, no photos",
     "galleries_view": "a list for the photographer", "gallery_status": "a read for the photographer",
     "gallery_cover": "the cover thumbnail on the photographer's list of galleries; none exists for a sealed file session",
     "gallery_font_file": "a font for the photographer's settings page",
@@ -46,7 +50,7 @@ EXEMPT = {
     "studio_page_favicon_png": STUDIO_WIDE, "studio_page_inquiries": STUDIO_WIDE, "studio_page_review": STUDIO_WIDE,
     "studio_page_thumb": STUDIO_WIDE, "studio_page_photo": STUDIO_WIDE, "studio_page_add_own": "the photographer's own photos",
     "studio_page_preview_build": STUDIO_WIDE, "studio_page_put_back": STUDIO_WIDE, "studio_page_remove_file": STUDIO_WIDE,
-    "studio_page_replace": STUDIO_WIDE, "studio_page_save": STUDIO_WIDE, "studio_page_show": STUDIO_WIDE,
+    "studio_page_replace": STUDIO_WIDE, "studio_page_status": "a read for the photographer", "studio_page_save": STUDIO_WIDE, "studio_page_show": STUDIO_WIDE,
     "studio_page_switch": STUDIO_WIDE, "studio_page_take_down": STUDIO_WIDE, "studio_page_take_down_earlier": STUDIO_WIDE,
     "studio_page_upload": STUDIO_WIDE, "studio_page_widget": STUDIO_WIDE, "studio_page_preview": STUDIO_WIDE,
     "studio_page_preview_file": STUDIO_WIDE,
@@ -212,6 +216,8 @@ REVIEWED = {
     ("plugins/studio_page.py", "collect_picks"): "collects what clients sent to galleries online; none for a sealed file session",
     ("plugins/studio_page.py", "inquiry_items"): "inquiries from the studio page form: no photos",
     ("plugins/gallery.py", "folder_proof"): READS, ("plugins/gallery.py", "check_gallery"): READS,
+    ("plugins/gallery.py", "_page_set_known"): READS,
+    ("plugins/gallery.py", "remember_present_modes"): "U2: keeps each gallery's kind at unlock; publishes nothing",
     ("plugins/gallery.py", "flag_new_words"): "flags galleries online for a new passphrase: publishes nothing",
     ("plugins/gallery.py", "arca_problem"): "finds a sealed file session's gallery ID, to refuse it",
     ("plugins/gallery.py", "word_problem"): READS, ("plugins/gallery.py", "has_word"): READS,

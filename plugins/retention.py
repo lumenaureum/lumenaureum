@@ -7,6 +7,7 @@ from pathlib import Path
 
 from flask import redirect, request, url_for
 
+NETWORK = ["your photo storage"]
 _DATA = Path(os.environ.get("CRM_DB", Path(__file__).resolve().parent.parent / "data" / "crm.db")).parent
 PHOTOS = Path(os.environ.get("CRM_PHOTOS_ROOT", _DATA / "photos"))
 GALLERIES = Path(os.environ.get("CRM_GALLERY_ROOT", _DATA / "galleries"))

@@ -7,22 +7,27 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+from latens_arca import asset
 
-import sealed as S
+from latens_arca import signata as S
 from helpers_tools import need_tool
 
 ROOT = Path(__file__).resolve().parent.parent
 VFILE = ROOT / "tests" / "vectors" / "sealed-v2.json"
 PFILE = ROOT / "tests" / "vectors" / "sealed-v2-plugin.json"
 RFILE = ROOT / "tests" / "vectors" / "sealed-v2-reply.json"
+OFILE = ROOT / "tests" / "vectors" / "sealed-v2-order.json"
 V = json.loads(VFILE.read_text())
 VP = json.loads(PFILE.read_text())
 VR = json.loads(RFILE.read_text())
+VO = json.loads(OFILE.read_text())
+VU = json.loads((ROOT / "tests" / "vectors" / "sealed-v2-upload.json").read_text())
 K = V["keys"]
 
 VECTORS_SHA256 = "d6399c7293b361bbb1bce906a57ca548fc1eea3c3d960414b22f74f68683fb95"
 PLUGIN_VECTORS_SHA256 = "864c94718dbb3a0d41c44ba2740c55fddf7c9ce2a8bdceac83db17f69d90f875"
 REPLY_VECTORS_SHA256 = "6ae19b7c51a38a939d96b5e7c9f22ae9ef35c22823436fb66916180340382673"
+ORDER_VECTORS_SHA256 = "87115381602d6f46fda9dd6da7df57cf7713ef6159986b71652da160b9280d79"
 GID = "g-Gal_xyz-123ABCDEFGHIJKL"
 
 def priv(name):
@@ -72,6 +77,7 @@ def test_vectors_files_are_pinned():
     assert hashlib.sha256(VFILE.read_bytes()).hexdigest() == VECTORS_SHA256
     assert hashlib.sha256(PFILE.read_bytes()).hexdigest() == PLUGIN_VECTORS_SHA256
     assert hashlib.sha256(RFILE.read_bytes()).hexdigest() == REPLY_VECTORS_SHA256
+    assert hashlib.sha256(OFILE.read_bytes()).hexdigest() == ORDER_VECTORS_SHA256
     assert VR["keys"] == K and VR["label_hex"] == V["label_hex"]
     assert V["format"] == VP["format"] == VR["format"] == "LAS2" and bytes.fromhex(V["label_hex"]) == S.LABEL
     assert len(bytes.fromhex(K["recipient_public_hex"])) == 97 and S.MAGIC == b"LAS2"
@@ -79,10 +85,11 @@ def test_vectors_files_are_pinned():
 
 def test_purpose_table():
     t = {k: dict(code=p.code, mode=p.mode, max=p.max_len, kinds=p.kinds) for k, p in S.PURPOSES.items()}
-    assert t == {**V["purposes"], **VP["purposes"], **VR["purposes"]}
-    assert list(t) == list(V["purposes"])[:4] + list(VP["purposes"]) + list(V["purposes"])[4:] + list(VR["purposes"])
+    assert t == {**V["purposes"], **VP["purposes"], **VR["purposes"], **VO["purposes"], **VU["purposes"]}
+    assert list(t) == list(V["purposes"])[:4] + list(VP["purposes"]) + list(V["purposes"])[4:] + list(VR["purposes"]) \
+        + list(VO["purposes"]) + list(VU["purposes"])
 
-@pytest.mark.parametrize("v", V["valid"] + VP["valid"] + VR["valid"], ids=lambda v: v["name"])
+@pytest.mark.parametrize("v", V["valid"] + VP["valid"] + VR["valid"] + VO["valid"], ids=lambda v: v["name"])
 def test_valid_python(v, monkeypatch):
     fixed(monkeypatch, v["nonce_hex"])
     env, pt = seal_v(v)
@@ -112,7 +119,7 @@ def test_invalid_python(v):
     assert code(open_x(env, x)) == v["open"]
     assert v["open"]
 
-@pytest.mark.parametrize("v", VP["invalid"], ids=lambda v: v["name"])
+@pytest.mark.parametrize("v", VP["invalid"] + VO["invalid"], ids=lambda v: v["name"])
 def test_invalid_plugin_python(v):
     env = rule_env(v["envelope_rule"]) if "envelope_rule" in v else bytes.fromhex(v["envelope_hex"])
     assert code(lambda: S.check(env, v["purpose"], "")) == v["check"]
@@ -147,17 +154,17 @@ def test_no_code_path_seals_p256():
     for purpose in ("picks", "draft", "close"):
         assert S.seal_link(purpose, GID, bytes(32), b"x")[:4] == b"LAS2"
     assert isinstance(S._ephemeral().curve, ec.SECP384R1)
-    for f in ("sealed.py", "studiokey.py", "plugin_install.py", "printorders.py", "plugins/print_core.py",
+    for f in (S.__file__, "studiokey.py", "plugin_install.py", "printorders.py", "plugins/print_core.py",
               "plugins/studio_page.py", "plugins/gallery.py"):
         src = (ROOT / f).read_text()
         hits = [m.start() for m in re.finditer(r"SECP256R1|P-256\"", src)]
-        if f == "sealed.py":
+        if f == S.__file__:
             row = src[src.rfind("\n", 0, hits[0]) + 1:hits[0]]
             assert len(hits) == 1 and row.strip().startswith("1: Version(MAGIC1,"), f
             assert S.SEALS == 2 and S.VERSIONS[1].curve is ec.SECP256R1 and S.VERSIONS[S.SEALS].curve is ec.SECP384R1
         else:
             assert not hits, f
-    js = (ROOT / "plugins" / "sealed_assets" / "sealed.js").read_text()
+    js = asset("sealed.js").decode()
     assert js.count('"P-256"') == 1 and "const SEALS = VERSIONS[2];" in js
 
 def test_p256_studio_key_still_opens_las1_but_not_las2():
@@ -182,7 +189,7 @@ def _run(cmd):
 def test_vectors_javascript():
     res = _run([need_tool("node"), "tests/sealed_vectors.mjs", str(VFILE)])
     assert res["fail"] == [] and res["pass"] > 150
-    assert res["purposes"] == {**V["purposes"], **VR["purposes"]}
+    assert res["purposes"] == {**V["purposes"], **VR["purposes"], **VU["purposes"]}
     res = _run([need_tool("node"), "tests/sealed_vectors.mjs", str(RFILE)])
     assert res["fail"] == [] and res["pass"] >= 30
 
@@ -190,7 +197,7 @@ def test_vectors_php():
     res = _run([need_tool("php"), "tests/sealed_vectors.php", str(VFILE)])
     assert res["fail"] == [] and res["pass"] > 150
     res = _run([need_tool("php"), "tests/sealed_vectors.php", str(RFILE)])
-    assert res["fail"] == [] and res["pass"] >= 60 and res["purposes"] == {**V["purposes"], **VR["purposes"]}
+    assert res["fail"] == [] and res["pass"] >= 60 and res["purposes"] == {**V["purposes"], **VR["purposes"], **VU["purposes"]}
 
 def cross_job():
     g = bytes.fromhex(K["link_key_hex"])

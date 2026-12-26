@@ -86,7 +86,7 @@ def test_setup_deposit_applies_to_weddings_until_the_type_changes_it(tmp_path, m
     c.post("/setup/money", data=dict(deposit="150", event_pct="50", reschedule_fee="25", delivery_days="10",
                                      event_delivery_days="20", net_days="15", pay_cash="1"), environ_base=E)
     assert C.DEPOSIT_RULE["wedding"] == ("pct", 50)
-    assert "Deposit for weddings and events" in _page(c, "/setup/money")
+    assert "Deposit for weddings" in _page(c, "/setup/money")
     with A.app.test_request_context():
         A.db()
         assert A._deposit_for("wedding", 3200, False) == 1600.0
@@ -339,7 +339,10 @@ def test_a_proof_gallery_is_not_held_for_the_balance(gal, monkeypatch):
     with A.app.test_request_context():
         A.db()
         assert A.release_blocked(sid) > 0
-    assert "still due. Your terms release the gallery on payment." in _page(c, f"/c/1?s={sid}")
+    page = _page(c, f"/c/1?s={sid}")
+    assert "still due. Your terms release the gallery on payment." in page
+    assert 'id="gal-how"' in page
+    assert "To let the client pick first, press Upload before payment, then send the link." in page
     con = A.connect()
     con.execute("UPDATE galleries SET proof=1 WHERE session_id=?", (sid,))
     con.commit(); con.close()

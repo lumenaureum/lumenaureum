@@ -6,6 +6,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import client_export_data
 from test_user_testing_fixes import _app, _q, _new, E
 
 def _page(c, url):
@@ -87,7 +88,7 @@ def test_accountant_fold_offers_the_summary_and_the_csv_details(tmp_path, monkey
     A, c = _seeded(tmp_path, monkeypatch)
     sec = _page(c, "/money?year=2026").split('id="accountant"', 1)[1].split("</details>", 1)[0]
     assert 'action="/money/summary.pdf"' in sec and ">Year summary for your accountant</button>" in sec
-    assert 'formaction="/money/accounts.zip"' in sec and ">Details (CSV)</button>" in sec
+    assert 'formaction="/money/accounts"' in sec and ">Details (CSV)</button>" in sec
 
 def test_year_summary_is_one_page_of_figures_with_who_and_when(tmp_path, monkeypatch):
     A, c = _seeded(tmp_path, monkeypatch)
@@ -171,7 +172,7 @@ def test_calendar_day_cell_is_one_target_and_a_crowded_day_shows_more(tmp_path, 
     day = page.split('id="day-2027-03-13"', 1)[1].split("</section>", 1)[0]
     assert " hidden" in page.split('id="day-2027-03-13"', 1)[1][:80]
 
-    assert len(re.findall(r'class="ui-row" href="/c/\d+\?s=\d+"><span class="ui-row-main"><b>[^<]+</b><small>Not penciled', day)) == 6
+    assert len(re.findall(r'class="ui-row" href="/c/\d+\?s=\d+"><span class="ui-row-main"><b>[^<]+</b><small>Date not held', day)) == 6
 
     page = _page(c, "/calendar?m=2027-03&d=2027-03-13")
     assert 'class="mwrap mwrap-open"' in page
@@ -237,13 +238,21 @@ def test_year_summary_is_streamed_never_saved(tmp_path, monkeypatch):
 def test_history_collapses_identical_repeats_and_icons_fit(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
     sid = _new(A, c, "family", subject_name="Kim")
-    for _ in range(6):
-        assert c.get("/client/1/export.json", environ_base=E).status_code == 200
+    with A.app.test_request_context():
+        A.db()
+        for _ in range(6):
+            A.audit("Exported everything held about this client", hid=1)
+    sealed = client_export_data(c, 1, environ_base=E)
+    assert sealed["households"][0]["id"] == 1
     with A.app.test_request_context():
         name = A.q("SELECT name FROM households WHERE id=1", one=True)["name"]
+        short = A.q("SELECT action FROM audit WHERE action LIKE 'Exported everything held about this client as a sealed file%'",
+                    one=True)["action"].partition(": fingerprint ")[2]
+        assert [r_["text"] for r_ in A.account_activity() if "sealed file of everything" in r_["text"]] == [
+            f"Made a sealed file of everything kept about {name}: fingerprint {short}"]
 
         assert not [r_ for r_ in A.client_history(1) if "xported" in r_["text"] or "everything kept" in r_["text"]]
-        rows = [r_ for r_ in A.account_activity() if "everything kept about" in r_["text"]]
+        rows = [r_ for r_ in A.account_activity() if r_["text"].startswith("Downloaded a file of everything kept about")]
         assert len(rows) == 1 and rows[0]["text"] == (f"Downloaded a file of everything kept about {name} "
                                                       "(from Edit client details) · 6 times today")
         rows = A.history_collapse([dict(kind="audit", day="2026-11-01", text="Printed the QR letter", note="", who="Owner",
@@ -274,7 +283,7 @@ def test_account_activity_holds_security_events_and_history_keeps_the_work(tmp_p
 
     A, c = _app(tmp_path, monkeypatch)
     sid = _new(A, c, "family", subject_name="Ellis")
-    assert c.get("/client/1/export.json", environ_base=E).status_code == 200
+    assert client_export_data(c, 1, environ_base=E)["households"]
     assert c.get("/settings/export.json", environ_base=E).status_code == 200
     with A.app.test_request_context():
         name = A.q("SELECT name FROM households WHERE id=1", one=True)["name"]
@@ -285,11 +294,11 @@ def test_account_activity_holds_security_events_and_history_keeps_the_work(tmp_p
     assert "Moved to Booked" in hist
     assert hist
     assert not any("xport" in t or "everything kept" in t or "failed attempt" in t for t in hist)
-    assert f"Downloaded a file of everything kept about {name} (from Edit client details)" in acts
+    assert any(t.startswith(f"Made a sealed file of everything kept about {name}: fingerprint ") for t in acts)
     assert "Exported the settings" in acts
     assert acts[0].startswith("3 failed attempts since the last sign-in")
     assert "Moved to Booked" not in acts
-    assert _q(A, "SELECT COUNT(*) FROM audit WHERE action='Exported everything held about this client'")[0][0] == 1
+    assert _q(A, "SELECT COUNT(*) FROM audit WHERE action LIKE 'Exported everything held about this client as a sealed file: fingerprint %'")[0][0] == 1
     page = c.get("/security", environ_base=E).get_data(as_text=True)
     assert "Account activity" in page and f"everything kept about {name}" in page
     stage = c.get("/c/1", environ_base=E).get_data(as_text=True)

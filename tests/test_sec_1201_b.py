@@ -2,6 +2,7 @@ import json
 import os
 
 import pytest
+from latens_arca import asset
 
 from test_studio_page import E, env, setting, switch_on
 from test_studio_site_release import php_site, upload
@@ -202,7 +203,6 @@ def test_raw_error_text_is_scrubbed(env):
 def test_inquiry_php_refuses_a_post_from_another_sites_page(tmp_path):
 
     import base64
-    import shutil
     import socket
     import subprocess
     import time
@@ -215,7 +215,7 @@ def test_inquiry_php_refuses_a_post_from_another_sites_page(tmp_path):
     site = tmp_path / "site"
     (site / "inquiries").mkdir(parents=True)
     (site / "inquiry.php").write_text(S.inquiry_php_source("cd" * 16, WORK, S.kid_hex(FIXED_KEY[1])))
-    shutil.copyfile(S.Path(S.__file__).parent / "sealed_assets" / "sealed.php", site / "sealed.php")
+    (site / "sealed.php").write_bytes(asset("sealed.php"))
     port = _free_port()
     srv = subprocess.Popen(["php", "-S", f"127.0.0.1:{port}", "-t", str(site)], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)

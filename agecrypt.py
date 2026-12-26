@@ -496,12 +496,46 @@ def decrypt_io(reader, writer, identities):
                            f"({'post-quantum' if kind == 'pq' else 'classic'}).", wrong_key=True)
     _stream(_age("-d"), whole, writer, identities=ids)
 
+_ONE_SCRYPT = threading.Lock()
+
 def passphrase_encrypt(data, password):
     from pyrage import passphrase
-    return passphrase.encrypt(bytes(data), password)
+    with _ONE_SCRYPT:
+        return passphrase.encrypt(bytes(data), password)
+
+_WRAP = re.compile(rb"(age-encryption\.org/v1\n-> scrypt ([A-Za-z0-9+/]{22}) ([1-9][0-9]?)\n([A-Za-z0-9+/]{43})\n---) "
+                   rb"([A-Za-z0-9+/]{43})\n(.{32,65552})", re.S)
+WORK_HERE = 20
 
 def passphrase_decrypt(blob, password):
 
-    from pyrage import passphrase
-    return passphrase.decrypt(bytes(blob), password)
+    import base64
+    import hmac
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    blob = bytes(blob)
+    m = _WRAP.fullmatch(blob)
+    if not m or int(m.group(3)) > WORK_HERE:
+        from pyrage import passphrase
+        with _ONE_SCRYPT:
+            return passphrase.decrypt(blob, password)
+
+    def b64(b):
+        return base64.b64decode(b + b"=" * (-len(b) % 4), validate=True)
+    n = 1 << int(m.group(3))
+    salt = b"age-encryption.org/v1/scrypt" + b64(m.group(2))
+    with _ONE_SCRYPT:
+        wrap = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=8, p=1, maxmem=1024 * n + (1 << 21), dklen=32)
+    try:
+        file_key = ChaCha20Poly1305(wrap).decrypt(bytes(12), b64(m.group(4)), None)
+        mac = HKDF(hashes.SHA256(), 32, salt=None, info=b"header").derive(file_key)
+        if not hmac.compare_digest(hmac.digest(mac, m.group(1), "sha256"), b64(m.group(5))):
+            raise DecryptError("The password wrap's header was changed.")
+        body = m.group(6)
+        payload = HKDF(hashes.SHA256(), 32, salt=body[:16], info=b"payload").derive(file_key)
+        return ChaCha20Poly1305(payload).decrypt(bytes(11) + b"\x01", body[16:], None)
+    except InvalidTag:
+        raise DecryptError("Decryption failed: a wrong password, or a damaged wrap.") from None
 

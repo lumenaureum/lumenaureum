@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% from "_macros.html" import help with context %}{% import "_ui.html" as ui with context %}
+
+{% block title %}{{ title }} - Lumen Aureum{% endblock %}
+{% macro button(ids, text, sure, kind='quiet', anyway=()) -%}
+<form method="post" action="{{ url_for('signing_links_down') }}" class="inline"{% if sure %} data-confirm="{{ sure }}"{% endif %}>{% for i in ids %}<input type="hidden" name="link" value="{{ i }}">{% endfor %}{% for i in anyway %}<input type="hidden" name="anyway" value="{{ i }}">{% endfor %}<button class="ui-btn ui-btn-{{ kind }}">{{ text }}</button></form>
+{%- endmacro %}
+{% block body %}
+<h1>{{ title }}</h1>
+{% if ask %}{% set one_ = ask.waiting|length == 1 %}
+<section class="clash" role="alert" id="signing-ask" style="margin:10px 0;padding:12px 16px;max-width:820px">
+  <p style="margin:0 0 6px;font-size:18px"><b>{{ 'A signature is' if one_ else ask.waiting|length ~ ' signatures are' }} waiting. Delete {{ 'it' if one_ else 'them' }}?</b></p>
+  <p style="margin:0">Nobody has collected {{ 'the signature' if one_ else 'the signatures' }} in {{ ask.waiting|join(', ') }}. Taking the link{{ '' if one_ else 's' }} down deletes {{ 'it' if one_ else 'them' }} for good. {{ collect(ask.waiting) }}</p>
+  <div class="ui-btnrow" style="margin-top:10px">{{ button(ask.picks, 'Delete the signature' ~ ('' if one_ else 's') ~ ' and take the link' ~ ('' if ask.picks|length == 1 else 's') ~ ' down', '', 'danger', ask.waiting) }}
+  {% if ask.others %}{{ button(ask.others, 'Take down only the other' ~ ('' if ask.others|length == 1 else 's'), '') }}{% endif %}
+  {{ ui.button_link(url_for('signing_links_page'), 'Cancel, change nothing') }}</div>
+</section>
+{% endif %}
+<div id="signing-list" data-refresh style="max-width:820px">
+<p class="mute">Each link is a folder on your web host with a document to sign, or a signed copy to download.{{ help("After you take a link down, its page says the link is no longer in use. The document itself, and any signed copy already in your studio, stay as they are.") }} {% if off %}{{ off }}, so the app doesn't know whose link each one is, and nothing is collected or taken down by itself. {{ ui.go(url_for('plugins_settings', tab='installed'), 'Plugins') }}{% else %}To see whose link it is, open the document.{% endif %}</p>
+{% if busy %}<p class="notice" id="signing-busy">{{ 'Taking links down now.' if busy == down else 'Checking your web host now.' }} This page updates when it is done.</p>{{ ui.job_watch(busy) }}{% endif %}
+{% if st.unread and (st.tried or not busy) %}<p class="ui-note ui-note-error" id="signing-unread">{{ st.unread|join(' and ') }} {% if st.tried %}couldn't be checked{% else %}{{ 'has' if st.unread|length == 1 else 'have' }} not been checked yet{% endif %}{% if st.n %}, so there may be more links there than this list shows{% else %}, so links there may still be online{% endif %}.</p>{% endif %}
+{% if not st.hosts and st.made %}<p class="ui-note ui-note-error" id="signing-nohost">No web host is set up, so nothing could be checked. Links on a web host you used before may still be online.</p>{% endif %}
+{% if st.rows %}
+<div id="signing-rows">
+{% for r in st.rows %}<div class="row" id="link-{{ r.id }}" style="gap:8px 16px;flex-wrap:wrap;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)">
+  <div style="flex:1 1 300px;min-width:0"><div style="overflow-wrap:anywhere">Folder {{ r.id }}</div>
+    <div class="mute">Made {{ nice(r.made) }}, on {{ r.host }}{% if r.seen and r.known %} (seen there {{ nice(r.seen) }}){% endif %}</div>
+    <div{% if not r.waiting %} class="mute"{% endif %}>{% if r.waiting %}{% set how_ = collect([r.id]) %}<b>{% if "can't" in how_ %}Someone signed here.{% else %}A signature is waiting to be collected.{% endif %}</b> {{ how_ }}{% elif not r.known %}Your web host couldn't be reached, so a signature may be waiting here.{% else %}No signature is waiting.{% endif %}</div></div>
+  {% if not busy and not ask %}{{ button([r.id], 'Take down', 'Take this link down? Whoever has it can no longer open the document.') }}{% endif %}</div>{% endfor %}</div>
+{% if st.n > 1 and not busy and not ask %}<div class="ui-btnrow" style="margin-top:12px">{{ button(st.rows|map(attribute='id')|unique|list, 'Take all ' ~ st.n ~ ' down', 'Take all ' ~ st.n ~ ' links down? Whoever has one can no longer open the document.') }}</div>{% endif %}
+{% elif not st.made %}<p id="signing-none">No signing link was made in this studio.</p>
+{% elif st.hosts and st.tried and not st.unread %}<p id="signing-none">No signing link is online.</p>{% endif %}
+{% for l in st.lost %}<p class="ui-note ui-note-error">Lumen Aureum no longer has the settings of {{ l.host }}, where {{ l.links|length }} signing link{{ ' was' if l.links|length == 1 else 's were' }} online at the last check. Delete {{ 'this folder' if l.links|length == 1 else 'these folders' }} there: {{ l.links|join(', ') }}.</p>{% endfor %}
+{% if st.made %}<div class="ui-btnrow" style="margin-top:12px"><span class="mute" id="signing-at">{% if st.at %}Last checked {{ moment(st.at) }}.{% else %}No check has run yet.{% endif %}</span>
+{% if not busy %}<form method="post" action="{{ url_for('signing_links_check') }}" class="inline"><button class="ui-btn ui-btn-quiet">Check again</button></form>{% endif %}</div>{% endif %}
+</div>
+{% endblock %}
+

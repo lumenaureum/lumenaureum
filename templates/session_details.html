@@ -17,7 +17,9 @@
   {% if v.stops %}<h2>Where we'll be</h2>
   <table>{% for st in v.stops %}<tr><td style="width:120px">{{ st.time or '' }}</td><td><b>{{ st.name }}</b>{% for ln in (st.note or '').splitlines() if ln.strip() %}<br>{{ ln }}{% endfor %}</td></tr>{% endfor %}</table>
   <p style="color:#6b6459;font-size:13px">These are the places we agreed on; use them as a guide when you plan the look.</p>{% endif %}
-  {% if v.outfits %}<h2>What to wear and bring</h2>
+  {% if v.home and v.wear %}<h2>Getting the home ready</h2>
+  <p>{{ v.wear }}.</p>{% endif %}
+  {% if v.outfits and not v.home %}<h2>What to wear and bring</h2>
   <p>You plan and bring the theme, {{ v.wear }}, and any props. Change outfits or props as often as you like during the session.</p>{% endif %}
   {% if v.animals %}<h2>Your animals</h2>
   <p>Bring treats, a favorite toy, and a leash or lead. Please mention how they behave with strangers. Breaks are fine whenever they need one.</p>{% endif %}

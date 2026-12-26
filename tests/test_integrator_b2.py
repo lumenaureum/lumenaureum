@@ -54,7 +54,7 @@ def test_check_in_wait_is_a_setting_default_six_months(env):
     _checked_in(A, 60)
     assert not due()
     page = _page(c, "/settings?tab=clients")
-    assert 'name="check_in_snooze_months"' in page and 'value="6"' in page and "Months until a checked-in client is back in Time to check in" in page
+    assert 'name="check_in_snooze_months"' in page and 'value="6"' in page and "Months before a client shows under &#34;Time to check in&#34; again" in page
     c.post("/settings", data={"main_posted": "1", "credit": "1", "check_in_snooze_months": "1", "idle_signout_hours": "8"}, environ_base=E)
     with A.app.test_request_context():
         assert A.check_in_snooze() == 1 and A.idle_hours() == 8
@@ -253,7 +253,7 @@ def test_llms_txt_says_only_what_the_site_shows(tmp_path):
 def test_llms_switch_on_by_default_and_found_by_settings_search(env):
     A, c = env
     with A.app.test_request_context():
-        assert A.settings_find("search tools")[0]["text"] == "Studio page: summary for modern search tools (llms.txt)"
+        assert A.settings_find("search tools")[0]["text"] == "Studio page: summary for AI assistants (llms.txt)"
         assert A.settings_find("llms")[0]["link"].endswith("#sp-llms")
     src = (ROOT / "plugins" / "studio_page.py").read_text()
     assert 'llms=setting("site_llms") != "0"' in src and 'id="sp-llms"' in src
@@ -265,10 +265,10 @@ def test_backed_up_another_way_asks_in_place_and_keeps_the_page_without_script(e
             '{% import "_ui.html" as ui with context %}{{ ui.row_more(dict(what="Back up photos"), "/", [m]) }}',
             m=dict(verb="I backed it up another way", post="/session/1/backup/elsewhere", fields={},
                    confirm=A.BACKUP_ELSEWHERE_ASK, confirm_sets="sure"))
-    assert 'data-confirm="Mark Upload original photos done?' in html and 'data-confirm-sets="sure"' in html
+    assert 'data-confirm="Mark &#34;Upload original photos&#34; done?' in html and 'data-confirm-sets="sure"' in html
     _x(A, "INSERT INTO sessions (id, household_id, type, stage, shoot_date) VALUES (1, 1, 'family', 'shot', ?)", (_day(A, -2),))
     r = c.post("/session/1/backup/elsewhere", data={"back": "/c/1"}, environ_base=E)
-    assert r.status_code == 200 and "encrypted by it" in r.get_data(as_text=True)
+    assert r.status_code == 200 and "encrypt or back up a copy you keep elsewhere" in r.get_data(as_text=True)
     assert c.post("/session/1/backup/elsewhere", data={"back": "/c/1", "sure": "1"}, environ_base=E).status_code in (302, 303)
     js = (ROOT / "static" / "ui.js").read_text()
     assert "f.dataset.confirmSets" in js

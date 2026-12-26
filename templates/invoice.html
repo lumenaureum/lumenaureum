@@ -24,7 +24,7 @@
 {{ bar_style() }}<div class="bar">{% set lead_ %}{{ note_ }}{{ ui.action(v.issue_url, 'Issue and email it', dict(then='email', sample_ok='1') if not v.reviewed else dict(then='email'), kind='primary', inplace=false,
     confirm=('This still prints SAMPLE: the wording has not been reviewed yet. Issue this ' ~ lword ~ ' and send it anyway? ' if not v.reviewed else 'Issue this ' ~ lword ~ ' now? ') ~ 'It gets the next ' ~ lword ~ ' number and is kept exactly as it is. Then your mail app opens a draft email for you to send. This app never sends email itself.') }}{% endset %}
   {%- call ui.doc_bar(lead_) %}{{ ui.action(v.issue_url, 'Issue this ' ~ lword, {}, inplace=false) }}{{ ui.action(v.issue_url, 'Issue and download PDF', dict(then='download'), inplace=false) }}{{ ui.action(v.issue_url, 'Issue and print', dict(then='print'), inplace=false) }}{% endcall %}
-  <span class="ui-note">Draft, no number yet{{ help("Issuing gives it the next " ~ lword ~ " number and keeps it exactly as it is. Each button here issues it first.") }}</span>{{ close_(v.back) }}</div>{% endif %}
+  <span class="ui-note">Draft, no number yet{{ help("Issuing gives it the next " ~ lword ~ " number and keeps it exactly as it is. Each button here issues it first.") }}</span>{% if v.replaces_deposit %}<span class="ui-note">{{ ('It replaces invoice ' ~ v.replaces ~ ', which asked for the deposit.')|dep }}</span>{% endif %}{{ close_(v.back) }}</div>{% endif %}
 
 {% set nobill_ = v.waiting and (v.on_plan or v.unpriced) %}
 {% if not v.number and not nobill_ %}<div class="wm" aria-hidden="true">DRAFT</div>{% endif %}

@@ -33,7 +33,7 @@ def test_unedited_agreement_prints_the_settings_text(tmp_path, monkeypatch):
             if head not in ("Minors", "Products in my care"):
                 assert head.replace('"', "&#34;") in page or head in page, head
     assert "I arrange the permits" not in page and "This page is our whole agreement" not in page
-    assert "This agreement and the quote are our whole agreement." in page
+    assert "This agreement, the quote with its editing list, and any photo release" in page
 
 def test_release_uses_the_standard_text(tmp_path, monkeypatch):
     A, c = _app(tmp_path, monkeypatch)
@@ -54,6 +54,9 @@ def test_session_quote_address_and_send_row(tmp_path, monkeypatch):
         assert r.status_code == 302 and "/quote/" in r.headers["Location"]
         page = c.get(r.headers["Location"], environ_base=E).data.decode()
         assert "mailto:" in page and "Email it" in page
+        note = page.split('id="doc-attach">', 1)[1].split("</span>", 1)[0]
+        assert note == "The email has no attachment. Download the PDF and attach it."
+        assert ">Download PDF</a>" in page.split('id="doc-attach"', 1)[0]
     r = c.get(f"/session/{nosent}/quote", environ_base=E)
     assert r.status_code == 302 and "#billing" in r.headers["Location"]
 

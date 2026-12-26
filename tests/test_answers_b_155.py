@@ -158,7 +158,7 @@ def test_agreement_for_a_priced_session_is_unchanged(tmp_path, monkeypatch):
     _priced(A, c, sid, free=False)
     a = _agreement(c, sid)
     assert "No payment due" not in a and "No charge" not in a and "Balance " in a.split("1. Who")[0]
-    assert "If you cancel, I keep the deposit for that reason." in a and "per reschedule, which I may waive" in a
+    assert "If you cancel, I keep the deposit for that reason, and within 14 days I refund anything else you have paid." in a and "per reschedule, which I may waive" in a
     assert "I keep the deposit" in a and "Once the balance is paid, you, and the people photographed" in a
     assert "If no new date works for you, I refund everything you have paid." in a
 

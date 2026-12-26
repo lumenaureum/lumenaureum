@@ -16,7 +16,7 @@
   </div>
   {% if not mail %}<p class="ui-mute" id="tell-no-mail">Email it: no email address on file for them.</p>{% endif %}
   {% if not sms %}<p class="ui-mute" id="tell-no-phone">Text it: no phone number on file for them. Copy the message to send it from any app.</p>{% endif %}
-  {% if mail and emailed %}<p class="ui-mute" id="tell-both">Their gallery link went to them by email, so an email with the passphrase puts both in one mailbox. Another way keeps them apart.</p>{% endif %}
+  {% if mail and emailed %}<p class="ui-mute" id="tell-both">You emailed them the gallery link. If you email the passphrase too, both are in one mailbox. It's safer to send it another way.</p>{% endif %}
   <div class="ui-btnrow" style="flex-wrap:wrap;gap:8px;margin-top:10px">
     <form method="post" action="{{ url_for('gallery_word_sent', sid=s.id) }}"><input type="hidden" name="how" value="phone"><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">I told them by phone or in person</button></form>
     <form method="post" action="{{ url_for('gallery_word_sent', sid=s.id) }}"><input type="hidden" name="how" value="other"><input type="hidden" name="back" value="{{ back }}"><button class="ui-btn ui-btn-quiet">I told them another way</button></form>

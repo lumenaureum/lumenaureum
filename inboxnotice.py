@@ -186,7 +186,7 @@ def _closing(fact, now):
             "One or more galleries close tomorrow. Sign in to your studio to see which, or to keep one open longer.")
 
 def _update(fact, now):
-    return (str(fact), "Your studio was updated to a new version. Today says what changed.") if fact else None
+    return (str(fact), "Your studio was updated to a new version. See what changed on your Today page.") if fact else None
 
 def _served(fact, now):
     ids = sorted(str(v) for v in (fact or ()))
@@ -276,7 +276,7 @@ KEY_CRED_ON = "credential_notice"
 KEY_CRED_STATE = "credential_notice_state"
 KEY_CRED_AT = "credential_changed_at"
 CRED_TITLE = "Studio sign-in changed"
-CRED_TEXT = "A way into your studio was changed. If it wasn't you, sign in and look at Account activity."
+CRED_TEXT = "How you sign in to your studio was changed. If it wasn't you, sign in and look at Account activity."
 
 def _cred(fact, now):
     return (str(fact), CRED_TEXT) if fact else None

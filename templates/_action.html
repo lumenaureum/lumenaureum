@@ -19,7 +19,7 @@
         <input name="summary" class="grow" style="width:auto" placeholder="Note" required><button class="primary">Save</button></form>
     {% elif a.form == 'intake_done' %}
       <form method="post" action="{{ url_for('session_intake', sid=a.sid) }}" class="intake-grid"><input type="hidden" name="back" value="{{ back }}"><input type="hidden" name="seen" value="{{ edit_stamp('intake', a.sid) }}">
-        {% for k, label in C.INTAKE.get(a.type, []) %}<label><span>{{ label }}</span><input name="{{ k }}" value="{{ a.intake.get(k, '') }}"></label>{% endfor %}
+        {% for k, label in intake_questions(a.type, a.intake) %}<label><span>{{ label }}</span><input name="{{ k }}" value="{{ a.intake.get(k, '') }}"></label>{% endfor %}
         <div><button class="primary">Save</button></div>{% set n_q = C.INTAKE.get(a.type, [])|length %}{% set need_ = [1, n_q // 2]|max %}<div class="intake-note mute" data-need="{{ need_ }}">Needed to tick this step off: {{ need_ }} of {{ n_q }} answers. Save what you have now.</div></form>
     {% elif a.form == 'quote_built' %}
       <form method="post" action="{{ url_for('money_add', sid=a.sid) }}" class="row"><input type="hidden" name="what" value="line"><input type="hidden" name="once" value="{{ form_once() }}"><input type="hidden" name="back" value="{{ back }}">

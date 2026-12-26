@@ -1,7 +1,7 @@
 {% from "_doc_bar.html" import doc_bar, draft with context %}{% import "_ui.html" as ui with context %}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{{ 'Property' if v.property else 'Photo' }} release - {{ v.person }}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {% include "_doc_style.html" %}</head><body>
-{% if not pdf %}{% set sign_ %}{% if v.unsigned %}{{ ui.action(url_for('doc_save', did=v.did), 'Mark signed', dict(status='signed'), request.path, inplace=false, confirm='Mark this release signed? Do this once you have the signed copy back.') }} {% else %}<span class="ui-chip">Signed</span> {% endif %}{% endset %}{{ doc_bar(v.pdf_url, v.back, send, v.review if not v.reviewed, approve=v.approve, after=sign_) }}{% endif %}
+{% if not pdf %}{% set sign_ %}{% if v.unsigned %}{{ ui.action(url_for('doc_save', did=v.did), 'Mark signed', dict(status='signed'), request.path, inplace=false, confirm='Mark this release signed? Do this once you have the signed copy back.' ~ online_link_note(v.did)) }} {% else %}<span class="ui-chip">Signed</span> {% endif %}{% endset %}{{ doc_bar(v.pdf_url, v.back, send, v.review if not v.reviewed, approve=v.approve, after=sign_) }}{% endif %}
 <div class="page">
   {% include "_doc_logo.html" %}
 {% if v.legacy_signed %}<div class="draft"><b>Signed before Lumen Aureum kept a copy of what was signed. This copy shows today's wording; the copy the client signed is the record.</b></div>{% endif %}

@@ -7,7 +7,7 @@
 
 
 {% macro inq_details(i_) -%}
-{%- set d_ = [] %}{% if i_.email %}{% set _ = d_.append('email ' ~ i_.email) %}{% endif %}{% if i_.phone %}{% set _ = d_.append('phone ' ~ i_.phone) %}{% endif %}
+{%- set d_ = [] %}{% if i_.email %}{% set _ = d_.append('email ' ~ i_.email) %}{% endif %}{% if i_.phone %}{% set _ = d_.append('phone ' ~ i_.phone|phone) %}{% endif %}
 {%- if d_ %} ({{ d_|join(', ') }}){% endif %}
 {%- endmacro %}
 
@@ -16,15 +16,15 @@
 <li class="ui-mail{{ ' ui-mail-new' if i_.new }}" id="inq-{{ i_.id }}">
 <details class="ui-fold ui-mail-fold">
   <summary><span class="ui-mail-line"><span class="ui-mail-who">{{ i_.name or 'No name given' }}</span>{% if i_.new %} {{ ui.chip('New', 'attention') }}{% endif %}
-    <span class="ui-mail-meta">{{ i_.how }} &middot; {{ kind_ }} &middot; {{ nice(i_.received[:10]) }}{% if i_.received|length > 10 %}, {{ clock(i_.received[11:16]) }}{% endif %}</span>
+    <span class="ui-mail-meta">{{ i_.how }} &middot; {{ kind_ }} &middot; {{ moment(i_.received) }}</span>
     {%- if i_.first %} <span class="ui-mail-first">{{ i_.first }}</span>{% endif %}</span><span class="ui-chev" aria-hidden="true"></span></summary>
   <div class="ui-fold-body">
     {% if i_.message %}<p class="ui-mail-msg">{{ i_.message }}</p>{% else %}<p class="ui-mute">No message, only the form.</p>{% endif %}
     {% if i_.cut %}<p class="ui-mute">The message was longer than {{ cut }} characters; only the first {{ cut }} were kept.</p>{% endif %}
     {% if i_.email %}{{ ui.fact('Email', '<a href="mailto:'|safe ~ i_.email ~ '">'|safe ~ i_.email ~ '</a>'|safe) }}{% endif %}
-    {% if i_.phone %}{{ ui.fact('Phone', '<a href="tel:'|safe ~ (i_.phone|replace(' ', '')|replace('-', '')|replace('(', '')|replace(')', '')|replace('.', '')) ~ '">'|safe ~ i_.phone ~ '</a>'|safe) }}{% endif %}
+    {% if i_.phone %}{{ ui.fact('Phone', '<a href="tel:'|safe ~ (i_.phone|replace(' ', '')|replace('-', '')|replace('(', '')|replace(')', '')|replace('.', '')) ~ '">'|safe ~ i_.phone|phone ~ '</a>'|safe) }}{% endif %}
     <p>Kind of session: {{ kind_ }}</p>
-    {% if i_.date %}{{ ui.fact('Preferred date', i_.date) }}{% set holds_ = date_holds(i_.date) %}{% if holds_ %}<div class="ui-chips">{{ ui.chip(holds_.words, 'attention') }}</div>{% endif %}{% endif %}
+    {% if i_.date %}{{ ui.fact('Preferred date', nice(i_.date) or i_.date) }}{% set holds_ = date_holds(i_.date) %}{% if holds_ %}<div class="ui-chips">{{ ui.chip(holds_.words, 'attention') }}</div>{% endif %}{% endif %}
     {% if i_.matches or i_.twin %}<div class="ui-chips">{% for m_ in i_.matches %}{{ ui.chip('Matches ' ~ m_.name ~ ': the same email or phone number', 'attention') }} {% endfor %}
       {% if i_.twin %}{{ ui.chip('The same email or phone number as another inquiry waiting here', 'attention') }}{% endif %}</div>{% endif %}
     {% set pick_ = not i_.type_label or i_.type == 'other' %}

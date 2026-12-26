@@ -1,11 +1,12 @@
 import ast
 import inspect
+import re
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-import sealed as S
+from latens_arca import signata as S
 
 G = bytes(range(32))
 GID = "g-gal123456789ABCDEFGHIJK"
@@ -187,4 +188,24 @@ def test_library_stands_alone():
     for name in ("seal_link", "seal_studio"):
         params = inspect.signature(getattr(S, name)).parameters
         assert not {"nonce", "eph", "ephemeral", "iv"} & set(params)
+
+def test_the_library_comes_from_its_release_by_hash():
+
+    root = Path(__file__).resolve().parent.parent
+    lines = {f: re.search(r"^latens-arca\b.*(?:\n +--hash.*)?", (root / f).read_text(), re.M).group(0)
+             for f in ("requirements.in", "requirements.txt", "requirements.lock")}
+    url = re.fullmatch(r"latens-arca @ (https://github\.com/walkupweb/latens-arca/releases/download/v([0-9.]+)"
+                       r"/latens_arca-\2-py3-none-any\.whl)", lines["requirements.in"]).group(1)
+    sha = re.fullmatch(re.escape("latens-arca @ " + url) + r"#sha256=([0-9a-f]{64})", lines["requirements.txt"]).group(1)
+    assert lines["requirements.lock"].split() == ["latens-arca", "@", url, "\\", "--hash=sha256:" + sha]
+
+def test_released_plugins_find_what_they_import():
+
+    import sealed
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from latens_arca import linkfiles
+    from plugins import gallery
+    assert sealed is S
+    blob = gallery.seal(AESGCM(bytes(32)), b"offer", "offer.bin")
+    assert linkfiles.open_file(bytes(32), "offer.bin", blob) == b"offer"
 
