@@ -48,6 +48,8 @@ def _studio(A):
 
     _x(A, "INSERT INTO doc_numbers (session_id, kind, number, issued) VALUES (3, 'INV', '2026-014', ?)", (_day(A, -50),))
     _x(A, "INSERT INTO invoice_sent (session_id, number, sig) VALUES (3, '2026-014', '')")
+
+    _x(A, "INSERT INTO audit (at, household_id, session_id, action, who) VALUES (?, 3, 3, 'Moved to Delivered: moved by hand', 'Owner')", (_day(A, -45) + " 10:00:00",))
     _x(A, "INSERT INTO sessions (id, household_id, type, stage, shoot_date) VALUES (4, 4, 'family', 'shot', ?)", (_day(A, -3),))
     _x(A, "INSERT INTO events (id, name, date) VALUES (1, 'Spring Recital', ?)", (_day(A, 185),))
     _x(A, "INSERT INTO sessions (id, household_id, type, stage, shoot_date, event_id) VALUES (5, 2, 'family', 'booked', ?, 1)", (_day(A, 185),))

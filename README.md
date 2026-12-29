@@ -13,8 +13,9 @@ file the client opens on their own computer, offline. On your Today page you see
 website inquiries, money past due, and the next step for each client.
 
 Client records are encrypted on disk and open only when you sign in.
-Backups, archived sessions, and client galleries are encrypted before they are stored or sent anywhere, so a lost
-laptop or a stolen drive exposes no client records.
+Backups, archived sessions, and client galleries are encrypted before they are stored or sent anywhere, so a
+stolen server drive or a lost backup can't be read without your password or master key. Files you download to a
+computer are not protected this way.
 
 ## What it does
 - **Today**: today's shoots; the Inbox, website inquiries not yet filed under a client, one line each, opened in
@@ -48,7 +49,8 @@ laptop or a stolen drive exposes no client records.
   alone doesn't open it, unless you turn that off for a kind of session. A gallery already on your web host can be adopted into a session and brought up to date.
   What a link can and can't protect is in [docs/security.md](docs/security.md).
 - **Sealed file delivery** (optional, per session): the client gets one file that opens on their own Windows or Mac
-  computer, offline, with a passphrase from your letter. The photos never sit on a website.
+  computer, offline, with a passphrase from your letter. The photos are never shown on a website. With a collect
+  link, the file waits on your web host until the client collects it, and the host has no way to open the file.
 - **Photos**: each session has Originals and a Selection, and says what each is for. **Originals** keeps every file from the shoot, used or
   not (a second shooter's, images the client gave you): a complete backup, only ever added to.
   The **selection** is your presented work, where each photo can carry newer versions (retouched, re-cropped,

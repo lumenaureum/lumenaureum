@@ -3,7 +3,7 @@
 {% block body %}{% import "_ui.html" as ui with context %}{% import "_settings_ui.html" as sui with context %}{% from "_macros.html" import help with context %}
 {{ sui.head('Backups') }}
 {% if master_mismatch %}<div class="err" style="max-width:760px;margin-top:12px">The master key recorded for backups and the one in the keyring don't match (a master key change was interrupted). Run the master key change again with the current key before relying on new backups.</div>{% endif %}
-{% if setting('backup_last_error') %}<div class="err" id="backup-error" style="max-width:760px;margin-top:12px">The last backup failed: {{ setting('backup_last_error') }}. It is tried again at the next backup time, or press Back up now.</div>{% endif %}
+{% if setting('backup_last_error') %}<div class="err" id="backup-error" style="max-width:760px;margin-top:12px">The last backup failed: {{ setting('backup_last_error') }}. {% if 'your database is damaged' in setting('backup_last_error') %}Restore the newest one that passes its check.{% endif %} It is tried again at the next backup time, or press Back up now.</div>{% endif %}
 {% if setting('backup_prune_error') %}<div class="err" id="backup-prune-error" style="max-width:760px;margin-top:12px">Your backups are made, but older ones could not be removed: {{ setting('backup_prune_error') }}. They take up more and more room, so let Lumen Aureum delete files in the backup location. It is tried again at the next backup.</div>{% endif %}
 {% if setting('backup_home_error') %}<div class="err" id="backup-home-error" style="max-width:760px;margin-top:12px">A session you keep out of off-site backups still has a copy on your second backup location. It could not be removed: {{ setting('backup_home_error') }}. Let Lumen Aureum delete files there. It is tried again at the next backup.</div>{% endif %}
 {% if setting('photo_mirror_error') %}<div class="err" style="max-width:760px;margin-top:12px">The last photo mirror copy failed: {{ setting('photo_mirror_error') }}. Your photos are still here; the copy is tried again every 15 minutes.</div>{% endif %}
@@ -34,6 +34,11 @@
 </div>
 <section class="ui-sec" id="restore" style="max-width:760px;margin-top:16px"><h2 class="ui-sec-title">Restore</h2>
   <p>Replace the data here with a backup. The data here now is set aside first, for 30 days. {{ ui.button_link(url_for('vault_restore'), 'Restore from a backup') }}</p></section>
+
+{% if others %}<section class="ui-sec" id="not-ours" style="max-width:760px;margin-top:16px"><h2 class="ui-sec-title">Not made by this studio</h2>
+  <p>{% if others.backups[0] %}{{ others.backups[0] }} backup file{{ '' if others.backups[0] == 1 else 's' }} ({{ '%.1f'|format(others.backups[1] / 1048576) }} MB){% endif %}{% if others.backups[0] and others.photos[0] %} and {% endif %}{% if others.photos[0] %}{{ others.photos[0] }} photo file{{ '' if others.photos[0] == 1 else 's' }} ({{ '%.1f'|format(others.photos[1] / 1048576) }} MB){% endif %} in your backup and photo folders are not on this studio's records. They may belong to another studio, or to this one before a restore. They stay until you delete them.</p>
+  <div class="ui-btnrow">{% if others.backups[0] and others_folder %}{{ ui.button_link(url_for('vault_restore', folder=others_folder), 'Restore from one of them') }}{% endif %}
+    {{ ui.action(url_for('vault_not_ours_delete'), 'Delete them', {'seen': others.key}, None, 'danger', inplace=false, confirm="Delete these files for good? If another studio uses this folder, its backups and photo copies go too. This can't be undone.") }}</div></section>{% endif %}
 {% if backups %}<h2 style="margin-top:20px">Database backups</h2>
 
 {% set has2_ = offsite and offsite != '-' %}

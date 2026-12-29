@@ -535,6 +535,8 @@ def d(s):
 
 def num(v, default=0.0, lo=-1e7, hi=1e7):
 
+    if re.search(r",\d{1,2}\s*$", str(v)):
+        return default
     try:
         n = float(str(v).replace(",", "").replace("$", "").strip()) if v not in (None, "") else default
     except ValueError:
@@ -1508,7 +1510,7 @@ def describe(ep, va, f):
                      (int(f["did"]),), one=True) if str(f.get("did") or "").isdigit() else None)
         by_ = (release_signed_by(int(f["did"])) if f.get("kind", "release") == "release" else signer_["name"]) if signer_ else ""
         act = {"sign": f"Marked the {f.get('kind', 'release')} signed" + (f" by {by_}" if by_ else ""),
-               "mark": f"Marked '{MARKABLE.get(f.get('field'), f.get('field'))}' for today",
+               "mark": MARKED_SAYS.get(f.get("field")) or f"Marked '{MARKABLE.get(f.get('field'), f.get('field'))}' for today",
                "pay": f"Recorded the balance paid ({money(totals(sid)['due']) if sid else ''})",
                "extend": "Gave the gallery its one extension",
                "firm": "Confirmed the shoot happened on its tentative date",
@@ -2078,7 +2080,7 @@ def allowed_networks_only():
     if request.method == "GET" and request.endpoint in WRITING_GETS | app.config.get("writing_gets", set()) and not _same_origin():
         abort(403)
 
-WRITING_GETS = {"client_export", "photo_download", "money_accounts", "settings_export", "letter_qr", "money_summary_pdf",
+WRITING_GETS = {"client_export", "photo_download", "originals_zip", "money_accounts", "settings_export", "letter_qr", "money_summary_pdf",
                 "sealed_export_ready", "sealed_export_file"}
 
 def _same_origin():
@@ -2749,6 +2751,7 @@ def portfolio_set(sid):
     return redirect(safe_back(request.form.get("back")) or stage_url(sid) + "#billing")
 
 def _reapply_discount(sid):
+    was = q("SELECT amount FROM lines WHERE session_id=? AND kind='discount'", (sid,), one=True)
     x("DELETE FROM lines WHERE session_id=? AND kind='discount'", (sid,))
     qt = q("SELECT * FROM quotes WHERE session_id=?", (sid,), one=True)
     if not qt or not qt["discount_pct"]:
@@ -2760,9 +2763,13 @@ def _reapply_discount(sid):
         return
     pct = float(qt["discount_pct"])
 
+    off, older = half_up(Fraction(_cents(sub)) * _exact(pct) / 100), round(sub * pct / 100, 2)
+    if was and abs(was["amount"] + older) < 0.005:
+        off = older
+
     reason = next((lab for k, lab, _ in C.DISCOUNTS if k and k == qt["discount_reason"]), qt["discount_reason"])
     x("INSERT INTO lines (session_id, label, amount, kind) VALUES (?,?,?, 'discount')",
-      (sid, f"Discount: {reason} ({pct:g}%)" if reason else f"Discount ({pct:g}%)", -round(sub * pct / 100, 2)))
+      (sid, f"Discount: {reason} ({pct:g}%)" if reason else f"Discount ({pct:g}%)", -off))
     g.pop("tot_cache", None)
 
 LEGACY_TAX_KEY, LEGACY_TAX_NAME = "sales", "Sales tax"
@@ -4180,6 +4187,82 @@ def balance_due_date(shoot_date, stype=None, issued=None, sid=None, picks=True, 
         return delivery_date(max(day, shoot_date[:10]), stype, sid=sid)
     return delivery_date(shoot_date, stype, sid=sid if terms_of is None else terms_of)
 
+def on_delivery(stype):
+
+    return stype not in C.NET_TERMS_TYPES and stype not in C.BEFORE_TYPES
+
+def finished_gallery(sid):
+
+    fn_ = app.config.get("gallery_finished")
+    return fn_(sid) if callable(fn_) else ""
+
+PHOTOS_READY = "; photos ready"
+
+def told_ready(sid):
+
+    days = [r_["at"] for r_ in q("SELECT at FROM log WHERE session_id=? AND substr(summary, 1, ?)=? AND substr(summary, ?)=?",
+                                 (sid, len(REMINDER_SENT), REMINDER_SENT, -len(PHOTOS_READY), PHOTOS_READY))]
+    built = q("SELECT built_at FROM galleries WHERE session_id=?", (sid,), one=True)
+    from_ = "" if selection_is_delivery(sid) else ((built["built_at"] if built else "") or "9999")[:10]
+    days += [r_["d"] for r_ in q("""SELECT letter_mailed d FROM sessions WHERE id=? UNION ALL
+                                    SELECT at FROM step_closes WHERE session_id=? AND step='letter_mailed' AND outcome='done'""", (sid, sid))
+             if r_["d"] and r_["d"][:10] >= from_]
+    return min((str(d_)[:10] for d_ in days if d_), default=None)
+
+def _moved_to_delivered(sid):
+
+    r_ = q("SELECT MAX(at) a FROM audit WHERE session_id=? AND action LIKE ?", (sid, f"Moved to {C.STAGE_LABELS['delivered']}: moved by hand%"),
+           one=True)
+    back = q("SELECT MAX(at) a FROM stage_log WHERE session_id=? AND stage NOT IN ('delivered', 'closed')", (sid,), one=True)["a"] or ""
+    return r_["a"][:10] if r_["a"] and r_["a"][:10] >= back[:10] else None
+
+OFFERED_DAYS = "offered_days"
+
+def _offered_days():
+    try:
+        v_ = json.loads(setting(OFFERED_DAYS) or "{}")
+    except ValueError:
+        return {}
+    return v_ if isinstance(v_, dict) else {}
+
+def remember_offered(sid, forget=False):
+
+    day_, days = None if forget else photos_offered(sid), _offered_days()
+    if days.get(str(sid)) != day_:
+        days.pop(str(sid), None)
+        _put_setting(OFFERED_DAYS, json.dumps(dict(days, **({str(sid): day_} if day_ else {}))))
+
+app.config["remember_offered"] = remember_offered
+
+def photos_offered(sid):
+
+    s_ = q("SELECT stage, sd_shipped, stage_changed FROM sessions WHERE id=?", (sid,), one=True)
+    if not s_:
+        return None
+    days = [s_["sd_shipped"]]
+    days += [r_["at"] for r_ in q("SELECT at FROM step_closes WHERE session_id=? AND step='sd_shipped'", (sid,))]
+    has = lambda t_: q("SELECT 1 FROM sqlite_master WHERE name=?", (t_,), one=True)
+    if has("arca_files"):
+        days += [r_["collected_at"] for r_ in q("SELECT collected_at FROM arca_files WHERE session_id=? AND collect_state='collected'", (sid,))]
+    where_ = finished_gallery(sid)
+    if where_ == "online":
+        days += [r_["uploaded_at"] for r_ in q("SELECT uploaded_at FROM galleries WHERE session_id=?", (sid,))]
+    elif where_ == "built":
+        days.append(told_ready(sid))
+    days += [_moved_to_delivered(sid) if s_["stage"] in ("delivered", "closed") else None, _offered_days().get(str(sid))]
+    days = [str(d_)[:10] for d_ in days if d_]
+    if days:
+        return min(days)
+    return ((s_["stage_changed"] or "")[:10] or None) if s_["stage"] == "closed" else None
+
+def balance_day(sid, shoot_date, stype):
+
+    bd = balance_due_date(shoot_date, stype, sid=sid)
+    if not on_delivery(stype):
+        return bd
+    off = photos_offered(sid)
+    return max(bd or off, off) if off else None
+
 def _issued_due(number):
 
     r_ = q("SELECT data FROM bill_snapshots WHERE number=?", (number,), one=True)
@@ -4893,7 +4976,7 @@ def _workflow(sid, only_now=False):
                 ov = closes.get(step[1])
                 due_ = deposit_due(sid, s, priced) if (st == "booked" and step[1] == "deposit_paid") else \
                     booking_due(sid, s) if (st == "booked" and step[1] in ("agreement_signed", "releases_signed")) else \
-                    balance_due_date(s["shoot_date"], s["type"], sid=sid) if step[1] == "balance_paid" else None
+                    balance_day(sid, s["shoot_date"], s["type"]) if step[1] == "balance_paid" else None
                 done_, out_ = bool(ov) or fn(ctx), ov if ov and ov != "done" else None
                 if out_ and step[1] in CAME_IN_AFTER_ALL and fn(ctx) and (step[1] != "deposit_paid" or ctx["t"]["paid"] > 0.005):
                     out_ = None
@@ -5436,8 +5519,21 @@ KEEP_OPEN_ON_DELIVERY = ("deposit_paid", "balance_paid", "agreement_signed", "re
 
 def _past_its_moment(s, st_):
 
+    if s["stage"] == "shot" and st_.get("key") == "intake_done":
+        return not client_step_sent(q("SELECT id, intake FROM sessions WHERE id=?", (s["id"],), one=True), "intake_done")
     return (s["stage"] in ("delivered", "closed") and st_.get("from_stage") in ("inquiry", "quoted", "booked")
             and not st_.get("shared") and not st_.get("mine") and st_.get("key") not in KEEP_OPEN_ON_DELIVERY)
+
+def _unsent_intake_settled(sid):
+
+    s_ = q("SELECT * FROM sessions WHERE id=?", (sid,), one=True)
+    for st_ in (st_ for g_ in workflow(sid)["stages"] for st_ in g_["steps"]):
+        if st_.get("key") == "intake_done" and not st_["done"] and not client_step_sent(s_, "intake_done"):
+            x("""INSERT INTO step_closes (session_id, step, outcome, note, at) VALUES (?, 'intake_done', 'na', ?, ?)
+                 ON CONFLICT(session_id, step) DO NOTHING""", (sid, "Settled: not needed after the shoot", today().isoformat()))
+            g.pop("wf_cache", None)
+            return [st_["label"]]
+    return []
 
 def move_on(sid, to, why, who="Owner", log=True):
 
@@ -5456,6 +5552,7 @@ def move_on(sid, to, why, who="Owner", log=True):
             x("UPDATE tasks SET done=?, outcome='na', outcome_note='Settled: not needed after the shoot' WHERE id=? AND done IS NULL",
               (today().isoformat(), t_["id"]))
             not_needed.append(t_["title"])
+        not_needed += _unsent_intake_settled(sid)
     if forward and to in OWED_STAGES and old in ("inquiry", "quoted", "booked"):
         _balance_invoice_again(sid)
     if forward and to == "delivered":
@@ -5658,6 +5755,8 @@ def future_work():
 
 MARKABLE = {"gallery_built": "Mark built", "letter_mailed": "Mark mailed", "first_visit": "Mark opened",
             "sd_shipped": "Mark delivered"}
+MARKED_SAYS = {"gallery_built": "Gallery marked built today", "letter_mailed": "QR letter marked mailed today",
+               "first_visit": "Gallery marked opened today", "sd_shipped": "Photos marked delivered today"}
 
 THEIR_STEPS = {"Intake answered", "Client said yes", "Agreement signed", "Releases signed", "Deposit received",
                "Client opened the gallery", "Picks received", "Paid in full"}
@@ -6259,7 +6358,7 @@ def shoot_missing(s):
 def owes_words(s, t_, inv_):
 
     sent_ = " ".join(filter(None, ["invoice", (inv_ or {}).get("number") or "", "sent", nice((inv_ or {}).get("day") or "")]))
-    return f"{s['household']} owes {money(t_['due'])}" + (f" · {sent_}" if inv_ else "")
+    return f"{s['household']} owes {money(t_['due'])}" + (", due on delivery" if waits_for_delivery(s, t_) else "") + (f" · {sent_}" if inv_ else "")
 
 def letter_gate(s):
 
@@ -6316,7 +6415,7 @@ def overdue(s, tt=None):
     if tt["due"] <= 0.005 or s["stage"] in ("inquiry", "quoted", "lost"):
         return none_
     now_ = today().isoformat()
-    bd = balance_due_date(s["shoot_date"], row_type(s), sid=sid)
+    bd = balance_day(sid, s["shoot_date"], row_type(s))
     rows_ = installment_schedule(sid, tt)
     if rows_ and rows_[-1]["due"]:
         bd = rows_[-1]["due"]
@@ -6340,7 +6439,11 @@ def balance_when(s, tt=None):
     rows_ = [r_ for r_ in installment_schedule(s["id"], tt) if r_["left"] > 0.005 and r_["due"]]
     if rows_:
         return rows_[0]["due"]
-    return balance_due_date(s["shoot_date"], row_type(s), sid=s["id"])
+    return balance_day(s["id"], s["shoot_date"], row_type(s))
+
+def waits_for_delivery(s, tt=None):
+
+    return on_delivery(row_type(s)) and balance_when(s, tt) is None
 
 def payment_reminder(s, tt=None, due=None, kind=None):
 
@@ -6365,7 +6468,10 @@ def payment_reminder(s, tt=None, due=None, kind=None):
     elif open_:
         amount, due, what_ = open_[0]["left"], open_[0]["due"], f"installment ({open_[0]['n']} of {open_[0]['of']})"
     elif due is None:
-        due = deposit_step_due(sid) if kind == "deposit" else balance_due_date(s["shoot_date"], s["type"], sid=sid)
+        due = deposit_step_due(sid) if kind == "deposit" else balance_day(sid, s["shoot_date"], s["type"])
+    on_del_ = kind == "balance" and due is None and waits_for_delivery(s, tt)
+
+    ready_ = kind == "balance" and not rows_ and finished_gallery(sid) == "built" and release_blocked(sid) > 0.005
     due = str(due)[:10] if due else None
     late = bool(due and due < today().isoformat())
     ov_ = overdue(s, tt)
@@ -6376,7 +6482,9 @@ def payment_reminder(s, tt=None, due=None, kind=None):
     when_ = (f" It was due {nice(due)}." if late else f" It is due {nice(due)}.") if due else ""
     if dep_late:
         when_ += C.dw(f" The {money(dep_late)} deposit in it was due {nice(ov_['since'])}.")
-    lines = [f"A quick reminder: the {money(amount)} {what_} for {('your ' + title_) if title_ else _this_session(sid, when=False)} is still open.{when_}",
+    lines = [f"A quick reminder: the {money(amount)} {what_} for {('your ' + title_) if title_ else _this_session(sid, when=False)} is "
+             + (f"due on delivery.{when_}" if on_del_ else f"still open.{when_}")
+             + (" Your photos are ready, and are released once it is paid." if ready_ else " Your photos are released once it is paid." if on_del_ else ""),
              how_to_pay_line()]
     if kind == "balance":
         since_, num_ = payments_since_invoice(sid)
@@ -6385,8 +6493,8 @@ def payment_reminder(s, tt=None, due=None, kind=None):
                             + oxford(f"{money(p_['amount'])} ({', '.join(filter(None, [p_['method'], p_['date']]))})"
                                      for p_ in since_) + ". Thank you.")
     mail_ = _send_ctx(sid, "reminder", f"Reminder: {what_.split(' (')[0]} of {money(amount)}", lines)
-    words = (f"{what_.capitalize()} {money(amount)}" + (((", was due " if late else ", due ") + nice(due)) if due else "")
-             + (C.dw(f"; the {money(dep_late)} deposit was due {nice(ov_['since'])}") if dep_late else ""))
+    words = (f"{what_.capitalize()} {money(amount)}" + (((", was due " if late else ", due ") + nice(due)) if due else ", due on delivery" if on_del_ else "")
+             + (C.dw(f"; the {money(dep_late)} deposit was due {nice(ov_['since'])}") if dep_late else "") + (PHOTOS_READY if ready_ else ""))
     mailto_ = mail_["mailto"] if mail_["to"] else ""
     ways_ = [w_ for w_ in (("email", mailto_), ("text", mail_["sms"])) if w_[1]]
     both_ = len(ways_) > 1
@@ -7423,6 +7531,70 @@ def clock_rezone(write=None):
     if abs(gap) <= 1:
         (write or _put_setting)("clock_last", today().isoformat())
 
+PHOTO_WEEK = 7
+
+def photo_hold():
+
+    return _restore.holding(setting("deletions_released"), today(), lambda day_: clockcheck.since(db(), day_))
+
+def photo_deletions_ok():
+
+    from_ = setting("deletions_from")
+    if photo_hold():
+        if from_ != "wait":
+            _put_setting("deletions_from", "wait")
+        return False
+    if from_ == "wait":
+        _put_setting("deletions_from", (today() + timedelta(days=PHOTO_WEEK)).isoformat())
+        return False
+    if from_ and today().isoformat() < from_:
+        return False
+    if from_:
+        _put_setting("deletions_from", "")
+    return True
+
+def photo_deletion_day(due):
+
+    if "photo_first" not in g:
+        h_, from_ = photo_hold(), setting("deletions_from")
+        g.photo_first = ((h_["gone"] if h_ else today()) + timedelta(days=PHOTO_WEEK)).isoformat() if h_ or from_ == "wait" else from_
+    return max(due, g.photo_first) if due else due
+
+@app.post("/photos/delete-on-schedule", endpoint="photos_on_schedule")
+def photos_on_schedule():
+
+    h_ = photo_hold()
+    if not h_ or request.form.get("stamp") != h_["stamp"]:
+        g.refused = True
+        session["notice"] = "That page was from before, so nothing was changed."
+        return redirect(url_for("home"))
+    _put_setting("deletions_released", h_["stamp"])
+    day_ = photo_deletion_day(today().isoformat())
+    if clock_ok():
+        photo_deletions_ok()
+    audit("Photos are deleted on their dates again, while the data set aside at a restore is still here", note=f"Not before {nice(day_)}")
+    session["notice"] = f"Photos are deleted on their dates again. What is already due is kept until {nice(day_)}."
+    return redirect(url_for("home"))
+
+app.config.setdefault("quiet_endpoints", set()).add("photos_on_schedule")
+
+def photos_due_in(con):
+
+    with app.app_context():
+        g.db = con
+        try:
+            n = 0
+            if q("SELECT 1 FROM sqlite_master WHERE name='deleted_sessions'", one=True):
+                n = q("SELECT COUNT(*) n FROM deleted_sessions WHERE destroy_on <= ?", (today().isoformat(),), one=True)["n"]
+            try:
+                n += app.config["retention_overdue"]() if app.config.get("retention_overdue") else 0
+            except sqlite3.Error:
+                app.logger.info("photo dates of an older backup not counted", exc_info=True)
+            return n
+        finally:
+            g.pop("db", None)
+
+app.config["photo_deletions_ok"], app.config["photo_deletion_day"] = photo_deletions_ok, photo_deletion_day
 app.config["clock_ok"] = clock_ok
 app.config["clock_rezone"] = clock_rezone
 app.config["today"] = today
@@ -7517,7 +7689,7 @@ def home():
                            master_pending=owner_auth.master_pending(db()), updated=upd_, checking=checking_,
                            sample_improved=sample_improved(),
                            news=news_, ask_updates=not news_['ask'] and setup_done() and not _demo.on(),
-                           aside_expiring=_restore.expiring(t, since=lambda day_: clockcheck.since(db(), day_)),
+                           aside_expiring=_restore.expiring(t, since=lambda day_: clockcheck.since(db(), day_)), photo_hold=photo_hold(),
                            locked_waited=waited_, ntfy_suggest=suggest_ and not ntfy_settings(),
                            kinds=today_filter_kinds(board_), today_iso=t.isoformat(), unconfirmed=unconfirmed_deletions(),
                            private_waiting=private_waiting(),
@@ -9737,6 +9909,7 @@ def clients_import_remove(bid):
     _save_import_batches(items)
     audit(f"Removed an import: {len(gone)} client{'' if len(gone) == 1 else 's'} removed"
           + (f", {kept} kept (worked with since)" if kept else ""), note=b_.get("file", ""), route=request.path)
+    _deletion_due(gone)
     g.pop("tx", None)
     db().commit()
     _record_deletions(gone)
@@ -11776,7 +11949,7 @@ def _tell_deleted(sids):
     return " ".join(filter(None, said))
 
 def recently_deleted(hid):
-    return [dict(sid=r_["session_id"], what=r_["what"], on=r_["destroy_on"], at=r_["deleted_at"])
+    return [dict(sid=r_["session_id"], what=r_["what"], on=photo_deletion_day(r_["destroy_on"]), at=r_["deleted_at"])
             for r_ in q("SELECT session_id, what, destroy_on, deleted_at FROM deleted_sessions WHERE household_id=? "
                         "ORDER BY deleted_at DESC, session_id", (hid,))]
 
@@ -11811,6 +11984,7 @@ def _destroy_kept(r_):
         try:
             _forget_personal([r_["session_id"]])
             x("DELETE FROM deleted_sessions WHERE session_id=?", (r_["session_id"],))
+            _deletion_due([(r_["session_id"], r_["created"])], kind="session")
             g.pop("tx", None)
             db().commit()
         except BaseException:
@@ -12251,10 +12425,38 @@ def _record_deletions(gone, kind="client"):
                 continue
             have.add((hid, created, kind))
             new.append(_signed(key, dict(id=hid, created=created, at=now_local(), kind=kind)))
-        if not new:
-            return
-        items = good + legacy + forged + new
-        _write_plain(DELETIONS_JSON, json.dumps(items))
+        if new:
+            items = good + legacy + forged + new
+            try:
+                _write_plain(DELETIONS_JSON, json.dumps(items))
+            except OSError:
+                app.logger.exception("deletions.json could not be written; tried again within minutes")
+                return
+        due = _deletions_due()
+        left = [e_ for e_ in due if (e_[1], e_[2], e_[0]) not in have]
+        if left != due:
+            _put_setting("deletions_due", json.dumps(left))
+            _commit()
+
+def _deletions_due():
+
+    try:
+        v_ = json.loads(setting("deletions_due") or "[]")
+    except ValueError:
+        return []
+    return [e_ for e_ in v_ if isinstance(e_, list) and len(e_) == 3]
+
+def _deletion_due(gone, kind="client"):
+
+    _put_setting("deletions_due", json.dumps(_deletions_due() + [[kind, id_, created] for id_, created in gone if created]))
+
+def record_due_deletions():
+
+    due = _deletions_due()
+    for kind in ("client", "session"):
+        these = [(e_[1], e_[2]) for e_ in due if e_[0] == kind]
+        if these:
+            _record_deletions(these, kind)
 
 def reapply_deletions():
 
@@ -12563,6 +12765,7 @@ def _delete_client_records(hid, created, sids):
     g.tx = True
     try:
         _delete_client_rows(hid, created, sids)
+        _deletion_due([(hid, created)])
         g.pop("tx", None)
         db().commit()
     except BaseException:
@@ -12653,10 +12856,10 @@ def task_toggle(tid):
         if bool(t["done"]) == done_now:
             g.refused = True
         else:
-            x("UPDATE tasks SET done=?, outcome=? WHERE id=?",
-              (today().isoformat() if done_now else None, "done" if done_now else None, tid))
             if done_now and t["title"] == SEND_TASKS["invoice"] and t["session_id"]:
                 _invoice_marked_sent(t["session_id"])
+            x("UPDATE tasks SET done=?, outcome=? WHERE id=?",
+              (today().isoformat() if done_now else None, "done" if done_now else None, tid))
             if done_now and t["title"] == SEND_TASKS["quote"] and t["session_id"]:
                 lq_ = q("SELECT id FROM quote_versions WHERE session_id=? ORDER BY id DESC LIMIT 1", (t["session_id"],), one=True)
                 if lq_:
@@ -12759,7 +12962,8 @@ def session_step_list(sid):
                 continue
             if k_:
                 listed.add(k_)
-            if st_i < ci and st["done"] and not st.get("undo") and not (st.get("task_id") and not st.get("shared")
+            mailed_ = st.get("key") == "letter_mailed" and s_["letter_mailed"]
+            if st_i < ci and st["done"] and not st.get("undo") and not mailed_ and not (st.get("task_id") and not st.get("shared")
                                                                         and not st["outcome"] and not st.get("na_why")):
                 continue
             key = f"t{st['task_id']}" if st.get("task_id") else (f"a{st['key']}" if st.get("key") else None)
@@ -12773,6 +12977,8 @@ def session_step_list(sid):
             elif st.get("key") == "balance_paid":
                 rows.append(dict(key=None, words=words, state="done" if st["done"] and not st["outcome"] else "fixed",
                                  why="This step can't be turned off. Record the payment or waive the balance."))
+            elif mailed_:
+                rows.append(dict(key=key, words=words, state="done", unmail=True))
             elif st["done"] and not st["outcome"]:
 
                 rows.append(dict(key=key, words=words, state="done",
@@ -12794,6 +13000,12 @@ def session_steps(sid):
     s_ = session_full(sid) or abort(404)
     if request.method == "POST":
         f = request.form
+        if f.get("unmail"):
+            if s_["letter_mailed"]:
+                remember_offered(sid)
+                x("UPDATE sessions SET letter_mailed=NULL WHERE id=?", (sid,))
+                audit("Mail the QR letter is open again: it was marked mailed", sid=sid, note=f"Marked {nice(s_['letter_mailed'])}")
+            return redirect(safe_back(f.get("back")) or url_for("session_steps", sid=sid))
         shown, on = set(f.getlist("shown")), set(f.getlist("keep"))
         now = {r_["key"]: r_ for _st, rows in session_step_list(sid) for r_ in rows if r_["key"]}
         off_, back_ = [], []
@@ -13530,6 +13742,18 @@ def _void_payment(r, void_now):
             _follow_write_off(r["session_id"])
             sync_charges(r["session_id"])
 
+def _below_nothing(r, void_now):
+
+    if not r["session_id"] or r["kind"] == "tip":
+        return ""
+    net = r["amount"]
+    after = totals(r["session_id"])["paid"] + (-net if void_now else net)
+    if after >= -0.005 or (net < 0) == void_now:
+        return ""
+    return (f"{money(-after)} of this money was already refunded, or used as a credit on another session. Void that refund or credit "
+            "first, then this. Nothing was changed." if void_now else
+            f"That refund is {money(-after)} more than what is paid now. Restore the payment first, then this. Nothing was changed.")
+
 @app.post("/money/<what>/<int:rid>/delete")
 def money_delete(what, rid):
     table = {"line": "lines", "payment": "payments", "expense": "expenses"}.get(what) or abort(400)
@@ -13554,7 +13778,11 @@ def money_delete(what, rid):
         if bool(r["voided"]) == void_now:
             g.refused = True
         else:
-            for r_ in [r] + ([pair_] if pair_ and bool(pair_["voided"]) != void_now else []):
+            these = [r] + ([pair_] if pair_ and bool(pair_["voided"]) != void_now else [])
+            why_ = next(filter(None, (_below_nothing(r_, void_now) for r_ in these)), "")
+            if why_:
+                return _refuse(why_, back_)
+            for r_ in these:
                 _void_payment(r_, void_now)
     else:
         if table == "lines" and r["session_id"] and quote_locked(r["session_id"]):
@@ -15400,6 +15628,10 @@ def _advance_loop():
                     advance_all(force=True)
                     app.config["master_tick"](force=True)
                     try:
+                        record_due_deletions()
+                    except Exception:
+                        app.logger.exception("the deletions still to be noted in deletions.json")
+                    try:
                         update_tick()
                     except Exception:
                         app.logger.exception("update check")
@@ -15407,7 +15639,8 @@ def _advance_loop():
                         seller_tick()
                     except Exception:
                         app.logger.exception("seller check")
-                    if clock_ok():
+                    if clock_ok() and photo_deletions_ok():
+
                         destroy_recently_deleted()
         except Exception:
             app.logger.exception("advance loop")
@@ -15470,7 +15703,8 @@ SELECTION_IS_DELIVERY = "These are what {client} receives, each in its newest ve
 def selection_is_delivery(sid):
 
     try:
-        return not any(st[:2] == ("auto", "favorites") for v_ in flow_for(sid).values() for st in v_)
+
+        return not any(st[:2] == ("auto", "favorites") for v_ in _flow_for(sid).values() for st in v_)
     except Exception:
         return False
 
@@ -15999,6 +16233,7 @@ def delivery_undo(sid):
         return redirect(back)
     x("UPDATE sessions SET sd_shipped=NULL WHERE id=?", (sid,))
     x("DELETE FROM step_closes WHERE session_id=? AND step='sd_shipped'", (sid,))
+    remember_offered(sid, forget=True)
     audit(f"Undid the handover recorded {nice(on_)}: the photos count as not delivered yet", sid=sid)
     if s_["stage"] in ("delivered", "closed"):
 
@@ -16733,6 +16968,7 @@ def _note_numbers_first():
     try:
         with app.app_context():
             _seed_number_marks()
+            record_due_deletions()
     except Exception:
         app.logger.exception("noting the numbers before a restore")
 
@@ -17221,6 +17457,19 @@ def bill_ctx(sid, receipt=False, live=False):
                 reviewed=doc_reviewed("terms", s["type"]), approve=dict(doc="terms", type=s["type"]), review=review_url("terms", s["type"]),
                 pdf_url=url_for("receipt_pdf" if receipt else "invoice_pdf", sid=sid))
 
+def _work_done_pairs(charges_, from_, until):
+
+    out, by = {None}, {}
+    for c_ in charges_:
+        by.setdefault(c_["sid"], []).append(c_)
+    for rows in by.values():
+        rows.sort(key=lambda c_: c_["charge"])
+        for work, back, inv in zip(rows, rows[1:], rows[2:]):
+            if (not work["number"] and (work["kind"], back["kind"]) == ("Work done", "Work done replaced") and inv["number"]
+                    and abs(work["amount"] + back["amount"]) < 0.005 and all(from_ <= (c_["issued"] or "") < until for c_ in (work, back, inv))):
+                out |= {work["charge"], back["charge"]}
+    return out - {None}
+
 def statement_ctx(hid, month):
 
     h = q("SELECT * FROM households WHERE id=?", (hid,), one=True) or abort(404)
@@ -17245,7 +17494,8 @@ def statement_ctx(hid, month):
     for r_ in q("""SELECT c.* FROM charges c JOIN sessions s ON s.id=c.session_id WHERE s.household_id=? ORDER BY c.at, c.id""",
                 (hid,)):
         has.add(r_["session_id"])
-        invs.append(dict(info[r_["session_id"]], number=r_["number"], issued=r_["at"], amount=r_["amount"], kind=r_["label"]))
+        invs.append(dict(info[r_["session_id"]], number=r_["number"], issued=r_["at"], amount=r_["amount"], kind=r_["label"], charge=r_["id"]))
+    unseen = _work_done_pairs(invs, a_, b_)
     for sid_ in info:
         if sid_ not in has:
             amt_, number_, label_, day_ = _charge_target(sid_)
@@ -17283,8 +17533,10 @@ def statement_ctx(hid, month):
                           for p_ in p_pays if p_["sid"] in p_info], key=lambda p_: p_["received"] or "")
     opening = round(sum(i_["amount"] for i_ in invs if (i_["issued"] or "") < a_) - sum(p_["amount"] for p_ in pays if (p_["received"] or "") < a_), 2)
     inv_rows = [dict(date=long_date(i_["issued"]), number=i_["number"] or i_.get("kind", ""), what=label(i_), amount=i_["amount"],
-                     due_on="" if not i_["number"] else long_date(balance_due_date(i_["shoot_date"], i_["type"], issued=i_["issued"], sid=i_["sid"])) or "")
-                for i_ in invs if a_ <= (i_["issued"] or "") < b_]
+                     due_on="" if not i_["number"] else "on delivery" if waits_for_delivery(dict(i_, id=i_["sid"])) else
+                     long_date((balance_day(i_["sid"], i_["shoot_date"], i_["type"]) if on_delivery(i_["type"]) else None) or
+                               balance_due_date(i_["shoot_date"], i_["type"], issued=i_["issued"], sid=i_["sid"])) or "")
+                for i_ in invs if a_ <= (i_["issued"] or "") < b_ and i_.get("charge") not in unseen]
     pay_rows = [dict(date=long_date(p_["received"]), what=label(p_), kind=("refund" if p_["amount"] < 0 and p_["kind"] in PAYMENT_KINDS else p_["kind"]),
                      method=p_["method"], amount=p_["amount"]) for p_ in pays if a_ <= (p_["received"] or "") < b_]
     closing = round(opening + sum(r_["amount"] for r_ in inv_rows) - sum(r_["amount"] for r_ in pay_rows), 2)
@@ -24010,6 +24262,11 @@ def settings_export():
     audit("Exported the settings")
     return r
 
+IMPORT_SAID = {"payment_link": ("payment link", "Check that it is yours before you send an invoice."),
+               "bank_details": ("bank details", "Check them in Settings, Payments and terms, before you send an invoice."),
+               "pay_details": ("payment instructions", "Check them in Settings, Payments and terms, before you send an invoice."),
+               "business_email": ("business email", "Clients are told to write there, so check that it is yours.")}
+
 @app.post("/settings/import")
 def settings_import():
 
@@ -24070,6 +24327,14 @@ def settings_import():
         x("INSERT INTO settings (key, value) VALUES ('doc_reviews',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(r_),))
         notices.append(f"This file brings its own {oxford({'associate': 'second shooter or associate agreement', 'vendor': 'vendor image-sharing agreement', 'consent': 'portfolio and social media consent', 'waiver': 'liability waiver'}.get(d_, d_) for d_ in own_words)} wording. Those documents print as SAMPLE until you"
                        " read each one in Settings and press Reviewed.")
+    paid_to = [k_ for k_ in IMPORT_SAID if k_ in new_settings and (new_settings[k_] or "").strip() != (setting(k_) or "").strip()]
+    for k_ in paid_to:
+        what_, check_ = IMPORT_SAID[k_]
+        v_ = (new_settings[k_] or "").strip()
+        notices.append(f"This file removed your {what_}." if not v_ else
+                       f"This file changed your {what_}" + (f" to {v_[:300]}" if k_ in ("payment_link", "business_email") else "") + f". {check_}")
+    if paid_to:
+        audit("A settings file changed the " + oxford([IMPORT_SAID[k_][0] for k_ in paid_to]))
     for k, v in new_settings.items():
         x("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
     for t_ in new_rules.get("TYPES") or []:
@@ -25148,7 +25413,8 @@ def _backup_alerts():
             out.append(_alert(f"The last test of your {words} failed" + (f": {st_['why']}" if st_.get("why") else "."), link_, "fix"))
     err_ = setting("backup_last_error")
     if err_:
-        out.append(_alert(f"The last backup failed: {err_}", to_vault, "fix"))
+        out.append(_alert(f"The last backup failed: {err_}" + (". Restore the newest one that passes its check."
+                                                              if err_.startswith(vault_backup_mod.DAMAGED) else ""), to_vault, "fix"))
     if setting("backup_prune_error"):
         out.append(_alert("Your backups are made, but older ones could not be removed, so they take up more and more room: "
                           + setting("backup_prune_error"), to_vault, "fix"))
@@ -25802,9 +26068,11 @@ def sweep_photo_orphans():
 def _wipe_after_backup(saved, keep=()):
     con = connect()
     con.execute("PRAGMA foreign_keys=OFF")
+    import photostore
+    photostore.note_ours(con, {r[0] for r in con.execute("SELECT id FROM photo_files")} | _restore.kept_photo_ids(con))
     tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
     for t_ in tables:
-        if t_ not in ("settings", "fee_schedules", "vault_objects", "vault_keys", "users",
+        if t_ not in ("photo_ours", "settings", "fee_schedules", "vault_objects", "vault_keys", "users",
                       "link_owners",
                       "gallery_leftovers",
                       "plugin_uses", "plugin_terms",
@@ -26278,6 +26546,10 @@ app.config["disk_full_said"] = disk_full_said
 def _upgrade_blocked(e):
     if disk_full(e):
         return error_page(507, disk_full_words(e, updating=True), head=full_disk(e)[1])
+    if isinstance(e.__cause__, vault_backup_mod.Damaged):
+        return error_page(503, "Part of your database is damaged, so nothing was updated. Your older backups are kept. Go back to the "
+                          "version you had, and restore the newest backup that passes its check.",
+                          head="The update is waiting")
     return error_page(503, "This version needs to update your database, and makes an encrypted backup first. That "
                       f"backup could not be made ({e.args[0]}), so nothing was updated. Check that the vault storage is "
                       "reachable, then sign in again. Or go back to the version you had.", head="The update is waiting")
@@ -26871,6 +27143,11 @@ def _unlock_work():
         _merge_restored_side_files()
     except Exception:
         app.logger.exception("merging the restored deletions and number marks")
+    try:
+        with app.app_context():
+            record_due_deletions()
+    except Exception:
+        app.logger.exception("the deletions still to be noted in deletions.json")
     reapply_deletions()
     try:
         with app.test_request_context():
@@ -27266,6 +27543,9 @@ def _end_all_sessions():
 import restore as _restore
 _restore.BEFORE_ASIDE.append(_note_numbers_first)
 _restore.DISK_FULL[:] = [disk_full, disk_full_words]
+_restore.PHOTOS_DUE[:] = [photos_due_in]
+__import__("photostore").KEPT[:] = [_restore.kept_photo_ids]
+__import__("photostore").SET_ASIDE_HERE[:] = [_restore.any_set_aside]
 _restore.register(app, connect, lambda what: audit(what, who="Owner"), schema_now=SCHEMA_VERSION,
                   soft_restart=_restart_after_restore, end_sessions=_end_all_sessions)
 

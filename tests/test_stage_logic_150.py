@@ -268,7 +268,7 @@ def test_shot_entry_closes_preshoot_steps_as_not_needed(env):
     for title in ("Send session details", "Confirm time and place"):
         t = _task(A, title)
         assert t[1] and t[2] == "na", title
-    assert "Not needed: Session sheet, Confirm time and place." in _history(A)[-1]
+    assert "Not needed: Session sheet, Confirm time and place, Intake answers." in _history(A)[-1]
 
 def test_new_stage_steps_are_never_late_on_entry(env):
     A, c = env

@@ -57,8 +57,10 @@ def fresh_modules():
         os.environ["CRM_PLUGIN_DEV_DIRS"] = os.environ.get("CRM_PLUGIN_DIRS", "")
 
     ps = sys.modules.get("photostore")
+
     if ps is not None:
         ps.ON_GONE.clear()
+        ps.ON_BAD.clear()
 
 def made_up_addresses_are_clients(monkeypatch):
 

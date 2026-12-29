@@ -83,7 +83,7 @@ of one in a `CRM_PLUGIN_DIRS` folder, on or off.
 
 If a plugin needs a Python package the image doesn't have, build your own image on top of this one:
 ```dockerfile
-FROM ghcr.io/lumenaureum/lumenaureum:2.0.0     # the version you run
+FROM ghcr.io/lumenaureum/lumenaureum:2.0.1     # the version you run
 USER root
 RUN pip install some-package
 USER lumenaureum

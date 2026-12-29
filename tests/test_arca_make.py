@@ -10,13 +10,14 @@ from clockpin import freeze_clock
 from helpers import fresh_modules, signed_in_client
 import helpers_arca as H
 
-WHY_COMMON = ("Your photos never sit on a website. They travel as one sealed file that only this letter's passphrase can "
-              "open, and it opens only on your own computer. Even the company that hosts our website can't see them.",
+WHY_COMMON = ("Your photos are never shown on a website. They travel as one sealed file that only this letter's passphrase can "
+              "open, and it opens only on your own computer.",
               "Without the passphrase in this letter, the file can't be opened. "
               "The fingerprint below lets you confirm the file came from us, unchanged.",
               "It takes a few extra minutes. We deliver your photos with Lumen Aureum.")
 CHECK_TEXT = ("This fingerprint proves the file is exactly the one we made. If it doesn't match, the file may have been replaced "
               "on the way to you. STOP: do not type your passphrase. Contact us for a replacement.")
+WAITS = "Until you collect it, the file waits on our web host, which has no way to open the file."
 WHY_COLLECT = "And because the file can be collected only once, you would know if anyone else ever tried."
 WHY_DRIVE = "The drive came to you directly, so there was nothing online to intercept."
 def assert_fingerprint_words(text):
@@ -266,7 +267,7 @@ def test_the_letters(studio, tmp_path, monkeypatch):
     assert "optional" not in said.lower() and "skip" not in said.lower()
     assert "Check your file" in plain and CHECK_TEXT in plain and "<b>STOP:</b> do not type your passphrase." in letter
     assert_fingerprint_words(plain)
-    assert WHY_COMMON[0] in plain and WHY_COLLECT in plain and WHY_DRIVE not in plain
+    assert WHY_COMMON[0] in plain and WAITS in plain and WHY_COLLECT in plain and WHY_DRIVE not in plain
     H.make(c, sid, "drive")
     col, drv = H.rows(A, sid)
     assert H.word(A, sid) != w
@@ -285,7 +286,7 @@ def test_the_letters(studio, tmp_path, monkeypatch):
     for line in word_lines(w):
         said = said.replace(line, "")
     assert "optional" not in said.lower() and "skip" not in said.lower()
-    assert WHY_COMMON[0] in plain and WHY_COMMON[2] in plain and WHY_DRIVE in plain
+    assert WHY_COMMON[0] in plain and WHY_COMMON[2] in plain and WHY_DRIVE in plain and WAITS not in plain
     assert "The letter and the file reach you separately, so either one alone is useless to anyone else." in plain and WHY_COLLECT not in plain
     assert "Check your file" in plain and CHECK_TEXT in plain
     assert_fingerprint_words(plain)

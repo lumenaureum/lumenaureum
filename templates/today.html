@@ -26,7 +26,7 @@
 <div class="ui-today-cols"><div class="ui-today-main">
 
 
-{% if clock_paused or unconfirmed or master_pending or aside_expiring or private_waiting or (news.st and news.st.withdrawn_why) %}{% call sect('Check first', 'check-first') %}
+{% if clock_paused or unconfirmed or master_pending or aside_expiring or photo_hold or private_waiting or (news.st and news.st.withdrawn_why) %}{% call sect('Check first', 'check-first') %}
   
   {% if news.st and news.st.withdrawn_why %}<div role="alert" id="version-withdrawn"><p class="ui-needs-line crit"><b>Lumen Aureum {{ news.version }} was withdrawn.</b> {{ news.st.withdrawn_why }}{% if news.st.newer %} Update to {{ news.st.latest }}.{% endif %}</p>
     <div class="ui-btnrow"><a class="ui-btn ui-btn-primary" href="{{ news.how_to }}" target="_blank" rel="noopener noreferrer">How to update</a></div></div>{% endif %}
@@ -34,6 +34,9 @@
     <div class="ui-btnrow">{{ ui.action(url_for('master_pending_cancel'), 'Cancel the new master key', {}, url_for('home'), 'primary', inplace=false, confirm='Cancel the new master key? The current one stays in use.') }}</div></div>{% endif %}
   {% for a_ in aside_expiring %}<div id="aside-expiring"><p class="ui-needs-line"><b>The data set aside at the restore on {{ a_.made.strftime('%B %-d') }} is removed on {{ a_.gone.strftime('%B %-d') }}.</b> Lumen Aureum keeps a set-aside copy for 30 days. To go back to it, restore it before then; to keep it longer, copy its folder somewhere else.</p>
     <div class="ui-btnrow">{{ ui.button_link(url_for('vault_restore'), 'Restore from a backup') }}</div></div>{% endfor %}
+  
+  {% if photo_hold %}<div id="photo-hold"><p class="ui-needs-line">{% if photo_hold.gone > today %}<b>No photos are deleted on their dates until {{ photo_hold.gone.strftime('%B %-d') }}.</b> The data set aside at the restore on {{ photo_hold.made.strftime('%B %-d') }} may still need them. What is due by then is kept one more week.{% else %}<b>No photos are deleted on their dates while the data set aside at the restore on {{ photo_hold.made.strftime('%B %-d') }} is here.</b> Its 30 days are over. If this line is still here tomorrow, the app can't remove that folder: delete {{ photo_hold.stamp }} from set-aside in your data folder.{% endif %}</p>
+    <div class="ui-btnrow">{{ ui.action(url_for('photos_on_schedule'), 'Delete on schedule again', {'stamp': photo_hold.stamp}, None, 'quiet', inplace=false, confirm='Delete photos on their dates again? If you go back to the data set aside, photos deleted by then are gone.') }}</div></div>{% endif %}
   {% if clock_paused %}<div role="alert"><p class="ui-needs-line"><b>What goes by the date is paused.</b> The date moved from {{ nice(clock_paused[0]) }} to {{ nice(clock_paused[1]) }} since the last check, which can mean the clock is wrong. Until you confirm today's date, no session moves to another stage on its own, and nothing is sealed, deleted, or taken off the web.</p>
     <div class="ui-btnrow">{{ ui.action(url_for('clock_confirm'), "Today's date is right", {'on': today.isoformat(), 'asked': clock_paused|join('|')}, None, 'primary', inplace=false, confirm="Today is " ~ today.strftime('%A, %B %-d, %Y') ~ ". Is that right?") }}</div></div>{% endif %}
   {% if unconfirmed %}<div role="alert" id="unconfirmed"><p class="ui-needs-line"><b>{{ unconfirmed|length }} client{{ '' if unconfirmed|length == 1 else 's' }} you may have deleted {{ 'is' if unconfirmed|length == 1 else 'are' }} back:</b>

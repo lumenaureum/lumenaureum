@@ -104,6 +104,22 @@ def backups_share_disk(cfg=None):
     prim = cfg.get("primary") or {}
     return prim.get("type") == "local" and same_disk(prim.get("path", ""), str(VW.CFG_PATH.parent)) and not cfg.get("secondary")
 
+def holds_backups(cfg):
+
+    from vault import keys as K
+    try:
+        names = [n for n in B.from_config(cfg).list("db/") if n.endswith(".age")]
+        con = _DB["connect"]()
+        try:
+            made = {r[0] for r in con.execute("SELECT name FROM vault_objects WHERE kind != 'found'")} if con.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='vault_objects'").fetchone() else set()
+            pub = K.master_pub(con)
+        finally:
+            con.close()
+        return len([n for n in names if n not in made and not K.made_here(pub, n[3:-4])])
+    except Exception:
+        return 0
+
 def write_storage(cfg):
     VW.write_config(cfg)
 
@@ -1515,6 +1531,10 @@ def register(app, connect, apply_settings, audit, allow_nets, after_rules=None):
                 if msg:
                     offer_changed_key("primary_", seen)
                     return "Primary location: " + msg
+                same_ = (cfg.get("primary") or {}) if complete() else {}
+                if f.get("has_backups_ok") != "1" and VW.describe(prim) != VW.describe(same_) and holds_backups(prim):
+                    return ("HAS-BACKUPS: This place already holds a studio's backups. To bring that studio back, restore from them. "
+                            "Or use the place for this studio too: the backups there are kept until you delete them.")
             cfg["primary"] = prim
             if "primary" in fresh:
                 cfg.pop("fast_default", None)

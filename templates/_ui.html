@@ -325,7 +325,7 @@
   <ul class="ui-checks ui-steplist-rows">
     {% for r in rows %}<li>
       {%- if r.state in ('open', 'off') %}<input type="hidden" name="shown" value="{{ r.key }}"><label class="ui-check"><input type="checkbox" name="keep" value="{{ r.key }}"{{ ' checked' if r.state == 'open' }}>{{ r.words }}</label>
-      {%- elif r.state == 'done' %}<span class="ui-steplist-done">{{ r.words }}</span> {{ chip('Done', 'done') }}{% if r.reopen %} <button class="ui-btn ui-btn-inline" formaction="{{ url_for('task_toggle', tid=r.reopen) }}" name="set" value="0" aria-label="Reopen: {{ r.words }}">Reopen</button>{% endif %}
+      {%- elif r.state == 'done' %}<span class="ui-steplist-done">{{ r.words }}</span> {{ chip('Done', 'done') }}{% if r.reopen %} <button class="ui-btn ui-btn-inline" formaction="{{ url_for('task_toggle', tid=r.reopen) }}" name="set" value="0" aria-label="Reopen: {{ r.words }}">Reopen</button>{% elif r.unmail %} <button class="ui-btn ui-btn-inline" name="unmail" value="1" aria-label="Reopen: {{ r.words }}">Reopen</button>{% endif %}
       {%- else %}<span class="ui-steplist-done">{{ r.words }}</span> <small class="ui-mute">{{ r.why }}</small>{% endif %}
     </li>{% endfor %}
   </ul>

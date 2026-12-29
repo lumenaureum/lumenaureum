@@ -109,6 +109,65 @@ def clean_name(name):
     tag = "~" + hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:10]
     return stem[:NAME_MAX - len(tag) - len(ext)].rstrip() + tag + ext
 
+def _master(con):
+    from vault import keys
+    try:
+        return keys.master_pub(con)
+    except Exception:
+        return None
+
+def new_id(con):
+
+    from vault import keys
+    return keys.made_name(_master(con))
+
+KEPT = []
+SET_ASIDE_HERE = []
+
+def strays(con, fids):
+
+    try:
+        kept = {i for fn in KEPT for i in fn(con)}
+        kept |= {r[0] for r in con.execute("SELECT id FROM photo_files")}
+        kept |= {i for fn in KEPT for i in fn(con)}
+        return [f for f in fids if f not in kept], any(fn() for fn in SET_ASIDE_HERE)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("photo files with no record could not be told apart; none is touched")
+        return [], True
+
+OURS = "CREATE TABLE IF NOT EXISTS photo_ours (id TEXT PRIMARY KEY)"
+
+def note_ours(con, fids):
+    con.execute(OURS)
+    con.executemany("INSERT OR IGNORE INTO photo_ours (id) VALUES (?)", [(f,) for f in fids])
+
+def noted_ours(con):
+    return {r[0] for r in con.execute("SELECT id FROM photo_ours")} if con.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='photo_ours'").fetchone() else set()
+
+def not_ours(con, fids):
+
+    from vault import keys
+    pub, noted = _master(con), noted_ours(con)
+    return [f for f in fids if f not in noted and not keys.made_here(pub, f)]
+
+NOT_OURS = "photos_not_ours"
+
+def _say_not_ours(con, where, fids, size_of=None):
+    import json
+    try:
+        r = con.execute("SELECT value FROM settings WHERE key=?", (NOT_OURS,)).fetchone()
+        was = json.loads(r[0]) if r and r[0] else {}
+        if len(fids) != (was.get(where) or [0])[0]:
+            now = dict(was, **{where: [len(fids), sum(size_of(f) or 0 for f in fids)]})
+            con.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (NOT_OURS, json.dumps(now)))
+            con.commit()
+    except Exception as e:
+        if "no such table" not in str(e):
+            raise
+
 def path_of(fid):
     if not re.fullmatch(r"[0-9a-f]{32}", fid or ""):
         raise UploadError("bad file id")
@@ -233,7 +292,7 @@ def start(con, sid, kind, name, size, create=True, master_pub=None, label="", ve
     if not r and create:
         con.execute("""INSERT INTO photo_files (id, session_id, kind, name, size, fkey, version_of, created)
                        VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(session_id, kind, name) DO NOTHING""",
-                    (secrets.token_hex(16), sid, kind, name, size, secrets.token_bytes(32).hex(),
+                    (new_id(con), sid, kind, name, size, secrets.token_bytes(32).hex(),
                      version_of if kind == VERSION else None, _utc_now()))
         con.commit()
         r = get()
@@ -323,7 +382,7 @@ def expect(con, sid, kind, files, target=None):
             use = name
             if name in taken:
                 use, beside = _second_name(taken, name), name
-            mine = dict(id=secrets.token_hex(16), name=use, size=size, state="partial", received=0, note=note)
+            mine = dict(id=new_id(con), name=use, size=size, state="partial", received=0, note=note)
             con.execute("""INSERT INTO photo_files (id, session_id, kind, name, size, fkey, version_of, created, note)
                            VALUES (?,?,?,?,?,?,?,?,?)""",
                         (mine["id"], sid, kind, use, size, secrets.token_bytes(32).hex(), of_ if kind == VERSION else None,
@@ -373,7 +432,7 @@ def keep(con, kind, name, data, master_pub=None, label=""):
     if not data or len(data) > MAX_FILE:
         raise UploadError("Files from 1 byte to 4 GB.")
     need_folder(con)
-    fid = secrets.token_hex(16)
+    fid = new_id(con)
     con.execute("INSERT INTO photo_files (id, session_id, kind, name, size, fkey, created) VALUES (?,NULL,?,?,?,?,?)",
                 (fid, kind, clean_name(name), len(data), secrets.token_bytes(32).hex(), _utc_now()))
     con.commit()
@@ -839,7 +898,7 @@ def set_aside(con, row, again=True):
         return None
     new = None
     if again:
-        new = secrets.token_hex(16)
+        new = new_id(con)
         d = dict(row)
         d.pop("rowid", None)
         d.update(id=new, fkey=secrets.token_bytes(32).hex(), received=0, ct_len=0, records=0, state="partial", done_at=None, mirrored=None)
@@ -1235,25 +1294,50 @@ def orphan_age(con, fids, days=30):
            if clockcheck.since(con, date.fromisoformat(r[1])) <= cutoff}
     con.execute("DELETE FROM photo_orphans WHERE id IN (SELECT id FROM photo_files)")
     con.commit()
-    return [f for f in fids if f in old]
+    others = set(not_ours(con, [f for f in fids if f in old]))
+    return [f for f in fids if f in old and f not in others]
 
 def forget_orphans(con, fids):
     con.executemany("DELETE FROM photo_orphans WHERE id=?", [(f,) for f in fids])
     con.commit()
 
 def sweep_orphans(con, days=30):
-    known = {r[0] for r in con.execute("SELECT id FROM photo_files")}
     if not ROOT.is_dir():
         return 0
-    loose = {p.stem: p for p in ROOT.glob("*/*.lap") if p.stem not in known}
+    files = {p.stem: p for p in ROOT.glob("*/*.lap")}
+    loose, wait = strays(con, list(files))
     n = 0
-    gone = orphan_age(con, list(loose), days)
+    old = orphan_age(con, loose, days)
+    gone = [] if wait else old
     for fid in gone:
-        loose[fid].unlink(missing_ok=True)
+        files[fid].unlink(missing_ok=True)
         key_path(fid).unlink(missing_ok=True)
         n += 1
     forget_orphans(con, gone)
+    _say_not_ours(con, "here", [] if wait else not_ours(con, [f for f in loose if f not in gone]), _on_disk)
     return n
+
+def drop_not_ours(con, backend):
+
+    import locks
+    here, wait = strays(con, [p.stem for p in ROOT.glob("*/*.lap")]) if ROOT.is_dir() else ([], False)
+    here = [] if wait else not_ours(con, here)
+    destroy_files(here)
+    _say_not_ours(con, "here", [])
+    with locks.MIRROR:
+        there, wait = strays(con, _copies(backend))
+        there = [] if wait else not_ours(con, there)
+        for fid in there:
+            for ext in (".lap", ".key"):
+                backend.delete(MIRROR + fid + ext)
+    _say_not_ours(con, "copies", [])
+    forget_orphans(con, here + there)
+    con.commit()
+    return len(here), len(there)
+
+def _copies(backend):
+
+    return [f for f in (n_[len(MIRROR):-4] for n_ in backend.list(MIRROR) if n_.endswith(".lap")) if re.fullmatch(r"[0-9a-f]{32}", f)]
 
 def rekey(row, dst, new_key=None):
 
@@ -1505,9 +1589,9 @@ def _mirror_pass(con, backend, audit=False):
     con.commit()
     if audit:
         keep = {r["id"] for r in rows}
-        strays = [n_[len(MIRROR):-4] for n_ in backend.list(MIRROR) if n_.endswith(".lap") and n_[len(MIRROR):-4] not in keep
-                  and not con.execute("SELECT 1 FROM photo_files WHERE id=?", (n_[len(MIRROR):-4],)).fetchone()]
-        old = orphan_age(con, strays)
+        loose, wait = strays(con, [f for f in _copies(backend) if f not in keep])
+        old = orphan_age(con, loose)
+        old = [] if wait else old
         for fid in old:
             for ext in (".lap", ".key"):
                 try:
@@ -1515,7 +1599,9 @@ def _mirror_pass(con, backend, audit=False):
                 except Exception:
                     pass
             removed += 1
-        forget_orphans(con, old)
+
+        forget_orphans(con, [f for f in old if not path_of(f).exists()])
+        _say_not_ours(con, "copies", [] if wait else not_ours(con, [f for f in loose if f not in old]), lambda f: backend.stat(MIRROR + f + ".lap"))
     return copied, fetched, removed
 
 def upload_mirror_keys(con, backend):

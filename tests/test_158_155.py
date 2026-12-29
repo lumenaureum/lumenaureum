@@ -324,6 +324,6 @@ print('expired', R.expire(today), new.exists(), soon.exists(), old.exists())
 print('later', R.expire(today + dt.timedelta(days=3)), soon.exists(), new.exists())
 """, data)
     assert "soon [(False, 0), (True, 3)]" in out, out
-    assert "today True 2" in out, out
+    assert "today True 3" in out, out
     assert "expired 1 True True False" in out and "later 1 False True" in out, out
 

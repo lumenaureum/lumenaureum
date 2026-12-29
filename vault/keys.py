@@ -1,4 +1,7 @@
 import base64
+import hashlib
+import hmac
+import secrets
 from datetime import datetime
 
 import agecrypt as AC
@@ -48,6 +51,23 @@ def refuse_classic(pub):
 
     if AC.classical_refused() and not AC.is_pq_public(pub):
         raise AC.ClassicalRefused("Refused: this studio's master key is post-quantum; a classic one can't replace it.")
+
+def made_name(pub, n=16):
+
+    r = secrets.token_hex(n // 2)
+    return r + _name_tag(pub, r) if pub else secrets.token_hex(n)
+
+def _name_tag(pub, r):
+    return hmac.new(b"lumen-aureum file name|" + pub.encode(), r.encode(), hashlib.sha256).hexdigest()[:len(r)]
+
+def name_mark(pub):
+
+    return _name_tag(pub, "0" * 12)
+
+def made_here(pub, name):
+
+    r, t = name[:len(name) // 2], name[len(name) // 2:]
+    return bool(pub and r and hmac.compare_digest(_name_tag(pub, r).encode(), t.encode()))
 
 def master_pub(con):
     r = con.execute("SELECT value FROM settings WHERE key='vault_master_pub'").fetchone()

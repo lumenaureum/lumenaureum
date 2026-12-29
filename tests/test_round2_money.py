@@ -52,6 +52,7 @@ def studio(A, c):
         post(c, f"/session/{sid}/invoice/issue")
         run(A, "INSERT INTO invoice_sent (session_id, number, sig) SELECT session_id, number, 'x' FROM doc_numbers WHERE session_id=?", (sid,))
     pay(c, PAID, "balance", "300.00", "2026-06-17")
+    run(A, "UPDATE sessions SET sd_shipped=shoot_date WHERE id IN (?, ?)", (PAID, LATE))
 
 def due(A):
     def get():

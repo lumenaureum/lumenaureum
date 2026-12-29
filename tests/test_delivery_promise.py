@@ -29,8 +29,9 @@ def do(A, fn):
 def shot(A, sid=1, days=-3, type_="family", stage="delivered"):
     day = (A.today() + timedelta(days=days)).isoformat()
     run(A, "INSERT OR IGNORE INTO households (id, name) VALUES (1, 'Morgan')")
-    run(A, """INSERT INTO sessions (id, household_id, type, stage, shoot_date, delivery_method) VALUES (?, 1, ?, ?, ?, 'link')""",
-        (sid, type_, stage, day))
+
+    run(A, """INSERT INTO sessions (id, household_id, type, stage, shoot_date, delivery_method, stage_changed)
+              VALUES (?, 1, ?, ?, ?, 'link', ?)""", (sid, type_, stage, day, A.today().isoformat()))
     do(A, lambda: A.sync_workflow_tasks(sid))
     return day
 
@@ -223,6 +224,8 @@ def test_a_session_from_before_2_counts_from_the_shoot_and_a_new_one_from_the_pi
         assert do(A, lambda: A.photos_due(sid)) == due == one(A, TASK, (sid,))[0], sid
     late = lambda sid: do(A, lambda: A.overdue(A.q("SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id "
                                                    "WHERE s.id=?", (sid,), one=True)))
+    assert not late(1)["amount"]
+    run(A, "UPDATE sessions SET sd_shipped=?", (day,))
     assert late(1)["amount"] == 300 and late(1)["since"] == agreed and not late(2)["amount"]
 
 def test_a_session_from_before_2_never_waits_for_its_picks_to_have_a_date(env):
@@ -243,6 +246,7 @@ def test_the_statement_says_the_day_the_reminder_says(env):
     run(A, "INSERT INTO lines (session_id, label, amount, kind) VALUES (1, 'Session', 300, 'custom')")
     _picks(A, 1, came)
     run(A, "INSERT INTO charges (session_id, at, amount, number, label) VALUES (1, ?, 300, 'INV-2027-001', '')", (A.today().isoformat(),))
+    run(A, "UPDATE sessions SET sd_shipped=?", (day,))
     due = [r["due_on"] for r in do(A, lambda: A.statement_ctx(1, A.today().isoformat()[:7]))["invoices"]]
     assert due == [do(A, lambda: A.long_date(promised(A, came)))] != [do(A, lambda: A.long_date(promised(A, day)))]
 

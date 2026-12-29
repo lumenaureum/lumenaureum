@@ -9,8 +9,8 @@ import agecrypt as AC
 
 from . import keys, unpack
 
-def new_name(prefix):
-    return f"{prefix}/{secrets.token_hex(16)}.age"
+def new_name(prefix, pub=None):
+    return f"{prefix}/{keys.made_name(pub)}.age"
 
 def _pipe_thread(fn):
 
@@ -226,7 +226,7 @@ def seal_tar(con, write, backends, kind="db", prefix="db"):
     def make(wf):
         with tarfile.open(fileobj=wf, mode="w|") as tf:
             write(tf)
-    name = new_name(prefix)
+    name = new_name(prefix, mp)
     copies = put_sealed(backends, name, lambda: _pipe_thread(make), [keys.recipient(mp)])
     record(con, None, kind, name, copies)
     return name
@@ -236,7 +236,7 @@ def seal_file(con, path, backends, kind="db", prefix="db"):
     mp = keys.master_pub(con)
     if not mp:
         raise RuntimeError("No master key yet")
-    name = new_name(prefix)
+    name = new_name(prefix, mp)
     src = open(path, "rb")
     try:
         copies = put_sealed(backends, name, lambda: (src, _noop(), {}), [keys.recipient(mp)])

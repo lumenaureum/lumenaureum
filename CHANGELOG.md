@@ -2,6 +2,32 @@
 
 New features, behavior changes, security fixes, and other fixes in each release.
 
+## 2.0.1 (2026-12-28)
+
+### Changed
+- A balance due on delivery counts as late only once the client has been offered the finished photos.
+- A payment reminder says when the photos are ready and waiting for the balance.
+- Statements leave out Work done and its reversal when the invoice is on the same statement.
+- Intake questions you never sent are settled as not needed after the shoot.
+- A discount's exact half cent rounds up on new quotes, as sales tax does.
+- A payment that was partly refunded can be voided only after its refund.
+- A settings file that changes your payment or contact details names each one.
+- Two-factor codes can be typed in Arabic, Persian, or Hindi digits.
+
+### Fixed
+- Mark done on Send the invoice, after the shoot, issues the balance invoice.
+- An amount typed with a decimal comma, such as 12,50, is refused.
+- The Gallery block says when a client has no way to send picks.
+- A QR letter marked mailed can be printed again, and its step reopened.
+- A gallery extended after a backup keeps its last day when that backup is restored.
+- The download of all originals can't be started by a link on another site.
+
+### Backups
+- Every backup is checked before it is kept.
+- Automatic photo deletion pauses after a restore. If you have restored a backup, stay on 2.0.1 or later, which keeps that pause.
+- Files in your backup folder that this studio did not make are listed on Backups, and stay until you delete them. 2.0.0 could remove them.
+- Setup offers Restore when the place you choose already holds a studio's backups.
+
 ## 2.0.0 (2026-12-26)
 
 ### New

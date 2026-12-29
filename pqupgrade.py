@@ -985,8 +985,12 @@ def sweep_stale_copies(con, mirror, backends):
         except Exception:
             continue
         fids = {nm[len(photostore.MIRROR):].rsplit(".", 1)[0] for nm in names if nm.endswith((".lap", ".key"))}
+        loose, wait = photostore.strays(con, sorted(fids))
+        others = set(photostore.not_ours(con, loose))
         for fid in sorted(fids):
             r = con.execute("SELECT id, state FROM photo_files WHERE id=?", (fid,)).fetchone()
+            if r is None and (wait or fid not in loose or fid in others):
+                continue
             try:
                 here_ = r is not None and photostore.path_of(fid).exists()
             except photostore.UploadError:

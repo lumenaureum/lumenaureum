@@ -77,9 +77,7 @@ def test_each_bucket_says_what_it_is_for_and_where_to_drop(env):
 
 def test_straight_to_delivery_the_selection_is_the_delivery(env):
     A, c, sid, hid = env
-    con = A.connect()
-    con.execute("UPDATE sessions SET type='realestate' WHERE id=?", (sid,))
-    con.commit(); con.close()
+    c.post("/settings/retouch", data={}, environ_base=E)
     send(c, sid, "kitchen.jpg", jpeg(), "export")
     with A.app.test_request_context():
         A.db()

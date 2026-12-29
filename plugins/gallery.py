@@ -992,6 +992,16 @@ def contact_email():
 ONCE_DAYS = 7
 ONCE_GRACE_MIN = 60
 
+def built_picks(gid, key):
+
+    if not GID_OK.match(gid or ""):
+        return {}
+    try:
+        m = json.loads(linkfiles.open_file(key_bytes(key), "manifest.bin", (OUT_ROOT / gid / "manifest.bin").read_bytes()))
+    except Exception:
+        return {}
+    return m.get("picks") if isinstance(m.get("picks"), dict) else {}
+
 def zip_pieces(gid, key):
 
     if not GID_OK.match(gid or ""):
@@ -4076,6 +4086,7 @@ def register(ctx):
             s_ = q("SELECT id, household_id FROM sessions WHERE id=?", (sid,), one=True)
             if not s_ or being_deleted(s_):
                 return
+            app.config["remember_offered"](sid)
             was = q("SELECT removed_at FROM galleries WHERE session_id=?", (sid,), one=True)
             back_up = bool(was and was["removed_at"])
 
@@ -6622,6 +6633,7 @@ down now. Turn them on again there to continue: with the same host, everything i
             keep_host_copy(new, name, env)
             if name == PICKS_FILE:
                 picks_hash = _hl.sha256(env).hexdigest()
+        app.config["remember_offered"](sid)
         x("UPDATE sessions SET gallery_id=?, letter_mailed=NULL WHERE id=?", (new, sid))
         x("""UPDATE galleries SET key=?, ekey='', built_at=NULL, out_dir='', upload_state=NULL, upload_error='',
              uploaded_at=NULL, removed_at=NULL, dark_at=NULL, restored_at=NULL, restore_days=NULL, restore_once=NULL,
@@ -6689,6 +6701,19 @@ down now. Turn them on again there to continue: with the same host, everything i
         return 0
 
     app.config["gallery_proofs"] = proof_built
+
+    def finished(sid):
+
+        g_, gid = gal(sid), (session(sid) or {"gallery_id": ""})["gallery_id"] or ""
+        if not g_ or proof_built(sid) and not online_download(gid):
+            return ""
+        if g_["upload_state"] in ("up", "removed"):
+            proofs_up = (g_["upload_state"] == "up" and GID_OK.match(gid) and not online_is_current(gid) and not online_download(gid)
+                         and (g_["proof"] == AFTER_PICKING or is_download(gid)))
+            if not proofs_up:
+                return "online"
+        return "built" if g_["built_at"] else ""
+    app.config["gallery_finished"] = finished
 
     def download_built(sid):
 
@@ -6838,6 +6863,19 @@ down now. Turn them on again there to continue: with the same host, everything i
         return bool(g and g["built_at"] and (g["upload_state"] or "") == "up" and not g["removed_at"]
                     and GID_OK.match(gid) and online_is_current(gid) and not is_download(gid)
                     and not gate_built(gid) and not picks_in(s) and s["stage"] != "closed")
+
+    def no_way_to_pick(s, g):
+
+        gid = s["gallery_id"] or ""
+        if not (g and g["built_at"] and has_host() and (g["upload_state"] or "") != "removed") or is_adopted(g) or picks_in(s):
+            return ""
+        p_ = built_picks(gid, g["ekey"] or g["key"])
+        if not (p_.get("retouch") or p_.get("market")) or p_.get("email"):
+            return ""
+        runs = not static_host() and host_check_now().get("kind") == "ok"
+        if p_.get("post") and runs:
+            return ""
+        return "rebuild" if runs or contact_email() else "email"
 
     def window(s, g):
 
@@ -7204,6 +7242,7 @@ down now. Turn them on again there to continue: with the same host, everything i
         who_ = re.sub(r"(?i)^the\s+|\s+family$", "", (hh_["name"] if hh_ else "") or "").strip() or "The client"
         win_ = w_["win"]
         offer_ = app.config.get("prints_offer")
+        no_pick = no_way_to_pick(s, g)
         html = render_template("_gallery_block.html", s=s, g=g, job=job, pct=pct, src=src, src_n=src_n, dirs=src_dirs() if FOLDERS else [],
                                       n_up=len(uploaded(s["id"])), folders=FOLDERS,
                                       built_skipped=left_, built_skipped_list=skipped_list(left_),
@@ -7254,7 +7293,8 @@ down now. Turn them on again there to continue: with the same host, everything i
                                       mailto=link_mail(s) if g and g["upload_state"] == "up" else "",
                                       served_bad=served_changed(s["id"]) if g and g["upload_state"] == "up" and not adopted_old(g) else None,
                                       refit_wait=refit_waiting(gid),
-                                      picks_mail=picks_by_email(s, g),
+                                      picks_mail=picks_by_email(s, g) and not no_pick, no_pick=no_pick,
+                                      letters_on=[e_ for e_ in ("letter_qr",) if e_ in app.view_functions],
                                       photos_home=photos_home_offer(s, g),
                                       proof_how=proof_how(s, g),
                                       close_min=(date.today() + timedelta(days=1)).isoformat(),

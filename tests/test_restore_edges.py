@@ -143,8 +143,9 @@ def test_the_newest_of_each_kind_stay(vault, kind, keep):
 @pytest.mark.parametrize("kind", ["reset", "reset-faces", "manual", "manual-faces", "upgrade", "upgrade-faces", "found"])
 def test_these_go_after_30_days_and_nightly_ones_do_not(vault, kind):
     con, bk, add = vault
-    night, at30 = add("db", 400), add(kind, 30)
-    add(kind, 31)
+    con.execute("INSERT INTO settings (key, value) VALUES ('vault_master_pub', 'pub')")
+    night = add("db", 400)
+    at30, _gone = (add(kind, days, f"db/{K.made_name('pub')}.age") for days in (30, 31))
     BK.prune(con, [bk], 5)
     assert sorted(bk.list()) == sorted([night, at30])
 
@@ -172,7 +173,7 @@ def test_a_backup_takes_only_its_own_files_and_a_stray_link_never_stops_it(tmp_p
     con.commit()
     con.close()
     monkeypatch.setattr(BK.D, "connect", sqlite3.connect)
-    monkeypatch.setattr(BK.D, "snapshot", lambda dest, src_path: open(dest, "wb").write(b"snap"))
+    monkeypatch.setattr(BK.D, "snapshot", lambda dest, src_path: open(dest, "wb").write(open(src_path, "rb").read()))
     monkeypatch.setattr(datakey, "KEYRING", tmp_path / "keyring.json")
     monkeypatch.setattr(BK.W, "store_backends", lambda: [bk])
     monkeypatch.setattr(BK, "EXTRAS", [lambda: [("settings.json", b"{}"), ("storage.json", b""), ("notes.txt", b"no")], lambda: None])

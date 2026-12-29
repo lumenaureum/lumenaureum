@@ -66,6 +66,10 @@ def loose_photo(A):
     p = photostore.path_of("a1" * 16)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b"sealed")
+    con = A.connect()
+    photostore.note_ours(con, ["a1" * 16])
+    con.commit()
+    con.close()
     return p
 
 def test_a_jump_ahead_keeps_the_photos_a_restore_let_go(studio, monkeypatch):

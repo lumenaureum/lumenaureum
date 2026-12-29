@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import sys
 from types import SimpleNamespace as NS
@@ -65,7 +66,7 @@ def upload(path, filename="mine.age"):
 def test_a_backup_of_this_studio_is_opened_with_its_faces(st):
     p = st.check(st.name)
     made = st.sql("SELECT created FROM vault_objects WHERE name=?", st.name)[0][0]
-    assert p["label"] == f"the backup of {made[:10]} {made[11:16]}" and p["checked"] is True and p["faces"] == "restored" and p["aside"] is False
+    assert p["label"] == f"the backup of {st.R.formats.moment(made)}" and p["checked"] is True and p["faces"] == "restored" and p["aside"] is False
     assert (p["then"]["clients"], p["now"]["clients"]) == (1, 2) and p["fresh"] is False
     assert [p[k] for k in ("older_key", "rotate", "waiting", "other_key", "relink", "gone_photos", "gone_other", "new_inq", "down", "marked", "went_back")] == \
         [False, False, False, False, 0, 0, 0, 0, [], [], ""]
@@ -135,7 +136,7 @@ def test_a_file_chosen_by_hand(st, tmp_path):
 def test_a_new_install_reads_the_folder_it_is_given(st):
     k = dict(fresh=True, connect=None, folder=str(st.vault))
     p = st.check("folder:" + st.name, **k)
-    assert p["label"] == f"the backup {st.name[3:15]}... in {st.vault}" and (p["now"], p["checked"], p["fresh"]) == (None, False, True)
+    assert re.fullmatch(rf"the backup of \w+ \w+ \d+(, \d+)? at \d+:\d+ [ap]m \(in {st.vault}\)", p["label"]) and (p["now"], p["checked"], p["fresh"]) == (None, False, True)
     assert (p["down"], p["marked"], p["other_key"], p["older_key"], p["rotate"]) == ([], [], False, False, False) and p["faces"] == "restored"
     os.remove(st.vault / ".vault-root")
     other = "db/" + "e" * 32 + ".age"
@@ -198,7 +199,7 @@ def test_the_restore_itself_and_back_again(st, monkeypatch):
     assert clients() == ["Client A"] and the_face() == b"old face"
 
     p = st.check("aside", stamp=stamp)
-    assert p["label"] == "the data set aside on " + stamp[:10] and p["aside"] is True and p["checked"] is False and p["faces"] == "restored" and p["then"]["clients"] == 2
+    assert p["label"] == "the data set aside on " + st.R.formats.moment(stamp[:10]) and p["aside"] is True and p["checked"] is False and p["faces"] == "restored" and p["then"]["clients"] == 2
     for bad in ("", "../x", "2020-01-01-000000"):
         st.refused("That copy isn't there any more", "aside", stamp=bad)
     none = st.BK.sealed_backup(str(A.DB_PATH), None, kind="manual")[0]

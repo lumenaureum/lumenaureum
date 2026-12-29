@@ -36,6 +36,7 @@ def test_clients_owes_and_to_invoice_are_two_sortable_columns(env):
     _clients_studio(A)
 
     _x(A, "INSERT INTO lines (session_id, label, amount, kind) VALUES (12, 'Family session', 240, 'fee')")
+    _x(A, "UPDATE sessions SET sd_shipped=shoot_date WHERE household_id=5")
     page = c.get("/clients", environ_base=E).get_data(as_text=True)
     heads = re.findall(r'data-r-sort="(\w+)"[^>]*>([^<]+)</a>', page)
     assert heads[-2:] == [("owed", "Owes"), ("toinv", "To invoice")]

@@ -50,8 +50,6 @@ def test_lines_payments_refunds_and_voids(tmp_path, monkeypatch):
     assert con.execute("SELECT COUNT(*) FROM lines WHERE session_id=?", (sid,)).fetchone()[0] == 1
     con.close()
     c.post(f"/money/payment/{pid}/delete", environ_base=E)
-    assert _tot(A, sid)["paid"] == -40
-    c.post(f"/money/payment/{pid}/delete", environ_base=E)
     assert _tot(A, sid)["paid"] == 60
     con = A.connect()
     assert con.execute("SELECT COUNT(*) FROM payments WHERE session_id=?", (sid,)).fetchone()[0] == 2

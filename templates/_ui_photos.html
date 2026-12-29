@@ -128,7 +128,7 @@
   {% if not online_ %}<p class="ui-mute" id="dw-letter-{{ d_.sid }}">{{ wait_ }}</p>
   <div class="ui-btnrow"><button type="button" class="ui-btn ui-btn-quiet" disabled aria-describedby="dw-letter-{{ d_.sid }}">Print the QR letter</button><button type="button" class="ui-btn ui-btn-quiet" disabled aria-describedby="dw-letter-{{ d_.sid }}">Mark mailed</button>
     <details class="ui-more"><summary class="ui-btn ui-btn-quiet">More</summary><div class="ui-more-pop">{{ ui.button_link(letter_.doc, 'Print a draft letter', 'quiet', blank=true) }}</div></details></div>
-  {% else %}{% if letter_.printed %}<p class="ui-mute">Printed {{ nice(letter_.printed) }}.</p>{% endif %}
+  {% else %}{% if letter_.no_address %}<p class="ui-mute" id="dw-noaddr-{{ d_.sid }}">No mailing address for {{ letter_.no_address.who }} yet, so the letter prints as a draft. {{ ui.go(letter_.no_address.link, 'Add the address') }}</p>{% endif %}{% if letter_.printed %}<p class="ui-mute">Printed {{ nice(letter_.printed) }}.</p>{% endif %}
   <div class="ui-btnrow">{{ ui.button_link(letter_.doc, 'Print the QR letter' if not letter_.printed else 'Print it again', 'quiet', blank=true) }}{{ ui.action(a.post, 'Mark mailed', a.fields or {}, back, 'quiet') }}</div>{% endif %}</div>
   {%- elif w_ == 'email' and (d_.mail or not online_) %}<div class="ui-deliver-way{{ ' ui-deliver-wait' if not online_ }}" data-way="email">
   <h3 class="ui-sub-title">Email the link{{ help("An emailed link is only as safe as their inbox." ~ (" The passphrase still guards the gallery." if d_.codeword else "")) }}</h3>

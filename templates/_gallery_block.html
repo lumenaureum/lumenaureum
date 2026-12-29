@@ -111,9 +111,13 @@
            confirm='Rebuild this gallery with the current page, sealed format, credit, Download all, and closing notice, from ' ~ adopted_from.words ~ '? The link stays the same, so the link the families have keeps working. The gallery online is read and checked first; it changes only once the new build is complete.') }}
     {% endcall %}{% endif %}
   {% else %}
-  {% set photos_line %}{% if us == 'up' and not stale %}{{ who }} can {{ 'download' if dl else 'pick from' }} {{ ph_n }}{% else %}{{ ph_n }}{{ ' to download' if dl }}{{ ', not online yet' if us == 'up' and stale }}{% endif %} &middot; made {{ nice(g.built_at) }}{% endset %}
+  {% set photos_line %}{% if us == 'up' and not stale %}{{ who }} can {{ 'download' if dl else 'see' if no_pick else 'pick from' }} {{ ph_n }}{% else %}{{ ph_n }}{{ ' to download' if dl }}{{ ', not online yet' if us == 'up' and stale }}{% endif %} &middot; made {{ nice(g.built_at) }}{% endset %}
   {% call ph.fact_row(photos_line, id='gal-photos') %}{{ ui.button_link(preview, 'Preview the gallery', 'quiet', blank=true, attrs='rel="noopener"') }}{% endcall %}
   {% endif %}
+  
+  {% if no_pick and not (job and job.state == 'running') %}{% call ph.fact_row("Your client can't send picks from this gallery yet: your web host can't collect them, and you have no business email. Add your email in Settings, Profile, then build the gallery again." if no_pick == 'email' else "Your client can't send picks from this gallery yet: it was built before your web host or business email was set up. Build it again, and they can.", tone='attention', id='gal-no-pick') %}
+    {% if no_pick == 'email' %}{{ ui.button_link(url_for('settings_view', tab='profile') ~ '#f-business_email', 'Add your email', 'primary') }}
+    {% elif rebuild_from and not brand_rebuild %}{{ ui.action(url_for('build_gallery', sid=s.id), 'Build it again', rebuild_from, None, 'primary', inplace=false) }}{% endif %}{% endcall %}{% endif %}
   {% if n_new and not (job and job.state == 'running') and build_ok %}
     {% call ph.fact_row(old_build_words.format(photos=n_old ~ ' photo' ~ ('' if n_old == 1 else 's')) if n_old else n_new ~ ' new photo' ~ (' since the gallery was made' if n_new == 1 else 's since the gallery was made'), tone='attention', id='gal-old' if n_old else '') %}
       {{ ui.action(url_for('build_gallery', sid=s.id), 'Build it again' if n_old else 'Add to the gallery', {'from': 'finals' if use_fin else 'uploads'}, None, 'primary', inplace=false) }}
@@ -244,6 +248,7 @@
     dict(label='Preview as the client opens it', href=preview_asks, blank=true) if preview_asks and not stale_cw else
       dict(label='Preview as the client opens it', why='Build it first' if not (built_ and preview) else 'Rebuild with the new passphrase first' if stale_cw else 'No passphrase to ask for'),
     dict(label='Email the link', href=mailto) if up_ and mailto else dict(label='Email the link', why='Put it online first' if not up_ else 'No email address on file'),
+    dict(label='Print the QR letter again', href=url_for('letter_qr', sid=s.id), blank=true) if up_ and s.letter_mailed and 'letter_qr' in letters_on else none,
     dict(label='Replace this link', post=url_for('gallery_replace_link', sid=s.id), inplace=false, confirm=rl_confirm_) if up_ and not adopted_old else
       dict(label='Replace this link', why='Bring this gallery up to date first' if adopted_old else 'Put it online first'),
     dict(label='Add a passphrase', post=url_for('gallery_add_word', sid=s.id), inplace=false) if off else

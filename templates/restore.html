@@ -16,11 +16,11 @@
 {% endif %}
 <form method="post" enctype="multipart/form-data" autocomplete="off" id="restore-choose" style="margin-top:12px">
   <input type="hidden" name="go" value="check">
-  {% if fresh %}<input type="hidden" name="folder" value="{{ folder }}">{% endif %}
+  {% if folder %}<input type="hidden" name="folder" value="{{ folder }}">{% endif %}
   {% call ui.section('Backup', id='restore-list') %}
   {% if items %}
-    {% for b in items %}<label class="ui-check" style="display:flex"><input type="radio" name="source" value="{{ ('folder:' ~ b.name) if fresh else b.name }}"{{ ' checked' if loop.first }}>
-      {{ moment(b.created) }} &middot; {{ b.what }}{% if b.was %} from {{ b.was }}{% endif %} &middot; {{ '%.1f'|format(b.size / 1048576) }} MB</label>{% endfor %}
+    {% for b in items %}<label class="ui-check" style="display:flex"><input type="radio" name="source" value="{{ ('folder:' ~ b.name) if fresh else (b.src or b.name) }}"{{ ' checked' if loop.first }}>
+      {{ moment(b.created) }}{% if b.zone %} {{ b.zone }}{% endif %} &middot; {{ b.what }}{% if b.was %} from {{ b.was }}{% endif %} &middot; {{ '%.1f'|format(b.size / 1048576) }} MB</label>{% endfor %}
   {% elif fresh and need_code %}<p class="ui-mute">Type the setup code beside the folder and press List the backups here to see the backups in {{ folder }}.</p>
   {% elif fresh and folder %}<p class="ui-mute">No backups in {{ folder }}. Check the folder, or choose a backup file below.</p>
   {% elif not fresh %}<p class="ui-mute">No backups on record yet. Choose a backup file below.</p>{% endif %}
@@ -49,7 +49,7 @@
 {% call ui.section('What changes', id='restore-changes') %}
 <table class="data" style="width:100%"><thead><tr><th></th>{% if p.now %}<th>Now</th>{% endif %}<th>In the backup</th></tr></thead><tbody>
   {% for k, words in [('clients', 'Clients'), ('sessions', 'Sessions'), ('galleries', 'Galleries online'), ('payments', 'Payments'), ('photos', 'Uploaded photos'), ('newest_client', 'Newest client added'), ('newest_session', 'Newest session added'), ('last_change', 'Last change')] %}
-  <tr><td>{{ words }}</td>{% if p.now %}<td>{{ p.now[k] if p.now[k] not in (none, '') else '-' }}</td>{% endif %}<td>{{ p.then[k] if p.then[k] not in (none, '') else '-' }}</td></tr>{% endfor %}
+  <tr><td>{{ words }}</td>{% if p.now %}<td>{{ (moment(p.now[k]) if k in ('newest_client', 'newest_session', 'last_change') else p.now[k]) if p.now[k] not in (none, '') else '-' }}</td>{% endif %}<td>{{ (moment(p.then[k]) if k in ('newest_client', 'newest_session', 'last_change') else p.then[k]) if p.then[k] not in (none, '') else '-' }}</td></tr>{% endfor %}
 </tbody></table>
 <ul class="restore-notes">
   
@@ -69,6 +69,7 @@
   {% if p.marked %}<li>{{ p.marked|length }} galler{{ 'y' if p.marked|length == 1 else 'ies' }} the backup has online {{ 'was' if p.marked|length == 1 else 'were' }} taken down since. {{ 'It shows' if p.marked|length == 1 else 'They show' }} as taken down, with Put back online.</li>{% endif %}
   {% if p.gone_photos %}<li>{{ p.gone_photos }} uploaded photo{{ '' if p.gone_photos == 1 else 's' }} added since {{ 'is' if p.gone_photos == 1 else 'are' }} not in the backup. {{ 'It stays' if p.gone_photos == 1 else 'They stay' }} in the photos folder for 30 days.{{ help("The command line's recover-photos opens them into a folder with your master key (docs/operations.md, Restoring a backup).") }}</li>{% endif %}
   {% if p.gone_other %}<li>{{ p.gone_other }} equipment receipt{{ '' if p.gone_other == 1 else 's' }} added since {{ 'is' if p.gone_other == 1 else 'are' }} not in the backup. {{ 'It stays' if p.gone_other == 1 else 'They stay' }} in the photos folder for 30 days.{{ help("The command line's recover-photos opens them into a folder with your master key, like photos (docs/operations.md, Restoring a backup).") }}</li>{% endif %}
+  {% if p.photos_due %}<li id="restore-photos-due">{{ p.photos_due }} session{{ ' in this backup is' if p.photos_due == 1 else 's in this backup are' }} due to have {{ 'its' if p.photos_due == 1 else 'their' }} photos deleted. {% if p.now %}No photos are deleted on their dates while the data set aside is here, or in the week after. The Today page shows the end date.{% else %}No photos are deleted in the first week after the restore.{% endif %}</li>{% endif %}
   {% if p.now %}<li>Clients and sessions you deleted since the backup stay deleted, and invoice and client numbers continue from the highest used.</li>{% endif %}
   {% if p.faces == 'restored' %}<li>The face photos come back from the backup too.{% if p.now %} The face photos here now are set aside with the rest.{% endif %}</li>
   {% elif p.faces == 'upload' %}<li>No face photos file was chosen, so the face photos are not restored. The face photos here stay as they are.</li>

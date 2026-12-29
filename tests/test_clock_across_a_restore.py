@@ -21,6 +21,7 @@ class Restored:
         p = st.check(source)
         st.R._reconcile(p, st.A.connect)
         self.con = st.A.dbmod.connect(st.R.stage_dir() / "crm.db", key=p["key"])
+        photostore.note_ours(self.con, [LOOSE])
 
     def go(self, days):
         self.day = CALM + timedelta(days=days)

@@ -60,6 +60,7 @@ def test_after_the_shoot_and_before_the_balance_due_date_the_balance_is_due_not_
     _session(A, "booked", days=-3)
     _priced(A, booked_on=_iso(A, -40))
     _pay(c, 100)
+    run(A, "UPDATE sessions SET sd_shipped=? WHERE id=1", (_iso(A, -2),))
     bd = _ctx(A, A.balance_due_date, _iso(A, -3), "family", sid=1)
     assert bd > A.today().isoformat()
     with A.app.test_request_context():
@@ -80,6 +81,7 @@ def test_owed_after_the_shoot_reads_due_until_the_terms_date_on_finances_and_cli
     _priced(A, booked_on=_iso(A, -40))
     _pay(c, 100)
     run(A, "INSERT INTO invoice_sent (session_id, number, sig) VALUES (1, 'INV-1', '')")
+    run(A, "UPDATE sessions SET sd_shipped=? WHERE id=1", (_iso(A, -2),))
     bd = _ctx(A, A.balance_due_date, _iso(A, -3), "family", sid=1)
     owed = _section(c, A, "owed")
     assert f"due {_ctx(A, A.nice, bd)}" in owed and "was due" not in owed, owed

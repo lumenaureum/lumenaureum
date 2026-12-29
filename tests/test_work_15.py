@@ -244,7 +244,7 @@ def test_money_rows_say_what_for_and_nothing_is_owed_before_the_invoice(env):
     inv = _sql(A, "SELECT number FROM doc_numbers WHERE session_id=1 AND kind='INV'")[0][0]
     acts = _acts(A)
     owes = [a for a in acts if " owes " in a["what"]]
-    assert len(owes) == 1 and owes[0]["what"].startswith(f"Morgan owes $450.00 · invoice {inv} sent ")
+    assert len(owes) == 1 and owes[0]["what"].startswith(f"Morgan owes $450.00, due on delivery · invoice {inv} sent ")
     assert owes[0]["detail"].startswith(f"Balance $450.00 of $450.00 (Family session, invoice {inv}).")
     assert not [a for a in acts if a["what"].startswith("Send the invoice")]
     assert _sql(A, "SELECT done IS NOT NULL FROM tasks WHERE session_id=1 AND title='Send invoice'")[0][0] == 1

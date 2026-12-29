@@ -700,6 +700,7 @@ def register(ctx):
         if not app.config["clock_ok"]():
             app.logger.warning("retention pass skipped: the date jumped; waiting for the owner to confirm it on Today")
             return
+        app.config["photo_deletions_ok"]()
         master = has_master()
         for r0 in q("SELECT * FROM retention WHERE unsealed_dir != '' AND unsealed_at IS NOT NULL"):
             if date.today() > date.fromisoformat(r0["unsealed_at"][:10]) + timedelta(days=REPRINT_DAYS):
@@ -741,7 +742,7 @@ def register(ctx):
                     continue
                 if noticed(s["id"], key_, due, PURGE_NOTICE_DAYS) and date.today() > due:
                     going.append(b_)
-            if going:
+            if going and app.config["photo_deletions_ok"]():
                 try:
                     purge(s, r, buckets=tuple(going))
                 except Exception:
@@ -803,6 +804,22 @@ def register(ctx):
           (HELD_HIDDEN, json.dumps(ids_)))
         return redirect(ctx.safe_back(request.form.get("back")) or url_for("home"))
 
+    def overdue():
+
+        n = 0
+        for s in q("""SELECT * FROM sessions s WHERE stage IN ('delivered','closed') AND (EXISTS (SELECT 1 FROM photo_files p WHERE p.session_id=s.id)
+                      OR EXISTS (SELECT 1 FROM vault_objects v WHERE v.session_id=s.id AND v.deleted IS NULL)
+                      OR EXISTS (SELECT 1 FROM retention r WHERE r.session_id=s.id AND r.raw_dir != ''))"""):
+            r = row(s["id"])
+            n += not (r and r["purged_at"]) and any(due and due < date.today() and not gone(r, b_) for b_, due in (
+                ("originals", due_date(s, r)), ("selection", sel_due_date(s, r))))
+        return n
+
+    def later(day):
+
+        return date.fromisoformat(app.config["photo_deletion_day"](day.isoformat())) if day else day
+
+    app.config["retention_overdue"] = overdue
     app.config["raw_held_list"] = held_list
     app.config.setdefault("ep_words", {})["retention_held_hide"] = "Hid the list of sessions with no deletion date"
     app.config.setdefault("quiet_endpoints", set()).add("retention_set_date")
@@ -879,7 +896,7 @@ def register(ctx):
         if s["stage"] not in ("shot", "delivered", "closed"):
             return []
         r = row(s["id"])
-        due, sel_due = due_date(s, r), sel_due_date(s, r)
+        due, sel_due = later(due_date(s, r)), later(sel_due_date(s, r))
         soon = bool(due and (due - date.today()).days <= WARN_DAYS)
         sel_soon = bool(sel_due and (sel_due - date.today()).days <= WARN_DAYS)
         html = render_template_string(BLOCK, s=s, r=r, held=not due and not sel_due and upgrade_held(s), sel_due=sel_due, sel_soon=sel_soon,
@@ -916,6 +933,7 @@ def register(ctx):
                 date.fromisoformat(dv) + timedelta(days=keep_days(s, r)) if dv else None)
             sdue = date.fromisoformat(r["sel_keep_until"]) if r and r["sel_keep_until"] else (
                 date.fromisoformat(dv) + timedelta(days=sel_keep_days(s, r)) if dv else None)
+            due, sdue = later(due), later(sdue)
             sd_ = seal_date(s)
 
             if sd_ and not (r and r["sealed_at"]) and (sd_ - date.today()).days <= 3 and plain_folders(s, r):

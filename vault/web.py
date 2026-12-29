@@ -70,18 +70,19 @@ def _record_run(connect, now):
     try:
         con.execute("INSERT INTO settings (key, value) VALUES ('backup_last_run', ?) "
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (now.isoformat(timespec="seconds"),))
-        con.execute("DELETE FROM settings WHERE key='backup_last_error'")
+        con.execute("DELETE FROM settings WHERE key IN ('backup_last_error', 'backup_damaged')")
         con.commit()
     finally:
         con.close()
 
-def _record_error(connect, words):
+def _record_error(connect, words, damaged=""):
 
     try:
         con = connect()
         try:
-            con.execute("INSERT INTO settings (key, value) VALUES ('backup_last_error', ?) "
-                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (words,))
+            for k_, v_ in (("backup_last_error", words), ("backup_damaged", damaged)):
+                con.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k_, v_))
             con.commit()
         finally:
             con.close()
@@ -97,15 +98,19 @@ def run_if_due(connect, db_path, faces_dir, now=None):
         at = _setting(con, "backup_time", "02:40")
         last = _setting(con, "backup_last_run")
         has_key = bool(K.master_pub(con))
+        damaged = _setting(con, "backup_damaged")
 
         set_up = _setting(con, "setup_complete") == "1"
     finally:
         con.close()
     now = now or datetime.now()
-    if not has_key or not set_up or now.strftime("%H:%M") < at or last[:10] == now.date().isoformat():
+    if not has_key or not set_up or now.strftime("%H:%M") < at or now.date().isoformat() in (last[:10], damaged):
         return False
     try:
         BK.sealed_backup(str(db_path), str(faces_dir) if faces_dir.exists() else None)
+    except BK.Damaged as e:
+        _record_error(connect, errtext.plain(e), damaged=now.date().isoformat())
+        raise
     except Exception as e:
         _record_error(connect, errtext.plain(e))
         raise
@@ -327,8 +332,8 @@ def after_new_master(app, connect, old=None):
             BK.sealed_backup(str(PATHS["db"]), str(PATHS["faces"]) if PATHS["faces"].exists() else None, kind="manual")
         except Exception as e:
             _record_error(connect, errtext.plain(e))
-            raise RuntimeError("; ".join(said) + f". The backup with the new master key failed: {errtext.plain(e, 120)}. "
-                               "Check the backup location.") from e
+            raise RuntimeError("; ".join(said) + f". The backup with the new master key failed: {errtext.plain(e, 200)}."
+                               + ("" if isinstance(e, BK.Damaged) else " Check the backup location.")) from e
         _record_run(connect, datetime.now())
         return "; ".join(said) + "; backed up with the new master key."
     key = "new-master"
@@ -346,6 +351,22 @@ def new_master_running():
         return True
     return any(jobs.running(k) for k in list(jobs.JOBS) if k == "new-master" or k.startswith("new-master:"))
 
+def not_ours(con):
+
+    import photostore
+    from . import backup as BK
+    b_ = BK.not_ours(con)
+    try:
+        said = json.loads(_setting(con, photostore.NOT_OURS) or "{}")
+    except ValueError:
+        said = {}
+    if any(fn() for fn in photostore.SET_ASIDE_HERE):
+        said = {}
+    p_ = [said.get(k_) or [0, 0] for k_ in ("here", "copies")]
+    out = dict(backups=(len(b_), sum(s_ for _n, s_ in b_)), photos=(sum(v_[0] for v_ in p_), sum(v_[1] for v_ in p_)))
+    out["key"] = f"{out['backups'][0]}-{out['photos'][0]}"
+    return out if out["backups"][0] or out["photos"][0] else None
+
 def register(app, connect, audit):
     @app.get("/vault", endpoint="vault_view")
     def vault_view():
@@ -358,6 +379,12 @@ def register(app, connect, audit):
                                   (SELECT kind, name, MAX(size) size FROM vault_objects WHERE deleted IS NULL GROUP BY kind, name)
                                   GROUP BY kind""").fetchall()
             last_db = con.execute("SELECT MAX(created) FROM vault_objects WHERE kind IN ('db', 'manual', 'upgrade') AND deleted IS NULL").fetchone()[0]
+            others = not_ours(con)
+            if others:
+                n_, b_ = others["backups"]
+                objs = [dict(kind=o_["kind"], n=o_["n"] - (n_ if o_["kind"] == "found" else 0), b=o_["b"] - (b_ if o_["kind"] == "found" else 0))
+                        for o_ in objs]
+                objs = [o_ for o_ in objs if o_["n"] > 0]
         finally:
             con.close()
         c = config()
@@ -376,7 +403,8 @@ def register(app, connect, audit):
         finally:
             con.close()
         return render_template("vault.html", master=mp, master_mismatch=bool(mp and ring_mp and mp != ring_mp),
-                               second_err=second_err, objs=objs, last_db=last_db, btime=btime,
+                               second_err=second_err, objs=objs, others=others,
+                               others_folder=(c.get("primary") or {}).get("path", "") if (c.get("primary") or {}).get("type") == "local" else "", last_db=last_db, btime=btime,
                                next_at=next_backup(btime, blast) if mp and set_up else "",
                                backups=backups(connect), obj_words=OBJ_WORDS, result=_s.pop("vault_result", None),
                                primary=describe(c.get("primary")), offsite=describe(c.get("secondary")),
@@ -399,12 +427,46 @@ def register(app, connect, audit):
                 BK.sealed_backup(str(PATHS["db"]), str(PATHS["faces"]) if PATHS["faces"].exists() else None, kind="manual")
             except Exception as e:
                 _record_error(connect, errtext.plain(e))
-                raise RuntimeError(f"Backup failed: {errtext.plain(e, 160)}. Check the backup location.") from e
+                raise RuntimeError(f"Backup failed: {errtext.plain(e, 200)}." +
+                                   ("" if isinstance(e, BK.Damaged) else " Check the backup location.")) from e
             _record_run(connect, datetime.now())
             audit("Backed up now")
             return "Backed up."
         jobs.start(app, "backup-now", "Backing up now", work)
         return redirect(url_for("vault_view"))
+
+    @app.post("/vault/not-ours/delete", endpoint="vault_not_ours_delete")
+    def vault_not_ours_delete():
+
+        from flask import g, session as _s
+        from . import backup as BK, sync as SY
+        con = connect()
+        try:
+            now_ = not_ours(con)
+        finally:
+            con.close()
+        if not now_ or request.form.get("seen") != now_["key"]:
+            g.refused = True
+            _s["notice"] = "What is listed there has changed, so nothing was deleted. Look at it again."
+            return redirect(url_for("vault_view") + "#not-ours")
+        import jobs
+
+        def work(job):
+            import photostore
+            con = connect()
+            try:
+                with BK._ONE_AT_A_TIME:
+                    n_ = BK.drop_not_ours(con, store_backends())
+                here, there = photostore.drop_not_ours(con, SY.second_backend() or store_backends()[0])
+            finally:
+                con.close()
+            m_ = here + there
+            words = f"{n_} backup file{'' if n_ == 1 else 's'} and {m_} photo file{'' if m_ == 1 else 's'} this studio did not make"
+            audit("Deleted " + words)
+            return "Deleted " + words + "."
+        jobs.start(app, "not-ours", "Deleting files this studio did not make", work)
+        return redirect(url_for("vault_view"))
+    app.config.setdefault("quiet_endpoints", set()).add("vault_not_ours_delete")
 
     @app.post("/vault/check", endpoint="vault_check")
     def vault_check():

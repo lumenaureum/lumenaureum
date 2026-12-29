@@ -313,7 +313,7 @@ def recovery_ok(typed):
     import time
     code = RECOVERY["code"]
     return bool(code and typed and time.time() - RECOVERY["at"] <= RECOVERY_MINUTES * 60
-                and hmac.compare_digest(typed.strip().upper(), code))
+                and hmac.compare_digest(typed.strip().upper().encode(), code.encode()))
 
 def forget_recovery_code():
     RECOVERY.update(code=None, at=0.0)

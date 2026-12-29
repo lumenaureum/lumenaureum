@@ -126,7 +126,7 @@ def test_a_draft_invoice_asks_before_email_issues_it(env):
 def test_finances_marks_an_overdue_balance_and_offers_remind_them(env):
     A, c = env
     _booked(A)
-    _x(A, "UPDATE sessions SET shoot_date=? WHERE id=1", (_ago(A, 60),))
+    _x(A, "UPDATE sessions SET shoot_date=?, sd_shipped=? WHERE id=1", (_ago(A, 60), _ago(A, 50)))
     page = c.get(f"/money?year={A.today().year}", environ_base=E).get_data(as_text=True)
     if 'id="upcoming"' not in page:
         return

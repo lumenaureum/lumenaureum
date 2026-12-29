@@ -148,8 +148,24 @@ class LocalBackend(Backend):
                 e.full_folder = self.root
             raise
 
+    @staticmethod
+    def _sync(folder):
+
+        try:
+            fd = os.open(folder, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
     def _put_stream(self, name, reader):
         dst = self._p(name)
+        new, d_ = [], os.path.dirname(dst)
+        while not os.path.isdir(d_):
+            new.append(d_)
+            d_ = os.path.dirname(d_)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         contained(self.root, dst)
         part = _part()
@@ -174,6 +190,8 @@ class LocalBackend(Backend):
                         pass
                     d_ = os.path.dirname(d_)
             os.replace(tmp, dst)
+            for d_ in [os.path.dirname(dst)] + [os.path.dirname(n_) for n_ in new]:
+                self._sync(d_)
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
@@ -226,14 +244,7 @@ class LocalBackend(Backend):
         if os.path.dirname(s_) != os.path.dirname(d_):
             return False
         os.replace(s_, d_)
-        try:
-            fd = os.open(os.path.dirname(d_), os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
+        self._sync(os.path.dirname(d_))
         return True
 
     def sweep_parts(self, prefix, older=PART_AGE):

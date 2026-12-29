@@ -310,6 +310,9 @@ def register(ctx):
                               online=bool(gallery_link(s["id"]))))
         printed = printed_on(s["id"])
         a["deliver"]["letter"] = dict(doc=url_for("letter_qr", sid=s["id"]), printed=(printed or "")[:10])
+        h_ = q("SELECT address FROM households WHERE id=?", (s["household_id"],), one=True)
+        if not ((h_["address"] if h_ else "") or "").strip():
+            a["deliver"]["letter"]["no_address"] = dict(who=client_first(s), link=url_for("client_view", hid=s["household_id"]) + "#details")
         if printed:
             a["note"] = f"QR letter printed {ctx.nice(printed[:10])}"
         return a
@@ -481,7 +484,7 @@ body { margin: 0; font: 11.5pt/15pt "Times New Roman", Times, serif; color: #000
   {% endif %}
   <div class="why">
   <p class="h">Why your photos come this way</p>
-  <p>Your photos never sit on a website. They travel as {{ 'one sealed file' if parts|length == 1 else 'sealed files' }} that only {{ "your passphrase" if which == 'link' else "this letter's passphrase" }} can open, and {{ 'it opens' if parts|length == 1 else 'they open' }} only on your own computer. Even the company that hosts our website can't see them.</p>
+  <p>Your photos are never shown on a website. They travel as {{ 'one sealed file' if parts|length == 1 else 'sealed files' }} that only {{ "your passphrase" if which == 'link' else "this letter's passphrase" }} can open, and {{ 'it opens' if parts|length == 1 else 'they open' }} only on your own computer. {% if drive %}Even the company that hosts our website can't see them.{% else %}Until you collect {{ 'it, the file waits' if parts|length == 1 else 'them, the files wait' }} on our web host, which has no way to open {{ 'the file' if parts|length == 1 else 'the files' }}.{% endif %}</p>
   <p>{% if drive or which == 'link' %}The letter and the file reach you separately, so either one alone is useless to anyone else.{% else %}Without the passphrase in this letter, the file can't be opened.{% endif %} The fingerprint below lets you confirm the file came from us, unchanged. {% if drive %}The drive came to you directly, so there was nothing online to intercept.{% else %}And because the file can be collected only once, you would know if anyone else ever tried.{% endif %}</p>
   <p>It takes a few extra minutes. We deliver your photos with Lumen Aureum.</p>
   </div>

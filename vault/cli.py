@@ -5,6 +5,9 @@ USAGE = """Command line for the vault. The master key is read from the terminal 
                                                 open a sealed backup into a NEW folder (crm.db + keyring.json) with
                                                 the master key alone. On a new machine (no install), copy or mount the
                                                 vault folder and pass it with --from.
+    python -m vault.cli open-rescue <dir> [--from <vault folder>]
+                                                open the rescue copy of a damaged database into a NEW folder, damage and
+                                                all, with the master key (docs/operations.md); never a restore
     python -m vault.cli new-master              replace the master key (it was lost or may have leaked): asks for the
                                                 password and the OLD master key, shows the new one once
     python -m vault.cli rotate                  new data key: re-encrypt the database, faces, and storage settings
@@ -167,6 +170,18 @@ def main(argv):
             if datakey.is_unlocked() and datakey.unwrap_master(secret, os.path.join(argv[2], "keyring.json")) != datakey.dk():
                 print("The data key was changed after this backup was made. If you put this data in place, the earlier key "
                       "and the password of that time open it again: run relink-photos, then rotate, before you start the app.")
+        return 0
+    if cmd == "open-rescue" and len(argv) in (2, 4) and (len(argv) == 2 or argv[2] == "--from"):
+        from . import backends as B, web as W
+        secret = getpass.getpass("Master key: ")
+        if len(argv) == 4:
+            backend, name = B.LocalBackend(argv[3], read_only=True), None
+        else:
+            datakey.set_unlocked(datakey.unwrap_master(secret))
+            backend, name = W.store_backends()[0], BK.rescue_name(datakey.master_pub())
+        BK.open_rescue(secret, argv[1], backend, name)
+        print("The rescue copy is in", argv[1], "(crm.db and keyring.json). Its database is damaged: don't put it in place of your data. "
+              "See docs/operations.md.")
         return 0
     if cmd in ("orphans", "open-orphan"):
         from . import backends as B, seal as S, web as W

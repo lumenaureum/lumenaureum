@@ -27,6 +27,7 @@ KEEP_DAYS = 30
 WARN_DAYS = 5
 BACKUP_KINDS = ("db", "faces", "manual", "manual-faces", "upgrade", "upgrade-faces", "reset", "reset-faces", "found")
 
+PHOTOS_DUE = [None]
 DISK_FULL = [None, None]
 AFTER_APPLY = []
 
@@ -83,7 +84,8 @@ def folder_backups(folder):
             st = os.stat(p_)
         except OSError:
             continue
-        out.append(dict(name=n, created=datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+        at = datetime.fromtimestamp(st.st_mtime).astimezone()
+        out.append(dict(name=n, created=at.replace(tzinfo=None).isoformat(timespec="seconds"), zone=at.tzname() or "",
                         size=st.st_size, what="In the folder", _ns=st.st_mtime_ns))
     out.sort(key=lambda r: (r["_ns"], r["name"]), reverse=True)
     for r in out:
@@ -126,6 +128,13 @@ def expiring(today, days=WARN_DAYS, since=lambda day: day):
             if gone - today <= timedelta(days=days):
                 out.append(dict(stamp=d_.name, made=aside_day(d_.name), gone=max(gone, today)))
     return out
+
+def holding(released, today, since=lambda day: day):
+
+    root = aside_root()
+    left = [d_.name for d_ in root.iterdir() if d_.is_dir() and STAMP_OK.match(d_.name) and d_.name > (released or "")] if root.is_dir() else []
+    out = [dict(stamp=s, made=aside_day(s), gone=max(since(aside_day(s)) + timedelta(days=KEEP_DAYS), today)) for s in left]
+    return max(out, key=lambda a: (a["gone"], a["stamp"]), default=None)
 
 def expire(today, since=lambda day: day):
 
@@ -215,6 +224,16 @@ def online(con):
             return {}
     return {r[1]: (r[0], r[2] or "", r[3] or "") for r in rows}
 
+def _file_moment(con, path):
+
+    from zoneinfo import ZoneInfo
+    at = datetime.fromtimestamp(os.path.getmtime(path)).astimezone()
+    try:
+        at = at.astimezone(ZoneInfo(_setting(con, "timezone") or "UTC"))
+    except Exception:
+        return f"{formats.moment(at.replace(tzinfo=None))} {at.tzname()}"
+    return formats.moment(at.replace(tzinfo=None))
+
 def summary(con):
 
     def day(v):
@@ -238,7 +257,8 @@ def summary(con):
         payments=_one(con, "SELECT COUNT(*) FROM payments", "payments"),
         newest_client=utc_day(_one(con, "SELECT MAX(created) FROM households WHERE COALESCE(demo, 0)=0", "households")),
         newest_session=day(_one(con, "SELECT MAX(created) FROM sessions", "sessions")),
-        last_change=str(_one(con, "SELECT MAX(at) FROM audit", "audit") or "")[:16],
+
+        last_change=str(_one(con, "SELECT COALESCE((SELECT at FROM audit ORDER BY id DESC LIMIT 1), '')", "audit") or "")[:16],
         photos=_one(con, "SELECT COUNT(*) FROM photo_files WHERE session_id IS NOT NULL", "photo_files"),
         schema=con.execute("PRAGMA user_version").fetchone()[0])
 
@@ -247,6 +267,22 @@ def photo_ids(con):
     if not _has(con, "photo_files"):
         return set()
     return {r[0] for r in con.execute("SELECT id FROM photo_files")}
+
+def kept_photo_ids(con):
+
+    if not _has(con, "deleted_sessions"):
+        return set()
+    out = set()
+    for (data,) in con.execute("SELECT data FROM deleted_sessions").fetchall():
+        t_ = (json.loads(data).get("rows") or {}).get("photo_files")
+        if t_:
+            out |= {r[t_["cols"].index("id")] for r in t_["rows"]}
+    return out
+
+def any_set_aside():
+
+    root = aside_root()
+    return root.is_dir() and any(d_.is_dir() and STAMP_OK.match(d_.name) for d_ in root.iterdir())
 
 def not_here(con):
 
@@ -385,7 +421,7 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
             if (aside_root() / stamp / "faces").is_dir():
                 shutil.copytree(aside_root() / stamp / "faces", stage / "faces")
                 faces = "restored"
-            label = "the data set aside on " + stamp[:10]
+            label = "the data set aside on " + formats.moment(stamp[:10])
         else:
             if source == "upload":
                 if upload is None or not upload.filename:
@@ -407,7 +443,7 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                 if not NAME_OK.match(name) or not folder or not os.path.isdir(folder):
                     raise Refused("Choose a backup from the list.")
                 backend = B.LocalBackend(folder, read_only=True)
-                label = "the backup " + name[3:15] + "... in " + folder
+                label = "the backup in " + folder
                 fname, *more = folder_partners(folder, name) or [None]
             else:
                 if fresh or not NAME_OK.match(source or ""):
@@ -422,7 +458,7 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                     fsha = fname and (BK.recorded_sha(c_, fname, "local") or BK.recorded_sha(c_, fname))
                 finally:
                     c_.close()
-                label = "the backup of " + (row[0][:16].replace("T", " ") if row and row[0] else name)
+                label = "the backup of " + (formats.moment(row[0]) if row and row[0] else name)
                 went_back = _upgrade_from(connect, name)
             checked = bool(sha)
             try:
@@ -494,6 +530,8 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
             if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise Refused("That copy opened, but its database is damaged. Choose another backup.")
             then = summary(con)
+            if source.startswith("folder:"):
+                label = f"the backup of {_file_moment(con, os.path.join(folder, *name.split('/')))} (in {folder})"
             then_online = online(con)
             then_photos = photo_ids(con)
             then_keys = _photo_keys(con)
@@ -507,6 +545,7 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
             missing, missing_mirrored = not_here(con)
             then_master = _quiet(lambda: K.master_pub(con))
             then_waiting = bool(_quiet(lambda: _setting(con, "master_pending")))
+            then_due = (_quiet(lambda: PHOTOS_DUE[0](con)) or 0) if PHOTOS_DUE[0] else 0
         finally:
             con.close()
         if then["schema"] > schema_now:
@@ -541,7 +580,7 @@ def check(source, secret, *, connect=None, schema_now, fresh, folder="", upload=
                                 down=sorted(set(now_online) - set(then_online)) if not fresh else [],
                                 marked=sorted(set(then_online) - set(now_online)) if not fresh else [],
                                 gone_photos=gone_photos, gone_other=gone_other, at=time.time(), fresh=fresh, faces=faces,
-                                older_key=older_key, rotate=rotate, waiting=then_waiting,
+                                older_key=older_key, rotate=rotate, waiting=then_waiting, photos_due=then_due,
                                 missing=missing, missing_mirrored=missing_mirrored, new_inq=new_inq,
                                 new_orders=new_orders, updated_already=updated_already, updated_by=updated_by, test_build=build,
                                 new_signed=new_signed, new_links=new_links,
@@ -680,6 +719,19 @@ def carry_numbers(cur, con):
 
 BEFORE_ASIDE = []
 
+WINDOW = {"galleries": ("close_on", "restored_at", "restore_days", "restore_once", "adopt_until", "uploaded_at"), "sessions": ("extension_used",)}
+
+def windows(con, online_):
+
+    out = {}
+    for t_, cols in WINDOW.items():
+        have = [c for c in cols if c in {r[1] for r in con.execute(f"PRAGMA table_info({t_})")}]
+        for gid, (sid, _fp, _was) in online_.items() if have else ():
+            r = con.execute(f"SELECT {', '.join(have)} FROM {t_} WHERE {'id' if t_ == 'sessions' else 'session_id'}=?", (sid,)).fetchone()
+            if r:
+                out.setdefault(gid, {})[t_] = dict(zip(have, tuple(r)))
+    return out
+
 def _reconcile(p_, connect):
 
     con = D.connect(Path(p_["stage"]) / "crm.db", key=p_["key"])
@@ -691,6 +743,7 @@ def _reconcile(p_, connect):
             cur = connect()
             try:
                 now_online = online(cur)
+                now_window = windows(cur, now_online)
                 left = cur.execute("SELECT gallery_id, host_fp, added FROM gallery_leftovers").fetchall() \
                     if _has(cur, "gallery_leftovers") else []
                 vobj = cur.execute("SELECT kind, name, backend, size, sha256, created, deleted FROM vault_objects "
@@ -700,6 +753,8 @@ def _reconcile(p_, connect):
                 had_key = _studio_key_of(cur) if p_.get("own") else None
                 clock = clockcheck.state(cur)
                 carry_numbers(cur, con)
+                import photostore
+                photostore.note_ours(con, photo_ids(cur) | photostore.noted_ours(cur) | kept_photo_ids(cur))
             finally:
                 cur.close()
             _carry_studio_key(con, had_key)
@@ -730,6 +785,13 @@ def _reconcile(p_, connect):
                     except Exception:
                         con.execute("UPDATE galleries SET removed_at=?, upload_state='removed' WHERE session_id=?",
                                     (today, sid))
+
+            for gid, was in windows(con, {g_: v for g_, v in then_online.items() if g_ in now_online}).items():
+                for t_, cols in was.items():
+                    for c_ in cols:
+                        if c_ in now_window.get(gid, {}).get(t_, {}):
+                            con.execute(f"UPDATE {t_} SET {c_}=? WHERE {'id' if t_ == 'sessions' else 'session_id'}=?",
+                                        (now_window[gid][t_][c_], then_online[gid][0]))
             if _has(con, "vault_objects"):
                 known = {(r[0], r[1]) for r in con.execute("SELECT name, backend FROM vault_objects")}
                 for r in vobj:
@@ -740,6 +802,9 @@ def _reconcile(p_, connect):
 
             con.execute("DELETE FROM settings WHERE key='master_pending'")
             clockcheck.restored(con, clock, date.today())
+
+            con.execute("DELETE FROM settings WHERE key='deletions_released'")
+            con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('deletions_from', 'wait')")
             if p_.get("rotate") or p_.get("other_key"):
                 con.execute("INSERT INTO settings (key, value) VALUES ('rotate_due', ?) ON CONFLICT(key) DO NOTHING",
                             (today,))
@@ -953,8 +1018,18 @@ def register(app, connect, audit, *, schema_now, soft_restart, end_sessions):
             r = page(fresh=True, step="choose", folder=folder, folders=folders, items=items, asides=[], err=err,
                      need_code=bool(folder) and not listed)
         else:
-            r = page(fresh=False, step="choose", items=W.backups(connect, reset=True), asides=set_aside_copies(), err=err,
-                     folder="", folders=[])
+            folder = (request.values.get("folder") or "").strip()[:300]
+            items = W.backups(connect, reset=True)
+            more = []
+            if folder:
+                con = connect()
+                try:
+                    made = {r_[0] for r_ in con.execute("SELECT name FROM vault_objects WHERE kind != 'found'")}
+                finally:
+                    con.close()
+                more = [dict(b_, src="folder:" + b_["name"]) for b_ in folder_backups(folder) if b_["name"] not in made]
+            r = page(fresh=False, step="choose", items=more + items, asides=set_aside_copies(), err=err,
+                     folder=folder if more else "", folders=[])
         r.status_code = status
         return r
 

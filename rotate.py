@@ -81,6 +81,15 @@ def _fetch_missing_photos(old):
 
 def stage(old, new, password, photos=True):
 
+    _drop_staged()
+    try:
+        _stage(old, new, password, photos)
+    except BaseException:
+        if not pending():
+            _drop_staged()
+        raise
+
+def _stage(old, new, password, photos):
     if photos:
         _fetch_missing_photos(old)
     db_new = Path(str(D.DB_PATH) + STAGED)
@@ -192,6 +201,19 @@ def finish():
     if ring_new.exists():
         os.replace(ring_new, datakey.KEYRING)
     MARK.unlink(missing_ok=True)
+
+def _drop_staged():
+
+    import photostore
+    for f in ([Path(str(D.DB_PATH) + STAGED + s) for s in ("", "-wal", "-shm", "-journal")]
+              + [Path(str(D.DB_PATH.parent / n) + STAGED) for n in ("deletions.enc", "doc-numbers.enc")]
+              + [Path(str(p) + STAGED) for p in (VW.CFG_PATH, datakey.KEYRING)]
+              + (list(FACES.glob("*.jpg" + STAGED)) if FACES.is_dir() else [])
+              + ([f for x in ("lap", "key") for f in photostore.ROOT.glob(f"*/*.{x}{STAGED}")] if photostore.ROOT.is_dir() else [])):
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 class AppRunning(Exception):
     pass

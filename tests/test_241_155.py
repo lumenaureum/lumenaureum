@@ -51,6 +51,7 @@ def _event_families(A, c):
     c.post("/event/1/family-price", data={"amount": "60"}, environ_base=E)
     sid = {n: sql(A, "SELECT s.id FROM sessions s JOIN households h ON h.id=s.household_id WHERE h.name=?", (n,))[0][0]
            for n in ("Bell", "Chen", "Diaz")}
+    sql(A, "UPDATE sessions SET sd_shipped=shoot_date")
     return sid
 
 def _balances(c, A):

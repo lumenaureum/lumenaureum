@@ -15,6 +15,7 @@
   <form method="post" action="{{ url_for('demo_start') }}" class="choice ui-action"><button class="ui-btn ui-btn-primary">Try the demo</button>
     <p class="help">Look around a studio of made-up clients. Nothing in it is kept.</p></form></div>
 {% if request.args.get('demo') == 'failed' %}<div class="err">The demo could not start. Nothing was kept: try again, or set up your studio.</div>{% endif %}
+{% if used_folder %}<p id="restore-found" class="err" style="color:var(--warn)">The backup folder {{ used_folder }} already holds a studio's backups. To bring that studio back, <a class="ui-go" href="{{ url_for('setup_restore') }}">restore from them &rsaquo;</a> A new studio here leaves them as they are.</p>{% endif %}
 <p id="restore-instead">Moving a studio, or bringing one back? <a class="ui-go" href="{{ url_for('setup_restore') }}">Restore from a backup &rsaquo;</a></p>
 <h1 id="setup-you">Step 1 of 4: you</h1>
 <form method="post" class="card f">

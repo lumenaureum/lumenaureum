@@ -161,6 +161,7 @@ def test_finances_after_the_shoot_asks_for_the_balance_not_a_deposit_due_later(e
     sid, tt = _booked_owing(A, c, -60)
     assert tt["deposit_short"] > 0.005 and tt["due"] > tt["deposit_short"]
     monkeypatch.setattr(A, "deposit_step_due", lambda sid_: (A.today() + timedelta(days=1)).isoformat())
+    run(A, "UPDATE sessions SET sd_shipped=shoot_date WHERE id=?", (sid,))
     with A.app.test_request_context():
         rem = A.payment_reminder(A.q("SELECT s.*, h.name AS household FROM sessions s JOIN households h ON h.id=s.household_id WHERE s.id=?", (sid,), one=True))
         due_txt = A.money(tt["due"])

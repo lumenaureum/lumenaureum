@@ -373,8 +373,8 @@ Then:
    `sudo chown 10001:10001 /mnt/usb-backup/lumenaureum`. For a gallery folder, the web server must also be able to write in
    it: run the web server as that user, or give the folder a group the web server is in, with group write permission.
 2. Run `docker compose up -d`. The app restarts with the new folder, and you sign in again.
-3. In setup (or Settings), choose "A folder on this machine or a mounted share" for backups, or "A folder a web server
-   here serves" for galleries, and type the name inside the container (`/backup2`, `/galleries`).
+3. In setup (or Settings), choose "A folder on this machine or a mounted share" for backups, or "A web server at
+   home" for galleries, and type the name inside the container (`/backup2`, `/galleries`).
 
 ## Reaching the app
 On your home network, open `https://<address>:8780` in a browser (or the port you published, if you changed it) and accept its certificate once, after checking the

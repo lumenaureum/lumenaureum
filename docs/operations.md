@@ -344,7 +344,7 @@ the newest backup opens**, which tests a backup with your master key without cha
 2. The next screen shows what changes, side by side: clients, sessions, galleries online, payments, uploaded photos,
    the newest client and session, and the last change. It also says when the photos are not in the backup, when website
    inquiries arrived after it, and when your data key was changed since: after such a restore, Alerts and Settings,
-   Security ask you to change the key again, with the steps. Type your current password and press **Restore and restart**.
+   Security ask you to change the key again, with the steps. Type your current password and a two-factor code, and press **Restore and restart**.
    Only the last backup checked can be restored: if you check another one (in another tab or on another device),
    Restore and restart on the earlier review restores nothing and asks you to check again.
 3. The data here now (`crm.db`, `keyring.json`, `storage.json`, the face photos, the added plugins' folder, and a copy
@@ -354,6 +354,9 @@ the newest backup opens**, which tests a backup with your master key without cha
    studio has a record of the backup, that file must match the fingerprint recorded for it, or nothing is restored);
    without it, the face photos here stay. The review screen says which. Nothing is deleted at once: the app removes a
    set-aside folder after 30 days, and you'll get a reminder five days before. Copy it somewhere else to keep it longer.
+   While that folder is there, and for a week after, photos are not deleted on their scheduled dates, because you would
+   need them if you go back to that data. The Today page shows the end date, with a button to resume scheduled deletion.
+   Photos you delete yourself are removed at once.
    The backup takes its place, with its two `.restored.json` lists (step 6 below happens for you),
    and Lumen Aureum restarts. Sign in with the password you had when the backup was made (or reset it with the
    master key).
@@ -373,6 +376,18 @@ the one made at the same time), paste the master key, check it, and restore. It 
 record of the backup), so make sure it came from your own backup folder.
 
 A backup file chosen from your computer can be up to 40 MB. Larger ones, and anything below, use the command line.
+
+### If a backup reports damage
+Restore the newest backup that passes its check, then enter again what came after it. Before you restore, note anything
+newer than that backup. Check the disk your data folder is on, too. Your photos are separate files.
+
+If no backup passes, the app also keeps one rescue copy of the database as it is now. Someone who knows SQLCipher
+databases can work from it. This opens it into a new folder, with your master key:
+
+    docker compose exec lumenaureum python -m vault.cli open-rescue /data/rescue
+
+That folder holds all your client records, so delete it when you are done. The app removes the rescue copy 30 days
+after backups work again.
 
 ### On the command line
 Each step below is one command or one file move; type them as shown, in a terminal on the machine that runs Docker.

@@ -73,9 +73,13 @@ def totp(secret, at=None, step=30, digits=6):
     code = (struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % 10 ** digits
     return str(code).zfill(digits)
 
+def _code_digits(code):
+
+    return "".join(str(int(ch)) for ch in (code or "") if ch.isdecimal())
+
 def totp_ok(secret, code, at=None, window=1, after=None):
 
-    code = "".join(ch for ch in (code or "") if ch.isdigit())
+    code = _code_digits(code)
     if len(code) != 6:
         return None
     now = at if at is not None else time.time()
@@ -87,7 +91,7 @@ def totp_ok(secret, code, at=None, window=1, after=None):
 
 def totp_just_used(secret, code, last, at=None, window=1):
 
-    code = "".join(ch for ch in (code or "") if ch.isdigit())
+    code = _code_digits(code)
     if not last or len(code) != 6 or not secret:
         return False
     now = at if at is not None else time.time()
@@ -703,9 +707,15 @@ def register(app, connect, allowed, audit, on_unlock):
         if not netsec.host_ok(request.host):
             return "Unknown host name. Add it to CRM_HOSTNAMES if this is how you reach Lumen Aureum.\n", 400
         if netsec.refused_as_gateway(request.remote_addr):
-            return ("This connection arrived through Docker's port proxy, which hides where it came from, so it "
+            from markupsafe import escape
+            return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, "
+                    "initial-scale=1\"><title>Connection refused - Lumen Aureum</title></head><body><h1>Connection refused</h1>"
+                    "<p>"
+                    "This connection arrived through Docker's port proxy, which hides where it came from, so it "
                     "is refused. Connect from another device on your network, or list this address in CRM_ALLOW if "
-                    "you mean to allow it.\n"), 403
+                    "you mean to allow it."
+                    f"</p><p>The address is {escape(request.remote_addr)}, Docker's own. See <a href=\"https://github.com/lumenaureum/lumenaureum/blob/main/docs/where-it-runs.md"
+                    "#reaching-the-app\">docs/where-it-runs.md, Reaching the app</a>.</p></body></html>\n"), 403
         if not allowed(request.remote_addr) and not netsec.health_probe(request):
             abort(403)
         if not netsec.secure_request(request) and ep != "healthz":
@@ -839,8 +849,9 @@ def register(app, connect, allowed, audit, on_unlock):
                 session["setup_tok"] = tok
                 return redirect(url_for("setup_owner_verify"))
         keep = {k: request.form.get(k, "")[:200] for k in ("claim", "name", "email")} if request.method == "POST" else {}
+        import restore
         return _no_store(app, render_template(
-            "auth_setup_owner.html", err=err, min_pw=MIN_PASSWORD, blocked=th.ip_blocked(request.remote_addr), keep=keep,
+            "auth_setup_owner.html", used_folder=next((f_ for f_ in restore.folder_choices() if restore.folder_backups(f_)), ""), err=err, min_pw=MIN_PASSWORD, blocked=th.ip_blocked(request.remote_addr), keep=keep,
             pw_err=pw_err, suggestion=suggest_password(keep.get("email", "")) if request.args.get("suggest") else "",
             suggest_words=suggest_password(keep.get("email", ""))))
 
